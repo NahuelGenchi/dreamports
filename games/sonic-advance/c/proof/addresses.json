@@ -407,6 +407,7 @@
     "sCharStateAnimInfo": "084A6F0C",
     "CreateBrakingDustEffect": "0804046C",
     "TransformSprite": "080037D0",
+    "animCmd_PlaySoundEffect": "08004B0C",
     "ArcTan2": "080997D8",
     "gOamMatrixIndex": "0300504C",
     "CreateAmyAttackHeartEffect": "0803C578",

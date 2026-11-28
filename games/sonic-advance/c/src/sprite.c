@@ -16,6 +16,21 @@ s32 animCmd_End(void *cursor, struct Sprite *s) {
   return 0;
 }
 
+/** The animation command that plays a sound: its number, then the sound's. */
+struct ACmdPlaySoundEffect {
+  /* 0x00 */ s32 cmdId;
+  /* 0x04 */ u16 songId;
+};
+
+/** animCmd_PlaySoundEffect, 0x08004B0C: the animation plays a sound, and goes on past the command's two words. */
+s32 animCmd_PlaySoundEffect(void *cursor, struct Sprite *s) {
+  struct ACmdPlaySoundEffect *cmd = cursor;
+
+  s->animCursor += 2;
+  m4aSongNumStart(cmd->songId);
+  return 1;
+}
+
 /** How a sprite is turned, stretched and placed: TransformSprite's second value, as the player's sprite info starts. */
 struct SpriteTransform {
   /* 0x00 */ s16 rotation;
