@@ -14,6 +14,7 @@ void *memset(void *dest, int c, unsigned long n);
 int Div(int num, int denom);
 int Mod(int num, int denom);
 struct OamData *OamMalloc(u8 order);
+void VramFree(void *addr);
 extern struct OamData *iwram_end;
 
 void UiDrawTextFade(const char *text, struct GameOverB *box);
@@ -726,3 +727,12 @@ void Task_StageIntroRibbon(void) {
     }
   }
 }
+
+/** TaskDestructor_StageIntroPart, 0x08055C04: a part of the title card gives back its tiles as it goes. */
+void TaskDestructor_StageIntroPart(struct Task *t) {
+  struct StageIntroPart *p = TASK_DATA(t);
+  VramFree(p->vram);
+}
+
+/** TaskDestructor_StageIntroMain, 0x08055C18: the title card's own task leaves nothing to give back. */
+void TaskDestructor_StageIntroMain(struct Task *t) {}

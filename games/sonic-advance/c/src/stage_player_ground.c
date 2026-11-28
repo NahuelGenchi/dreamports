@@ -472,3 +472,95 @@ void PlayerSetHeight(struct StagePlayer *p, s32 height) {
       break;
   }
 }
+
+/** PlayerMoveLeft, 0x0804393C: left held on the ground: a turn to face left, speeding up to the top speed or braking
+ *  out of a run to the right, with the skid's sound when it was fast. */
+void PlayerMoveLeft(struct StagePlayer *p) {
+  s32 speed = p->speedGroundX;
+  s32 top = p->unk2C;
+  s32 accel = p->unk30;
+  s32 decel = p->unk34;
+
+  if (speed <= 0) {
+    if (!(p->moveState & 1)) {
+      p->moveState &= ~0x20;
+      p->unk40 = 22;
+      PlayerSetHeight(p, 14);
+      p->unkE = 6;
+      p->unkF = 14;
+    }
+    p->moveState |= 1;
+
+    speed -= accel;
+    if (speed < -top) {
+      speed += accel;
+      if (speed > -top) speed = -top;
+    }
+    p->speedGroundX = speed;
+
+    if (!(p->moveState & 0x808000) && (s8)p->unk40 != 22) {
+      p->unk40 = 4;
+      PlayerSetHeight(p, 14);
+      p->unkE = 6;
+      p->unkF = 14;
+    }
+  } else {
+    speed -= decel;
+    if (speed < 0) speed = -96;
+    p->speedGroundX = speed;
+
+    if (speed > 0x2FF) {
+      m4aSongNumStart(115);
+      p->unk40 = 9;
+      PlayerSetHeight(p, 14);
+      p->unkE = 6;
+      p->unkF = 14;
+    }
+  }
+}
+
+/** PlayerMoveRight, 0x080439F8: right held on the ground: a turn to face right, speeding up to the top speed or
+ *  braking out of a run to the left, with the skid's sound when it was fast. */
+void PlayerMoveRight(struct StagePlayer *p) {
+  s32 speed = p->speedGroundX;
+  s32 top = p->unk2C;
+  s32 accel = p->unk30;
+  s32 decel = p->unk34;
+
+  if (speed >= 0) {
+    if (p->moveState & 1) {
+      p->moveState &= ~0x20;
+      p->unk40 = 22;
+      PlayerSetHeight(p, 14);
+      p->unkE = 6;
+      p->unkF = 14;
+    }
+    p->moveState &= ~1;
+
+    speed += accel;
+    if (speed > top) {
+      speed -= accel;
+      if (speed < top) speed = top;
+    }
+    p->speedGroundX = speed;
+
+    if (!(p->moveState & 0x808000) && (s8)p->unk40 != 22) {
+      p->unk40 = 4;
+      PlayerSetHeight(p, 14);
+      p->unkE = 6;
+      p->unkF = 14;
+    }
+  } else {
+    speed += decel;
+    if (speed > 0) speed = 96;
+    p->speedGroundX = speed;
+
+    if (speed <= -0x300) {
+      m4aSongNumStart(115);
+      p->unk40 = 9;
+      PlayerSetHeight(p, 14);
+      p->unkE = 6;
+      p->unkF = 14;
+    }
+  }
+}
