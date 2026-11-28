@@ -158,6 +158,8 @@ void TaskDestructor_StageIntroMain(struct Task *t);
 void PlayerMoveLeft(struct StagePlayer *p);
 void PlayerMoveRight(struct StagePlayer *p);
 s32 GetTileWidthAndRotation(s32 x, s32 y, u32 layerAndFlags, u8 *outRotation);
+s32 PlayerCastWallSensor(u8 angle, struct StagePlayer *p);
+void TransformSprite(struct Sprite *s, struct PlayerSpriteInfo *transform);
 void CreateCollectRingEffect(s16 x, s16 y);
 s32 sa2__sub_801F100(s32 y, s32 x, s32 layer, s32 step, s32 (*func)(s32, s32, s32));
 s32 sa2__sub_801EC3C(s32 y, s32 x, s32 layer);
