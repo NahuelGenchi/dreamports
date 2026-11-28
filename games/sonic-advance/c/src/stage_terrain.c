@@ -225,3 +225,69 @@ s32 GetTileHeightAndRotation(s32 y, s32 x, u32 layerAndFlags, u8 *outRotation) {
   *outRotation = rotation;
   return height;
 }
+
+/** GetTileWidthAndRotation, 0x0803FE10: how far the ground reaches into the row of the tile at a place, from its side,
+ *  and which way its surface turns, with the tile flipped as its metatile says, and the platforms one passes through
+ *  left out when asked. */
+s32 GetTileWidthAndRotation(s32 x, s32 y, u32 layerAndFlags, u8 *outRotation) {
+  u32 tile, index;
+  s32 row, width;
+  u8 rotation;
+
+  x = (x < 0) ? 0 : ((x > gRefCollision->pxWidth - 1) ? gRefCollision->pxWidth - 1 : x);
+  y = (y < 0) ? 0 : ((y > gRefCollision->pxHeight - 1) ? gRefCollision->pxHeight - 1 : y);
+
+  tile = GetMetatileId(x, y, layerAndFlags & 1);
+  index = tile & 0x3FF;
+  row = y & 7;
+  if (tile & 0x800) {
+    row = 7 - row;
+  }
+
+  // each row's width is the bottom half of the byte, signed
+  width = ((const s8 *)gRefCollision->heightMap)[(index << 3) + row] % 16u;
+  if (width & 8) {
+    width |= -16;
+  }
+  if (width == -8) {
+    width = 8;
+  }
+
+  if (layerAndFlags & 0x80) {
+    if ((gRefCollision->flags[index >> 3] >> ((index & 7) * 2)) & 1) {
+      width = 0;
+    }
+  }
+
+  // flipped sideways, a row's ground reaches in from the tile's other side
+  if (tile & 0x400) {
+    s32 flipped;
+    if (width != 8 && width != 0) {
+      flipped = width + 8;
+      flipped = (width > 0) ? width - 8 : flipped;
+    } else {
+      flipped = width;
+    }
+    width = flipped;
+  }
+
+  rotation = gRefCollision->tileRotation[index];
+  if (tile & 0x800) {
+    u32 turned = -0x80 - rotation;
+    rotation = turned;
+  }
+
+  if (tile & 0x400) {
+    u8 sideways;
+    if (width != 0) {
+      u32 turned = -rotation;
+      sideways = turned;
+    } else {
+      sideways = rotation;
+    }
+    rotation = sideways;
+  }
+
+  *outRotation = rotation;
+  return width;
+}

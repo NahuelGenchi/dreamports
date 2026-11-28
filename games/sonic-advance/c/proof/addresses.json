@@ -337,6 +337,7 @@
     "CreateStageHud": "08054170",
     "StageMoonZoneIntro": "0804A5A4",
     "GetTileHeightAndRotation": "0803FF51",
+    "GetTileWidthAndRotation": "0803FE11",
     "PlayerSensorCast": "0803FA40",
     "PlayerApplySlopeForce": "08046F78",
     "PlayerUpdatePosition": "080470B4",
