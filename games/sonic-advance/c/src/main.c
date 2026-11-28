@@ -36,6 +36,10 @@
 // the twins no header of theirs declares
 struct OamData *OamMalloc(u8 order);
 s32 animCmd_AddHitbox(void *cursor, struct Sprite *s);
+s32 animCmd_SetSpritePriority(void *cursor, struct Sprite *s);
+void Task_SpotlightsManagerMain(void);
+void Task_801796C(void);
+void TaskDestructor_SpotlightsManager(struct Task *t);
 void Timer1Intr(void);
 // and those of the compiler's helpers and the BIOS's stubs the game takes from the kit (kit/gba/c/lib/libgcc/ and
 // bios/), which only the twins' table names
@@ -157,11 +161,31 @@ s32 GetTileWidthAndRotation(s32 x, s32 y, u32 layerAndFlags, u8 *outRotation);
 void CreateCollectRingEffect(s16 x, s16 y);
 s32 sa2__sub_801F100(s32 y, s32 x, s32 layer, s32 step, s32 (*func)(s32, s32, s32));
 s32 sa2__sub_801EC3C(s32 y, s32 x, s32 layer);
+s32 sub_803FC64(s32 x, s32 y, s32 layer);
+struct Box;
+u32 Coll_Player_Gate(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p, u32 hit);
+bool32 sub_800CBBC(struct Sprite *s, s32 x, s32 y, struct Box *player, u32 unused, struct StagePlayer *p, u32 *result);
+void sub_8074CE8(struct Task *t);
+void sub_8087678(struct Task *t);
+void sub_8088368(struct Task *t);
+struct MapEntity;
+void CreateEntity_SecurityGate(struct MapEntity *me, u16 regionX, u16 regionY, u8 id);
+void Task_SecurityGateMain(void);
+void Task_SecurityGate1(void);
+void Task_SecurityGate2(void);
+void TaskDestructor_SecurityGateMain(struct Task *t);
+void Task_Toggle_PlayerVisibility(void);
+void CreateEntity_Toggle_PlayerVisibility(struct MapEntity *me, u16 regionX, u16 regionY, u8 id);
+void sub_808B230(struct Task *t);
+void sub_8096104(struct Task *t);
+void sub_8096890(struct Task *t);
 void PlayerCollisionHelperB(void);
 void UpdateBgAnimationTiles(struct Background *bg);
 void UpdateCamera(void);
 void RenderMetatileLayers(s32 x, s32 y);
 void StageBgUpdate_Zone1Acts12(s32 x, s32 y);
+void StageBgUpdate_Zone2_Interior(s32 x, s32 y);
+void StageBgUpdate_Zone2Act1(s32 x, s32 y);
 
 // A start point's progress, for the proof's recordings that play the menus in both (tools/README.md, Start points):
 // `?unlocked=N&given=F` gives the character `character` (Sonic unless said) the level after the last one cleared, N, as
