@@ -165,6 +165,8 @@ s32 PlayerSensorPairDown(struct StagePlayer *p, u8 *rot, s32 *out);
 s32 PlayerSensorPairLeft(struct StagePlayer *p, u8 *rot, s32 *out);
 s32 PlayerSensorPairUp(struct StagePlayer *p, u8 *rot, s32 *out);
 s32 PlayerSensorPairRight(struct StagePlayer *p, u8 *rot, s32 *out);
+void PlayerAirSpecialAction(struct StagePlayer *p);
+s32 PlayerDoubleTapDirection(s32 frames);
 void CreateCollectRingEffect(s16 x, s16 y);
 s32 sa2__sub_801F100(s32 y, s32 x, s32 layer, s32 step, s32 (*func)(s32, s32, s32));
 s32 sa2__sub_801EC3C(s32 y, s32 x, s32 layer);

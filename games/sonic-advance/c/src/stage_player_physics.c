@@ -277,3 +277,27 @@ s32 PlayerCastWallSensor(u8 angle, struct StagePlayer *p) {
 
   return result;
 }
+
+s32 PlayerDoubleTapDirection(s32 frames);
+
+/** PlayerAirSpecialAction, 0x080476E0: in the air, once a jump, a double tap of left or right within ten frames is
+ *  the air dash: its pose and sound, and a push that way of a quarter of the top speed, with the fall stopped. */
+void PlayerAirSpecialAction(struct StagePlayer *p) {
+  s32 dir;
+
+  if ((s8)p->unk3D != 0) return;
+  if (!(p->moveState & 0x100)) return;
+
+  dir = PlayerDoubleTapDirection(10);
+  if (dir == 0) return;
+
+  p->unk3D = 2;
+  p->unk40 = 44;
+  m4aSongNumStart(112);
+  if (dir > 0) {
+    p->speedAirX += p->unk2C >> 2;
+  } else if (dir < 0) {
+    p->speedAirX -= p->unk2C >> 2;
+  }
+  p->speedAirY = 0;
+}

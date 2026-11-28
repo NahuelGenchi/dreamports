@@ -372,6 +372,7 @@
     "PlayerSpecialMove1": "08047538",
     "PlayerSpecialMove2": "080475C8",
     "PlayerAirSpecialAction": "080476E0",
+    "PlayerDoubleTapDirection": "0804D02C",
     "m4aMPlayPitchControl": "080987F4",
     "PlayerCreateSpindashDust": "08040614",
     "Task_SpindashDust": "08040699",
