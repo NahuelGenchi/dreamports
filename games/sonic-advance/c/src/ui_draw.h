@@ -17,6 +17,7 @@ struct GameOverB {
 };
 
 void sub_8052F78(const char *text, struct GameOverB *box);
+void UiDrawTextFade(const char *text, struct GameOverB *box);
 void sub_805321C(const u8 *text, struct GameOverB *box);
 void sub_80535C8(const struct Strc0 *src, u8 slot);
 

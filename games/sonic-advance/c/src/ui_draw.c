@@ -55,6 +55,52 @@ void sub_8052F78(const char *text, struct GameOverB *box) {
   }
 }
 
+/** UiDrawTextFade, 0x08053098: draws a row or grid of UI tiles as opaque OAM sprites, all at the box's OAM order,
+ *  stepping horizontally by the slot's tile width and vertically by its height. */
+void UiDrawTextFade(const char *text, struct GameOverB *box) {
+  struct Strc0 *slot;
+  struct OamData base;
+  struct OamData *oam;
+  s32 stepX;
+  s32 stepY;
+  s32 col;
+  s32 row;
+
+  slot = &((struct Task_3006240 *)TASK_DATA(gTask_03006240))->unk0[box->unk10];
+  stepX = slot->unkA * 8;
+  stepY = slot->unkB * 8;
+
+  base.attr0 = (slot->unk9 << 14) + (u8)box->unkC;
+  base.attr1 = (slot->unk8 << 14) + (box->qUnkA & 0x1FF);
+  base.attr2 = (box->unk12 << 12) | (slot->unk0 & 0x3FF);
+
+  if (box->unk16 != 0) {
+    for (col = 0; col < box->unkE; col++) {
+      oam = OamMalloc(box->unk8 >> 3);
+      if (iwram_end == oam) break;
+
+      oam->attr0 = base.attr0;
+      oam->attr1 = base.attr1;
+      base.attr1 += stepX;
+      oam->attr2 = ((u8)text[col] - 0x20) * slot->unk4 + base.attr2;
+    }
+  } else {
+    for (row = 0; row < box->unk14; row++) {
+      base.attr1 = (slot->unk8 << 14) + (box->qUnkA & 0x1FF);
+      for (col = ((-box->qUnkA) & 0x1FF) >> 7; col < box->unkE; col++) {
+        oam = OamMalloc(box->unk8 >> 3);
+        if (iwram_end == oam) break;
+
+        oam->attr0 = base.attr0;
+        oam->attr1 = base.attr1;
+        base.attr1 += stepX;
+        oam->attr2 = ((u8)text[col] - 0x20) * slot->unk4 + base.attr2;
+      }
+      base.attr0 += stepY;
+    }
+  }
+}
+
 /** 0x080531E8, sub_805321C: draws a row or grid of UI tiles as opaque OAM sprites, advancing the OAM order by column. */
 void sub_805321C(const u8 *text, struct GameOverB *box) {
   struct Strc0 *slot;

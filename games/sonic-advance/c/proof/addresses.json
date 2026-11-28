@@ -330,6 +330,8 @@
     "TaskDestructor_StageIntroPart": "08055C05",
     "TaskDestructor_StageIntroMain": "08055C19",
     "UiDrawTextFade": "08053098",
+    "StageHudDrawTimer": "08053A5C",
+    "StageHudDrawCounters": "08053B78",
     "StageWaterPaletteInit": "0804C564",
     "StageWaterPaletteUpdate": "0804C3D8",
     "CreateStageHud": "08054170",
