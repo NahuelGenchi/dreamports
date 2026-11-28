@@ -60,6 +60,7 @@ extern const u8 gUnknown_08657F68[];
 s32 Div(s32 num, s32 denom);
 s32 Mod(s32 num, s32 denom);
 
+void UiDrawTextFade(const char *text, struct GameOverB *box);
 void Task_StageHudMain(void);
 void StageHudDrawTimer(u32 courseTime);
 void StageHudDrawCounters(void);
@@ -75,8 +76,14 @@ void Task_StageHudMain(void) {
   s32 value;
   s32 tens;
   s32 i;
+#ifdef MATCHING
+  // the original's compiler kept the count of lives in r1 and their digit in r0
+  register u32 count asm("r1");
+  register s32 lives asm("r0");
+#else
   u32 count;
   s32 lives;
+#endif
 
   box.qUnkA = -2;
   box.unkC = -1;
@@ -127,10 +134,10 @@ void Task_StageHudMain(void) {
   count = lives;
   if (count > 9) {
     lives = 0x29;
-  } else if (count == 0) {
-    lives = 0x20;
-  } else {
+  } else if (count != 0) {
     lives += 0x1F;
+  } else {
+    lives = 0x20;
   }
   *digits = lives;
 
