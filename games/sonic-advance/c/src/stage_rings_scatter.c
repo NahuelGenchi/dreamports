@@ -309,3 +309,25 @@ void CreateCollectRingEffect(s16 x, s16 y) {
     gUnknown_03004FFC++;
   }
 }
+
+/** Task_CollectRingEffect, 0x0801E56C: a caught ring's sparkle, drawn where it was in the level until its animation
+ *  is over, when it frees its place among the eight and goes. */
+void Task_CollectRingEffect(void) {
+  struct CollectRingEffect *re = TASK_DATA(gCurTask);
+  struct Sprite *s = &re->s;
+  u16 x = s->x;
+  u16 y = s->y;
+
+  s->x = x - gStageCamera.x;
+  s->y = s->y - gStageCamera.y;
+
+  if (UpdateSpriteAnimation(s) == 0) {
+    DisplaySprite(s);
+    gUnknown_03004FFC--;
+    TaskDestroy(gCurTask);
+  }
+
+  DisplaySprite(s);
+  s->x = x;
+  s->y = y;
+}

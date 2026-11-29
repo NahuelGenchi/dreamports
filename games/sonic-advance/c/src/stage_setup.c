@@ -467,3 +467,25 @@ void StageInit(void) {
     }
   }
 }
+
+/** PlayerDoubleTapDirection, 0x0804D02C: whether left or right, pressed now, was also pressed more than four frames
+ *  back within the last `frames`, with no other direction held between: -1 for left, 1 for right, else 0. */
+s32 PlayerDoubleTapDirection(s32 frames) {
+  u16 *pressed = gUnknown_03006170;
+  u16 *held = gUnknown_030060F0;
+  u16 now = pressed[0] & 0x30;
+  s32 i;
+
+  if (now == 0x20) {
+    for (i = 0; i < frames; i++) {
+      if (held[i] & 0xD0) break;
+      if (i > 3 && (u16)(pressed[i + 1] & 0x20) != 0) return -1;
+    }
+  } else if (now == 0x10) {
+    for (i = 0; i < frames; i++) {
+      if (held[i] & 0xE0) break;
+      if (i > 3 && (u16)(pressed[i + 1] & 0x10) != 0) return 1;
+    }
+  }
+  return 0;
+}

@@ -3,6 +3,9 @@
 
 extern const s16 gSineTable[];
 
+typedef s32 (*SensorFunc)(s32 pos, s32 other, u32 layer, u8 *outRotation);
+s32 PlayerSensorCast(s32 pos, s32 other, s32 layer, s32 step, u8 *outRotation, SensorFunc func);
+s32 GetTileWidthAndRotation(s32 x, s32 y, u32 layerAndFlags, u8 *outRotation);
 s32 PlayerCastWallSensor(u8 angle, struct StagePlayer *p);
 void PlayerGroundCollisionWall(struct StagePlayer *p);
 void PlayerRollDecel(struct StagePlayer *p);
@@ -218,4 +221,83 @@ void PlayerWallCollision(struct StagePlayer *p) {
 
   p->unk3E = 0;
   p->unk3F = 0;
+}
+
+/** PlayerCastWallSensor, 0x08043B74: how far a wall is from the player in the direction given, rounded to its quarter
+ *  of a turn, looking along the ground's columns or rows from just past the player's side. */
+s32 PlayerCastWallSensor(u8 angle, struct StagePlayer *p) {
+  s32 turn;
+  s32 result;
+  s32 x = p->x >> 8;
+  s32 y = p->y >> 8;
+
+  p->unk19 = angle;
+  turn = (s8)angle;
+  p->unk18 = ((u32)angle << 24) >> 24;
+
+  // to the nearest quarter of a turn, an eighth either way of it
+  if (((angle + 0x20) << 24) > 0) {
+    if (turn <= 0) {
+#ifdef MATCHING
+      // the original's compiler kept this way apart from the other +0x20
+      asm("");
+#endif
+      angle += 0x20;
+    } else {
+      angle += 0x1F;
+    }
+  } else {
+    if (turn <= 0) {
+      angle += 0x1F;
+    } else {
+      angle += 0x20;
+    }
+  }
+
+  switch (angle >> 6) {
+    case 0: {
+      s32 at = y + 2;
+      result = PlayerSensorCast(at + p->unkE, x, p->unk27, 8, NULL, CODE(GetTileHeightAndRotation));
+    } break;
+    case 2: {
+      s32 at = y - 2;
+      result = PlayerSensorCast(at - p->unkE, x, p->unk27, -8, NULL, CODE(GetTileHeightAndRotation));
+    } break;
+    case 1: {
+      s32 at = x - 2;
+      result = PlayerSensorCast(at - p->unkE, y, p->unk27, -8, NULL, CODE(GetTileWidthAndRotation));
+    } break;
+    case 3: {
+      s32 at = x + 2;
+      result = PlayerSensorCast(at + p->unkE, y, p->unk27, 8, NULL, CODE(GetTileWidthAndRotation));
+    } break;
+    default:
+      result = 0;
+  }
+
+  return result;
+}
+
+s32 PlayerDoubleTapDirection(s32 frames);
+
+/** PlayerAirSpecialAction, 0x080476E0: in the air, once a jump, a double tap of left or right within ten frames is
+ *  the air dash: its pose and sound, and a push that way of a quarter of the top speed, with the fall stopped. */
+void PlayerAirSpecialAction(struct StagePlayer *p) {
+  s32 dir;
+
+  if ((s8)p->unk3D != 0) return;
+  if (!(p->moveState & 0x100)) return;
+
+  dir = PlayerDoubleTapDirection(10);
+  if (dir == 0) return;
+
+  p->unk3D = 2;
+  p->unk40 = 44;
+  m4aSongNumStart(112);
+  if (dir > 0) {
+    p->speedAirX += p->unk2C >> 2;
+  } else if (dir < 0) {
+    p->speedAirX -= p->unk2C >> 2;
+  }
+  p->speedAirY = 0;
 }
