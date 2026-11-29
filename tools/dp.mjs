@@ -41,6 +41,8 @@ if (!TOOLS[tool]) {
   process.exit(tool ? 1 : 0);
 }
 try {
+  // on Windows, no program the tools start opens a window of its own (lib/no-windows.mjs)
+  (await import('./lib/no-windows.mjs')).startWithNoWindows();
   // a session's note of the task it makes in this folder counts while the tools run here (lib/taking.mjs). find reads
   // the notes, so it doesn't mark one that may be another session's
   if (!['find', 'help', 'newest'].includes(tool)) (await import('./lib/taking.mjs')).stillHere();

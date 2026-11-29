@@ -56,7 +56,9 @@
 // a Mac from CGL, on Apple's software renderer, which does the same there, and on Windows from WGL, with a window nobody
 // sees, on the Mesa the environment's DP_OPENGL names the folder of, which the tools fetch (build.mjs), so it's
 // llvmpipe there too. It stops with a sentence on a computer that can't give one. The environment's DP_ANY_GRAPHICS lets it
-// draw on whatever the computer has instead, only for the check that shows why it mustn't (tools/test/ps2-3d.mjs). The JSON
+// draw on whatever the computer has instead, its graphics card where it has one: for the check that shows why a proof
+// mustn't (tools/test/ps2-3d.mjs), and for a game's capture, a picture for its card that proves nothing and that a
+// person plays live, which the processor draws several times too slowly (tools/capture.mjs). The JSON
 // on stderr says what drew, under "drawnBy".
 //
 // `call` runs one function of the console's program at a time, on a core that can, for the function check: on the
@@ -451,10 +453,13 @@ static void loadOpenGl(void) {
 }
 static const char* makeContext(bool any) {
 	if (!openGl && !any) return "which needs Mesa's OpenGL on Windows, and it isn't where the tools keep it: npm run dp -- setup gets it again";
+	// Windows' own OpenGL, the graphics card's, is given a window's pixel format through GDI, which is what finds the
+	// card's driver: asked itself, as Mesa's is, it makes no context at all
+	HMODULE gdi = openGl ? NULL : LoadLibraryA("gdi32.dll");
 	if (!openGl) openGl = LoadLibraryA("opengl32.dll");
 	if (!openGl) return "which needs OpenGL, and this computer's wouldn't load";
-	int (WINAPI* choose)(HDC, const PIXELFORMATDESCRIPTOR*) = (void*) GetProcAddress(openGl, "wglChoosePixelFormat");
-	BOOL (WINAPI* setFormat)(HDC, int, const PIXELFORMATDESCRIPTOR*) = (void*) GetProcAddress(openGl, "wglSetPixelFormat");
+	int (WINAPI* choose)(HDC, const PIXELFORMATDESCRIPTOR*) = (void*) GetProcAddress(gdi ? gdi : openGl, gdi ? "ChoosePixelFormat" : "wglChoosePixelFormat");
+	BOOL (WINAPI* setFormat)(HDC, int, const PIXELFORMATDESCRIPTOR*) = (void*) GetProcAddress(gdi ? gdi : openGl, gdi ? "SetPixelFormat" : "wglSetPixelFormat");
 	HGLRC (WINAPI* create)(HDC) = (void*) GetProcAddress(openGl, "wglCreateContext");
 	BOOL (WINAPI* destroy)(HGLRC) = (void*) GetProcAddress(openGl, "wglDeleteContext");
 	wglCurrent = (void*) GetProcAddress(openGl, "wglMakeCurrent");

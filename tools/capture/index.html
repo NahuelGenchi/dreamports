@@ -55,16 +55,37 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .moment { display: block; padding: 0; border: 0; background: none; box-shadow: 0 -2px var(--line), 0 2px var(--line), -2px 0 var(--line), 2px 0 var(--line); }
 .moment.at { box-shadow: 0 -4px var(--blue), 0 4px var(--blue), -4px 0 var(--blue), 4px 0 var(--blue); }
 .moment:focus { outline: 0; }
+/* what the window is for, before anything plays */
+#intro { gap: 20px; max-width: 560px; }
+#intro h1 { margin: 0; font: inherit; font-size: 20px; line-height: 28px; text-align: center; text-wrap: balance; }
+.steps { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; counter-reset: step; }
+.steps li { display: grid; grid-template-columns: 26px 1fr; gap: 12px; align-items: start; counter-increment: step; }
+.steps li::before {
+  content: counter(step); display: grid; place-items: center; width: 26px; height: 26px; background: var(--line); color: var(--ink); font-size: 13.5px;
+}
 .rests { display: none; }
 .resting .rests { display: block; }
 .resting #said { display: none; }
 </style>
 </head>
 <body>
+<main id="intro" hidden>
+  <h1>Choose the picture for <span id="name">this game</span>'s card</h1>
+  <p>Every game on dreamports.net shows a few seconds of real play. This window is where that comes from: you play your own copy, and pick the moment you like best.</p>
+  <ol class="steps">
+    <li>Play the game from the start until you're really playing, then keep going for a minute or so.</li>
+    <li>Press Finish. The best moments of what you played come up, moving.</li>
+    <li>Choose one. That's all that's kept, with no sound, and the Dreamports team looks at it before it appears.</li>
+  </ol>
+  <div class="keys"></div>
+  <button id="start" class="act" type="button">Start playing <kbd>Enter</kbd></button>
+  <p class="quiet">The game starts when you press it. You can use a controller too.</p>
+</main>
 <main id="play" hidden>
   <canvas id="screen" class="frame" width="240" height="160" aria-label="The game"></canvas>
   <p id="said" class="quiet" role="status">Play as you like, then finish. The best moments come up to choose from.</p>
   <p class="quiet rests" role="status">The game waits while nobody plays. Press anything to go on.</p>
+  <p id="slow" class="quiet" role="status" hidden>This part plays slower here than on the console, as the tools run the game exactly, not quickly. The moment you keep plays at full speed.</p>
   <div class="keys">
     <span><kbd>Arrows</kbd> Move</span>
     <span><kbd>Z</kbd> A</span>
@@ -84,6 +105,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 </main>
 <main id="wait" hidden>
   <p id="waiting" role="status"></p>
+  <p id="waiting-more" class="quiet"></p>
 </main>
 <script type="module" src="capture.js"></script>
 </body>
