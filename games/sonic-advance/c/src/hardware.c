@@ -586,6 +586,12 @@ s32 console_mod(s32 num, s32 denom) {
   return num % denom;
 }
 
+// The BIOS's ArcTan2, which the game calls through the BIOS library's stub: the kit's angle, its low 16 bits, as
+// the console's BIOS gives it back.
+u16 console_arctan2(s32 x, s32 y) {
+  return (u16)gba_arctan2(x, y);
+}
+
 // The cartridge's flash chip, 64 KB as Sonic Advance's, on the kit's save memory, which the kit keeps for the player.
 // It reads as its bytes and takes the chip's commands as writes: two unlock writes, then which command, at 0x5555.
 // It names itself as mGBA's does (a Panasonic chip, 0x1B32), and an erase or a write is done at once, so the
