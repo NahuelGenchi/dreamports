@@ -65,7 +65,28 @@ The table of Dreamports in `docs/STATUS.md` comes from the entries too, one row 
 
 ## The kits games start from
 
-What every game on the same console shares, such as reading the player's copy, drawing, sound, controls, settings and saves, is that console's kit, in a folder of its own in [`kit/`](../kit/). The first is the Game Boy Advance kit, [`kit/gba/`](../kit/gba/README.md), whose guide shows how a new Game Boy Advance game starts from it. When the site is built, each kit is copied as it is to `/kit/<console>/`, next to the games, so a game's pages load it with addresses relative to the page, such as `../../kit/gba/styles/kit.css`. Those addresses work the same on dreamports.net and on a file server run in the repository's folder.
+What every game on the same console shares, such as reading the player's copy, drawing, sound, controls, settings and saves, is that console's kit, in a folder of its own in [`kit/`](../kit/). The first was the Game Boy Advance kit, [`kit/gba/`](../kit/gba/README.md), whose guide shows how a new Game Boy Advance game starts from it, and every kit shares a base in C, [`kit/c/`](../kit/c/README.md). These are the kits so far, each with its guide and its open tasks, as a kit is made a task at a time ([A console's kit](../docs/TEAMS.md#a-consoles-kit)):
+
+<!-- The proof tools write this table from kit/: npm run dp -- kit --write. -->
+
+| Console | Its kit | Help with it |
+| :--- | :--- | :--- |
+| Game Boy Advance | [`kit/gba/`](../kit/gba/README.md) | [Open tasks](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-gba) |
+| NES | [`kit/nes/`](../kit/nes/c/README.md) | [Open tasks](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-nes) |
+| Super Nintendo | [`kit/snes/`](../kit/snes/c/README.md) | [Open tasks](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-snes) |
+| Game Boy | [`kit/gbc/`](../kit/gbc/c/README.md), the Game Boy Color's | [Open tasks](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-gbc) |
+| Game Boy Color | [`kit/gbc/`](../kit/gbc/c/README.md) | [Open tasks](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-gbc) |
+| Mega Drive | Not started yet | [Open tasks](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-md) |
+| Nintendo 64 | [`kit/n64/`](../kit/n64/c/README.md) | [Open tasks](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-n64) |
+| PlayStation | [`kit/ps1/`](../kit/ps1/c/README.md) | [Open tasks](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-ps1) |
+| PlayStation 2 | [`kit/ps2/`](../kit/ps2/c/README.md) | [Open tasks](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-ps2) |
+| Nintendo GameCube | [`kit/gamecube/`](../kit/gamecube/c/README.md) | [Open tasks](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-gamecube) |
+| Nintendo DS | [`kit/nds/`](../kit/nds/c/README.md) | [Open tasks](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-nds) |
+| PlayStation Portable | [`kit/psp/`](../kit/psp/c/README.md) | [Open tasks](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-psp) |
+
+<!-- End of the table of kits. -->
+
+When the site is built, each kit is copied as it is to `/kit/<console>/`, next to the games, so a game's pages load it with addresses relative to the page, such as `../../kit/gba/styles/kit.css`. Those addresses work the same on dreamports.net and on a file server run in the repository's folder.
 
 A kit's folder follows a game's rules, but it isn't a page of its own, so it needs no `index.html`, only its license: kits use GPL-3.0-or-later, like the games. A kit holds only what any game on its console can use. What only one game needs stays in that game's folder, and nothing from any game ever goes in a kit.
 

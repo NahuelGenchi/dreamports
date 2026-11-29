@@ -16,6 +16,9 @@ name: Claims
 # wait for each other, and each answers every command on its issue that has no answer yet, since GitHub cancels all
 # but the newest waiting run of a concurrency group. A run that gives, takes back or adds a piece builds dreamports.net
 # again, so each game's page in its Make row shows how many pieces are free (docs/MAKE.md).
+# A console's kit is made a task at a time too (#2125), by src/lib/kits.mjs: a Kit task issue gets the labels kit and
+# kit-<folder> and its kit's milestone, and goes under its kit's issue, which the bot opens when the kit has none, and
+# /claim and /release on any issue with a kit's label take it and give it back, as on a game's task.
 on:
   issues:
     types: [opened]
@@ -44,7 +47,7 @@ jobs:
     name: Answer claims, and release quiet ones
     if: >-
       github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-      || (github.event_name == 'issues' && contains(github.event.issue.body, '### Game folder'))
+      || (github.event_name == 'issues' && (contains(github.event.issue.body, '### Game folder') || contains(github.event.issue.body, '### Kit folder')))
       || (github.event_name == 'issue_comment' && !github.event.issue.pull_request
         && (startsWith(github.event.comment.body, '/claim') || startsWith(github.event.comment.body, '/release')))
     runs-on: ubuntu-24.04
@@ -251,14 +254,14 @@ jobs:
             }
           }
           // a game's milestone: the one its issues already use, or one named after its Dreamport
-          async function milestoneOf(game, title) {
+          async function milestoneOf(game, title, description = `${title}, made in games/${game}/: its New Dreamport issue and its tasks.`) {
             const used = (await list(`/issues?state=all&labels=${encodeURIComponent(game)}&sort=created&direction=asc`)).find(i => i.milestone);
             if (used) return used.milestone;
             const named = async () => (await list('/milestones?state=all')).find(m => m.title === title);
             const found = await named();
             if (found) return found;
             try {
-              return await api('/milestones', 'POST', { title, description: `${title}, made in games/${game}/: its New Dreamport issue and its tasks.` });
+              return await api('/milestones', 'POST', { title, description });
             } catch (error) {
               // made at the same moment by another run, such as the New Dreamport issue's when a task follows within seconds
               const made = error.status === 422 && await named();
@@ -351,7 +354,84 @@ jobs:
               : `Nothing else in ${title} is free right now. [The Task form](${form('task.yml')}) suggests a new task.`;
           }
 
-          async function claim(issue, user, about, game, title) {
+          // a console's kit, made a task at a time as a game is (src/lib/kits.mjs, #2125): its open issues, read once
+          const kits = await import(`${process.env.GITHUB_WORKSPACE}/src/lib/kits.mjs`);
+          const kitIssues = new Map();
+          function kitFound(kit) {
+            if (!kitIssues.has(kit)) {
+              kitIssues.set(kit, list(`/issues?state=open&labels=${encodeURIComponent(kits.kitLabel(kit))}`)
+                .then(found => kits.kitsIn(found).get(kit) ?? { kit, console: null, home: null, tasks: [] }));
+            }
+            return kitIssues.get(kit);
+          }
+          // the kit an issue is for, unless it's a game's: a game's issue names its folder
+          const kitOf = issue => (folderIn(issue) === null ? kits.kitOf(issue) : null);
+          // a kit's name, such as The Mega Drive's kit: by what its label says, or else the console its issue names
+          async function kitNameOf(kit, issue) {
+            const label = await api(`/labels/${encodeURIComponent(kits.kitLabel(kit))}`);
+            const named = (label && kits.consoleOf({ labels: [label] })) ?? kits.consoleOf(issue);
+            return named ? kits.kitName(named) : `The kit in kit/${kit}/`;
+          }
+          const inText = name => name.replace(/^The\b/, 'the');
+          // a kit's issue carries the label of every kit's and its own, and its milestone: the one the kit's issues
+          // already use, or one named after the kit
+          async function prepareKit(issue, kit, name) {
+            await ensureLabel(kits.KIT, 'bfd4f2', kits.KIT_TEXT);
+            await ensureLabel(kits.kitLabel(kit), '1d76db', `${name}, in kit/${kit}/`);
+            const missing = [kits.KIT, kits.kitLabel(kit)].filter(l => !issue.labels.some(x => x.name === l));
+            if (missing.length) issue.labels = await api(`/issues/${issue.number}/labels`, 'POST', { labels: missing });
+            if (!issue.milestone) {
+              const milestone = await milestoneOf(kits.kitLabel(kit), name, `${name}, what its games share, in kit/${kit}/: its tasks.`);
+              await api(`/issues/${issue.number}`, 'PATCH', { milestone: milestone.number });
+              issue.milestone = milestone;
+            }
+          }
+          // a kit task is done with once it has its labels and its milestone and is under an issue
+          const kitPrepared = (issue, kit) => [kits.KIT, kits.kitLabel(kit)].every(l => issue.labels.some(x => x.name === l)) && Boolean(issue.milestone) && Boolean(issue.parent_issue_url);
+          // a Kit task issue gets its kit's labels and milestone, and goes under its kit's issue, opened when the kit has none
+          async function openKitTask(issue) {
+            const user = issue.user.login, kit = kits.kitOf(issue);
+            if (!kit) {
+              await answer(issue, 'issue', `@${user}, \`${kits.kitFolderIn(issue)}\` can't be a kit's folder: it's lowercase letters, numbers and single dashes, such as \`md\`. [The Kit task form](${form('kit-task.yml')}) starts it again.`);
+              return close(issue, 'not_planned');
+            }
+            const label = await api(`/labels/${encodeURIComponent(kits.kitLabel(kit))}`);
+            if (label && !label.description?.endsWith(`in kit/${kit}/`)) {
+              await answer(issue, 'issue', `@${user}, \`${kits.kitLabel(kit)}\` is already one of the repository's labels, for something else, so a kit can't have \`${kit}\` as its folder. [The Kit task form](${form('kit-task.yml')}) starts it again with another.`);
+              return close(issue, 'not_planned');
+            }
+            const name = await kitNameOf(kit, issue);
+            await prepareKit(issue, kit, name);
+            if (issue.parent_issue_url) return;
+            const made = /^The (.+?)(?:'s|') kit$/.exec(name)?.[1] ?? kit;
+            const home = (await kitFound(kit)).home ?? await api('/issues', 'POST', {
+              title: kits.kitIssueTitle(made),
+              body: kits.kitIssueText(kit, made, repository),
+              labels: [kits.KIT, kits.kitLabel(kit)],
+              milestone: issue.milestone.number,
+            });
+            (await kitFound(kit)).home = home;
+            try {
+              await api(`/issues/${home.number}/sub_issues`, 'POST', { sub_issue_id: issue.id });
+              issue.parent_issue_url = home.url;
+              done.push(`#${issue.number}: under #${home.number}, its kit's issue`);
+            } catch (error) {
+              // under one already, put there at the same moment, or past GitHub's 100 sub-issues: it can still be claimed
+              if (error.status !== 422) throw error;
+              done.push(`#${issue.number}: not put under #${home.number}, ${error.message}`);
+            }
+          }
+          // what's still free in a kit: its open tasks nobody has, in the order they were opened
+          async function freeInKit(kit, title, except) {
+            const tasks = kits.freeKitTasks((await kitFound(kit)).tasks).filter(i => i.number !== except);
+            const lines = tasks.slice(0, 10).map(t => `- #${t.number}: ${kits.kitTaskName(t)}`);
+            if (tasks.length > 10) lines.push(`- and ${tasks.length - 10} more, with the label \`${kits.kitLabel(kit)}\``);
+            return lines.length
+              ? `What's still free in ${title}, each yours with \`/claim\` on it:\n\n${lines.join('\n')}`
+              : `Nothing else in ${title} is free right now. [The Kit task form](${form('kit-task.yml')}) suggests a new task.`;
+          }
+
+          async function claim(issue, user, about, game, title, kit = null) {
             const lead = isNewDreamport(issue);
             const holders = issue.assignees.map(a => a.login);
             if (holders.some(h => same(h, user))) {
@@ -361,7 +441,7 @@ jobs:
               const granted = (await list(`/issues/${issue.number}/comments`))
                 .filter(c => c.user.login === BOT && MARK.exec(c.body)?.[2] === 'granted' && same(MARK.exec(c.body)[3], holders[0])).pop();
               const since = granted ? ` since ${day(granted.created_at)}` : '';
-              return answer(issue, about, `@${user}, ${lead ? `@${holders[0]} has led ${title}${since}` : `@${holders[0]} has had this task${since}`}, so it isn't free.\n\n${await free(game, title, issue.number)}`);
+              return answer(issue, about, `@${user}, ${lead ? `@${holders[0]} has led ${title}${since}` : `@${holders[0]} has had this task${since}`}, so it isn't free.\n\n${kit ? await freeInKit(kit, title, issue.number) : await free(game, title, issue.number)}`);
             }
             // GitHub leaves out anyone it can't assign, so the answer says whether it worked
             const after = await api(`/issues/${issue.number}/assignees`, 'POST', { assignees: [user] });
@@ -369,9 +449,10 @@ jobs:
             if (!issue.assignees.some(a => same(a.login, user))) {
               return answer(issue, about, `@${user}, GitHub didn't let me assign this to you, so it's still free. Say so here, and the Dreamports team will look into it.`);
             }
-            changed = true;
-            const help = `A claim with no activity on ${title}'s issues or pull requests for ${periodOf(issue)} is released, and \`/release\` gives it back sooner. [Claims and teams](${guide}) says what comes next.`;
-            const home = lead ? null : await gameIssueOf(game);
+            // a kit's tasks aren't on the site, so nothing there is built again for one
+            if (!kit) changed = true;
+            const help = `A claim with no activity on ${kit ? `the issues or pull requests of ${title}` : `${title}'s issues or pull requests`} for ${periodOf(issue)} is released, and \`/release\` gives it back sooner. [Claims and teams](${guide}) says what comes next.`;
+            const home = lead || kit ? null : await gameIssueOf(game);
             const { on: waits = [], under = [] } = home ? await waitingOn(issue, await piecesOf(home), await partsOf(game), await mainOf(game)) : {};
             const waiting = waits.length ? ` It needs ${waits.join(' and ')} first, which ${waits.length === 1 ? 'isn\'t' : 'aren\'t'} finished, so it can't be finished before then.`
               : under.length ? ` It builds on ${under.join(' and ')}, in review: start it from the latest main with ${under.length === 1 ? 'that pull request' : 'those pull requests'} merged in, and its own pull request merges after ${under.length === 1 ? 'it' : 'them'}.` : '';
@@ -381,14 +462,14 @@ jobs:
             `granted=${user}`);
           }
 
-          async function release(issue, user, about, title) {
+          async function release(issue, user, about, title, kit = null) {
             const lead = isNewDreamport(issue);
             if (!issue.assignees.some(a => same(a.login, user))) {
               return answer(issue, about, `@${user}, ${lead ? `you don't lead ${title}` : 'this task isn\'t yours'}, so there's nothing to give back.`);
             }
             const after = await api(`/issues/${issue.number}/assignees`, 'DELETE', { assignees: [user] });
             issue.assignees = after.assignees;
-            changed = true;
+            if (!kit) changed = true;
             return answer(issue, about, lead
               ? `@${user} no longer leads ${title}, so leading it is free: \`/claim\` here takes it.`
               : `@${user} gave this task back, so it's free: \`/claim\` takes it.`,
@@ -489,6 +570,8 @@ jobs:
             if (issue.state === 'open' && !answered.has('issue')) {
               if (isNewDreamport(issue)) await openGame(issue);
               else if (isTask(issue) && (ticked(issue) || !(await prepared(issue)))) await openTask(issue);
+              else if (folderIn(issue) === null && kits.kitFolderIn(issue) !== null && !kits.holdsKitTasks(issue)
+                && !(kits.kitOf(issue) && kitPrepared(issue, kits.kitOf(issue)))) await openKitTask(issue);
             }
             for (const comment of comments) {
               const verb = comment.user.type === 'Bot' || answered.has(String(comment.id)) ? null : commandIn(comment.body);
@@ -502,9 +585,23 @@ jobs:
                 await answer(issue, about, `@${user}, this issue holds ${rules.stretchOfIssue(issue) ? 'the tasks of a stretch of a game\'s code' : 'a version\'s tasks'}, each under it, and isn't a task itself, so it can't be claimed: \`/claim\` on one of them takes it.`);
                 continue;
               }
+              const kit = kitOf(issue);
+              if (kit && kits.holdsKitTasks(issue)) {
+                await answer(issue, about, `@${user}, this issue holds a kit's tasks, each under it, and isn't a task itself, so it can't be claimed: \`/claim\` on one of them takes it.`);
+                continue;
+              }
+              if (kit) {
+                const name = await kitNameOf(kit, issue);
+                if (verb === 'claim') {
+                  // any issue with the kit's label is one of its tasks, and gets the label of every kit's too
+                  await prepareKit(issue, kit, name);
+                  await claim(issue, user, about, kits.kitLabel(kit), inText(name), kit);
+                } else await release(issue, user, about, inText(name), kit);
+                continue;
+              }
               const game = await gameOf(issue);
               if (!game) {
-                await answer(issue, about, `@${user}, this issue isn't one of a Dreamport's tasks, so it can't be claimed. A game's tasks are under its game's issue, and [the Task form](${form('task.yml')}) opens a new one.`);
+                await answer(issue, about, `@${user}, this issue isn't one of a Dreamport's tasks or a kit's, so it can't be claimed. A game's tasks are under its game's issue, and [the Task form](${form('task.yml')}) opens a new one.`);
                 continue;
               }
               const title = await titleOf(game);
@@ -541,7 +638,9 @@ jobs:
             for (const listed of open) {
               const issue = await api(`/issues/${listed.number}`);
               if (issue.state !== 'open' || !issue.assignees.length) continue;
-              const game = await gameOf(issue);
+              // a kit's task is quiet when its holder did nothing on the issues with the kit's label
+              const kit = kitOf(issue);
+              const game = kit ? kits.kitLabel(kit) : await gameOf(issue);
               if (!game) continue;
               // only the claims the bot granted: an issue assigned by hand stays as people left it
               const held = new Map();
@@ -553,9 +652,9 @@ jobs:
               }
               for (const { login } of issue.assignees) {
                 if (!held.has(login.toLowerCase()) || (await activeOn(game, now - daysOf(issue) * DAY)).has(login.toLowerCase())) continue;
-                const title = await titleOf(game);
+                const title = kit ? inText(await kitNameOf(kit, issue)) : await titleOf(game);
                 await api(`/issues/${issue.number}/assignees`, 'DELETE', { assignees: [login] });
-                changed = true;
+                if (!kit) changed = true;
                 await answer(issue, 'quiet', isNewDreamport(issue)
                   ? `@${login}, there's been no news from you on ${title} for ${periodOf(issue)}, so leading it is free again. Nothing is lost: your work and your team build stay where they are, for the next lead to start from, and \`/claim\` here takes it back, you included, while it's still free.`
                   : `@${login}, there's been no news on this task for ${periodOf(issue)}, so it's free again for anyone to take. Nothing is lost: your work and your preview stay where they are, and \`/claim\` takes it back, you included, while it's still free.`,
@@ -566,6 +665,7 @@ jobs:
 
           await ensureLabel('new-dreamport', 'fbca04', 'Claims a whole game for its lead, from the New Dreamport form');
           await ensureLabel('task', 'c5def5', 'One piece of a Dreamport, which one person claims at a time');
+          await ensureLabel(kits.KIT, 'bfd4f2', kits.KIT_TEXT);
           if (event.issue) await handle(event.issue.number);
           else await releaseQuiet();
           appendFileSync(process.env.GITHUB_STEP_SUMMARY, `# Claims\n\n${done.length ? done.map(d => `- ${d}`).join('\n') : 'Nothing to answer or release.'}\n\nOnly issues were read and written. Nothing from them was run.\n`);

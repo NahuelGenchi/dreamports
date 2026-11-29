@@ -27,11 +27,17 @@
 // when the twin's assembly for the console's build is proven by the same bytes (#1726): a shared library keeps such routines in a table (library.json's "frames"), their assembly as a
 // decompilation writes it, which stack-map.mjs reads (routineMap), and the twin's frame is the routine's
 // (routineFrame): its stores to the stack written at the points of its C the table pairs with the routine's.
+//
+// A copy takes seconds to make, most of them clang writing the file's whole syntax tree, and a version has dozens of
+// files, so each copy is kept from one run to the next (stackedCopy, #2070): it's made again only when something it's
+// made from changes, and what that is, is all in its key. When in doubt it's made again.
 
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative } from 'node:path';
-import { preprocess } from './match.mjs';
+import { fileURLToPath } from 'node:url';
+import { filesIn, preprocess } from './match.mjs';
 import { compilerPath } from './agbcc.mjs';
 import { routineMap, stackMap } from './stack-map.mjs';
 
@@ -40,7 +46,7 @@ const hex = n => `0x${(n >>> 0).toString(16).toUpperCase()}u`;
 
 /** agbcc's stack map of `file`'s C, as the console's compiler builds it, with debugging lines: { functions }, or
  *  { error }. `includes` are the folders it includes from, `work` where its files go. */
-export async function stackOfFile({ file, root, includes, compiler, work }) {
+export async function stackOfFile({ file, root, includes, compiler, work, keeps = new Map() }) {
   mkdirSync(dirname(work), { recursive: true });
   let preprocessed;
   try {
@@ -51,7 +57,7 @@ export async function stackOfFile({ file, root, includes, compiler, work }) {
   writeFileSync(`${work}.i`, preprocessed);
   const cc = spawnSync(compilerPath(compiler.name), [...compiler.flags, '-g', '-fhex-asm', '-o', `${work}.s`, `${work}.i`], { encoding: 'utf8' });
   if (cc.error || cc.status !== 0) return { error: `${compiler.name} didn't build ${basename(file)} with its debugging lines.` };
-  return stackMap(readFileSync(`${work}.s`, 'utf8'));
+  return stackMap(readFileSync(`${work}.s`, 'utf8'), { keeps });
 }
 
 // --- clang's syntax tree of a file, with every place in it as an offset in the file it's in
@@ -123,7 +129,7 @@ const bare = node => {
 // The locals of a function's body that a register can be taken to hold: for each register the debugging records keep
 // a four-byte local in, the local's name, whether it's a pointer, the lines of the one place the C assigns it, the
 // stretch of the file where its name is the local, from its declaration to the end of its block, and where it's used.
-function heldLocals(body, info, text, file) {
+function heldLocals(body, info, text, file, fn = null) {
   const held = new Map(), all = [...everything(body)];
   for (const { name, reg, bytes } of info.registers ?? []) {
     if (bytes !== 4 || info.registers.filter(r => r.name === name).length !== 1 || info.params.some(p => p.name === name)) continue;
@@ -147,7 +153,30 @@ function heldLocals(body, info, text, file) {
     if (!certain || places.length !== 1 || !at || at.file !== file || (at.endsInMacro && !at.closed)) continue;
     if (!held.has(reg)) held.set(reg, []);
     const uses = all.filter(node => node.kind === 'DeclRefExpr' && node.referencedDecl?.id === decl.id).map(ref => ref.written?.begin ?? ref.name_at?.offset).filter(at => at !== undefined);
-    held.get(reg).push({ name, pointer: isPointer(decl), from: lineOf(text, at.begin), to: lineOf(text, at.end), scope: { begin: declared.written.end, end: block.written.end }, uses });
+    held.get(reg).push({ name, pointer: isPointer(decl), lines: [{ from: lineOf(text, at.begin), to: lineOf(text, at.end) }], scope: { begin: declared.written.end, end: block.written.end }, uses });
+  }
+  // A parameter the debugging records keep in one register all through, which the C sets with = and nothing else, as
+  // `if (rot == NULL) rot = &own;` does (#2117): the register holds its value wherever every instruction that can
+  // have written it last is on the function's opening lines, where the parameter is moved there, or on one of those
+  // assignments' lines.
+  const opening = fn?.written && body.written && fn.written.file === file ? { from: lineOf(text, fn.written.begin), to: lineOf(text, body.written.begin) } : null;
+  for (const param of info.params ?? []) {
+    if (!opening || param.bytes !== 4 || !param.location?.reg) continue;
+    const decl = kids(fn).find(node => node.kind === 'ParmVarDecl' && node.name === param.name);
+    if (!decl) continue;
+    const isIt = node => bare(node)?.kind === 'DeclRefExpr' && bare(node).referencedDecl?.id === decl.id;
+    const places = [];
+    let certain = true;
+    for (const node of all) {
+      if (node.kind === 'BinaryOperator' && node.opcode === '=' && isIt(kids(node)[0])) places.push(node.written);
+      else if (node.kind === 'CompoundAssignOperator' && isIt(kids(node)[0])) certain = false;
+      else if (node.kind === 'UnaryOperator' && ['++', '--', '&'].includes(node.opcode) && isIt(kids(node)[0])) certain = false;
+    }
+    if (!certain || !places.length || places.some(at => !at || at.file !== file || (at.endsInMacro && !at.closed))) continue;
+    const reg = param.location.reg;
+    if (!held.has(reg)) held.set(reg, []);
+    const uses = all.filter(node => node.kind === 'DeclRefExpr' && node.referencedDecl?.id === decl.id).map(ref => ref.written?.begin ?? ref.name_at?.offset).filter(at => at !== undefined);
+    held.get(reg).push({ name: param.name, pointer: isPointer(decl), lines: [opening, ...places.map(at => ({ from: lineOf(text, at.begin), to: lineOf(text, at.end) }))], scope: { begin: body.written.begin, end: body.written.end }, uses });
   }
   return held;
 }
@@ -155,9 +184,11 @@ function heldLocals(body, info, text, file) {
 /**
  * `text`, a game's C file at `file`, with the console's stack: for each function `map` has and `matched` holds, its
  * start and return, its calls' return addresses and registers, and its stack locals at the console's addresses.
- * `addressOf(name)` is where the original has a function, odd in Thumb code, or null. Gives { text, gaps }.
+ * `addressOf(name)` is where the original has a function, odd in Thumb code, or null. `keeps` is the registers of r1 to r3
+ * each function of a shared library leaves as they were, by its name, and at a call of one that leaves r2, as a stub
+ * of the BIOS's does, r2 is said, for the BIOS to push. Gives { text, gaps }.
  */
-export function withStack({ file, text, tree, map, matched, addressOf, starts = new Set(), without = new Set(), routines = null, valueOf = () => null }) {
+export function withStack({ file, text, tree, map, matched, addressOf, starts = new Set(), without = new Set(), routines = null, valueOf = () => null, keeps = new Map() }) {
   placed(tree);
   // a use of a function-like macro ends at its closing bracket, where clang names only the macro
   for (const node of everything(tree)) {
@@ -183,7 +214,10 @@ export function withStack({ file, text, tree, map, matched, addressOf, starts = 
       const code = addressOf(v.symbol);
       return code !== null ? `(${hex(code)}${add})` : pointer(`((uint32_t)(uintptr_t)&${v.symbol}${add})`);
     }
-    if (v.param !== undefined) return pointers.has(v.param) ? pointer(`((uint32_t)(uintptr_t)(${v.param}))`) : `((uint32_t)(uintptr_t)(${v.param}))`;
+    if (v.param !== undefined) {
+      const whole = pointers.has(v.param) ? pointer(`((uint32_t)(uintptr_t)(${v.param}))`) : `((uint32_t)(uintptr_t)(${v.param}))`;
+      return v.add ? `(${whole} + ${hex(v.add)})` : whole;
+    }
     if (v.sp !== undefined) return `(gba_stack_sp() + ${hex(v.sp)})`;
     gaps.push(`${where}: ${v.unknown ?? 'a value the C doesn\'t give'}`);
     return null;
@@ -223,7 +257,7 @@ export function withStack({ file, text, tree, map, matched, addressOf, starts = 
       continue;
     }
     const pointers = new Set(kids(fn).filter(node => node.kind === 'ParmVarDecl' && isPointer(node)).map(node => node.name));
-    const held = without.has('locals') ? new Map() : heldLocals(body, info, text, file);
+    const held = without.has('locals') ? new Map() : heldLocals(body, info, text, file, without.has('params') ? null : fn);
     // the calls through a pointer, each by its line, to tell one from another
     const through = [...everything(body)].filter(node => node.kind === 'CallExpr' && calleeName(node) === null);
     // its stack locals, kept where the console keeps them, with every use of each there
@@ -281,13 +315,24 @@ export function withStack({ file, text, tree, map, matched, addressOf, starts = 
         // a register the arithmetic can't follow may still be a local's own
         const writers = site.writers?.[reg] ?? [{ entry: true }];
         const local = v.unknown !== undefined && v.caller === undefined
-          ? (held.get(reg) ?? []).filter(l => call.place.begin >= l.scope.begin && call.place.end <= l.scope.end && (line < l.from || line > l.to)
-            && l.uses.some(at => at >= call.place.begin) && writers.every(w => !w.entry && w.line >= l.from && w.line <= l.to && (!w.file || w.file.split('/').pop() === file.split('/').pop())))
+          ? (held.get(reg) ?? []).filter(l => call.place.begin >= l.scope.begin && call.place.end <= l.scope.end && l.lines.every(r => line < r.from || line > r.to)
+            && l.uses.some(at => at >= call.place.begin) && writers.every(w => !w.entry && l.lines.some(r => w.line >= r.from && w.line <= r.to) && (!w.file || w.file.split('/').pop() === file.split('/').pop())))
           : [];
+        // a register that holds another of the caller's as the function started, as a high one is saved through a
+        // low one, holds what the kit kept of that one then, or nothing known where it kept nothing (#2120)
+        if (v.caller !== undefined && REGISTER[v.caller] !== undefined && !without.has('callers')) {
+          hooks.push(`gba_stack_set(${REGISTER[reg]}, gba_stack_asm_caller(${REGISTER[v.caller]}));`);
+          continue;
+        }
         const c = local.length === 1
           ? (local[0].pointer ? pointer(`((uint32_t)(uintptr_t)(${local[0].name}))`) : `((uint32_t)(${local[0].name}))`)
           : value(v, `${fn.name} line ${line}, ${reg} at its call of ${called}`, pointers);
         hooks.push(c === null ? `gba_stack_unknown(${REGISTER[reg]});` : `gba_stack_reg(${REGISTER[reg]}, ${c});`);
+      }
+      // r2 as the call leaves it to a function that hands it on as it is, as a BIOS stub does to its swi (#2120)
+      if (!pointed && keeps.get(name)?.includes(2) && !without.has('bios r2')) {
+        const c = site.args?.r2 && !('unknown' in site.args.r2) ? value(site.args.r2, `${fn.name} line ${line}, r2 at its call of ${called}`, pointers) : null;
+        if (c !== null) hooks.push(`gba_stack_reg(2, ${c});`);
       }
       for (const store of (info.stores ?? []).filter(s => s.line === line)) {
         const c = value(store.value, `${fn.name} line ${line}, its store at frame ${store.fbreg}`, pointers);
@@ -529,7 +574,7 @@ function routineFrame({ fn, body, text, file, tree, routine, address, addressOf,
   // its start, with the parameters the routine's registers hold kept as they arrive
   const kept = Object.values(routine.args ?? {}).map(arg => params.find(p => p.name === arg)).filter(Boolean);
   for (const arg of Object.values(routine.args ?? {})) if (!params.some(p => p.name === arg)) gaps.push(`${name}: the table names ${arg}, which isn't a parameter of its twin`);
-  const keep = kept.map(p => ` const uint64_t gba_arg_${p.name}_ = ${isPointer(p) ? `gba_stack_address((uint32_t)(uintptr_t)(${p.name}))` : `(uint32_t)(uintptr_t)(${p.name})`};`).join('');
+  const keep = kept.map(p => ` const uint64_t gba_arg_${p.name}_ __attribute__((unused)) = ${isPointer(p) ? `gba_stack_address((uint32_t)(uintptr_t)(${p.name}))` : `(uint32_t)(uintptr_t)(${p.name})`};`).join('');
   edits.push({ at: body.place.begin + 1, cut: 0, put: ` uint32_t gba_stack_in_ __attribute__((cleanup(gba_stack_leave))) = gba_stack_asm_enter(&${id});${keep}` });
   anchors.forEach((A, b) => {
     if (A.kind === 'call' || A.kind === 'jump') {
@@ -584,13 +629,155 @@ function render(text, edits) {
   return within(0, text.length);
 }
 
+// --- a copy kept from one run to the next
+
+const sha1 = bytes => createHash('sha1').update(bytes).digest('hex');
+// the tools a copy is made by: this file and what it reads the two compilers' work with
+const TOOLS = ['stack.mjs', 'stack-map.mjs', 'thumb.mjs', 'match.mjs'].map(name => fileURLToPath(new URL(`./${name}`, import.meta.url)));
+
+// A folder of names and bytes, as the compilers are given them, as a Map of each file's path to its bytes.
+function flat(folder, under, into) {
+  for (const [name, held] of Object.entries(folder)) {
+    if (Buffer.isBuffer(held) || held instanceof Uint8Array) into.set(`${under}${name}`, Buffer.from(held));
+    else flat(held, `${under}${name}/`, into);
+  }
+  return into;
+}
+
+/**
+ * Every file of `files`, a Map of paths to bytes, that the file at `start` can take in: itself, and each file an
+ * #include or an #embed names, or a __has_include asks after, in it or in one of those, sorted. A file is taken by its
+ * name alone, wherever it is among them, so it's every file the compiler could find by that name and more, never
+ * fewer, and a file asked after that isn't there yet is found once it is. All of them when a macro names one, as then
+ * the text doesn't say which.
+ */
+export function reachedFrom(start, files) {
+  const all = () => [...files.keys()].sort(), named = new Map();
+  for (const path of files.keys()) {
+    const name = path.split('/').pop();
+    if (!named.has(name)) named.set(name, []);
+    named.get(name).push(path);
+  }
+  const found = new Set([start]), queue = [start];
+  while (queue.length) {
+    // with each line that ends in a backslash joined to the next, as the compiler joins them first
+    const text = files.get(queue.pop()).toString('latin1').replace(/\\\r?\n/g, '');
+    const take = target => {
+      for (const path of named.get((target[1] ?? target[2]).split(/[\\/]/).pop()) ?? []) {
+        if (found.has(path)) continue;
+        found.add(path);
+        queue.push(path);
+      }
+    };
+    // read twice: as it is, where only a name written out counts, since a comment may say anything, and with its
+    // comments blanked, where a directive that names no file outright is one a macro names
+    for (const [code, strict] of [[text, false], [text.replace(/\/\*[^]*?\*\/|\/\/[^\n]*/g, ' '), true]]) {
+      for (const [, rest] of code.matchAll(/(?:#|%:)[ \t]*(?:include_next|include|import|embed)\b([^\n]*)/g)) {
+        const target = /^[ \t]*(?:"([^"\n]+)"|<([^>\n]+)>)/.exec(rest);
+        if (target) take(target);
+        else if (strict) return all();
+      }
+      // a file asked after: by its name, as an include's, and one that only asks whether the compiler has the
+      // question, as defined(__has_include) does, asks after none
+      for (const asked of code.matchAll(/__has_(?:include_next|include|embed)\b/g)) {
+        const target = /^\s*\(\s*(?:"([^"\n]+)"|<([^>\n]+)>)/.exec(code.slice(asked.index + asked[0].length));
+        if (target) take(target);
+        else if (strict && !/(?:defined\s*\(?\s*|(?:#|%:)\s*ifn?def\s+)$/.test(code.slice(Math.max(0, asked.index - 40), asked.index))) return all();
+      }
+    }
+  }
+  return [...found].sort();
+}
+
+// Everything a file's copy is made from but the answers of addressOf and valueOf, as one hash, or null when it can't
+// be said: the tools, the two compilers and what each is asked, the file and every file it can take in, of those
+// clang's tree is read from (`filesTree`) and those the console's compiler's preprocessor is given (`root`), and what
+// the version's proofs say of the functions the file defines. `seen` keeps what was read for the next file's key.
+function copyKey({ file, repo, root, includes, compiler, args, filesTree, clang, defined, matched, same, routines, routinesFrom, seen, keeps = new Map() }) {
+  const inRepo = path => relative(repo, path).split('\\').join('/');
+  const once = (what, make) => {
+    if (!seen.has(what)) seen.set(what, make());
+    return seen.get(what);
+  };
+  const marked = path => once(`mark ${path}`, () => (existsSync(path) ? sha1(readFileSync(path)) : null));
+  const tools = TOOLS.map(marked), cc = marked(compilerPath(compiler.name));
+  if (!clang || !cc || tools.includes(null) || (routines && routinesFrom === undefined)) return null;
+  const tree = once('tree', () => flat(filesTree, '', new Map()));
+  const under = once(`under ${root}`, () => flat(filesIn(root), inRepo(root) ? `${inRepo(root)}/` : '', new Map()));
+  const files = new Map([...under, ...tree]), start = inRepo(file);
+  if (!files.has(start)) return null;
+  // a file the compiler is told to take in before the first line is one no text names: then every file there is
+  const forced = args.some(arg => /^-(include|imacros)/.test(arg));
+  const reached = (forced ? [...files.keys()].sort() : reachedFrom(start, files)).map(path => [path, once(`sha1 ${path}`, () => sha1(files.get(path)))]);
+  return sha1(JSON.stringify([
+    2070, tools, clang, compiler.name, compiler.flags, cc, args, start, inRepo(root), includes.map(inRepo), reached,
+    defined.map(t => [t.name, t.address]), [...matched].sort(), defined.map(t => same.get(t.name) ?? 0), routinesFrom === undefined ? null : sha1(routinesFrom),
+    [...keeps].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+  ]));
+}
+
+/**
+ * One file's copy with the console's stack's calls in, in `out`, made or kept from the run before (#2070).
+ *   file, repo: the file, and the folder `args` and `filesTree` are from, the build's flags and files for clang's tree
+ *   root, includes, compiler: what the console's compiler builds it from and with, as stackOfFile takes them
+ *   defined: the twins it defines, each { name, address }; matched: the names of those proven by the same bytes;
+ *     same: a Map of each one's name to how many of its first bytes `match` found the same
+ *   routines, routinesFrom: a shared library's table of routines for it, and the text the table was read from
+ *   addressOf(name), valueOf(name): where the original has a function, odd in Thumb code, and a value, or null
+ *   clang: the version of the compiler that writes the tree, or null, with which nothing is kept
+ *   keeps: the registers of r1 to r3 each shared library's function leaves as they were, by its name (withStack)
+ * A copy kept is taken as it is when its key is the one it was made with (copyKey), every name it asked addressOf and
+ * valueOf of still gets the answer it got, and the copy on the disk is still the one written. Answers { copy, gaps,
+ * made }: the copy's path, what its stack can't hold, and whether it was made now; or { error }, when the console's
+ * compiler didn't build the file.
+ */
+export async function stackedCopy({ file, repo, out, root, includes, compiler, args, filesTree, clang = null, defined, matched, same = new Map(), routines = null, routinesFrom, addressOf, valueOf = () => null, seen = new Map(), keeps = new Map() }) {
+  const name = basename(file), copy = join(out, name), record = join(out, 'kept', `${name}.json`);
+  const key = copyKey({ file, repo, root, includes, compiler, args, filesTree, clang, defined, matched, same, routines, routinesFrom, seen, keeps });
+  if (key && existsSync(record) && existsSync(copy)) {
+    let kept = null;
+    try {
+      kept = JSON.parse(readFileSync(record, 'utf8'));
+    } catch {}
+    const asks = (list, ask) => Array.isArray(list) && list.every(([asked, answer]) => ask(asked) === answer);
+    if (kept?.key === key && Array.isArray(kept.gaps) && asks(kept.address, addressOf) && asks(kept.value, valueOf) && sha1(readFileSync(copy)) === kept.copy) return { copy, gaps: kept.gaps, made: false };
+  }
+  const map = await stackOfFile({ file, root, includes, compiler, work: join(out, 'work', basename(file, '.c')), keeps });
+  if (map.error) return { error: map.error };
+  const text = readFileSync(file, 'utf8');
+  const tree = await syntaxOf(file, repo, args, filesTree);
+  // a function that isn't proven but starts as the original's does: `match` found its first bytes the same, as
+  // many as its start is long, or its first instruction where it has no start, with no word loaded from beside it
+  const starts = new Set(defined.filter(t => {
+    const start = map.functions[t.name]?.start;
+    return !matched.has(t.name) && start && !start.loads && (same.get(t.name) ?? 0) >= Math.max(start.bytes, 2);
+  }).map(t => t.name));
+  // each name asked after, with its answer: what the copy depends on of every other file's twins and values
+  const address = new Map(), value = new Map();
+  const noting = (asked, ask) => what => {
+    asked.set(what, ask(what));
+    return asked.get(what);
+  };
+  const made = withStack({ file: relative(repo, file).split('\\').join('/'), text, tree, map, matched, addressOf: noting(address, addressOf), starts, routines, valueOf: noting(value, valueOf), keeps });
+  const written = `${made.header}\n#line 1 "${name}"\n${made.text}`;
+  writeFileSync(copy, written);
+  if (key) {
+    mkdirSync(dirname(record), { recursive: true });
+    writeFileSync(record, `${JSON.stringify({ key, copy: sha1(written), address: [...address], value: [...value], gaps: made.gaps })}\n`);
+  }
+  return { copy, gaps: made.gaps, made: true };
+}
+
 /**
  * The game's own C files, and the shared libraries' it takes, with the console's stack, for a version made the stricter way (`game`, such as
  * 'sonic-advance/c', whose folder is `folder`): each file with a function proven by the same bytes is written
  * again under .dreamports/c/stack/, the rest kept. `args` are the build's own flags and folders and `filesTree` its files, both as from `repo`, for clang's tree.
- * Gives { sources, gaps }: the files to build, and what the stack can't hold, each as a line.
+ * Each copy is kept from the run before when nothing it's made from changed (stackedCopy), with `clang` the version of
+ * the compiler that writes the tree.
+ * Gives { sources, gaps, made }: the files to build, what the stack can't hold, each as a line, and the files whose
+ * copies were made in this run.
  */
-export async function stackSources({ game, folder, own, args, filesTree, out, repo }) {
+export async function stackSources({ game, folder, own, args, filesTree, out, repo, clang = null }) {
   const { readOriginal } = await import('../lib/proof-files.mjs');
   const { readProofs } = await import('../lib/proofs.mjs');
   const { versionTwins } = await import('../lib/twins.mjs');
@@ -598,7 +785,7 @@ export async function stackSources({ game, folder, own, args, filesTree, out, re
   const original = readOriginal(game), proofs = readProofs(game);
   const bytes = new Set([...(proofs?.functions ?? new Map())].filter(([, p]) => p.kind === 'bytes').map(([key]) => key.slice(0, 8)));
   // with no function proven by the same bytes, or no compiler to build one with, there's nothing to read the stack from
-  if (!bytes.size || !original.compiler) return { sources: own, gaps: [] };
+  if (!bytes.size || !original.compiler) return { sources: own, gaps: [], made: [] };
   const compiler = readCompiler(original, `games/${game.split('/')[0]}/proof/original.json`);
   const { twinsOf, twins, named, libraries } = versionTwins(game);
   const addressOf = name => (twins.get(name)?.size === 1 ? [...twins.get(name)][0] | 1 : null);
@@ -607,14 +794,24 @@ export async function stackSources({ game, folder, own, args, filesTree, out, re
   const routinesOf = new Map();
   for (const { library, files } of libraries) {
     if (!library.frames) continue;
-    const { routines } = routineMap(readFileSync(library.frames, 'utf8'));
-    for (const each of files) routinesOf.set(each, routines);
+    const table = readFileSync(library.frames, 'utf8'), { routines } = routineMap(table);
+    for (const each of files) routinesOf.set(each, { routines, routinesFrom: table });
   }
-  const sources = [], gaps = [];
+  const sources = [], gaps = [], made = [], seen = new Map();
   mkdirSync(out, { recursive: true });
+  const keyOf = t => t.address.toString(16).toUpperCase().padStart(8, '0');
+  // what each function of a shared library proven by the same bytes, the original's own code, leaves of r1 to r3, as a
+  // BIOS stub leaves r2 for its swi and after it, for the calls of it in the version's files (#2120)
+  const keeps = new Map();
+  for (const file of new Set(libraries.flatMap(l => l.files))) {
+    const defined = (twinsOf.get(file) ?? []).filter(t => t.address !== null && bytes.has(keyOf(t)));
+    if (!defined.length) continue;
+    const map = await stackOfFile({ file, root: dirname(file), includes: [dirname(file)], compiler: compilerAt(compiler, defined[0].address), work: join(out, 'work', `library-${basename(file, '.c')}`) });
+    if (map.error) continue;
+    for (const t of defined) if (map.functions[t.name]?.leaves?.length) keeps.set(t.name, map.functions[t.name].leaves);
+  }
   for (const file of own) {
     const defined = (twinsOf.get(file) ?? []).filter(t => t.address !== null);
-    const keyOf = t => t.address.toString(16).toUpperCase().padStart(8, '0');
     const matched = new Set(defined.filter(t => bytes.has(keyOf(t))).map(t => t.name));
     if (!defined.length) {
       sources.push(file);
@@ -622,26 +819,21 @@ export async function stackSources({ game, folder, own, args, filesTree, out, re
     }
     // a shared library's file is built from its own folder, as match builds it
     const inside = !relative(folder, file).startsWith('..');
-    const map = await stackOfFile({ file, root: inside ? folder : dirname(file), includes: inside ? [dirname(file), join(folder, 'src')] : [dirname(file)], compiler: compilerAt(compiler, defined[0].address), work: join(out, 'work', basename(file, '.c')) });
-    if (map.error) {
-      gaps.push(`${basename(file)}: ${map.error}`);
+    const copied = await stackedCopy({
+      file, repo, out, root: inside ? folder : dirname(file), includes: inside ? [dirname(file), join(folder, 'src')] : [dirname(file)], compiler: compilerAt(compiler, defined[0].address),
+      args, filesTree, clang, defined, matched, addressOf, valueOf, seen, keeps, ...(routinesOf.get(file) ?? {}),
+      // how many of each function's first bytes `match` found the same
+      same: new Map(defined.map(t => [t.name, proofs.starts?.get(keyOf(t))?.bytes ?? 0])),
+    });
+    if (copied.error) {
+      gaps.push(`${basename(file)}: ${copied.error}`);
       sources.push(file);
       continue;
     }
-    const text = readFileSync(file, 'utf8');
-    const tree = await syntaxOf(file, repo, args, filesTree);
-    // a function that isn't proven but starts as the original's does: `match` found its first bytes the same, as
-    // many as its start is long, or its first instruction where it has no start, with no word loaded from beside it
-    const starts = new Set(defined.filter(t => {
-      const start = map.functions[t.name]?.start, same = proofs.starts?.get(keyOf(t))?.bytes ?? 0;
-      return !matched.has(t.name) && start && !start.loads && same >= Math.max(start.bytes, 2);
-    }).map(t => t.name));
-    const made = withStack({ file: relative(repo, file).split('\\').join('/'), text, tree, map, matched, addressOf, starts, routines: routinesOf.get(file) ?? null, valueOf });
-    const copy = join(out, basename(file));
-    writeFileSync(copy, `${made.header}\n#line 1 "${basename(file)}"\n${made.text}`);
-    sources.push(copy);
-    gaps.push(...made.gaps.map(g => `${basename(file)}: ${g}`));
+    if (copied.made) made.push(file);
+    sources.push(copied.copy);
+    gaps.push(...copied.gaps.map(g => `${basename(file)}: ${g}`));
   }
   writeFileSync(join(out, 'gaps.txt'), gaps.length ? `${gaps.join('\n')}\n` : '');
-  return { sources, gaps };
+  return { sources, gaps, made };
 }

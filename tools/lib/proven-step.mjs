@@ -25,7 +25,7 @@ import { REPO, gameFolder } from './paths.mjs';
 import { hex, readCodeMap } from './proof-files.mjs';
 import { asksForProofs, headersOf, KINDS, marksIn, originalMarks, PROOFS, readProofs, stateOf } from './proofs.mjs';
 import { librariesFile } from './libraries.mjs';
-import { codeOf, piecesIn } from '../gba/match.mjs';
+import { codeOf, piecesIn, twinsIn } from '../gba/match.mjs';
 import { codeFiles, portMap, readShifts } from '../portmap.mjs';
 import { stoppedFunctions } from '../../src/lib/entries.mjs';
 import { versionOf } from '../../src/lib/languages.mjs';
@@ -75,9 +75,13 @@ const WHY = {
 export function provenStep({ codeMap, before, after, others = [], proofs, stopped = new Set(), shifts = [], mark = null, usedBefore = wordsOf(before) }) {
   if (!proofs) return { functions: [], problems: [`It keeps no ${PROOFS}, so none of its functions has a proof.`] };
   const read = path => after.get(relative(ROOT, path).split(sep).join('/')) ?? null;
-  const pieces = new Map([...after].map(([path, text]) => [path, piecesIn(text, shifts)]));
+  // a twin's comment names its original as the game's console writes an address, as every tool that reads twins
+  // takes it (lib/twins.mjs): read as the Game Boy Advance's, a PlayStation 2 game would have none (#2128)
+  const console = codeMap.console ?? 'gba';
+  const piecesOf = text => piecesIn(text, shifts, null, console);
+  const pieces = new Map([...after].map(([path, text]) => [path, piecesOf(text)]));
   const sources = [...after.keys()].filter(path => path.endsWith('.c')).sort();
-  const marks = marksIn(codeMap, { folder: ROOT, files: sources.map(path => join(ROOT, path)), twinsOf: new Map(sources.map(path => [join(ROOT, path), pieces.get(path).functions])), read });
+  const marks = marksIn(codeMap, { folder: ROOT, files: sources.map(path => join(ROOT, path)), twinsOf: new Map(sources.map(path => [join(ROOT, path), twinsIn(after.get(path), shifts, null, console)])), read });
   const states = new Map(stateOf(null, { codeMap, proofs, marks, stopped, mark }).map(state => [state.key, state]));
   const keyOf = new Map([...marks].map(([key, twin]) => [`${twin.file}\n${twin.name}`, key]));
   const stateIn = (path, name) => states.get(keyOf.get(`${path}\n${name}`)) ?? { why: 'no twin' };
@@ -103,7 +107,7 @@ export function provenStep({ codeMap, before, after, others = [], proofs, stoppe
   for (const path of others) problems.push(`${path} isn't C, and a proof is of a twin in C.`);
   const paths = [...new Set([...before.keys(), ...after.keys()])].sort().filter(path => (before.get(path) ?? null) !== (after.get(path) ?? null));
   const none = { functions: [], rest: [] };
-  const piecesBefore = new Map(paths.map(path => [path, before.has(path) ? piecesIn(before.get(path), shifts) : none]));
+  const piecesBefore = new Map(paths.map(path => [path, before.has(path) ? piecesOf(before.get(path)) : none]));
   // first the functions: each one added or changed is a proven twin, and none goes but a twin proven elsewhere
   for (const path of paths) {
     const old = piecesBefore.get(path), made = pieces.get(path) ?? none;

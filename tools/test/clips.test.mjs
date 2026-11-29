@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { CLIP_FRAMES, changedText, clipLinks, clipProblems, clipsToShow, clipWindow, firstChanged, gameAt, gamesChanged, gamesShownIn, newFramesIn, recordingHash } from '../lib/clips.mjs';
+import { CLIP_FRAMES, baseWithMerge, changedText, clipLinks, clipProblems, clipsToShow, clipWindow, firstChanged, gameAt, gamesChanged, gamesShownIn, newFramesIn, recordingHash, stepClips } from '../lib/clips.mjs';
 import { pathsOf } from '../../.github/first-entry/rules.mjs';
 import { readRecording } from '../lib/recording.mjs';
 import { checkClips } from '../clips-check.mjs';
@@ -209,6 +209,10 @@ test('the pull request\'s check reads each clip\'s measures, and the video they\
   assert.match((await checkClips(text, { fetched: site({ [`${at}.mp4`]: Buffer.from('another'), [`${at}.json`]: Buffer.from(JSON.stringify(measures())) }), read }))[0], /isn't the video its measures are of/);
   assert.match((await checkClips(text, { fetched: site({ [`${at}.mp4`]: video, [`${at}.json`]: Buffer.from(JSON.stringify(measures())) }), read: () => Buffer.from('{}') }))[0], /changed after prove/);
   assert.match((await checkClips(text, { fetched: site({ [`${at}.mp4`]: video, [`${at}.json`]: Buffer.from(JSON.stringify(measures({ frames: 120, newFrames: 120 }))) }), read }))[0], /a-test: The clip of a-test is 120 frames/);
+  // a video shown once for each recording that gave it, as #2068 showed one 76 times, is one clip (#2075)
+  const twice = await checkClips(`${text}\n\n[![a](${at}-still.png)](${at}.mp4)\n\n[Watch the clip of another-test](${at}.mp4)`, { fetched: site({ [`${at}.mp4`]: video, [`${at}.json`]: Buffer.from(JSON.stringify(measures())) }), read });
+  assert.equal(twice.length, 1);
+  assert.match(twice[0], /is shown more than once, and a video is one clip/);
   // a picture on its own is a clip prove didn't make
   assert.match((await checkClips(`![a](${at}.png)`, { fetched: site({}), read }))[0], /isn't the frame of a clip the text links/);
   // the Dreamport on its own, as #1019 shared it, shows nothing of whether it does what the original does
@@ -287,4 +291,36 @@ test('a part the step proves and main didn\'t is what the step changed, from its
   assert.equal(firstChanged({ ...same, main: earlier, differs: [], parts: [stage] }).frame, 300);
   const heard = mainWith({ recordings: { 'a-test': { frames: 2000, matched: 1999, differs: [[200, 200]], soundDiffers: [[200, 200]] } } });
   assert.equal(firstChanged({ ...same, main: heard, differs: [], parts: [stage] }).frame, 400);
+});
+
+test('a clip made while update\x27s merge is open names the base the branch has once the merge is committed (#2066)', () => {
+  // main: m1, then m2. The branch left main at m1, and update merges m2 in
+  const past = { m2: ['m1'], m3: ['m2', 'm1'] };
+  const isAncestor = (older, newer) => older === newer || (past[newer] ?? []).includes(older);
+  assert.equal(baseWithMerge('m1', null, isAncestor), 'm1', 'no merge open: where HEAD left main');
+  assert.equal(baseWithMerge('m1', 'm2', isAncestor), 'm2', 'main being merged in: the main just merged');
+  // a pull request the branch is built on, merged in while it left main earlier than the branch did, moves nothing
+  assert.equal(baseWithMerge('m2', 'm1', isAncestor), 'm2');
+  assert.equal(baseWithMerge('m2', 'm2', isAncestor), 'm2');
+  // a branch with no main of its own yet takes the merged side's, and no side at all gives none
+  assert.equal(baseWithMerge(null, 'm2', isAncestor), 'm2');
+  assert.equal(baseWithMerge(null, null, isAncestor), null);
+});
+
+test('ready says when no clip of what the step changed keeps the rules, before anything is shared', () => {
+  const textOf = file => (file === FILE ? RECORDING : null);
+  const named = (name, clip) => ({ ...report(clip), recording: name });
+  // #1880's first proof: every clip shows the step's change and none could go, the nearest named first
+  const none = stepClips([named('short-and-still', { frames: 242, seconds: 4.05, same: 240 }), named('still', { same: 295 }), named('unchanged', { changed: null })], textOf);
+  assert.deepEqual([none.changed, none.good, none.none], [2, 0, true]);
+  assert.deepEqual(none.broken.map(clip => clip.recording), ['still', 'short-and-still']);
+  assert.match(none.broken[0].problems[0], /so it's a still picture/);
+  // one that keeps them is enough, and a step that changed no frame has nothing to say
+  const one = stepClips([named('still', { same: 295 }), named('moving', {})], textOf);
+  assert.deepEqual([one.changed, one.good, one.none], [2, 1, false]);
+  assert.equal(stepClips([named('unchanged', { changed: null })], textOf).none, false);
+  assert.equal(stepClips([], textOf).none, false);
+  // a report of a recording that changed since, or that's gone, says nothing
+  assert.deepEqual(stepClips([named('still', { same: 295 })], () => '{}').changed, 0);
+  assert.deepEqual(stepClips([named('still', { same: 295 })], () => null).changed, 0);
 });

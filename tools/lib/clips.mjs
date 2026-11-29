@@ -30,7 +30,20 @@ export function mainBase() {
   const remotes = (git(['remote']) ?? '').split('\n').filter(Boolean);
   const ref = ['upstream', 'origin'].filter(r => remotes.includes(r)).map(r => `refs/remotes/${r}/main`).find(r => git(['rev-parse', '-q', '--verify', r]) !== null)
     ?? (git(['rev-parse', '-q', '--verify', 'refs/heads/main']) !== null ? 'refs/heads/main' : null);
-  return (ref && git(['merge-base', 'HEAD', ref])?.trim()) || null;
+  const from = at => (ref && git(['merge-base', at, ref])?.trim()) || null;
+  // while a merge is open, as update's is when it proves what the merge leaves, HEAD is still the commit before it
+  const merged = git(['rev-parse', '-q', '--verify', 'MERGE_HEAD']) !== null ? from('MERGE_HEAD') : null;
+  return baseWithMerge(from('HEAD'), merged, (older, newer) => git(['merge-base', '--is-ancestor', older, newer]) !== null);
+}
+
+/**
+ * Where a branch starts on main once an open merge is committed: the later of where each side of the merge left
+ * main. A clip made while `update` proves a merge of main then names the base the branch has after it, and `share`
+ * takes it, where it used to ask for the whole game proven once more (#2066). `isAncestor(older, newer)` says one
+ * commit is in another's past.
+ */
+export function baseWithMerge(base, merged, isAncestor) {
+  return merged && (!base || isAncestor(base, merged)) ? merged : base;
 }
 
 /**
@@ -253,6 +266,28 @@ export function staleness(report, committed, { base } = {}) {
  *  The record of a proof that stands in for a clip lives beside them, and isn't one (lib/same-proof.mjs). */
 export function clipLinks(text) {
   return [...String(text).matchAll(/https:\/\/[^\s()<>"'[\]]+\/clips\/[^\s()<>"'[\]]+\.(?:mp4|png|json)/g)].map(m => m[0]).filter(link => !link.endsWith('-same-proof.json'));
+}
+
+/**
+ * What a step's clips would show, from the reports prove just wrote, before anything is committed or shared (#2082):
+ * of the clips that show something the step changed, how many keep the rules, and those that don't with what each
+ * breaks, the nearest to keeping them first. `textOf(recordingFile)` is the recording as it is now, or null. A report
+ * that isn't of the recording as it is says nothing, and is left out. `none` is true when clips show a change and
+ * not one could go in a pull request, which share refuses. { changed, good, broken: [{ recording, problems }], none }
+ */
+export function stepClips(reports, textOf) {
+  const shown = reports.filter(report => report?.clip?.changed && !staleness(report, textOf(report.recordingFile)));
+  const each = shown.map(report => ({ recording: report.recording, problems: clipProblems(report, textOf(report.recordingFile)) }));
+  const broken = each.filter(clip => clip.problems.length).sort((a, b) => a.problems.length - b.problems.length);
+  return { changed: each.length, good: each.length - broken.length, broken, none: each.length > 0 && broken.length === each.length };
+}
+
+/** The videos a text shows more than once, each by a "Watch the clip" link: a video is one clip, whichever recordings
+ *  gave it, so share writes its lines once (#2075). */
+export function repeatedClips(text) {
+  const shown = new Map();
+  for (const [, link] of String(text).matchAll(/\[Watch the clip[^\]]*\]\((https:\/\/[^\s()]+\.mp4)\)/g)) shown.set(link, (shown.get(link) ?? 0) + 1);
+  return [...shown].filter(([, times]) => times > 1).map(([link]) => link);
 }
 
 /** A game's code or recordings, as a path in the repository, with the game's folder: a step that changes either shows it in a clip. */

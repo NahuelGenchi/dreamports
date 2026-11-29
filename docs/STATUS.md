@@ -12,7 +12,7 @@ Both numbers are of the game's version in C, the language every Dreamport is wri
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | [Ghosts'n Goblins](../games/ghosts-n-goblins/c/) | NES | [48.08%](https://github.com/NahuelGenchi/dreamports/issues/977) | [42.86%, 6 of 14 parts](../.github/readme/progress/ghosts-n-goblins-c.svg) | [klaudito70](https://github.com/klaudito70) | [▶&nbsp;Play](https://dreamports.net/play/ghosts-n-goblins/) |
 | [Sonic Battle](../games/sonic-battle/c/) | Game Boy Advance | [31.27%](https://github.com/NahuelGenchi/dreamports/issues/123) | [9.12%, 7 of 20 parts](../.github/readme/progress/sonic-battle-c.svg) | [NahuelGenchi](https://github.com/NahuelGenchi) | [▶&nbsp;Play](https://dreamports.net/play/sonic-battle/) |
-| [Sonic Advance](../games/sonic-advance/c/) | Game Boy Advance | [6.01%](https://github.com/NahuelGenchi/dreamports/issues/146) | [4.53%, 3 of 40 parts](../.github/readme/progress/sonic-advance-c.svg) | [NahuelGenchi](https://github.com/NahuelGenchi) | [▶&nbsp;Play](https://dreamports.net/play/sonic-advance/) |
+| [Sonic Advance](../games/sonic-advance/c/) | Game Boy Advance | [14.84%](https://github.com/NahuelGenchi/dreamports/issues/146) | [8.22%, 7 of 40 parts](../.github/readme/progress/sonic-advance-c.svg) | [NahuelGenchi](https://github.com/NahuelGenchi) | [▶&nbsp;Play](https://dreamports.net/play/sonic-advance/) |
 | [Mega Man](../games/mega-man/c/) | NES | [2.32%](https://github.com/NahuelGenchi/dreamports/issues/671) | [7.69%, 1 of 13 parts](../.github/readme/progress/mega-man-c.svg) | [NahuelGenchi](https://github.com/NahuelGenchi) | [▶&nbsp;Play](https://dreamports.net/play/mega-man/) |
 | [Sonic Advance 3](../games/sonic-advance-3/c/) | Game Boy Advance | [0.46%](https://github.com/NahuelGenchi/dreamports/issues/295) | [0.56%, 1 of 67 parts](../.github/readme/progress/sonic-advance-3-c.svg) | [NahuelGenchi](https://github.com/NahuelGenchi) | [▶&nbsp;Play](https://dreamports.net/play/sonic-advance-3/) |
 | [The Sims](../games/the-sims/c/) | PlayStation 2 | [0%](https://github.com/NahuelGenchi/dreamports/issues/1817) | [0%, 0 of 13 parts](../.github/readme/progress/the-sims-c.svg) | [SofiaGenchi](https://github.com/SofiaGenchi) | [▶&nbsp;Play](https://dreamports.net/play/the-sims/) |
@@ -27,8 +27,31 @@ Some code is in many games of a console without any of them having written it: t
 
 <!-- The proof tools draw these maps from the kit's shared libraries: npm run dp -- readme. -->
 
-![Game Boy Advance: 99.73% of its known shared code proven, 7,402 of 7,422 bytes and 117 of 119 functions, in 4 libraries, taken by 1 game.](../.github/readme/progress/shared.gba.svg)
+![Game Boy Advance: 99.73% of its known shared code proven, 7,406 of 7,426 bytes and 118 of 120 functions, in 4 libraries, taken by 1 game.](../.github/readme/progress/shared.gba.svg)
 
 ![PlayStation: 0% of its known shared code proven, 0 of 107,560 bytes and 0 of 523 functions, in 10 libraries, taken by 0 games.](../.github/readme/progress/shared.ps1.svg)
 
 <!-- End of the maps of shared code. -->
+
+## Kits
+
+Every Dreamport is made on its console's kit, what all the games of one console share, such as drawing, sound and controls. A kit is made a task at a time, as a game is, and grows by what a game needs, so anyone can take a piece of one ([A console's kit](TEAMS.md#a-consoles-kit)). How far each console's tools and kit have got is in [Other consoles](CONSOLES.md#how-far-each-console-has-got).
+
+<!-- The proof tools write this table from kit/: npm run dp -- kit --write. -->
+
+| Console | Its kit | Help with it |
+| :--- | :--- | :--- |
+| Game Boy Advance | [`kit/gba/`](../kit/gba/README.md) | [Open tasks](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-gba) |
+| NES | [`kit/nes/`](../kit/nes/c/README.md) | [Open tasks](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-nes) |
+| Super Nintendo | [`kit/snes/`](../kit/snes/c/README.md) | [Open tasks](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-snes) |
+| Game Boy | [`kit/gbc/`](../kit/gbc/c/README.md), the Game Boy Color's | [Open tasks](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-gbc) |
+| Game Boy Color | [`kit/gbc/`](../kit/gbc/c/README.md) | [Open tasks](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-gbc) |
+| Mega Drive | Not started yet | [Open tasks](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-md) |
+| Nintendo 64 | [`kit/n64/`](../kit/n64/c/README.md) | [Open tasks](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-n64) |
+| PlayStation | [`kit/ps1/`](../kit/ps1/c/README.md) | [Open tasks](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-ps1) |
+| PlayStation 2 | [`kit/ps2/`](../kit/ps2/c/README.md) | [Open tasks](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-ps2) |
+| Nintendo GameCube | [`kit/gamecube/`](../kit/gamecube/c/README.md) | [Open tasks](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-gamecube) |
+| Nintendo DS | [`kit/nds/`](../kit/nds/c/README.md) | [Open tasks](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-nds) |
+| PlayStation Portable | [`kit/psp/`](../kit/psp/c/README.md) | [Open tasks](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-psp) |
+
+<!-- End of the table of kits. -->

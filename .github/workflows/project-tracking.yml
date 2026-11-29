@@ -114,7 +114,8 @@ jobs:
             const labels = new Set(item.labels.map(label => label.name));
             let desired = item.milestone ?? milestoneNamed(body);
             // a game's issues, from the New Dreamport and Task forms, go in the game's milestone, which the claims workflow sets
-            const gameIssue = !item.pull_request && /^###\s*Game folder\s*$/m.test(body);
+            // and so do a kit's, from the Kit task form, in the kit's milestone (#2125)
+            const gameIssue = !item.pull_request && /^###\s*(?:Game|Kit) folder\s*$/m.test(body);
             let incomplete = false;
             if (item.pull_request) {
               // Ignore examples/comments; closing references must be standalone same-repo lines.

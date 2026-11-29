@@ -3,8 +3,9 @@
 // twin of one of the original's, with every value where the console keeps it, and has its proof in
 // proof/proofs.json. src/main.js runs it on the page, built to WebAssembly as src/game.wasm (kit/gba/c/README.md).
 //
-// It plays as far as its twins go: from power-on through its logos and the story's opening to the title screen's
-// first frames, the same as the original's (proof/progress.json). The twins are made in the order the game runs them.
+// It plays as far as its twins go: from power-on through its logos, the story's opening, the title screen, the main
+// menu, and the character select screen, until confirming a character launches Neo Green Hill Act 1 (proof/progress.json).
+// The twins are made in the order the game runs them.
 //
 // Its twins follow SAT-R's decompilation of Sonic Advance (https://github.com/SAT-R/sa1 at fdd8956).
 
@@ -19,7 +20,9 @@
 #include "multi_sio.h"
 #include "screen.h"
 #include "stage.h"
+#include "stage_init.h"
 #include "ui.h"
+#include "ui_draw.h"
 #include "logos.h"
 #include "malloc.h"
 #include "flash.h"
@@ -32,6 +35,11 @@
 
 // the twins no header of theirs declares
 struct OamData *OamMalloc(u8 order);
+s32 animCmd_AddHitbox(void *cursor, struct Sprite *s);
+s32 animCmd_SetSpritePriority(void *cursor, struct Sprite *s);
+void Task_SpotlightsManagerMain(void);
+void Task_801796C(void);
+void TaskDestructor_SpotlightsManager(struct Task *t);
 void Timer1Intr(void);
 // and those of the compiler's helpers and the BIOS's stubs the game takes from the kit (kit/gba/c/lib/libgcc/ and
 // bios/), which only the twins' table names
@@ -41,6 +49,7 @@ unsigned int _call_via_sl(void), _call_via_fp(void), _call_via_ip(void), _call_v
 int __divsi3(int numerator, int denominator);
 void __div0(void);
 int Div(int num, int denom), Mod(int num, int denom);
+unsigned short ArcTan2(int x, int y);
 // and the cartridge's own start, in ARM code, which does nothing here (crt0.c)
 void CartridgeStart(void), CartridgeInit(void), IntrMainArm(void);
 // and the C library's, whose twins are the console's build's alone (kit/gba/c/lib/newlib/): here the kit's own
@@ -53,6 +62,54 @@ void console_set_keys(u16 keys);
 void console_start(void);
 void Task_LoadGameLogo(void);
 void TaskDestructor_TitleScreen(struct Task *t);
+void Task_800D7EC(void);
+void sub_800D878(void);
+void CreateMainMenu(u32 param0);
+void Task_MainMenuInit(void);
+void Task_SwitchToMainMenu(void);
+void Task_SwitchTo_Task_MainMenu_Select(void);
+void Task_MainMenu_Select(void);
+void Task_800DE44(void);
+void Task_800DEE4(void);
+void CreateCharacterSelectionScreen(u8 selectedCharacter);
+void Task_8059F9C(void);
+void Task_805A060(void);
+void sub_805A9A4(void);
+void Task_805AAF8(void);
+void Task_805AC00(void);
+void Task_805ACD8(void);
+void sub_805ADF0(void);
+void Task_805AE84(void);
+void Task_805AF24(void);
+void sub_805AFC4(void);
+void Task_805B11C(void);
+void Task_805B1E0(void);
+void sub_805B324(void);
+void Task_805B52C(void);
+void sub_805B694(void);
+void CheckCPUPartnerUnlock(void);
+void sub_805B858(void);
+void Task_805B880(void);
+void Task_805B8C0(void);
+void Task_805B930(void);
+void Task_nullsub_805B980(void);
+void Task_805B984(void);
+void sub_8061894(void);
+void CreateCourseSelect(u8 records);
+void Task_CourseSelectInit(void);
+void Task_8062140(void);
+void Task_8062540(void);
+void Task_8062A80(void);
+void Task_8062B38(void);
+void Task_8062C28(void);
+void Task_8062CB4(void);
+void Task_8062E18(void);
+void TaskDestructor_CourseSelect(struct Task *t);
+void StageMusicResume(void);
+s32 UpdateSpriteAnimation_BG(struct Sprite *s);
+s32 animCmd_GetTiles_BG(void *cursor, struct Sprite *s);
+void DisplaySprite_BG(struct Sprite *s);
+void sa2__sub_8003EE4(u16 angle, s16 scaleX, s16 scaleY, s16 pivotX, s16 pivotY, s16 screenX, s16 screenY, struct BgAffineReg *affine);
 void IntroOpenTitlescreenSilent(void);
 void TaskDestructor_8065810(struct Task *t);
 void IntroOpenTitlescreenPlayMusic(void);
@@ -78,15 +135,113 @@ void sub_80656A4(void);
 void sub_806571C(void);
 void sub_8065794(void);
 void Task_IntroChaosEmeraldUpdate(void);
+void Task_PlayerMain(void);
+void PlayerHandleInputs(struct StagePlayer *p);
+s32 PlayerSensorCast(s32 pos, s32 other, s32 layer, s32 step, u8 *outRotation,
+                     s32 (*func)(s32 pos, s32 other, u32 layer, u8 *outRotation));
+void Task_RingsManager(void);
+void SpawnMapEntities(void);
+void Task_EntitiesManager(void);
+void sa2__sub_802486C(struct StagePlayer *p, struct PlayerSpriteInfo *psi);
+void sa2__sub_8024B10(struct StagePlayer *p, struct PlayerSpriteInfo *psi);
+void sa2__sub_8024F74(struct StagePlayer *p, struct PlayerSpriteInfo *psi);
+struct Task *PlayerCreateSpindashDust(void);
+void PlayerUpdateAirInput(struct StagePlayer *p);
+void PlayerUpdateAirTimer(struct StagePlayer *p);
+void CreateStageHud(void);
+void LoadStageHudGfx(void);
+void Task_StageHudMain(void);
+void StageHudDrawTimer(u32 courseTime);
+void StageHudDrawCounters(void);
+void UiDrawTextFade(const char *text, struct GameOverB *box);
+void TaskDestructor_StageIntroPart(struct Task *t);
+void TaskDestructor_StageIntroMain(struct Task *t);
+void PlayerMoveLeft(struct StagePlayer *p);
+void PlayerMoveRight(struct StagePlayer *p);
+s32 GetTileWidthAndRotation(s32 x, s32 y, u32 layerAndFlags, u8 *outRotation);
+s32 PlayerCastWallSensor(u8 angle, struct StagePlayer *p);
+void TransformSprite(struct Sprite *s, struct PlayerSpriteInfo *transform);
+s32 PlayerCastCeilingSensor(u8 angle, struct StagePlayer *p);
+s32 PlayerSensorPairDown(struct StagePlayer *p, u8 *rot, s32 *out);
+s32 PlayerSensorPairLeft(struct StagePlayer *p, u8 *rot, s32 *out);
+s32 PlayerSensorPairUp(struct StagePlayer *p, u8 *rot, s32 *out);
+s32 PlayerSensorPairRight(struct StagePlayer *p, u8 *rot, s32 *out);
+void PlayerAirSpecialAction(struct StagePlayer *p);
+void Task_CollectRingEffect(void);
+s32 animCmd_PlaySoundEffect(void *cursor, struct Sprite *s);
+s32 PlayerDoubleTapDirection(s32 frames);
+void PlayerAirGravity(struct StagePlayer *p);
+void PlayerAirControl(struct StagePlayer *p);
+void PlayerApplyGravity(struct StagePlayer *p);
+void PlayerUpdateAirRotation(struct StagePlayer *p);
+void PlayerAirCollision(struct StagePlayer *p);
+void PlayerAirCollideDown(struct StagePlayer *p);
+void PlayerAirCollideUp(struct StagePlayer *p);
+void PlayerAirCollideLeft(struct StagePlayer *p);
+void PlayerAirCollideRight(struct StagePlayer *p);
+void PlayerLand(struct StagePlayer *p);
+s32 PlayerSensorPairUpTurned(struct StagePlayer *p, u8 *rot, s32 *out);
+s32 PlayerSensorPairDownTurned(struct StagePlayer *p, u8 *rot, s32 *out);
+void CreateCollectRingEffect(s16 x, s16 y);
+s32 sa2__sub_801F100(s32 y, s32 x, s32 layer, s32 step, s32 (*func)(s32, s32, s32));
+s32 sa2__sub_801EC3C(s32 y, s32 x, s32 layer);
+s32 sub_803FC64(s32 x, s32 y, s32 layer);
+struct Box;
+u32 Coll_Player_Gate(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p, u32 hit);
+bool32 sub_800CBBC(struct Sprite *s, s32 x, s32 y, struct Box *player, u32 unused, struct StagePlayer *p, u32 *result);
+void sub_8074CE8(struct Task *t);
+void sub_8087678(struct Task *t);
+void sub_8088368(struct Task *t);
+struct MapEntity;
+void CreateEntity_SecurityGate(struct MapEntity *me, u16 regionX, u16 regionY, u8 id);
+void Task_SecurityGateMain(void);
+void Task_SecurityGate1(void);
+void Task_SecurityGate2(void);
+void TaskDestructor_SecurityGateMain(struct Task *t);
+void Task_Toggle_PlayerVisibility(void);
+void CreateEntity_Toggle_PlayerVisibility(struct MapEntity *me, u16 regionX, u16 regionY, u8 id);
+void Task_Lava(void);
+void CreateEntity_Lava(struct MapEntity *me, u16 regionX, u16 regionY, u8 id);
+void CreateEntity_Track(struct MapEntity *me, u16 regionX, u16 regionY, u8 id);
+void Task_Track(void);
+void CreateEntity_Tentou(struct MapEntity *me, u16 regionX, u16 regionY, u8 id);
+void Task_TentouMain(void);
+void CreateTentouProjectiles(s16 screenX, s16 screenY);
+void sub_8074C50(void);
+void Coll_DamagePlayer(struct StagePlayer *p);
+void TaskDestructor_EntityShared(struct Task *t);
+void Coll_Player_Projectile(struct Sprite *s, s32 x, s32 y);
+void sub_808B230(struct Task *t);
+void sub_8096104(struct Task *t);
+void sub_8096890(struct Task *t);
+void PlayerCollisionHelperB(void);
+void UpdateBgAnimationTiles(struct Background *bg);
+void UpdateCamera(void);
+void RenderMetatileLayers(s32 x, s32 y);
+void StageBgUpdate_Zone1Acts12(s32 x, s32 y);
+void StageBgUpdate_Zone2_Interior(s32 x, s32 y);
+void StageBgUpdate_Zone2Act1(s32 x, s32 y);
+
+// A start point's progress, for the proof's recordings that play the menus in both (tools/README.md, Start points):
+// `?unlocked=N&given=F` gives the character `character` (Sonic unless said) the level after the last one cleared, N, as
+// the recording's frame F starts, where its `sets` give the original the same value. The game's own code reads it
+// from there, so the character select, the course select and the save go as the original's do from that frame on.
+static int start_unlocked = -1, start_given = -1, start_character = 0;
+static int steps;
 
 // once: the console's work memory at the console's addresses, and the player's copy where the console has the cartridge
 void game_start(void) {
   gba_console_memory(1);
+  start_unlocked = (int)gba_start_number("unlocked", -1);
+  start_given = (int)gba_start_number("given", -1);
+  start_character = (int)gba_start_number("character", 0) & 3;
   console_power_on();
 }
 
 // every frame: the buttons held, then the game from where it last waited for the V-blank to its next wait
 void game_step(uint16_t keys) {
+  if (start_unlocked >= 0 && steps == start_given) gLoadedSaveGame.unlockedLevels[start_character] = (u16)start_unlocked;
+  steps++;
   console_set_keys(keys);
   kit_run(console_start);
 }

@@ -194,3 +194,23 @@ test('share keeps the proofs\' lines for the pull request as it keeps a record\'
   assert.deepEqual(foreignLinks(`Clips:\n\n${lines}\n`, saved), []);
   assert.match(proofLines('A Game in C', []), /adds or changes no function: only declarations its proven twins are built with\.$/);
 });
+
+test('a PlayStation 2 game\'s twins are read as its console writes them, in the program it boots and in another of its programs', () => {
+  // as The Sims' first proven twins have them (#2128): the boot program's by address, the sound library's by its key
+  const ps2 = { ...parseCodeMap({ original: 'abc', functions: [['00100820', 32], ['00100B30', 8], ['00001E70@LIBSD.IRX', 20]] }), console: 'ps2' };
+  const BOOT = ['/** 0x00100B30: nothing to do, and 0 for it */', 'int boot_nothing(void) {', '  return 0;', '}', ''].join('\n');
+  const SOUND = ['/** 0x00001E70@LIBSD.IRX: a moment\'s wait */', 'void sd_pause(void) {', '  volatile int word;', '  word = 0;', '}', ''].join('\n');
+  const before = files({ 'src/main.c': 'void game_step(void) {}\n' });
+  const after = files({ ...Object.fromEntries(before), 'src/boot.c': BOOT, 'src/libsd.c': SOUND });
+  const sources = [...after.keys()].filter(path => path.endsWith('.c')).map(path => join('/version', path));
+  const read = path => after.get(relative('/version', path).split(sep).join('/')) ?? null;
+  const marks = marksIn(ps2, { folder: '/version', files: sources, twinsOf: new Map(sources.map(file => [file, twinsIn(read(file), [], null, 'ps2')])), read });
+  const given = { functions: ps2.functions, marks, stopped: new Set(), mark: () => '0123456789abcdef' };
+  const proofs = { original: 'abc', functions: withProofs(new Map(), { kind: 'memory', proven: ['00100B30', '00001E70@LIBSD.IRX'].map(key => ({ key, calls: 40 })), ...given }).functions };
+  const step = provenStep({ codeMap: ps2, before, after, proofs });
+  assert.deepEqual(step.problems, []);
+  assert.deepEqual(step.functions.map(f => [f.key, f.name, f.file, f.kind]), [['00001E70@LIBSD.IRX', 'sd_pause', 'src/libsd.c', 'memory'], ['00100B30', 'boot_nothing', 'src/boot.c', 'memory']]);
+  // a twin with no proof yet is still found, and refused as unproven rather than as no twin
+  const more = files({ ...Object.fromEntries(after), 'src/boot.c': `${BOOT}\n/** 0x00100820: the first of two */\nint boot_pick(void) {\n  return 1;\n}\n` });
+  assert.match(provenStep({ codeMap: ps2, before, after: more, proofs }).problems.join('\n'), /^boot_pick, in src\/boot\.c, has no line in proofs\.json/);
+});

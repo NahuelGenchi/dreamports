@@ -6,7 +6,7 @@ A task can need something the project doesn't have yet: the console's kit can't 
 
 ## Look first
 
-Someone may have met it already. Search both with a few words of what's missing: `gh issue list --repo NahuelGenchi/dreamports --state all --search "<words>"` and `gh pr list --repo NahuelGenchi/dreamports --state all --search "<words>"`. If its fix has merged, `npm run dp -- update <version>` brings it in. If its pull request is open, build on it: bring it in as step 9 does, and write `Builds on #<number>` in the task's pull request. If only its issue is open, with no pull request, that issue is the one you fix.
+Someone may have met it already. When it's the console's kit that lacks it, `npm run dp -- kit <console>` lists the kit's open tasks with who has each: a free one that covers it is the issue you fix, once `npm run dp -- claim <its number>` says it's yours, and when the kit lacks a whole part of the console, more than one fix, read `tools/commands/parts/console.md` and make it as kit tasks. Then search both with a few words of what's missing: `gh issue list --repo NahuelGenchi/dreamports --state all --search "<words>"` and `gh pr list --repo NahuelGenchi/dreamports --state all --search "<words>"`. If its fix has merged, `npm run dp -- update <version>` brings it in. If its pull request is open, build on it: bring it in as step 9 does, and write `Builds on #<number>` in the task's pull request. If only its issue is open, with no pull request, that issue is the one you fix.
 
 ## Fix it
 

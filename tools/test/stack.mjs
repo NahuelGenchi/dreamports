@@ -16,14 +16,17 @@
 // (../gba/stack.mjs): a call through a pointer (Through), a pointer into memory the Dreamport keeps elsewhere (Far), a
 // register that holds a local worked out from memory (Local), a function proven only at its start (Pass, under
 // Wrap), and a routine the cartridge has in assembly, whose twin is C (Hand, from stack/routines.s, as a library's
-// table keeps one). With each rule the stack is mGBA's, and without it it isn't.
+// table keeps one), and a parameter kept in a register across a call, one the C may set again to an address of its own
+// (Hold) and one with a number added (Field), and a register only a branch says the number of (Pick, #2119), all
+// under Params. With each rule the stack is mGBA's, and
+// without it it isn't.
 //
 // And the function check (../gba/twin.mjs) builds the same copy for a call of Again, which does what Main's first two
 // calls do in one call: the same memory as the original's with the copy, and not without it. And for a call of Top,
 // which copies what it pushed itself: the register the check's call starts with and where it goes back to, which the
 // program that calls the original says (#1896).
 
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { LOCAL, REPO } from '../lib/paths.mjs';
@@ -33,7 +36,7 @@ import { buildCompilers, isCompilerBuilt } from '../gba/agbcc.mjs';
 import { withBuildTools } from '../gba/build.mjs';
 import { ensureOriginal, runOriginal } from '../gba/original.mjs';
 import { memorySpec } from '../lib/memory.mjs';
-import { stackOfFile, syntaxOf, withStack } from '../gba/stack.mjs';
+import { reachedFrom, stackedCopy, stackOfFile, syntaxOf, withStack } from '../gba/stack.mjs';
 import { routineMap } from '../gba/stack-map.mjs';
 import { checkFile, ensureCaller, openBuild, openOriginal } from '../gba/twin.mjs';
 import { madeUpGame } from './made-up-game.mjs';
@@ -43,7 +46,7 @@ const HERE = fileURLToPath(new URL('./stack/', import.meta.url));
 const WORK = join(LOCAL, 'tmp', 'stack-test');
 const PROGRAM = join(HERE, 'leftovers.c'), ROUTINES = join(HERE, 'routines.s');
 const compiler = { name: 'agbcc', flags: ['-mthumb-interwork', '-O2', '-fprologue-bugfix'] };
-const FUNCTIONS = { Keep: 0x08000200, Push: 0x08000240, Inner: 0x08000280, Read: 0x080002C0, Copy: 0x08000300, Main: 0x08000740, Deep: 0x08000380, Through: 0x080003C0, Far: 0x08000400, Local: 0x08000440, Pass: 0x08000480, Wrap: 0x080004C0, Take: 0x08000600, Look: 0x08000640, Hand: 0x08000700, Again: 0x08000800, Top: 0x08000880 };
+const FUNCTIONS = { Keep: 0x08000200, Push: 0x08000240, Inner: 0x08000280, Read: 0x080002C0, Copy: 0x08000300, Main: 0x08000740, Deep: 0x08000380, Through: 0x080003C0, Far: 0x08000400, Local: 0x08000440, Pass: 0x08000480, Wrap: 0x080004C0, Take: 0x08000600, Look: 0x08000640, Hand: 0x08000700, Again: 0x08000800, Top: 0x08000880, Hold: 0x08000A00, Field: 0x08000A40, Params: 0x08000C80, Pick: 0x08000AC0, Spare: 0x08000B00, Four: 0x08000B40, Wide: 0x08000B80, Wider: 0x08000C00 };
 // those the cartridge has as the console's compiler builds the C, all but the routine in assembly
 const COMPILED = new Set(Object.keys(FUNCTIONS).filter(name => name !== 'Hand'));
 const NAMED = new Map([['gKept', 0x03000100], ['gOther', 0x03000104], ['gInner', 0x03000108], ['gDone', 0x0300010C], ['gOut', 0x03000110],
@@ -56,6 +59,9 @@ const SWI = { Split: 0x08000900, Fill: 0x08000940, Poke: 0x08000980, Under: 0x08
 Object.assign(FUNCTIONS, SWI);
 for (const name of Object.keys(SWI)) COMPILED.add(name);
 for (const [name, address] of [['gSplit', 0x0300014C], ['gFill', 0x03000150], ['gFilled', 0x03000154], ['gUnder', 0x03000160], ['gSplitLeft', 0x03000220], ['gFillLeft', 0x03000240]]) NAMED.set(name, address);
+// what Hold and Field are handed, and what they left (#2117)
+for (const [name, address] of [['gHeld', 0x03000164], ['gHoldLeft', 0x03000260], ['gFieldLeft', 0x03000278], ['gBox', 0x03000290], ['gPick', 0x03000168], ['gPickLeft', 0x030002A0],
+  ['gSpared', 0x0300016C], ['gSpareLeft', 0x030002B8], ['gWider', 0x030002D0], ['gWide', 0x030002E8], ['gFour', 0x03000170]]) NAMED.set(name, address);
 const STUBS = { Div: BIOS.Div, CpuSet: 0x08000518 }, SWI_OF = { Div: 6, CpuSet: 11 };
 const BIOS_FILE = join(REPO, 'kit', 'gba', 'c', 'lib', 'bios', 'bios.c');
 const biosCompiler = { name: 'agbcc', flags: ['-mthumb-interwork', '-O2'] };
@@ -117,7 +123,11 @@ const theirOut = words(theirs, 0x10, 4), theirStack = theirs.subarray(VALUES.byt
 check(theirOut[0] === 5 && theirOut[1] === NAMED.get('gKept'), `in mGBA, Copy finds what Push saved: ${theirOut.map(hex).join(', ')}`);
 
 // the same C for a Dreamport: with the stack's calls, from the compiler's own assembly, and without them
-const map = await stackOfFile({ file: PROGRAM, root: HERE, includes: [HERE], compiler, work: join(WORK, 'leftovers-g') });
+// the kit's BIOS library first: what each of its stubs leaves of r1 to r3, which the program's calls of them keep (#2120)
+const biosMap = await stackOfFile({ file: BIOS_FILE, root: dirname(BIOS_FILE), includes: [dirname(BIOS_FILE)], compiler: biosCompiler, work: join(WORK, 'bios-g') });
+if (biosMap.error) throw new Error(biosMap.error);
+const keeps = new Map(Object.entries(biosMap.functions).filter(([, f]) => f.leaves.length).map(([name, f]) => [name, f.leaves]));
+const map = await stackOfFile({ file: PROGRAM, root: HERE, includes: [HERE], compiler, work: join(WORK, 'leftovers-g'), keeps });
 if (map.error) throw new Error(map.error);
 const keep = map.functions.Keep?.calls.find(c => c.callee === 'Push'), read = map.functions.Read;
 check(keep?.regs?.r4?.symbol === 'gKept', `the compiler's assembly says Keep holds gKept's address in r4 at its call of Push: ${JSON.stringify(keep?.regs)}`);
@@ -131,12 +141,10 @@ const files = { tools: { test: { stack: { 'leftovers.c': Buffer.from(text) } } }
 const tree = await syntaxOf(PROGRAM, REPO, args, files);
 const addressOf = name => (FUNCTIONS[name] ? FUNCTIONS[name] + 1 : null);
 const table = routineMap(routines).routines;
-const stacked_ = async (options = {}) => withStack({ file: inRepo(PROGRAM), text, tree: await syntaxOf(PROGRAM, REPO, args, files), map, matched: COMPILED, addressOf, routines: table, ...options });
+const stacked_ = async (options = {}) => withStack({ file: inRepo(PROGRAM), text, tree: await syntaxOf(PROGRAM, REPO, args, files), map, matched: COMPILED, addressOf, routines: table, keeps, ...options });
 const made = await stacked_();
 // the kit's BIOS library with the stack's calls, as a version's build takes it: each stub's start, from the compiler's
 // own assembly of it, and in its C the swi it says
-const biosMap = await stackOfFile({ file: BIOS_FILE, root: dirname(BIOS_FILE), includes: [dirname(BIOS_FILE)], compiler: biosCompiler, work: join(WORK, 'bios-g') });
-if (biosMap.error) throw new Error(biosMap.error);
 const biosText = readFileSync(BIOS_FILE, 'utf8');
 // with the kit's headers, as its stack.h takes the C library's
 const headers = folder => Object.fromEntries(readdirSync(folder).filter(name => name.endsWith('.h')).map(name => [name, readFileSync(join(folder, name))]));
@@ -209,7 +217,7 @@ check(!sameLeft(noPointers, 'gFarLeft') && noPointers.left('gFarLeft').includes(
 const home = map.functions.Local?.registers.find(l => l.name === 'local'), call = map.functions.Local?.calls.find(c => c.callee === 'Deep');
 check(home && call?.regs?.[home.reg]?.unknown !== undefined && call.writers[home.reg].every(w => !w.entry), `the compiler keeps Local's local in ${home?.reg}, which its arithmetic can't follow: ${call?.regs?.[home?.reg]?.unknown}`);
 const noLocals = await built_('no-locals', { without: new Set(['locals']) });
-check(!sameLeft(noLocals, 'gLocalLeft') && noLocals.gaps.length === 1 && sameLeft(noLocals, 'gFarLeft'), `without the local a register holds, it's missing, and listed: ${show(noLocals.left('gLocalLeft'))}; ${noLocals.gaps.join('; ')}`);
+check(!sameLeft(noLocals, 'gLocalLeft') && noLocals.gaps.filter(gap => gap.startsWith('Local ')).length === 1 && sameLeft(noLocals, 'gFarLeft'), `without the local a register holds, it's missing, and listed: ${show(noLocals.left('gLocalLeft'))}; ${noLocals.gaps.join('; ')}`);
 // Pass proven only at its start: what it pushes is kept, and Main's other register reaches Deep through it, while its
 // own register and where Deep goes back to stay out; not proven at all, those are out too
 const start = map.functions.Pass?.start, passAt = FUNCTIONS.Pass - CARTRIDGE, twinAt = built.made.symbols.get('Pass').at;
@@ -249,6 +257,107 @@ check(sameLeft(mine, 'gFillLeft'), `and so has the Dreamport's, word for word: $
 const noSwi = await dreamport(stacked, 'no-swi', biosQuiet);
 check(noSwi.left('gSplitLeft')[4] !== splitBack && !sameLeft(noSwi, 'gFillLeft') && sameLeft(noSwi, 'gHandLeft'), `with no stub saying its swi, they're missing: ${show(noSwi.left('gSplitLeft'))}; ${show(noSwi.left('gFillLeft'))}`);
 
+// A parameter kept in a register across a call (#2117): Hold's, which its C may set to an address of its own frame, so
+// the arithmetic can't say which of the two the register holds, and Field's with a number added, a word of the box
+const holds = map.functions.Hold?.calls.find(c => c.callee === 'Deep'), heldIn = map.functions.Hold?.params?.find(p => p.name === 'held')?.location?.reg;
+check(heldIn && holds?.regs?.[heldIn]?.unknown !== undefined, `the compiler keeps Hold's parameter in ${heldIn}, which its arithmetic can't follow: ${holds?.regs?.[heldIn]?.unknown}`);
+check(theirLeft('gHoldLeft').includes(NAMED.get('gHeld')) && sameLeft(mine, 'gHoldLeft'), `mGBA's stack has the pointer Hold was handed, which Deep saved, and so has the Dreamport's: ${show(theirLeft('gHoldLeft'))}`);
+const noParams = await built_('no-params', { without: new Set(['params']) });
+check(!sameLeft(noParams, 'gHoldLeft') && noParams.gaps.length === 1 && noParams.gaps[0].startsWith('Hold') && sameLeft(noParams, 'gLocalLeft'), `without the parameter a register holds, it's missing, and listed: ${show(noParams.left('gHoldLeft'))}; ${noParams.gaps.join('; ')}`);
+const fields = map.functions.Field?.calls.find(c => c.callee === 'Deep');
+const fieldIn = Object.keys(fields?.regs ?? {}).find(reg => fields.regs[reg].param === 'box');
+check(fieldIn && fields.regs[fieldIn].add === 8, `the compiler's assembly says Field holds its parameter with 8 added in ${fieldIn} at its call of Deep: ${JSON.stringify(fields?.regs?.[fieldIn])}`);
+check(theirLeft('gFieldLeft').includes(NAMED.get('gBox') + 8) && sameLeft(mine, 'gFieldLeft'), `mGBA's stack has the address of the box's word, which Deep saved, and so has the Dreamport's: ${show(theirLeft('gFieldLeft'))}`);
+
+// A register only a branch says (#2119): Pick's number, worked out from memory, at the call of Deep in its case 3
+const picks = map.functions.Pick?.calls.filter(c => c.callee === 'Deep') ?? [];
+const pickIn = Object.keys(picks[0]?.regs ?? {}).find(reg => 'const' in picks[0].regs[reg]);
+check(picks.length === 2 && pickIn && picks.map(c => c.regs[pickIn]?.const).join() === '3,5', `the compiler's assembly says Pick holds the number of each case in ${pickIn} at its calls of Deep, as the branches to them say: ${JSON.stringify(picks.map(c => c.regs))}`);
+check(theirLeft('gPickLeft').includes(3) && sameLeft(mine, 'gPickLeft'), `mGBA's stack has the number of the case Pick went to, which Deep saved, and so has the Dreamport's: ${show(theirLeft('gPickLeft'))}`);
+
+// r2 at a call of the BIOS (#2120): the kit's stubs leave it as they were called, as mGBA's BIOS pops it after the swi,
+// so Spare's second division has its pointer in r2 too, which the BIOS pushes
+check(JSON.stringify(keeps.get('Div')) === '[2]' && JSON.stringify(keeps.get('Mod')) === '[2]' && !keeps.has('VBlankIntrWait'), `the library's map says its divisions leave r2 and its wait doesn't: ${JSON.stringify([...keeps])}`);
+const spares = map.functions.Spare?.calls.filter(c => c.callee === 'Div') ?? [];
+check(spares.length === 2 && spares.every(c => c.args.r2?.param === 'out'), `and Spare has its parameter in r2 at both its divisions: ${JSON.stringify(spares.map(c => c.args.r2))}`);
+check(theirLeft('gSpareLeft').includes(NAMED.get('gSpared')) && sameLeft(mine, 'gSpareLeft'), `mGBA's stack has the r2 its BIOS pushed, and so has the Dreamport's: ${show(theirLeft('gSpareLeft'))}`);
+const noR2 = await built_('no-bios-r2', { without: new Set(['bios r2']) });
+check(!sameLeft(noR2, 'gSpareLeft') && sameLeft(noR2, 'gPickLeft'), `without r2 said at the call, it's missing: ${show(noR2.left('gSpareLeft'))}`);
+// a register that holds another of the caller's as the function started (#2120): Wide saves Wider's high registers
+// through low ones and calls Four with them there, which Four pushes
+const fours = map.functions.Wide?.calls.find(c => c.callee === 'Four');
+const through = Object.entries(fours?.regs ?? {}).filter(([reg, v]) => v.caller && v.caller !== reg);
+check(through.length >= 1, `the compiler's assembly says Wide holds its caller's ${through.map(([reg, v]) => `${v.caller} in ${reg}`).join(' and ')} at its call of Four: ${JSON.stringify(fours?.regs)}`);
+check(through.length >= 1 && differs(mine.stack).length === 0, `and the Dreamport's stack is mGBA's, with what Four pushed of them`);
+const noCallers = await built_('no-callers', { without: new Set(['callers']) });
+check(differs(noCallers.stack).length > 0 && noCallers.gaps.some(gap => gap.startsWith('Wide ')), `without it, the stack differs in ${differs(noCallers.stack).length} bytes, and that's listed: ${noCallers.gaps.filter(gap => gap.startsWith('Wide ')).join('; ')}`);
+
+// A file's copy is kept from one run to the next, and made again only when something it's made from changes (#2070):
+// the program in a folder of its own, with a header it includes and one it doesn't
+console.log('A copy kept from one run to the next:');
+{
+  const src = join(WORK, 'kept-src'), keptIn = join(WORK, 'kept-copies'), own = join(src, 'leftovers.c');
+  for (const folder of [src, keptIn]) rmSync(folder, { recursive: true, force: true });
+  mkdirSync(src, { recursive: true });
+  const put = (name, content) => writeFileSync(join(src, name), content);
+  put('leftovers.c', `#include "taken.h"\n${text}`);
+  put('taken.h', '#define TAKEN 1\n');
+  put('left.h', '#define LEFT 1\n');
+  // the files clang's tree is read from, as they are on the disk now
+  const treeNow = () => {
+    const tree = { kit: { c: {}, gba: { c: { 'stack.h': readFileSync(join(REPO, 'kit', 'gba', 'c', 'stack.h')) } } } };
+    let at = tree;
+    for (const part of inRepo(src).split('/')) at = at[part] ??= {};
+    for (const name of readdirSync(src)) at[name] = readFileSync(join(src, name));
+    return tree;
+  };
+  const ownArgs = [...args, '-I', inRepo(src)], defined = Object.entries(FUNCTIONS).map(([name, address]) => ({ name, address }));
+  const copying = (more = {}) => stackedCopy({
+    file: own, repo: REPO, out: keptIn, root: src, includes: [src], compiler, args: ownArgs, filesTree: treeNow(), clang: 'made up', defined, matched: COMPILED,
+    routines: table, routinesFrom: routines, addressOf, valueOf: name => NAMED.get(name) ?? null, ...more,
+  });
+  const onDisk = () => readFileSync(join(keptIn, 'leftovers.c'), 'utf8');
+  const first = await copying();
+  // the same copy as the three steps make by hand
+  const byHand = withStack({
+    file: inRepo(own), text: readFileSync(own, 'utf8'), tree: await syntaxOf(own, REPO, ownArgs, treeNow()), map: await stackOfFile({ file: own, root: src, includes: [src], compiler, work: join(WORK, 'kept-by-hand') }),
+    matched: COMPILED, addressOf, routines: table, valueOf: name => NAMED.get(name) ?? null,
+  });
+  const firstText = onDisk();
+  check(first.made === true && firstText === `${byHand.header}\n#line 1 "leftovers.c"\n${byHand.text}` && JSON.stringify(first.gaps) === JSON.stringify(byHand.gaps), 'the first run makes the copy, the one the three steps make by hand');
+  const second = await copying();
+  check(second.made === false && second.copy === first.copy && onDisk() === firstText && JSON.stringify(second.gaps) === JSON.stringify(first.gaps), 'the next run takes it as it is, with its gaps, and makes nothing');
+  put('left.h', '#define LEFT 2\n');
+  check((await copying()).made === false, 'and so does one after a change to a header the file doesn\'t include');
+  put('taken.h', '#define TAKEN 2\n');
+  check((await copying()).made === true && (await copying()).made === false, 'a change to a header it includes makes it again, once');
+  put('leftovers.c', `#include "taken.h"\n${text}\n// a line more\n`);
+  const longer = await copying();
+  check(longer.made === true && onDisk().endsWith('// a line more\n') && (await copying()).made === false, 'and so does a change to the file itself');
+  // a function of another file that the copy asked the address of, and one it never asked of
+  const moved = name => (name === 'Keep' ? FUNCTIONS.Keep + 0x11 : name === 'Nobody' ? 0x08000001 : addressOf(name));
+  const unmoved = onDisk(), elsewhere = await copying({ addressOf: moved });
+  check(elsewhere.made === true && onDisk() !== unmoved, 'a twin it names that moves makes it again, and the copy is another');
+  check((await copying({ addressOf: moved })).made === false && (await copying()).made === true, 'and one it never names changes nothing, while the old address back makes it again');
+  check((await copying({ valueOf: name => (name === 'gNothing' ? 0x03000FF0 : NAMED.get(name) ?? null) })).made === false, 'a value it never asks after changes nothing');
+  check((await copying({ matched: new Set([...COMPILED].filter(name => name !== 'Push')) })).made === true && (await copying()).made === true, 'a function that loses its proof by the same bytes makes it again, and so does getting it back');
+  check((await copying({ same: new Map([['Hand', 4]]) })).made === true && (await copying()).made === true, 'and so does what match says of a function\'s start');
+  check((await copying({ compiler: { ...compiler, flags: [...compiler.flags, '-fno-inline'] } })).made === true && (await copying()).made === true, 'another flag for the console\'s compiler makes it again');
+  check((await copying({ clang: 'another' })).made === true && (await copying()).made === true, 'and so does another version of the compiler that writes the tree');
+  check((await copying({ routinesFrom: `${routines}\n` })).made === true && (await copying()).made === true, 'and another table of routines');
+  writeFileSync(join(keptIn, 'leftovers.c'), `${onDisk()}\n`);
+  check((await copying()).made === true && (await copying()).made === false, 'a copy that isn\'t the one written is made again');
+  check((await copying({ clang: null })).made === true && (await copying({ clang: null })).made === true, 'and with no compiler\'s version to go by, nothing is kept');
+  // which files a file can take in, read from its text: by name, wherever they are, and all of them when it can't be read
+  const map = entries => new Map(Object.entries(entries).map(([path, content]) => [path, Buffer.from(content)]));
+  const some = map({ 'src/a.c': '#include "x/b.h"\n# include <c.h>\n// #include NAME\n', 'kit/b.h': '%:include "d.h"\n', 'lib/b.h': '#embed "t.dat"\n', 'src/c.h': '', 'kit/d.h': '', 'lib/t.dat': '', 'src/e.h': '', 'src/other.c': '' });
+  check(reachedFrom('src/a.c', some).join() === 'kit/b.h,kit/d.h,lib/b.h,lib/t.dat,src/a.c,src/c.h', `a file takes in every file its includes name, by name, in every folder, and those they name: ${reachedFrom('src/a.c', some).join(', ')}`);
+  check(reachedFrom('src/a.c', map({ 'src/a.c': '#define NAME "b.h"\n/* one */ #include NAME\n', 'src/b.h': '', 'src/e.h': '' })).length === 3, 'with an include a macro names, every file there is');
+  check(reachedFrom('src/a.c', map({ 'src/a.c': '#if defined(__has_include)\n#if __has_include("e.h") && __has_include(<g.h>)\n#endif\n#endif\n', 'src/e.h': '', 'src/f.h': '' })).join() === 'src/a.c,src/e.h', 'a file asked after with __has_include is taken like one included, and one that isn\'t there yet is none');
+  check(reachedFrom('src/a.c', map({ 'src/a.c': '#if __has_include(NAME)\n#endif\n', 'src/e.h': '', 'src/f.h': '' })).length === 3 && reachedFrom('src/a.c', map({ 'src/a.c': '#define HAS __has_include\n', 'src/e.h': '', 'src/f.h': '' })).length === 3, 'and with one a macro asks after, or the question under another name, every file there is');
+  check(reachedFrom('src/a.c', map({ 'src/a.c': '#inc\\\nlude "e.h"\n', 'src/e.h': '', 'src/f.h': '' })).join() === 'src/a.c,src/e.h', 'a directive split over two lines is read as the compiler joins it');
+}
+
 // The function check builds a version's twins as its build does, from the copies with the stack's calls in, and starts
 // each call's stack where the original's call starts (../gba/twin.mjs): Again's call of Read then finds what Keep's
 // calls left, as the original's does, and built from the file as it is, what the module's own stack holds
@@ -270,14 +379,14 @@ try {
   const top = await checked(new Map([[PROGRAM, stacked]]), 'Top');
   check(top.kind === 'same', `Top copies the register and the return address it pushed, the ones the original's call starts with: ${top.line}`);
   const topPlainly = await checked(null, 'Top');
-  check(topPlainly.kind === 'differs' && /at 0x0300021[0-7]/.test(topPlainly.line), `and built from its file as it is, it differs there: ${topPlainly.line}`);
+  check(topPlainly.kind === 'differs' && /at 0x030002(0[0-9A-F]|1[0-7])/.test(topPlainly.line), `and built from its file as it is, it differs there: ${topPlainly.line}`);
   // Under's division takes the stack 8 bytes under its box, and Poke then sets a word in them: the stack's own, put
   // back after the call on both sides, once the twin's stub says its swi
-  const under = async copy => {
+  const under = async (copy, replay = null) => {
     const result = await checkFile({
       original: opened.original, start: opened.start, copy: cartridge, file: PROGRAM,
       build: openBuild({ root: HERE, files: [PROGRAM, BIOS_FILE, biosWork], stacked: new Map([[PROGRAM, stacked], [BIOS_FILE, copy]]) }),
-      only: FUNCTIONS.Under, addressOf: name => NAMED.get(name) ?? null, options: { calls: 50, seconds: 2 },
+      only: FUNCTIONS.Under, addressOf: name => NAMED.get(name) ?? null, options: { calls: 50, seconds: 2 }, replay,
     });
     return result.functions?.find(f => f.name === 'Under') ?? { line: result.error ?? `no address for ${result.missing}` };
   };
@@ -285,6 +394,12 @@ try {
   check(said.kind === 'same', `with the library's stub, which says its swi, Under leaves the same memory as the original's: ${said.line}`);
   const quiet = await under(biosQuiet);
   check(quiet.kind === 'differs' && /at 0x03007[0-9A-F]{3}/.test(quiet.line), `with a stub that says nothing, it differs on the stack, in the 8 bytes the BIOS took: ${quiet.line}`);
+  // that call made again by itself (#2069), on the stack and with the registers it started with, which the run kept
+  check(quiet.began?.sp === opened.stack && quiet.began.begins?.kept.length === 8, `the run keeps where that call's stack started and what r4 to r11 held: 0x0${quiet.began?.sp?.toString(16).toUpperCase()}`);
+  const quietAgain = await under(biosQuiet, quiet.began);
+  check(quietAgain.kind === 'differs' && quietAgain.line === quiet.line, `made again by itself, it differs on the stack as the run said: ${quietAgain.line}`);
+  const saidAgain = await under(biosStacked, quiet.began);
+  check(saidAgain.kind === 'same', `and with the library's stub the same call leaves the same memory: ${saidAgain.line}`);
 } finally {
   opened.original.close();
 }

@@ -49,7 +49,7 @@ const AT = { location: 0x02, name: 0x03, byteSize: 0x0b, bitSize: 0x0d, lowPc: 0
  * A value is { const }, { symbol, add }, { param } (as it arrived), { sp } (an address in the frame, from the frame
  * base) or { unknown: why }; an unknown that is a register the function's caller left gives `caller` too.
  */
-export function stackMap(assemblyText) {
+export function stackMap(assemblyText, { keeps = new Map() } = {}) {
   const { code, codeLines, debugLines } = splitSections(assemblyText);
   const made = assemble(code.join('\n'));
   // Where each line of the code went: its section and the offset of its first byte.
@@ -81,7 +81,7 @@ export function stackMap(assemblyText) {
   const described = readInfo(debug);
   const words = new Map(made.relocations.filter(r => r.kind === 'word').map(r => [`${r.section}:${r.at}`, r]));
   const functions = {};
-  for (const fn of readFunctions(codeLines, made, where)) functions[fn.name] = mapFunction(fn, made, words, described.get(fn.name), rowAt);
+  for (const fn of readFunctions(codeLines, made, where)) functions[fn.name] = mapFunction(fn, made, words, described.get(fn.name), rowAt, keeps);
   return { functions, lines: rows };
 }
 
@@ -747,7 +747,12 @@ function isOwnValue(v, info, bytes = 4) {
 function exported(v, base, params, bytes = 4) {
   if ('const' in v) return { const: v.const };
   if ('symbol' in v) return { symbol: v.symbol, add: v.add };
-  if ('param' in v) return isOwnValue(v, params.get(v.param), bytes) ? { param: v.param } : unknown(describe(v));
+  if ('param' in v) {
+    if (isOwnValue(v, params.get(v.param), bytes)) return { param: v.param };
+    // a whole word's parameter with a number added, as a pointer to one of a struct's fields is, written whole (#2117)
+    if (v.add && !v.shl && v.bits === 32 && bytes === 4 && (params.get(v.param)?.bytes ?? 4) === 4) return { param: v.param, add: v.add };
+    return unknown(describe(v));
+  }
   if ('sp' in v) return base === null ? unknown('an address in the frame, whose base is unknown') : { sp: v.sp - base };
   if ('caller' in v) return { unknown: `the caller's ${v.caller}, as it was on entry`, caller: v.caller };
   return { unknown: v.unknown };
@@ -766,14 +771,19 @@ const registerList = text => {
 
 // What instruction `i` does to `state` ({ r: the sixteen registers, d: for each, the instructions that can have written
 // it last, -1 for none since entry, slots: the words of the arguments the caller left on the stack, by their offset
-// from the sp at entry }): { state, next }, the instructions that can come after it.
+// from the sp at entry, flags: what the last instruction to set the flags compared, when it was a cmp of a register
+// with a known number }): { state, next, edges }, the instructions that can come after it and, for those a branch
+// reaches only when the two were equal, the register and the number it holds there.
 // `record`, when given, hears of each store to the stack and each call.
 function transfer(ctx, i, state, record) {
   const { op, args } = ctx.instrs[i];
   const r = state.r.slice();
   let slots = state.slots;
-  const next = [];
-  const done = () => ({ state: { r, d: state.d.map((list, n) => (r[n] !== state.r[n] ? [i] : list)), slots }, next });
+  const next = [], edges = new Map();
+  // Every Thumb instruction but a branch, a store, a push or a call may set the flags as agbcc writes them, so only a
+  // cmp's are followed, up to the next instruction (#2119).
+  let flags = null;
+  const done = () => ({ state: { r, d: state.d.map((list, n) => (r[n] !== state.r[n] ? [i] : list)), slots, flags }, next, edges });
   const fall = () => { if (i + 1 < ctx.instrs.length) next.push(i + 1); };
   const reg = text => REGISTERS[text.trim().replace(/!$/, '').toLowerCase()];
   // a number: #n, or in a routine written the newer way any sum of numbers and names given one
@@ -853,7 +863,12 @@ function transfer(ctx, i, state, record) {
       set(d, logic(op, read(x), read(y)));
       break;
     }
-    case 'cmp': case 'cmn': case 'tst':
+    case 'cmp': {
+      const n = reg(args[0]), with_ = read(args[1]);
+      if (n !== undefined && n < 8 && 'const' in with_) flags = { reg: n, equal: with_.const };
+      break;
+    }
+    case 'cmn': case 'tst':
       break;
     case 'ldr': case 'ldrh': case 'ldrb': case 'ldrsh': case 'ldsh': case 'ldrsb': case 'ldsb': {
       if (args[1].trim().startsWith('=')) {
@@ -915,7 +930,8 @@ function transfer(ctx, i, state, record) {
       if (record) record({ kind: 'call', i, callee: through ? null : name, through, target: through ? r[REGISTERS[through]] : undefined, r: r.slice(), d: state.d });
       const what = through ? `the function in ${through}` : name;
       r[0] = unknown(`what ${what} returns`);
-      for (const n of [1, 2, 3, 12, LR]) r[n] = unknown(`changed by the call to ${what}`);
+      const kept = through ? [] : ctx.keeps?.(name) ?? [];
+      for (const n of [1, 2, 3, 12, LR]) if (!kept.includes(n)) r[n] = unknown(`changed by the call to ${what}`);
       // what the call can't reach: in a routine, its own frame above where the call starts
       slots = ctx.routine?.ownFrame && 'sp' in r[SP] ? Object.fromEntries(Object.entries(slots).filter(([at]) => +at < 0 && +at >= r[SP].sp)) : {};
       break;
@@ -926,11 +942,18 @@ function transfer(ctx, i, state, record) {
     case 'bx':
       return done();
     case 'swi':
-      for (const n of [0, 1, 2, 3, 12]) r[n] = unknown('changed by the BIOS');
+      // mGBA's BIOS pushes r2 as a swi starts and pops it as it ends (hle-bios.s), and its routines give back in r0, r1
+      // and r3 (#2120)
+      for (const n of [0, 1, 3, 12]) r[n] = unknown('changed by the BIOS');
       break;
     default:
       if (CONDITIONAL.test(op)) {
         jumpTo(args[0]);
+        flags = state.flags ?? null;
+        // After cmp rN, #k, a beq goes to its label and a bne falls through only when rN is k, all 32 bits of it,
+        // as a switch's case is reached (#2119). Where both ways lead to the same instruction, neither says it.
+        const target = next[0], equal = op === 'beq' ? target : op === 'bne' ? i + 1 : undefined;
+        if (flags && target !== undefined && target !== i + 1 && equal !== undefined && equal < ctx.instrs.length) edges.set(equal, flags);
         break;
       }
       ctx.note(`${op}, which the map doesn't read`);
@@ -943,10 +966,20 @@ function transfer(ctx, i, state, record) {
 function joinStates(a, b) {
   const slots = {};
   for (const [at, v] of Object.entries(a.slots)) if (b.slots[at] && same(v, b.slots[at])) slots[at] = v;
-  return { r: a.r.map((v, n) => join(v, b.r[n])), d: a.d.map((list, n) => [...new Set([...list, ...b.d[n]])].sort((x, y) => x - y)), slots };
+  return { r: a.r.map((v, n) => join(v, b.r[n])), d: a.d.map((list, n) => [...new Set([...list, ...b.d[n]])].sort((x, y) => x - y)), slots, flags: same(a.flags ?? null, b.flags ?? null) ? a.flags ?? null : null };
 }
 
-function mapFunction(fn, made, words, info, rowAt) {
+// The state a branch hands to `to`: on the way the compared register equals the number, it holds that number. The
+// instructions that can have written it last stay as they were, as the branch writes nothing.
+function along(state, edges, to) {
+  const known = edges?.get(to);
+  if (!known) return state;
+  const r = state.r.slice();
+  r[known.reg] = constant(known.equal);
+  return { ...state, r };
+}
+
+function mapFunction(fn, made, words, info, rowAt, keeps = new Map()) {
   const notes = [];
   const index = new Map(fn.instrs.map((ins, i) => [ins.at, i]));
   const size = made.sizes.get(fn.name), end = size === undefined ? Infinity : fn.start + size;
@@ -956,6 +989,8 @@ function mapFunction(fn, made, words, info, rowAt) {
     start: fn.start,
     note: text => { if (!notes.includes(text)) notes.push(text); },
     isFunction: name => !!made.symbols.get(name)?.function,
+    // the registers of r1 to r3 a function of another file leaves as they were, as a shared library's map says (#2120)
+    keeps: name => keeps.get(name) ?? [],
     target: name => {
       const symbol = made.symbols.get(name);
       return symbol && symbol.section === fn.section ? index.get(symbol.at) : undefined;
@@ -1000,9 +1035,10 @@ function mapFunction(fn, made, words, info, rowAt) {
   while (waiting.size) {
     const i = Math.min(...waiting);
     waiting.delete(i);
-    const { state, next } = transfer(ctx, i, states[i], null);
+    const { state, next, edges } = transfer(ctx, i, states[i], null);
     for (const to of next) {
-      const merged = states[to] ? joinStates(states[to], state) : state;
+      const given = along(state, edges, to);
+      const merged = states[to] ? joinStates(states[to], given) : given;
       if (!states[to] || !same(merged, states[to])) {
         states[to] = merged;
         waiting.add(to);
@@ -1059,7 +1095,10 @@ function mapFunction(fn, made, words, info, rowAt) {
   states.forEach((state, i) => { if (state) transfer(ctx, i, state, record); });
 
   const start = { bytes: last < 0 ? 0 : fn.instrs[last].at + 2 - fn.start, loads: fn.instrs.slice(0, last + 1).some(ins => ins.op === 'ldr') };
-  const map = { pushes, frame: frameBytes, frameBase: base, params: paramList, locals: info?.locals ?? [], registers: info?.registers ?? [], start, calls, stores };
+  // which of r1 to r3 it leaves as they were: none of its instructions writes one before any of its returns (#2120)
+  const returns = fn.instrs.map((ins, i) => (states[i] && (ins.op === 'bx' || (ins.op === 'pop' && registerList(ins.args.join(',')).includes(PC))) ? states[i] : null)).filter(Boolean);
+  const leaves = returns.length ? [1, 2, 3].filter(n => returns.every(s => s.d[n].length === 1 && s.d[n][0] === -1)) : [];
+  const map = { pushes, frame: frameBytes, frameBase: base, params: paramList, locals: info?.locals ?? [], registers: info?.registers ?? [], start, calls, stores, leaves };
   if (notes.length) map.notes = notes;
   return map;
 }
@@ -1194,9 +1233,10 @@ function mapRoutine(fn, made, words, fixed, constants) {
   while (waiting.size) {
     const i = Math.min(...waiting);
     waiting.delete(i);
-    const { state, next } = step(i, states[i], null);
+    const { state, next, edges } = step(i, states[i], null);
     for (const to of next) {
-      const merged = states[to] ? joinStates(states[to], state) : state;
+      const given = along(state, edges, to);
+      const merged = states[to] ? joinStates(states[to], given) : given;
       if (!states[to] || !same(merged, states[to])) {
         states[to] = merged;
         waiting.add(to);

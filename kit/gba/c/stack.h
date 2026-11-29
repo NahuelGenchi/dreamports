@@ -100,7 +100,9 @@ uint32_t gba_stack_asm_enter(const gba_asm *routine);
 /** The twin reaches anchor `anchor`: the routine's stores since the last anchor reached, with `values`. */
 void gba_stack_asm_at(int anchor, const uint64_t *values);
 /** The running routine's caller's register `reg` as it started (14 for where it goes back to), its stack pointer then
- *  with `offset` added, and `bytes` of the Dreamport's own memory at the console's address `at`, the work memory's. */
+ *  with `offset` added, and `bytes` of the Dreamport's own memory at the console's address `at`, the work memory's.
+ *  The first is the running function's too, a twin in C, as one keeps its caller's high register in a low one, and a
+ *  BIOS stub's r2 as it was called (#2120). */
 uint64_t gba_stack_asm_caller(int reg);
 uint64_t gba_stack_asm_sp(int32_t offset);
 uint64_t gba_stack_peek(uint32_t at, int bytes);
@@ -116,8 +118,9 @@ void gba_stack_asm_unpaired(void);
  *  the reference emulator's BIOS has it (mGBA's hle-bios.s): r2 and lr as the stub was called, 8 bytes under it, and
  *  then what the call's own routine saves, a copy's (CpuSet, 11) r4, r5 and where it goes back to in the BIOS, a fast
  *  copy's (CpuFastSet, 12) r4 to r10 and the same, and a wait's (IntrWait, 4, and VBlankIntrWait, 5) r2, r3 and the
- *  same. `r2` is what r2 holds at the swi, or GBA_STACK_NONE where the stub's C doesn't give it. The stack pointer is
- *  where it was afterwards, and the lowest it went is as far down as the BIOS took it. */
+ *  same. `r2` is what r2 holds at the swi, or GBA_STACK_NONE where the stub's C doesn't give it, and then it's r2 as
+ *  the stub was called, which a stub that gives none hands on as it is (#2120). The stack pointer is where it was
+ *  afterwards, and the lowest it went is as far down as the BIOS took it. */
 void gba_stack_swi(int number, uint64_t r2);
 
 #endif

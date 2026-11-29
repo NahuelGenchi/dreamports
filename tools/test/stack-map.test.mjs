@@ -19,9 +19,40 @@ test('two paths that bring different values to a register give unknown, and agre
 });
 
 test('a loop that changes a register makes it unknown after, and one it leaves keeps its value', () => {
-  const fn = stackMap(one('f', `\tpush\t{r4, r5, lr}\n\tldr\tr5, .L9\n\tmov\tr4, #0x3\n.L2:\n\tsub\tr4, r4, #0x1\n\tcmp\tr4, #0\n\tbne\t.L2\n\tbl\tg\n\tpop\t{r4, r5}\n\tpop\t{r0}\n\tbx\tr0\n\t.align\t2, 0\n.L9:\n\t.word\tgThing+0x8`)).functions.f;
+  const fn = stackMap(one('f', `\tpush\t{r4, r5, lr}\n\tldr\tr5, .L9\n\tmov\tr4, #0x3\n.L2:\n\tsub\tr4, r4, #0x1\n\tcmp\tr4, #0\n\tbgt\t.L2\n\tbl\tg\n\tpop\t{r4, r5}\n\tpop\t{r0}\n\tbx\tr0\n\t.align\t2, 0\n.L9:\n\t.word\tgThing+0x8`)).functions.f;
   assert.ok(fn.calls[0].regs.r4.unknown);
   assert.deepEqual(fn.calls[0].regs.r5, { symbol: 'gThing', add: 8 });
+});
+
+test('after a cmp with a number, the way a beq or a bne knows the two equal has the number in the register, and no other way', () => {
+  const fn = stackMap(one('f', [
+    '\tpush\t{r4, lr}', '\tldr\tr4, [r0]',
+    '\tcmp\tr4, #0x1', '\tbeq\t.L2', '\tcmp\tr4, #0x3', '\tbne\t.L3',
+    '\tbl\tg', '\tb\t.L4',
+    '.L2:', '\tbl\th', '\tb\t.L4',
+    // an instruction between the cmp and the branch may set the flags itself
+    '.L3:', '\tcmp\tr4, #0x5', '\tadd\tr1, r1, #0x1', '\tbeq\t.L6', '\tb\t.L4',
+    '.L6:', '\tbl\tk',
+    '.L4:', '\tbl\tm',
+    // a branch to the next instruction goes there either way
+    '\tcmp\tr4, #0x7', '\tbeq\t.L7', '.L7:', '\tbl\tn',
+    '\tpop\t{r4}', '\tpop\t{r0}', '\tbx\tr0',
+  ].join('\n'))).functions.f;
+  const at = callee => fn.calls.find(c => c.callee === callee).regs.r4;
+  assert.deepEqual(at('g'), { const: 3 }, 'a bne falls through');
+  assert.deepEqual(at('h'), { const: 1 }, 'a beq goes to its label');
+  assert.ok(at('k').unknown, 'with an add between');
+  assert.ok(at('m').unknown, 'where the ways meet');
+  assert.ok(at('n').unknown, 'with both ways to the same place');
+});
+
+test('a swi leaves r2, a function says which of r1 to r3 it leaves, and a call of another file\'s that leaves r2 keeps it', () => {
+  const stub = stackMap(one('s', '\tswi\t6\n\tbx\tlr')).functions.s;
+  assert.deepEqual(stub.leaves, [2]);
+  assert.deepEqual(stackMap(one('w', '\tmov\tr2, #0\n\tswi\t5\n\tbx\tlr')).functions.w.leaves, []);
+  const caller = keeps => stackMap(one('f', '\tpush\t{r4, lr}\n\tldr\tr2, .L9\n\tbl\ts\n\tbl\tg\n\tpop\t{r4}\n\tpop\t{r0}\n\tbx\tr0\n\t.align\t2, 0\n.L9:\n\t.word\tgThing'), { keeps }).functions.f.calls;
+  assert.deepEqual(caller(new Map([['s', [2]]]))[1].args.r2, { symbol: 'gThing', add: 0 }, 'kept through s');
+  assert.ok(caller(new Map())[1].args.r2.unknown, 'changed by any other call');
 });
 
 test('a high register saved through a low one is pushed as itself, and the frame is what comes after', () => {

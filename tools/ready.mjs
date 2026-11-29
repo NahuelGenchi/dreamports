@@ -1,5 +1,5 @@
 // npm run dp -- ready <game> [--no-worse] [--task <function or task>]: everything a step has to pass before it goes out, in one go: the port map,
-// every recording, `npm run check` and `npm run build`. For a version made a function at a time (lib/proofs.mjs) it
+// the notes' check, before anything is played, every recording, `npm run check` and `npm run build`. For a version made a function at a time (lib/proofs.mjs) it
 // goes by each function's proof too: every proof kept has to hold still, and with --task, a function's address or a
 // task's name, each function of that task has to have its proof (`npm run dp -- proofs <version> --check`). Such a
 // version with no recording yet, as a new game has while its first functions are proven, has nothing to play, which is said. With --no-worse, which `update` gives it for a merge, and for a version made a function at a time, which plays its game's recordings only as far as its proven functions go, recordings
@@ -7,9 +7,10 @@
 // the whole of it kept in .dreamports/ready/, as their full output costs an agent thousands of tokens on every request after it.
 
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { REPO, LOCAL } from './lib/paths.mjs';
+import { gameAt, mainBase, stepClips } from './lib/clips.mjs';
 import { merging } from './lib/merge-main.mjs';
 import { DIFFERS_AS_BEFORE } from './lib/as-before.mjs';
 import { asksForProofs, groupNamed } from './lib/proofs.mjs';
@@ -22,6 +23,19 @@ const KEPT_LINES = 30;
 
 const npm = script => (process.env.npm_execpath ? [process.execPath, [process.env.npm_execpath, 'run', script]] : ['npm', ['run', script], { shell: process.platform === 'win32' }]);
 const tool = (...args) => [process.execPath, [join(REPO, 'tools', 'dp.mjs'), ...args]];
+
+// the report prove wrote beside each recording's clip, in .dreamports/results/<game>/<recording>/
+function reportsOf(game) {
+  const results = join(LOCAL, 'results', game);
+  if (!existsSync(results)) return [];
+  return readdirSync(results).map(recording => {
+    try {
+      return JSON.parse(readFileSync(join(results, recording, 'report.json'), 'utf8'));
+    } catch {
+      return null;
+    }
+  }).filter(Boolean);
+}
 
 export async function run(args) {
   const at = args.indexOf('--task'), task = at < 0 ? null : args[at + 1];
@@ -44,6 +58,14 @@ export async function run(args) {
   step('port map', tool('portmap', game));
   // a version made a function at a time: its proofs hold, and its task's functions each have one
   if (asksForProofs(game)) step('proofs', tool('proofs', game, '--check', ...(task ? ['--task', task] : [])));
+  // a note the notes check refuses fails `npm run check` at the end, once every recording has played, and the proof
+  // then runs a second time. It takes a second and nothing the proof writes changes what it finds, so it's said here,
+  // and nothing is played until the notes are right (#2062)
+  step('notes', tool('notes', '--check'));
+  if (failed.includes('notes')) {
+    console.log(`Not ready: ${failed.join(', ')}. Nothing was played: put the notes right and run it again.`);
+    return 1;
+  }
   // what the recordings found is the point, so it shows as prove says it: in full where there's news, and summed up
   // where a recording came out as when last proven. Frames that differ fail the step
   // a game made a function at a time can have functions proven before any of it plays, and then nothing to play yet
@@ -52,6 +74,19 @@ export async function run(args) {
   const proved = nothingToPlay ? { status: 0 } : spawnSync(...tool('prove', game), { cwd: REPO, stdio: 'inherit' });
   const asBefore = (noWorse || asksForProofs(game)) && proved.status === DIFFERS_AS_BEFORE;
   if (proved.status !== 0 && !asBefore) failed.push('prove');
+  // a step whose every clip of what it changed breaks a rule has nothing share would publish, which share says only
+  // after the work is committed and main brought in, a whole proof later: said here, from prove's own measures (#2082)
+  // only for a game main has already, as share asks no clip of a game's first entry, which nobody can play yet (#1032)
+  const base = nothingToPlay ? null : mainBase();
+  if (base && gameAt(base, game.split('/')[0])) {
+    const clips = stepClips(reportsOf(game), file => (existsSync(join(REPO, file)) ? readFileSync(join(REPO, file), 'utf8') : null));
+    if (clips.none) {
+      failed.push('clips');
+      console.log(`clips: ${clips.changed === 1 ? 'the one clip of what this step changed breaks' : `none of the ${clips.changed} clips of what this step changed keeps`} the rules of a clip, so share would publish nothing. `
+        + `The nearest, of ${clips.broken.length}:\n${clips.broken.slice(0, 3).map(clip => `  ${clip.recording}: ${clip.problems.join(' ')}`).join('\n')}\n`
+        + 'Change a recording, or add one, until its clip keeps them: npm run dp -- prove <version> <recording>, without --quick, makes its clip and says the same.');
+    } else if (clips.changed) console.log(`clips: ${clips.good} of the ${clips.changed} that show what this step changed ${clips.good === 1 ? 'keeps' : 'keep'} the rules.`);
+  }
   // a task that is a part of the game is done once the part is proven by its recording too (lib/part-functions.mjs)
   const part = task && readCodeMap(game) ? groupNamed(tasksOf(game, readCodeMap(game)), task) : null;
   if (part?.part && !readProof(game)?.gameplay?.parts?.some(each => each.name === part.name && each.proven)) {
