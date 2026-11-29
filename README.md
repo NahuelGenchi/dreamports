@@ -111,6 +111,27 @@ See the [status of every Dreamport](docs/STATUS.md): how much of each game is po
 
 Code that many games of a console share is written once and proven in each: [the maps of shared code](docs/STATUS.md#shared-code) show how much of each console's is proven.
 
+Every Dreamport is made on its console's kit, the code all the games of one console share. These are the consoles so far. Anyone can help with a kit, and when someone asks for a game on a console that has none, its kit is started first.
+
+<!-- The proof tools write this table from kit/: npm run dp -- kit --write. -->
+
+| Console | Its kit | Help with it |
+| :--- | :--- | :--- |
+| Game Boy Advance | [`kit/gba/`](kit/gba/README.md) | [Open tasks](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-gba) |
+| NES | [`kit/nes/`](kit/nes/c/README.md) | [Open tasks](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-nes) |
+| Super Nintendo | [`kit/snes/`](kit/snes/c/README.md) | [Open tasks](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-snes) |
+| Game Boy | [`kit/gbc/`](kit/gbc/c/README.md), the Game Boy Color's | [Open tasks](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-gbc) |
+| Game Boy Color | [`kit/gbc/`](kit/gbc/c/README.md) | [Open tasks](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-gbc) |
+| Mega Drive | Not started yet | [Open tasks](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-md) |
+| Nintendo 64 | [`kit/n64/`](kit/n64/c/README.md) | [Open tasks](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-n64) |
+| PlayStation | [`kit/ps1/`](kit/ps1/c/README.md) | [Open tasks](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-ps1) |
+| PlayStation 2 | [`kit/ps2/`](kit/ps2/c/README.md) | [Open tasks](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-ps2) |
+| Nintendo GameCube | [`kit/gamecube/`](kit/gamecube/c/README.md) | [Open tasks](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-gamecube) |
+| Nintendo DS | [`kit/nds/`](kit/nds/c/README.md) | [Open tasks](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-nds) |
+| PlayStation Portable | [`kit/psp/`](kit/psp/c/README.md) | [Open tasks](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-psp) |
+
+<!-- End of the table of kits. -->
+
 The work on Dreamports itself is tracked in [milestones](https://github.com/NahuelGenchi/dreamports/milestones).
 
 ## The golden rule: bring your own game

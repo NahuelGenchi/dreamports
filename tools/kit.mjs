@@ -9,21 +9,33 @@
 // tools don't know yet is named with --name, and <console> is then its kit's new folder. The kits come from this
 // folder, and the tasks from the repository's issues, through the GitHub CLI. --repo reads and opens them in another
 // copy of the repository, such as a fork that tries the claims workflow.
+//
+// --write writes the table of kits in README.md, docs/STATUS.md and games/README.md, between the lines that mark it:
+// each console the tools know, its kit's folder with its guide, or that it has none yet, and a link to its kit's open
+// tasks (#2127). It comes from kit/consoles.js and the folders in kit/ alone, so no game's pull request changes it,
+// and --check, which `npm run check` runs, changes nothing and fails when one of them is out of date.
 
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { CONSOLES, consoleOf } from './consoles.mjs';
 import { UPSTREAM, api as github } from './lib/github.mjs';
 import { REPO } from './lib/paths.mjs';
-import { KIT, freeKitTasks, kitName, kitTaskName, kitTaskText, kitTaskTitle, kitsIn } from '../src/lib/kits.mjs';
+import { KIT, freeKitTasks, kitLabel, kitName, kitTaskName, kitTaskText, kitTaskTitle, kitsIn } from '../src/lib/kits.mjs';
 
-const USAGE = 'Usage: npm run dp -- kit [<console>] [--task "<what it is>" --done "<what shows it\'s finished>" [--for "<game>"] [--name "<console\'s name>"] [--yes]] [--repo <owner/name>]';
+const USAGE = 'Usage: npm run dp -- kit [--write|--check] | [<console>] [--task "<what it is>" --done "<what shows it\'s finished>" [--for "<game>"] [--name "<console\'s name>"] [--yes]] [--repo <owner/name>]';
 const NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 // the console the tools' own tests run on, which was never made and has no kit to make
 const MADE_UP = 'made-up';
 const key = text => String(text ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 
 export async function run(args, { api = github, folder = REPO, log = console.log } = {}) {
+  if (args.includes('--write') || args.includes('--check')) {
+    if (args.length > 1) throw new Error(USAGE);
+    const check = args[0] === '--check', stale = writeTables({ check, folder });
+    if (check && stale.length) throw new Error(`The table of kits is out of date in ${stale.join(', ')}: npm run dp -- kit --write writes it again.`);
+    log(check ? 'The table of kits is up to date everywhere it is.' : stale.length ? `Updated the table of kits in ${stale.join(', ')}.` : 'The table of kits was already up to date.');
+    return 0;
+  }
   const { rest, repo = UPSTREAM, task, done, game, name, yes = false } = options(args);
   let kits = null;
   try {
@@ -126,6 +138,46 @@ export function whichConsole(words, kits, named = null) {
 export function standOf(id, folder = REPO) {
   const isKnown = Boolean(CONSOLES[id]) && id !== MADE_UP;
   return { known: isKnown, emulator: isKnown && (id === 'gba' || Boolean(consoleOf(id).core)), inC: existsSync(join(folder, 'kit', kitFolderOf(id), 'c')) };
+}
+
+// the files with the table of kits, each with the way from it to the repository's top, and the lines that mark it
+const TABLES = [['README.md', ''], ['docs/STATUS.md', '../'], ['games/README.md', '../']];
+export const TABLE_START = '<!-- The proof tools write this table from kit/: npm run dp -- kit --write. -->';
+export const TABLE_END = '<!-- End of the table of kits. -->';
+
+/**
+ * The table of kits, as Markdown: a row for each console the tools know, with its kit's folder, linked to its guide,
+ * or that it has none yet, and its kit's open tasks on GitHub. `up` is the way from the file to the repository's top.
+ */
+export function kitsTable(up = '', folder = REPO, repo = UPSTREAM) {
+  const rows = known().map(id => {
+    const kit = kitFolderOf(id), stand = standOf(id, folder);
+    const guide = ['README.md', 'c/README.md'].find(file => existsSync(join(folder, 'kit', kit, file)));
+    const named = guide ? `[\`kit/${kit}/\`](${up}kit/${kit}/${guide})` : `\`kit/${kit}/\``;
+    const where = !stand.inC ? 'Not started yet' : `${named}${kit === id ? '' : `, the ${CONSOLES[kit].name}'s`}`;
+    const tasks = `https://github.com/${repo}/issues?q=${encodeURIComponent(`is:issue state:open label:${kitLabel(kit)}`)}`;
+    return `| ${CONSOLES[id].name} | ${where} | [Open tasks](${tasks}) |`;
+  });
+  return ['| Console | Its kit | Help with it |', '| :--- | :--- | :--- |', ...rows].join('\n');
+}
+
+/**
+ * Writes the table of kits in each file that has it, or only compares them with `check`: the files that changed, or
+ * would. Throws when a file has lost the lines that mark its table.
+ */
+export function writeTables({ check = false, folder = REPO } = {}) {
+  const stale = [];
+  for (const [file, up] of TABLES) {
+    const at = join(folder, file), text = readFileSync(at, 'utf8');
+    const start = text.indexOf(TABLE_START), end = text.indexOf(TABLE_END);
+    if (start < 0 || end < start) throw new Error(`${file} has lost the lines that mark its table of kits:\n${TABLE_START}\n${TABLE_END}`);
+    // blank lines around the table, so GitHub doesn't read the lines that mark it as part of it
+    const next = `${text.slice(0, start + TABLE_START.length)}\n\n${kitsTable(up, folder)}\n\n${text.slice(end)}`;
+    if (next === text) continue;
+    stale.push(file);
+    if (!check) writeFileSync(at, next);
+  }
+  return stale;
 }
 
 const holderOf = task => (task.assignees?.length ? `@${task.assignees.map(person => person.login).join(', @')}` : 'free');
