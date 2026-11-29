@@ -424,6 +424,17 @@
     "UpdateBgAnimationTiles": "080025B0",
     "UpdateCamera": "0803E3DC",
     "RenderMetatileLayers": "0803E690",
-    "StageBgUpdate_Zone1Acts12": "0803E758"
+    "StageBgUpdate_Zone1Acts12": "0803E758",
+    "Task_CraneClaw7": "0808A2F9",
+    "Task_Mole2": "0807143D",
+    "Task_FireballExtinguish": "08070E69",
+    "CreateFireballSparks": "08070F90",
+    "Task_HookRail_Type1_2": "0808658D",
+    "Task_HookRail_Type0_2": "080869C9",
+    "Task_HookRail_Type2": "08086EAD",
+    "Task_PipeExit": "080960A9",
+    "Task_SwingingHook": "08087641",
+    "Task_SwingRope": "0808852D",
+    "Task_SenbonInit": "080707D5"
   }
 }
