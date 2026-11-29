@@ -2,6 +2,11 @@
   "addresses": {
     "boot_choice": "003CF900",
     "boot_chosen": "001009F0",
-    "boot_unchosen": "00100BB8"
+    "boot_unchosen": "00100BB8",
+    "boot_tones": "003D0A80",
+    "boot_object_table": "003AA258",
+    "table_003BB008": "003BB008",
+    "table_003C42E8": "003C42E8",
+    "value_003D3E68": "003D3E68"
   }
 }
