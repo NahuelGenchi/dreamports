@@ -4,7 +4,7 @@ import { linkSync, mkdirSync, rmSync, symlinkSync } from 'node:fs';
 import { basename, extname, join, resolve } from 'node:path';
 import { threadId } from 'node:worker_threads';
 import { LOCAL } from '../lib/paths.mjs';
-import { playReference, runReference } from '../lib/run-reference.mjs';
+import { playReference, removeOnceFree, runReference } from '../lib/run-reference.mjs';
 import { checkSizes } from '../lib/screens.mjs';
 import { HOST, OPENGL, buildReference, coreFile, coreSystem, systemFolder } from './build.mjs';
 
@@ -23,7 +23,7 @@ function plainlyNamed(copy, run) {
     for (const make of [symlinkSync, linkSync]) {
       try {
         make(resolve(copy), link);
-        return { path: basename(link), done: () => rmSync(link, { force: true }) };
+        return { path: basename(link), done: () => removeOnceFree(link) };
       } catch {
         // the other kind, or at worst the name it has
       }
