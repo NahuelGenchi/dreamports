@@ -771,14 +771,19 @@ const registerList = text => {
 
 // What instruction `i` does to `state` ({ r: the sixteen registers, d: for each, the instructions that can have written
 // it last, -1 for none since entry, slots: the words of the arguments the caller left on the stack, by their offset
-// from the sp at entry }): { state, next }, the instructions that can come after it.
+// from the sp at entry, flags: what the last instruction to set the flags compared, when it was a cmp of a register
+// with a known number }): { state, next, edges }, the instructions that can come after it and, for those a branch
+// reaches only when the two were equal, the register and the number it holds there.
 // `record`, when given, hears of each store to the stack and each call.
 function transfer(ctx, i, state, record) {
   const { op, args } = ctx.instrs[i];
   const r = state.r.slice();
   let slots = state.slots;
-  const next = [];
-  const done = () => ({ state: { r, d: state.d.map((list, n) => (r[n] !== state.r[n] ? [i] : list)), slots }, next });
+  const next = [], edges = new Map();
+  // Every Thumb instruction but a branch, a store, a push or a call may set the flags as agbcc writes them, so only a
+  // cmp's are followed, up to the next instruction (#2119).
+  let flags = null;
+  const done = () => ({ state: { r, d: state.d.map((list, n) => (r[n] !== state.r[n] ? [i] : list)), slots, flags }, next, edges });
   const fall = () => { if (i + 1 < ctx.instrs.length) next.push(i + 1); };
   const reg = text => REGISTERS[text.trim().replace(/!$/, '').toLowerCase()];
   // a number: #n, or in a routine written the newer way any sum of numbers and names given one
@@ -858,7 +863,12 @@ function transfer(ctx, i, state, record) {
       set(d, logic(op, read(x), read(y)));
       break;
     }
-    case 'cmp': case 'cmn': case 'tst':
+    case 'cmp': {
+      const n = reg(args[0]), with_ = read(args[1]);
+      if (n !== undefined && n < 8 && 'const' in with_) flags = { reg: n, equal: with_.const };
+      break;
+    }
+    case 'cmn': case 'tst':
       break;
     case 'ldr': case 'ldrh': case 'ldrb': case 'ldrsh': case 'ldsh': case 'ldrsb': case 'ldsb': {
       if (args[1].trim().startsWith('=')) {
@@ -936,6 +946,11 @@ function transfer(ctx, i, state, record) {
     default:
       if (CONDITIONAL.test(op)) {
         jumpTo(args[0]);
+        flags = state.flags ?? null;
+        // After cmp rN, #k, a beq goes to its label and a bne falls through only when rN is k, all 32 bits of it,
+        // as a switch's case is reached (#2119). Where both ways lead to the same instruction, neither says it.
+        const target = next[0], equal = op === 'beq' ? target : op === 'bne' ? i + 1 : undefined;
+        if (flags && target !== undefined && target !== i + 1 && equal !== undefined && equal < ctx.instrs.length) edges.set(equal, flags);
         break;
       }
       ctx.note(`${op}, which the map doesn't read`);
@@ -948,7 +963,17 @@ function transfer(ctx, i, state, record) {
 function joinStates(a, b) {
   const slots = {};
   for (const [at, v] of Object.entries(a.slots)) if (b.slots[at] && same(v, b.slots[at])) slots[at] = v;
-  return { r: a.r.map((v, n) => join(v, b.r[n])), d: a.d.map((list, n) => [...new Set([...list, ...b.d[n]])].sort((x, y) => x - y)), slots };
+  return { r: a.r.map((v, n) => join(v, b.r[n])), d: a.d.map((list, n) => [...new Set([...list, ...b.d[n]])].sort((x, y) => x - y)), slots, flags: same(a.flags ?? null, b.flags ?? null) ? a.flags ?? null : null };
+}
+
+// The state a branch hands to `to`: on the way the compared register equals the number, it holds that number. The
+// instructions that can have written it last stay as they were, as the branch writes nothing.
+function along(state, edges, to) {
+  const known = edges?.get(to);
+  if (!known) return state;
+  const r = state.r.slice();
+  r[known.reg] = constant(known.equal);
+  return { ...state, r };
 }
 
 function mapFunction(fn, made, words, info, rowAt) {
@@ -1005,9 +1030,10 @@ function mapFunction(fn, made, words, info, rowAt) {
   while (waiting.size) {
     const i = Math.min(...waiting);
     waiting.delete(i);
-    const { state, next } = transfer(ctx, i, states[i], null);
+    const { state, next, edges } = transfer(ctx, i, states[i], null);
     for (const to of next) {
-      const merged = states[to] ? joinStates(states[to], state) : state;
+      const given = along(state, edges, to);
+      const merged = states[to] ? joinStates(states[to], given) : given;
       if (!states[to] || !same(merged, states[to])) {
         states[to] = merged;
         waiting.add(to);
@@ -1199,9 +1225,10 @@ function mapRoutine(fn, made, words, fixed, constants) {
   while (waiting.size) {
     const i = Math.min(...waiting);
     waiting.delete(i);
-    const { state, next } = step(i, states[i], null);
+    const { state, next, edges } = step(i, states[i], null);
     for (const to of next) {
-      const merged = states[to] ? joinStates(states[to], state) : state;
+      const given = along(state, edges, to);
+      const merged = states[to] ? joinStates(states[to], given) : given;
       if (!states[to] || !same(merged, states[to])) {
         states[to] = merged;
         waiting.add(to);
