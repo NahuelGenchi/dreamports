@@ -12,7 +12,7 @@ Both numbers are of the game's version in C, the language every Dreamport is wri
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | [Ghosts'n Goblins](../games/ghosts-n-goblins/c/) | NES | [48.08%](https://github.com/NahuelGenchi/dreamports/issues/977) | [42.86%, 6 of 14 parts](../.github/readme/progress/ghosts-n-goblins-c.svg) | [klaudito70](https://github.com/klaudito70) | [▶&nbsp;Play](https://dreamports.net/play/ghosts-n-goblins/) |
 | [Sonic Battle](../games/sonic-battle/c/) | Game Boy Advance | [31.27%](https://github.com/NahuelGenchi/dreamports/issues/123) | [9.12%, 7 of 20 parts](../.github/readme/progress/sonic-battle-c.svg) | [NahuelGenchi](https://github.com/NahuelGenchi) | [▶&nbsp;Play](https://dreamports.net/play/sonic-battle/) |
-| [Sonic Advance](../games/sonic-advance/c/) | Game Boy Advance | [14.16%](https://github.com/NahuelGenchi/dreamports/issues/146) | [7.93%, 7 of 40 parts](../.github/readme/progress/sonic-advance-c.svg) | [NahuelGenchi](https://github.com/NahuelGenchi) | [▶&nbsp;Play](https://dreamports.net/play/sonic-advance/) |
+| [Sonic Advance](../games/sonic-advance/c/) | Game Boy Advance | [14.84%](https://github.com/NahuelGenchi/dreamports/issues/146) | [8.22%, 7 of 40 parts](../.github/readme/progress/sonic-advance-c.svg) | [NahuelGenchi](https://github.com/NahuelGenchi) | [▶&nbsp;Play](https://dreamports.net/play/sonic-advance/) |
 | [Mega Man](../games/mega-man/c/) | NES | [2.32%](https://github.com/NahuelGenchi/dreamports/issues/671) | [7.69%, 1 of 13 parts](../.github/readme/progress/mega-man-c.svg) | [NahuelGenchi](https://github.com/NahuelGenchi) | [▶&nbsp;Play](https://dreamports.net/play/mega-man/) |
 | [Sonic Advance 3](../games/sonic-advance-3/c/) | Game Boy Advance | [0.46%](https://github.com/NahuelGenchi/dreamports/issues/295) | [0.56%, 1 of 67 parts](../.github/readme/progress/sonic-advance-3-c.svg) | [NahuelGenchi](https://github.com/NahuelGenchi) | [▶&nbsp;Play](https://dreamports.net/play/sonic-advance-3/) |
 | [The Sims](../games/the-sims/c/) | PlayStation 2 | [0%](https://github.com/NahuelGenchi/dreamports/issues/1817) | [0%, 0 of 13 parts](../.github/readme/progress/the-sims-c.svg) | [SofiaGenchi](https://github.com/SofiaGenchi) | [▶&nbsp;Play](https://dreamports.net/play/the-sims/) |
@@ -27,7 +27,7 @@ Some code is in many games of a console without any of them having written it: t
 
 <!-- The proof tools draw these maps from the kit's shared libraries: npm run dp -- readme. -->
 
-![Game Boy Advance: 99.73% of its known shared code proven, 7,402 of 7,422 bytes and 117 of 119 functions, in 4 libraries, taken by 1 game.](../.github/readme/progress/shared.gba.svg)
+![Game Boy Advance: 99.73% of its known shared code proven, 7,406 of 7,426 bytes and 118 of 120 functions, in 4 libraries, taken by 1 game.](../.github/readme/progress/shared.gba.svg)
 
 ![PlayStation: 0% of its known shared code proven, 0 of 107,560 bytes and 0 of 523 functions, in 10 libraries, taken by 0 games.](../.github/readme/progress/shared.ps1.svg)
 
