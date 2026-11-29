@@ -250,6 +250,9 @@ static uint32_t pushed(uint32_t at, int has, uint32_t v) {
 
 void gba_stack_swi(int number, uint64_t r2) {
   if (!started) return;
+  // a stub that gives no r2 hands the swi r2 as it was called, which its instructions leave as it is, and which the
+  // call said where the game's C gives it (#2120)
+  if (r2 == GBA_STACK_NONE) r2 = gba_stack_asm_caller(2);
   // the stub's own call: where it goes back to is in lr still, as a stub pushes nothing
   int in = depth >= 1 && depth <= DEPTH && calls[depth - 1].lr_known;
   uint32_t at = sp;

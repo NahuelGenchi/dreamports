@@ -16,8 +16,7 @@ void console_vblank_intr_wait(void);
 
 // each stub is its instructions alone, with nothing the compiler adds before or after them
 #ifndef MATCHING
-// and in a Dreamport each says its swi to the console's stack, which has what the BIOS pushes there (kit/gba/c/stack.h):
-// r2 is what the stub was called with, which its instructions hand on to the swi as it is, where the call said it (#2120)
+// and in a Dreamport each says its swi to the console's stack, which has what the BIOS pushes there (kit/gba/c/stack.h)
 #include "stack.h"
 #else
 void CpuFastSet(const void *src, void *dest, unsigned int control) __attribute__((naked));
@@ -57,7 +56,7 @@ int Div(int num, int denom)
 #ifdef MATCHING
     asm("swi 6\n\tbx lr");
 #else
-    gba_stack_swi(6, gba_stack_asm_caller(2));
+    gba_stack_swi(6, GBA_STACK_NONE);
     return console_div(num, denom);
 #endif
 }
@@ -68,7 +67,7 @@ int Mod(int num, int denom)
 #ifdef MATCHING
     asm("swi 6\n\tmov r0, r1\n\tbx lr");
 #else
-    gba_stack_swi(6, gba_stack_asm_caller(2));
+    gba_stack_swi(6, GBA_STACK_NONE);
     return console_mod(num, denom);
 #endif
 }
@@ -79,7 +78,7 @@ unsigned short ArcTan2(int x, int y)
 #ifdef MATCHING
     asm("swi 10\n\tbx lr");
 #else
-    gba_stack_swi(10, gba_stack_asm_caller(2));
+    gba_stack_swi(10, GBA_STACK_NONE);
     return console_arctan2(x, y);
 #endif
 }
