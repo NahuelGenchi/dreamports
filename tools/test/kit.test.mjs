@@ -4,10 +4,10 @@
 
 import { test, after } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { run, standOf, whichConsole } from '../kit.mjs';
+import { TABLE_END, TABLE_START, kitsTable, run, standOf, whichConsole, writeTables } from '../kit.mjs';
 import { field } from '../lib/claims.mjs';
 import { claim } from '../lib/claim-answer.mjs';
 import { BOT, github, newSite, runClaims } from './stand-in/github.mjs';
@@ -186,6 +186,44 @@ test('a console the tools don\'t know starts with its kit\'s first task, under a
   assert.deepEqual([site.issues[0].parent, labelsOf(home)], [home.number, ['kit', 'kit-dreamcast']]);
   const shown = await kit(site, ['dreamcast']);
   assert.match(shown.said, /^The Dreamcast's kit, in kit\/dreamcast\/\n[\s\S]*The tools know it: +not yet[\s\S]*#1 {2}The tools know the console {2}\(free\)[\s\S]*npm run dp -- kit dreamcast --name "Dreamcast" --task/);
+});
+
+test('the table of kits is written between its marks from kit/ alone, and --check says when one is out of date (#2127)', async () => {
+  const folder = mkdtempSync(join(work, 'tables-'));
+  for (const each of ['kit/gba/c', 'kit/gbc/c', 'kit/nes/c', 'docs', 'games']) mkdirSync(join(folder, each), { recursive: true });
+  writeFileSync(join(folder, 'kit/gba/README.md'), '');
+  writeFileSync(join(folder, 'kit/nes/c/README.md'), '');
+  const marked = `Before.\n\n${TABLE_START}\n\nAn old table.\n\n${TABLE_END}\n\nAfter.\n`;
+  for (const file of ['README.md', 'docs/STATUS.md', 'games/README.md']) writeFileSync(join(folder, file), marked);
+
+  const table = kitsTable('../', folder);
+  assert.match(table, /^\| Console \| Its kit \| Help with it \|\n\| :--- \| :--- \| :--- \|\n\| Game Boy Advance \| \[`kit\/gba\/`\]\(\.\.\/kit\/gba\/README\.md\) \| \[Open tasks\]\(https:\/\/github\.com\/NahuelGenchi\/dreamports\/issues\?q=is%3Aissue%20state%3Aopen%20label%3Akit-gba\) \|\n/);
+  assert.match(table, /^\| NES \| \[`kit\/nes\/`\]\(\.\.\/kit\/nes\/c\/README\.md\) \|/m, 'a kit with no guide of its own links its kit in C\'s');
+  assert.match(table, /^\| Game Boy \| `kit\/gbc\/`, the Game Boy Color's \| .*label%3Akit-gbc\) \|$/m, 'a console on another\'s kit, and a kit with no guide yet');
+  assert.match(table, /^\| Mega Drive \| Not started yet \| .*label%3Akit-md\) \|$/m);
+  assert.doesNotMatch(table, /Made-up/);
+
+  const checked = await run(['--check'], { folder, log: () => {} }).catch(error => error.message);
+  assert.match(checked, /out of date in README\.md, docs\/STATUS\.md, games\/README\.md: npm run dp -- kit --write/);
+  assert.deepEqual(writeTables({ folder }), ['README.md', 'docs/STATUS.md', 'games/README.md']);
+  const written = readFileSync(join(folder, 'README.md'), 'utf8');
+  assert.equal(written, `Before.\n\n${TABLE_START}\n\n${kitsTable('', folder)}\n\n${TABLE_END}\n\nAfter.\n`, 'only what\'s between the marks changed');
+  assert.deepEqual(writeTables({ check: true, folder }), []);
+  assert.equal(await run(['--check'], { folder, log: () => {} }), 0);
+  // a new kit puts every table out of date, and a file that lost its marks says so
+  mkdirSync(join(folder, 'kit/md/c'), { recursive: true });
+  assert.deepEqual(writeTables({ check: true, folder }), ['README.md', 'docs/STATUS.md', 'games/README.md']);
+  writeFileSync(join(folder, 'README.md'), 'No marks.');
+  assert.throws(() => writeTables({ folder }), /README\.md has lost the lines that mark its table of kits/);
+});
+
+test('the tables in this folder are up to date, and the Readme workflow keeps the one in docs/STATUS.md', async () => {
+  assert.deepEqual(writeTables({ check: true }), []);
+  const { splitTable, sharedPart, withShared } = await import('../readme.mjs');
+  const status = readFileSync(new URL('../../docs/STATUS.md', import.meta.url), 'utf8');
+  const { after } = splitTable(status);
+  assert.ok(after.includes(TABLE_START) && after.includes(TABLE_END), 'it\'s after the table of Dreamports');
+  assert.ok(withShared(after, sharedPart(after)).includes(kitsTable('../')), 'and writing the maps of shared code again leaves it as it is');
 });
 
 test('a folder that can\'t be a kit\'s, or a label that\'s something else\'s, is answered and closed', async () => {
