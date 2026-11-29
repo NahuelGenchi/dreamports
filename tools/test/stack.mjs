@@ -46,7 +46,7 @@ const HERE = fileURLToPath(new URL('./stack/', import.meta.url));
 const WORK = join(LOCAL, 'tmp', 'stack-test');
 const PROGRAM = join(HERE, 'leftovers.c'), ROUTINES = join(HERE, 'routines.s');
 const compiler = { name: 'agbcc', flags: ['-mthumb-interwork', '-O2', '-fprologue-bugfix'] };
-const FUNCTIONS = { Keep: 0x08000200, Push: 0x08000240, Inner: 0x08000280, Read: 0x080002C0, Copy: 0x08000300, Main: 0x08000740, Deep: 0x08000380, Through: 0x080003C0, Far: 0x08000400, Local: 0x08000440, Pass: 0x08000480, Wrap: 0x080004C0, Take: 0x08000600, Look: 0x08000640, Hand: 0x08000700, Again: 0x08000800, Top: 0x08000880, Hold: 0x08000A00, Field: 0x08000A40, Params: 0x08000A80, Pick: 0x08000AC0 };
+const FUNCTIONS = { Keep: 0x08000200, Push: 0x08000240, Inner: 0x08000280, Read: 0x080002C0, Copy: 0x08000300, Main: 0x08000740, Deep: 0x08000380, Through: 0x080003C0, Far: 0x08000400, Local: 0x08000440, Pass: 0x08000480, Wrap: 0x080004C0, Take: 0x08000600, Look: 0x08000640, Hand: 0x08000700, Again: 0x08000800, Top: 0x08000880, Hold: 0x08000A00, Field: 0x08000A40, Params: 0x08000C80, Pick: 0x08000AC0, Spare: 0x08000B00, Four: 0x08000B40, Wide: 0x08000B80, Wider: 0x08000C00 };
 // those the cartridge has as the console's compiler builds the C, all but the routine in assembly
 const COMPILED = new Set(Object.keys(FUNCTIONS).filter(name => name !== 'Hand'));
 const NAMED = new Map([['gKept', 0x03000100], ['gOther', 0x03000104], ['gInner', 0x03000108], ['gDone', 0x0300010C], ['gOut', 0x03000110],
@@ -60,7 +60,8 @@ Object.assign(FUNCTIONS, SWI);
 for (const name of Object.keys(SWI)) COMPILED.add(name);
 for (const [name, address] of [['gSplit', 0x0300014C], ['gFill', 0x03000150], ['gFilled', 0x03000154], ['gUnder', 0x03000160], ['gSplitLeft', 0x03000220], ['gFillLeft', 0x03000240]]) NAMED.set(name, address);
 // what Hold and Field are handed, and what they left (#2117)
-for (const [name, address] of [['gHeld', 0x03000164], ['gHoldLeft', 0x03000260], ['gFieldLeft', 0x03000278], ['gBox', 0x03000290], ['gPick', 0x03000168], ['gPickLeft', 0x030002A0]]) NAMED.set(name, address);
+for (const [name, address] of [['gHeld', 0x03000164], ['gHoldLeft', 0x03000260], ['gFieldLeft', 0x03000278], ['gBox', 0x03000290], ['gPick', 0x03000168], ['gPickLeft', 0x030002A0],
+  ['gSpared', 0x0300016C], ['gSpareLeft', 0x030002B8], ['gWider', 0x030002D0], ['gWide', 0x030002E8], ['gFour', 0x03000170]]) NAMED.set(name, address);
 const STUBS = { Div: BIOS.Div, CpuSet: 0x08000518 }, SWI_OF = { Div: 6, CpuSet: 11 };
 const BIOS_FILE = join(REPO, 'kit', 'gba', 'c', 'lib', 'bios', 'bios.c');
 const biosCompiler = { name: 'agbcc', flags: ['-mthumb-interwork', '-O2'] };
@@ -122,7 +123,11 @@ const theirOut = words(theirs, 0x10, 4), theirStack = theirs.subarray(VALUES.byt
 check(theirOut[0] === 5 && theirOut[1] === NAMED.get('gKept'), `in mGBA, Copy finds what Push saved: ${theirOut.map(hex).join(', ')}`);
 
 // the same C for a Dreamport: with the stack's calls, from the compiler's own assembly, and without them
-const map = await stackOfFile({ file: PROGRAM, root: HERE, includes: [HERE], compiler, work: join(WORK, 'leftovers-g') });
+// the kit's BIOS library first: what each of its stubs leaves of r1 to r3, which the program's calls of them keep (#2120)
+const biosMap = await stackOfFile({ file: BIOS_FILE, root: dirname(BIOS_FILE), includes: [dirname(BIOS_FILE)], compiler: biosCompiler, work: join(WORK, 'bios-g') });
+if (biosMap.error) throw new Error(biosMap.error);
+const keeps = new Map(Object.entries(biosMap.functions).filter(([, f]) => f.leaves.length).map(([name, f]) => [name, f.leaves]));
+const map = await stackOfFile({ file: PROGRAM, root: HERE, includes: [HERE], compiler, work: join(WORK, 'leftovers-g'), keeps });
 if (map.error) throw new Error(map.error);
 const keep = map.functions.Keep?.calls.find(c => c.callee === 'Push'), read = map.functions.Read;
 check(keep?.regs?.r4?.symbol === 'gKept', `the compiler's assembly says Keep holds gKept's address in r4 at its call of Push: ${JSON.stringify(keep?.regs)}`);
@@ -136,12 +141,10 @@ const files = { tools: { test: { stack: { 'leftovers.c': Buffer.from(text) } } }
 const tree = await syntaxOf(PROGRAM, REPO, args, files);
 const addressOf = name => (FUNCTIONS[name] ? FUNCTIONS[name] + 1 : null);
 const table = routineMap(routines).routines;
-const stacked_ = async (options = {}) => withStack({ file: inRepo(PROGRAM), text, tree: await syntaxOf(PROGRAM, REPO, args, files), map, matched: COMPILED, addressOf, routines: table, ...options });
+const stacked_ = async (options = {}) => withStack({ file: inRepo(PROGRAM), text, tree: await syntaxOf(PROGRAM, REPO, args, files), map, matched: COMPILED, addressOf, routines: table, keeps, ...options });
 const made = await stacked_();
 // the kit's BIOS library with the stack's calls, as a version's build takes it: each stub's start, from the compiler's
 // own assembly of it, and in its C the swi it says
-const biosMap = await stackOfFile({ file: BIOS_FILE, root: dirname(BIOS_FILE), includes: [dirname(BIOS_FILE)], compiler: biosCompiler, work: join(WORK, 'bios-g') });
-if (biosMap.error) throw new Error(biosMap.error);
 const biosText = readFileSync(BIOS_FILE, 'utf8');
 // with the kit's headers, as its stack.h takes the C library's
 const headers = folder => Object.fromEntries(readdirSync(folder).filter(name => name.endsWith('.h')).map(name => [name, readFileSync(join(folder, name))]));
@@ -214,7 +217,7 @@ check(!sameLeft(noPointers, 'gFarLeft') && noPointers.left('gFarLeft').includes(
 const home = map.functions.Local?.registers.find(l => l.name === 'local'), call = map.functions.Local?.calls.find(c => c.callee === 'Deep');
 check(home && call?.regs?.[home.reg]?.unknown !== undefined && call.writers[home.reg].every(w => !w.entry), `the compiler keeps Local's local in ${home?.reg}, which its arithmetic can't follow: ${call?.regs?.[home?.reg]?.unknown}`);
 const noLocals = await built_('no-locals', { without: new Set(['locals']) });
-check(!sameLeft(noLocals, 'gLocalLeft') && noLocals.gaps.filter(gap => !/^(Hold|Pick) /.test(gap)).length === 1 && sameLeft(noLocals, 'gFarLeft'), `without the local a register holds, it's missing, and listed: ${show(noLocals.left('gLocalLeft'))}; ${noLocals.gaps.join('; ')}`);
+check(!sameLeft(noLocals, 'gLocalLeft') && noLocals.gaps.filter(gap => gap.startsWith('Local ')).length === 1 && sameLeft(noLocals, 'gFarLeft'), `without the local a register holds, it's missing, and listed: ${show(noLocals.left('gLocalLeft'))}; ${noLocals.gaps.join('; ')}`);
 // Pass proven only at its start: what it pushes is kept, and Main's other register reaches Deep through it, while its
 // own register and where Deep goes back to stay out; not proven at all, those are out too
 const start = map.functions.Pass?.start, passAt = FUNCTIONS.Pass - CARTRIDGE, twinAt = built.made.symbols.get('Pass').at;
@@ -271,6 +274,23 @@ const picks = map.functions.Pick?.calls.filter(c => c.callee === 'Deep') ?? [];
 const pickIn = Object.keys(picks[0]?.regs ?? {}).find(reg => 'const' in picks[0].regs[reg]);
 check(picks.length === 2 && pickIn && picks.map(c => c.regs[pickIn]?.const).join() === '3,5', `the compiler's assembly says Pick holds the number of each case in ${pickIn} at its calls of Deep, as the branches to them say: ${JSON.stringify(picks.map(c => c.regs))}`);
 check(theirLeft('gPickLeft').includes(3) && sameLeft(mine, 'gPickLeft'), `mGBA's stack has the number of the case Pick went to, which Deep saved, and so has the Dreamport's: ${show(theirLeft('gPickLeft'))}`);
+
+// r2 at a call of the BIOS (#2120): the kit's stubs leave it as they were called, as mGBA's BIOS pops it after the swi,
+// so Spare's second division has its pointer in r2 too, which the BIOS pushes
+check(JSON.stringify(keeps.get('Div')) === '[2]' && JSON.stringify(keeps.get('Mod')) === '[2]' && !keeps.has('VBlankIntrWait'), `the library's map says its divisions leave r2 and its wait doesn't: ${JSON.stringify([...keeps])}`);
+const spares = map.functions.Spare?.calls.filter(c => c.callee === 'Div') ?? [];
+check(spares.length === 2 && spares.every(c => c.args.r2?.param === 'out'), `and Spare has its parameter in r2 at both its divisions: ${JSON.stringify(spares.map(c => c.args.r2))}`);
+check(theirLeft('gSpareLeft').includes(NAMED.get('gSpared')) && sameLeft(mine, 'gSpareLeft'), `mGBA's stack has the r2 its BIOS pushed, and so has the Dreamport's: ${show(theirLeft('gSpareLeft'))}`);
+const noR2 = await built_('no-bios-r2', { without: new Set(['bios r2']) });
+check(!sameLeft(noR2, 'gSpareLeft') && sameLeft(noR2, 'gPickLeft'), `without r2 said at the call, it's missing: ${show(noR2.left('gSpareLeft'))}`);
+// a register that holds another of the caller's as the function started (#2120): Wide saves Wider's high registers
+// through low ones and calls Four with them there, which Four pushes
+const fours = map.functions.Wide?.calls.find(c => c.callee === 'Four');
+const through = Object.entries(fours?.regs ?? {}).filter(([reg, v]) => v.caller && v.caller !== reg);
+check(through.length >= 1, `the compiler's assembly says Wide holds its caller's ${through.map(([reg, v]) => `${v.caller} in ${reg}`).join(' and ')} at its call of Four: ${JSON.stringify(fours?.regs)}`);
+check(through.length >= 1 && differs(mine.stack).length === 0, `and the Dreamport's stack is mGBA's, with what Four pushed of them`);
+const noCallers = await built_('no-callers', { without: new Set(['callers']) });
+check(differs(noCallers.stack).length > 0 && noCallers.gaps.some(gap => gap.startsWith('Wide ')), `without it, the stack differs in ${differs(noCallers.stack).length} bytes, and that's listed: ${noCallers.gaps.filter(gap => gap.startsWith('Wide ')).join('; ')}`);
 
 // A file's copy is kept from one run to the next, and made again only when something it's made from changes (#2070):
 // the program in a folder of its own, with a header it includes and one it doesn't
@@ -359,7 +379,7 @@ try {
   const top = await checked(new Map([[PROGRAM, stacked]]), 'Top');
   check(top.kind === 'same', `Top copies the register and the return address it pushed, the ones the original's call starts with: ${top.line}`);
   const topPlainly = await checked(null, 'Top');
-  check(topPlainly.kind === 'differs' && /at 0x0300021[0-7]/.test(topPlainly.line), `and built from its file as it is, it differs there: ${topPlainly.line}`);
+  check(topPlainly.kind === 'differs' && /at 0x030002(0[0-9A-F]|1[0-7])/.test(topPlainly.line), `and built from its file as it is, it differs there: ${topPlainly.line}`);
   // Under's division takes the stack 8 bytes under its box, and Poke then sets a word in them: the stack's own, put
   // back after the call on both sides, once the twin's stub says its swi
   const under = async (copy, replay = null) => {

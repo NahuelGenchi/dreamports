@@ -46,6 +46,15 @@ test('after a cmp with a number, the way a beq or a bne knows the two equal has 
   assert.ok(at('n').unknown, 'with both ways to the same place');
 });
 
+test('a swi leaves r2, a function says which of r1 to r3 it leaves, and a call of another file\'s that leaves r2 keeps it', () => {
+  const stub = stackMap(one('s', '\tswi\t6\n\tbx\tlr')).functions.s;
+  assert.deepEqual(stub.leaves, [2]);
+  assert.deepEqual(stackMap(one('w', '\tmov\tr2, #0\n\tswi\t5\n\tbx\tlr')).functions.w.leaves, []);
+  const caller = keeps => stackMap(one('f', '\tpush\t{r4, lr}\n\tldr\tr2, .L9\n\tbl\ts\n\tbl\tg\n\tpop\t{r4}\n\tpop\t{r0}\n\tbx\tr0\n\t.align\t2, 0\n.L9:\n\t.word\tgThing'), { keeps }).functions.f.calls;
+  assert.deepEqual(caller(new Map([['s', [2]]]))[1].args.r2, { symbol: 'gThing', add: 0 }, 'kept through s');
+  assert.ok(caller(new Map())[1].args.r2.unknown, 'changed by any other call');
+});
+
 test('a high register saved through a low one is pushed as itself, and the frame is what comes after', () => {
   const fn = stackMap(one('f', `\tpush\t{r7, lr}\n\tmov\tr7, r8\n\tpush\t{r7}\n\tsub\tsp, sp, #0x8\n\tmov\tr8, r0\n\tadd\tr1, sp, #0x4\n\tstr\tr1, [sp]\n\tbl\tg\n\tadd\tsp, sp, #0x8\n\tpop\t{r3}\n\tmov\tr8, r3\n\tpop\t{r7}\n\tpop\t{r0}\n\tbx\tr0`)).functions.f;
   assert.deepEqual(fn.pushes, [{ reg: 'r7', slot: -8 }, { reg: 'lr', slot: -4 }, { reg: 'r8', slot: -12 }]);
