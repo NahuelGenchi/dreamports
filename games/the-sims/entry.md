@@ -15,6 +15,11 @@ ownCopy:
     - label: Play
       href: https://dreamports.net/play/the-sims/
       icon: play
+screen:
+  clip: /media/the-sims-dreamport
+  still: /media/the-sims-dreamport-still.webp
+  pixelated: true
+share: /media/the-sims-dreamport-share.png
 ---
 
 ## Credits
