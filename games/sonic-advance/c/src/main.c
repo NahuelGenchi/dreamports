@@ -49,6 +49,7 @@ unsigned int _call_via_sl(void), _call_via_fp(void), _call_via_ip(void), _call_v
 int __divsi3(int numerator, int denominator);
 void __div0(void);
 int Div(int num, int denom), Mod(int num, int denom);
+unsigned short ArcTan2(int x, int y);
 // and the cartridge's own start, in ARM code, which does nothing here (crt0.c)
 void CartridgeStart(void), CartridgeInit(void), IntrMainArm(void);
 // and the C library's, whose twins are the console's build's alone (kit/gba/c/lib/newlib/): here the kit's own

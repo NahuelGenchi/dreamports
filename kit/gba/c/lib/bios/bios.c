@@ -4,12 +4,14 @@
 // instructions as npm run dp -- read prints them.
 //
 // In a Dreamport the BIOS's work is the version's own, as its hardware has it: a version that takes this library
-// gives each of these (console_cpu_fast_set, console_cpu_set, console_div, console_mod, console_vblank_intr_wait), and the twin calls it,
+// gives each of these (console_cpu_fast_set, console_cpu_set, console_div, console_mod, console_arctan2,
+// console_vblank_intr_wait), and the twin calls it,
 // so the function check (twin) compares that work with the BIOS's.
 void console_cpu_fast_set(const void *src, void *dest, unsigned int control);
 void console_cpu_set(const void *src, void *dest, unsigned int control);
 int console_div(int num, int denom);
 int console_mod(int num, int denom);
+unsigned short console_arctan2(int x, int y);
 void console_vblank_intr_wait(void);
 
 // each stub is its instructions alone, with nothing the compiler adds before or after them
@@ -21,6 +23,7 @@ void CpuFastSet(const void *src, void *dest, unsigned int control) __attribute__
 void CpuSet(const void *src, void *dest, unsigned int control) __attribute__((naked));
 int Div(int num, int denom) __attribute__((naked));
 int Mod(int num, int denom) __attribute__((naked));
+unsigned short ArcTan2(int x, int y) __attribute__((naked));
 void VBlankIntrWait(void) __attribute__((naked));
 #endif
 
@@ -66,6 +69,17 @@ int Mod(int num, int denom)
 #else
     gba_stack_swi(6, GBA_STACK_NONE);
     return console_mod(num, denom);
+#endif
+}
+
+/** ArcTan2: the angle of the point (`x`, `y`), a whole turn being 0x10000, by the BIOS. */
+unsigned short ArcTan2(int x, int y)
+{
+#ifdef MATCHING
+    asm("swi 10\n\tbx lr");
+#else
+    gba_stack_swi(10, GBA_STACK_NONE);
+    return console_arctan2(x, y);
 #endif
 }
 
