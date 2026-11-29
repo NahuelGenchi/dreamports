@@ -14,7 +14,10 @@ extern int gMore, gFirst, gSecond, gThrough, gSeen, gSeed, gLocal, gPass, gWrap,
 extern char gFar[];
 // what each of the later functions left on the stack, as Look finds it
 struct Left { int word[6]; };
-extern int gThroughLeft[6], gFarLeft[6], gLocalLeft[6], gPassLeft[6], gHandLeft[6];
+extern int gThroughLeft[6], gFarLeft[6], gLocalLeft[6], gPassLeft[6], gHandLeft[6], gHoldLeft[6], gFieldLeft[6], gPickLeft[6];
+// what Hold is handed, the box Field is handed, and which way Pick went
+extern int gHeld, gPick;
+extern struct Box gBox;
 // what Top finds from its own frame's start up, and a value it keeps across its call
 extern int gTop, gTopLeft[6];
 
@@ -171,6 +174,46 @@ void Top(void) {
   *top = 6;
 }
 
+/** Hold, 0x08000A00: keeps the pointer it's handed across its call, in a register Deep saves, or an address of its own
+ *  frame when it's handed none, so the register holds the parameter set with = (#2117). */
+void Hold(int *held) {
+  int own;
+  if (held == 0) held = &own;
+  Deep();
+  *held = 3;
+}
+
+/** Field, 0x08000A40: keeps the address of a word of the box it's handed across its call, the parameter with a number
+ *  added, in a register Deep saves, and hands it on (#2117). */
+void Field(struct Box *box) {
+  int *c = &box->c;
+  Deep();
+  Poke(c);
+}
+
+/** Pick, 0x08000AC0: keeps a number it worked out from memory across its call of Inner, and then goes by it, so at each
+ *  call of Deep, which saves it, the register still holds the number of the case it's in, which only the branch says
+ *  (#2119). */
+void Pick(void) {
+  int side = gSeed >> 1;
+  Inner();
+  switch (side) {
+    case 3: Deep(); gPick = 1; break;
+    case 5: Deep(); gPick = 2; break;
+  }
+}
+
+/** Params, 0x08000A80: Hold, Field and Pick, each followed by a look at what it left, for Main, which has no room for
+ *  more. */
+void Params(void) {
+  Hold(&gHeld);
+  Look(gHoldLeft);
+  Field(&gBox);
+  Look(gFieldLeft);
+  Pick();
+  Look(gPickLeft);
+}
+
 /** Main, 0x08000740: Keep, then Read, at the same depth, and then each of the rest, with two addresses kept across
  *  them all. */
 void Main(void) {
@@ -193,6 +236,7 @@ void Main(void) {
   Look(gSplitLeft);
   Fill();
   Look(gFillLeft);
+  Params();
   *done = 1;
   *more = 1;
 }

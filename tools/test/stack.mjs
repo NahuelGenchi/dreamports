@@ -16,7 +16,10 @@
 // (../gba/stack.mjs): a call through a pointer (Through), a pointer into memory the Dreamport keeps elsewhere (Far), a
 // register that holds a local worked out from memory (Local), a function proven only at its start (Pass, under
 // Wrap), and a routine the cartridge has in assembly, whose twin is C (Hand, from stack/routines.s, as a library's
-// table keeps one). With each rule the stack is mGBA's, and without it it isn't.
+// table keeps one), and a parameter kept in a register across a call, one the C may set again to an address of its own
+// (Hold) and one with a number added (Field), and a register only a branch says the number of (Pick, #2119), all
+// under Params. With each rule the stack is mGBA's, and
+// without it it isn't.
 //
 // And the function check (../gba/twin.mjs) builds the same copy for a call of Again, which does what Main's first two
 // calls do in one call: the same memory as the original's with the copy, and not without it. And for a call of Top,
@@ -43,7 +46,7 @@ const HERE = fileURLToPath(new URL('./stack/', import.meta.url));
 const WORK = join(LOCAL, 'tmp', 'stack-test');
 const PROGRAM = join(HERE, 'leftovers.c'), ROUTINES = join(HERE, 'routines.s');
 const compiler = { name: 'agbcc', flags: ['-mthumb-interwork', '-O2', '-fprologue-bugfix'] };
-const FUNCTIONS = { Keep: 0x08000200, Push: 0x08000240, Inner: 0x08000280, Read: 0x080002C0, Copy: 0x08000300, Main: 0x08000740, Deep: 0x08000380, Through: 0x080003C0, Far: 0x08000400, Local: 0x08000440, Pass: 0x08000480, Wrap: 0x080004C0, Take: 0x08000600, Look: 0x08000640, Hand: 0x08000700, Again: 0x08000800, Top: 0x08000880 };
+const FUNCTIONS = { Keep: 0x08000200, Push: 0x08000240, Inner: 0x08000280, Read: 0x080002C0, Copy: 0x08000300, Main: 0x08000740, Deep: 0x08000380, Through: 0x080003C0, Far: 0x08000400, Local: 0x08000440, Pass: 0x08000480, Wrap: 0x080004C0, Take: 0x08000600, Look: 0x08000640, Hand: 0x08000700, Again: 0x08000800, Top: 0x08000880, Hold: 0x08000A00, Field: 0x08000A40, Params: 0x08000A80, Pick: 0x08000AC0 };
 // those the cartridge has as the console's compiler builds the C, all but the routine in assembly
 const COMPILED = new Set(Object.keys(FUNCTIONS).filter(name => name !== 'Hand'));
 const NAMED = new Map([['gKept', 0x03000100], ['gOther', 0x03000104], ['gInner', 0x03000108], ['gDone', 0x0300010C], ['gOut', 0x03000110],
@@ -56,6 +59,8 @@ const SWI = { Split: 0x08000900, Fill: 0x08000940, Poke: 0x08000980, Under: 0x08
 Object.assign(FUNCTIONS, SWI);
 for (const name of Object.keys(SWI)) COMPILED.add(name);
 for (const [name, address] of [['gSplit', 0x0300014C], ['gFill', 0x03000150], ['gFilled', 0x03000154], ['gUnder', 0x03000160], ['gSplitLeft', 0x03000220], ['gFillLeft', 0x03000240]]) NAMED.set(name, address);
+// what Hold and Field are handed, and what they left (#2117)
+for (const [name, address] of [['gHeld', 0x03000164], ['gHoldLeft', 0x03000260], ['gFieldLeft', 0x03000278], ['gBox', 0x03000290], ['gPick', 0x03000168], ['gPickLeft', 0x030002A0]]) NAMED.set(name, address);
 const STUBS = { Div: BIOS.Div, CpuSet: 0x08000518 }, SWI_OF = { Div: 6, CpuSet: 11 };
 const BIOS_FILE = join(REPO, 'kit', 'gba', 'c', 'lib', 'bios', 'bios.c');
 const biosCompiler = { name: 'agbcc', flags: ['-mthumb-interwork', '-O2'] };
@@ -209,7 +214,7 @@ check(!sameLeft(noPointers, 'gFarLeft') && noPointers.left('gFarLeft').includes(
 const home = map.functions.Local?.registers.find(l => l.name === 'local'), call = map.functions.Local?.calls.find(c => c.callee === 'Deep');
 check(home && call?.regs?.[home.reg]?.unknown !== undefined && call.writers[home.reg].every(w => !w.entry), `the compiler keeps Local's local in ${home?.reg}, which its arithmetic can't follow: ${call?.regs?.[home?.reg]?.unknown}`);
 const noLocals = await built_('no-locals', { without: new Set(['locals']) });
-check(!sameLeft(noLocals, 'gLocalLeft') && noLocals.gaps.length === 1 && sameLeft(noLocals, 'gFarLeft'), `without the local a register holds, it's missing, and listed: ${show(noLocals.left('gLocalLeft'))}; ${noLocals.gaps.join('; ')}`);
+check(!sameLeft(noLocals, 'gLocalLeft') && noLocals.gaps.filter(gap => !/^(Hold|Pick) /.test(gap)).length === 1 && sameLeft(noLocals, 'gFarLeft'), `without the local a register holds, it's missing, and listed: ${show(noLocals.left('gLocalLeft'))}; ${noLocals.gaps.join('; ')}`);
 // Pass proven only at its start: what it pushes is kept, and Main's other register reaches Deep through it, while its
 // own register and where Deep goes back to stay out; not proven at all, those are out too
 const start = map.functions.Pass?.start, passAt = FUNCTIONS.Pass - CARTRIDGE, twinAt = built.made.symbols.get('Pass').at;
@@ -248,6 +253,24 @@ check(copies && filled[1] === NAMED.get('gMore') && filled[2] === BIOS_BACK && f
 check(sameLeft(mine, 'gFillLeft'), `and so has the Dreamport's, word for word: ${show(mine.left('gFillLeft'))}`);
 const noSwi = await dreamport(stacked, 'no-swi', biosQuiet);
 check(noSwi.left('gSplitLeft')[4] !== splitBack && !sameLeft(noSwi, 'gFillLeft') && sameLeft(noSwi, 'gHandLeft'), `with no stub saying its swi, they're missing: ${show(noSwi.left('gSplitLeft'))}; ${show(noSwi.left('gFillLeft'))}`);
+
+// A parameter kept in a register across a call (#2117): Hold's, which its C may set to an address of its own frame, so
+// the arithmetic can't say which of the two the register holds, and Field's with a number added, a word of the box
+const holds = map.functions.Hold?.calls.find(c => c.callee === 'Deep'), heldIn = map.functions.Hold?.params?.find(p => p.name === 'held')?.location?.reg;
+check(heldIn && holds?.regs?.[heldIn]?.unknown !== undefined, `the compiler keeps Hold's parameter in ${heldIn}, which its arithmetic can't follow: ${holds?.regs?.[heldIn]?.unknown}`);
+check(theirLeft('gHoldLeft').includes(NAMED.get('gHeld')) && sameLeft(mine, 'gHoldLeft'), `mGBA's stack has the pointer Hold was handed, which Deep saved, and so has the Dreamport's: ${show(theirLeft('gHoldLeft'))}`);
+const noParams = await built_('no-params', { without: new Set(['params']) });
+check(!sameLeft(noParams, 'gHoldLeft') && noParams.gaps.length === 1 && noParams.gaps[0].startsWith('Hold') && sameLeft(noParams, 'gLocalLeft'), `without the parameter a register holds, it's missing, and listed: ${show(noParams.left('gHoldLeft'))}; ${noParams.gaps.join('; ')}`);
+const fields = map.functions.Field?.calls.find(c => c.callee === 'Deep');
+const fieldIn = Object.keys(fields?.regs ?? {}).find(reg => fields.regs[reg].param === 'box');
+check(fieldIn && fields.regs[fieldIn].add === 8, `the compiler's assembly says Field holds its parameter with 8 added in ${fieldIn} at its call of Deep: ${JSON.stringify(fields?.regs?.[fieldIn])}`);
+check(theirLeft('gFieldLeft').includes(NAMED.get('gBox') + 8) && sameLeft(mine, 'gFieldLeft'), `mGBA's stack has the address of the box's word, which Deep saved, and so has the Dreamport's: ${show(theirLeft('gFieldLeft'))}`);
+
+// A register only a branch says (#2119): Pick's number, worked out from memory, at the call of Deep in its case 3
+const picks = map.functions.Pick?.calls.filter(c => c.callee === 'Deep') ?? [];
+const pickIn = Object.keys(picks[0]?.regs ?? {}).find(reg => 'const' in picks[0].regs[reg]);
+check(picks.length === 2 && pickIn && picks.map(c => c.regs[pickIn]?.const).join() === '3,5', `the compiler's assembly says Pick holds the number of each case in ${pickIn} at its calls of Deep, as the branches to them say: ${JSON.stringify(picks.map(c => c.regs))}`);
+check(theirLeft('gPickLeft').includes(3) && sameLeft(mine, 'gPickLeft'), `mGBA's stack has the number of the case Pick went to, which Deep saved, and so has the Dreamport's: ${show(theirLeft('gPickLeft'))}`);
 
 // A file's copy is kept from one run to the next, and made again only when something it's made from changes (#2070):
 // the program in a folder of its own, with a header it includes and one it doesn't
