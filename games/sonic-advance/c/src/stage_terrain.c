@@ -131,38 +131,67 @@ s32 PlayerSensorCast(s32 pos, s32 other, s32 layer, s32 step, u8 *outRotation, S
 /** GetMetatileId, 0x08040080: the tile of the level's collision at a place, in one of its two layers, through the
  *  metatile that holds it, keeping the last column and row worked out. */
 u32 GetMetatileId(s32 x, s32 y, u32 layer) {
-  s32 tileX = x >> 3;
-  s32 tileY;
-  s32 metaX, inX, metaY, inY;
   const struct Collision *coll;
-  u8 meta;
+  s32 metaX, inY, inX;
+  u32 meta, rowOffset, metaOffset;
+  s32 tileOffset;
+  const u8 *at;
+#ifdef MATCHING
+  // the original's compiler kept the tile, the row's numbers and the column's division in these registers
+  register s32 tile asm("r4");
+  register s32 rest asm("r1");
+  register s32 metaY asm("r3");
+  register s32 keptY asm("r5");
+  register s32 keptX asm("r8");
+#else
+  s32 tile, rest, metaY, keptY, keptX;
+#endif
 
-  if (gStageColCacheX.tile == tileX) {
+  tile = x >> 3;
+  if (gStageColCacheX.tile == tile) {
     inX = gStageColCacheX.mod12;
     metaX = gStageColCacheX.div12;
   } else {
-    metaX = Div(tileX, 12);
-    inX = tileX - metaX * 12;
-    gStageColCacheX.tile = tileX;
-    gStageColCacheX.div12 = metaX;
-    gStageColCacheX.mod12 = inX;
+    s32 div = Div(tile, 12);
+    rest = tile - div * 12;
+    gStageColCacheX.tile = tile;
+    gStageColCacheX.div12 = div;
+    gStageColCacheX.mod12 = rest;
+    inX = gStageColCacheX.mod12;
+    metaX = gStageColCacheX.div12;
   }
+  keptX = metaX;
 
-  tileY = y >> 3;
-  if (gStageColCacheY.tile == tileY) {
-    inY = gStageColCacheY.mod12;
+  tile = y >> 3;
+  if (gStageColCacheY.tile == tile) {
+    keptY = gStageColCacheY.mod12;
     metaY = gStageColCacheY.div12;
   } else {
-    metaY = Div(tileY, 12);
-    inY = tileY - metaY * 12;
-    gStageColCacheY.tile = tileY;
+    s32 div = Div(tile, 12);
+    rest = tile - div * 12;
+    metaY = div;
+    gStageColCacheY.tile = tile;
     gStageColCacheY.div12 = metaY;
-    gStageColCacheY.mod12 = inY;
+    gStageColCacheY.mod12 = rest;
+    keptY = rest;
   }
 
   coll = gRefCollision;
-  meta = coll->map[layer][coll->levelX * metaY + metaX];
-  return coll->metatiles[meta * 144 + inY * 12 + inX];
+  meta = coll->map[layer][metaY * coll->levelX + keptX];
+  // the row in the metatile, 12 tiles long, and the column in it
+  inY = (keptY << 3) + (keptY << 2) + inX;
+#ifdef MATCHING
+  asm("" ::"r"(keptY));
+#endif
+  // a metatile is 144 tiles of two bytes each
+  rowOffset = meta * 256;
+  metaOffset = meta * 32;
+  tileOffset = inY * 2;
+  at = (const u8 *)coll->metatiles;
+  at += rowOffset;
+  at += metaOffset;
+  at += tileOffset;
+  return *(const u16 *)at;
 }
 
 /** GetTileHeightAndRotation, 0x0803FF50: how high the ground is in the column of the tile at a place, and which way its
