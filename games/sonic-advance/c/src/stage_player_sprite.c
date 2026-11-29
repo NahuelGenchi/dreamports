@@ -56,7 +56,7 @@ void CreateBrakingDustEffect(s32 x, s32 y);
 void TransformSprite(struct Sprite *s, struct PlayerSpriteInfo *transform);
 u16 ArcTan2(s32 x, s32 y);
 void CreateAmyAttackHeartEffect(void);
-void sa2__sub_8021BE0(struct StagePlayer *p);
+void PlayerLand(struct StagePlayer *p);
 void sa2__sub_802486C(struct StagePlayer *p, struct PlayerSpriteInfo *psi);
 
 /** sa2__sub_802486C, 0x08045FD4: the animation and variant the player's state and character pick, how fast it plays,
@@ -301,7 +301,7 @@ top:
         p->unk3E++;
       } else if ((s8)p->unk40 == 75) {
         p->unk14 = 0;
-        sa2__sub_8021BE0(p);
+        PlayerLand(p);
       } else if ((s8)p->unk40 == 45 || (s8)p->unk40 == 48) {
         p->moveState &= ~0x20;
         p->moveState &= ~0x100;
@@ -385,7 +385,7 @@ top:
         }
         p->unk58 = 0;
       } else if ((s8)p->unk40 == 64) {
-        sa2__sub_8021BE0(p);
+        PlayerLand(p);
       } else if ((s8)p->unk40 == 70) {
         p->unk40 = 71;
       } else if ((s8)p->unk40 == 76 || (s8)p->unk40 == 77) {

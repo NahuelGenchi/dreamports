@@ -503,3 +503,80 @@ s32 PlayerCastCeilingSensor(u8 angle, struct StagePlayer *p) {
 
   return result;
 }
+
+void PlayerUpdateAirInput(struct StagePlayer *p);
+
+/** PlayerSensorPairUpTurned, 0x08046DB4: the ceiling over the player as PlayerSensorPairUp finds it, with the way it
+ *  turns put right: none on a flat tile, and turned over when the stage is upside down. */
+s32 PlayerSensorPairUpTurned(struct StagePlayer *p, u8 *rot, s32 *out) {
+  s32 result;
+  u8 rotLocal;
+  s32 outLocal;
+  s32 turn;
+
+  if (rot == NULL) rot = &rotLocal;
+  if (out == NULL) out = &outLocal;
+
+  result = PlayerSensorPairUp(p, rot, out);
+  turn = *rot;
+  if (turn & 1) {
+    *rot = 0;
+  } else if (gStageFlags & 0x80) {
+    s32 upside = -0x80;
+    upside -= turn;
+    *rot = upside;
+  }
+  return result;
+}
+
+/** PlayerSensorPairDownTurned, 0x08046E00: the ground under the player as PlayerSensorPairDown finds it, with the way
+ *  it turns put right: none on a flat tile, and turned over when the stage is upside down. */
+s32 PlayerSensorPairDownTurned(struct StagePlayer *p, u8 *rot, s32 *out) {
+  s32 result;
+  u8 rotLocal;
+  s32 outLocal;
+  s32 turn;
+
+  if (rot == NULL) rot = &rotLocal;
+  if (out == NULL) out = &outLocal;
+
+  result = PlayerSensorPairDown(p, rot, out);
+  turn = *rot;
+  if (turn & 1) {
+    *rot = 0;
+  } else if (gStageFlags & 0x80) {
+    s32 upside = -0x80;
+    upside -= turn;
+    *rot = upside;
+  }
+  return result;
+}
+
+/** PlayerLand, 0x08042814: the player touches the ground: its standing pose and height unless it's on a spring's
+ *  run, out of its roll, and the jump's, the air dash's and the characters' own air moves over. */
+void PlayerLand(struct StagePlayer *p) {
+  if (!(p->moveState & 0x200)) {
+    if (!(p->moveState & 0x800000)) p->unk40 = 4;
+    if (p->moveState & 4) {
+      p->moveState &= ~4;
+      PlayerSetHeight(p, 14);
+    }
+    p->unkE = 6;
+    p->unkF = 14;
+  }
+
+  p->moveState &= ~0x20;
+  p->moveState &= ~0x100;
+  p->moveState &= ~0x400;
+  p->unk3D = 0;
+  p->unk3E = 0;
+  p->unk3F = 0;
+  p->moveState &= ~0x8000;
+
+  if (p->character == 1) m4aSongNumStop(120);
+  if (p->character == 3) p->moveState &= ~0x6000000;
+
+  p->unk58 = 0;
+  PlayerUpdateAirInput(p);
+  p->moveState &= ~0x12;
+}
