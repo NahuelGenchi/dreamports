@@ -100,7 +100,9 @@ uint32_t gba_stack_asm_enter(const gba_asm *routine);
 /** The twin reaches anchor `anchor`: the routine's stores since the last anchor reached, with `values`. */
 void gba_stack_asm_at(int anchor, const uint64_t *values);
 /** The running routine's caller's register `reg` as it started (14 for where it goes back to), its stack pointer then
- *  with `offset` added, and `bytes` of the Dreamport's own memory at the console's address `at`, the work memory's. */
+ *  with `offset` added, and `bytes` of the Dreamport's own memory at the console's address `at`, the work memory's.
+ *  The first is the running function's too, a twin in C, as one keeps its caller's high register in a low one, and a
+ *  BIOS stub's r2 as it was called (#2120). */
 uint64_t gba_stack_asm_caller(int reg);
 uint64_t gba_stack_asm_sp(int32_t offset);
 uint64_t gba_stack_peek(uint32_t at, int bytes);
