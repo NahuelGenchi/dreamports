@@ -46,7 +46,7 @@ const hex = n => `0x${(n >>> 0).toString(16).toUpperCase()}u`;
 
 /** agbcc's stack map of `file`'s C, as the console's compiler builds it, with debugging lines: { functions }, or
  *  { error }. `includes` are the folders it includes from, `work` where its files go. */
-export async function stackOfFile({ file, root, includes, compiler, work }) {
+export async function stackOfFile({ file, root, includes, compiler, work, keeps = new Map() }) {
   mkdirSync(dirname(work), { recursive: true });
   let preprocessed;
   try {
@@ -57,7 +57,7 @@ export async function stackOfFile({ file, root, includes, compiler, work }) {
   writeFileSync(`${work}.i`, preprocessed);
   const cc = spawnSync(compilerPath(compiler.name), [...compiler.flags, '-g', '-fhex-asm', '-o', `${work}.s`, `${work}.i`], { encoding: 'utf8' });
   if (cc.error || cc.status !== 0) return { error: `${compiler.name} didn't build ${basename(file)} with its debugging lines.` };
-  return stackMap(readFileSync(`${work}.s`, 'utf8'));
+  return stackMap(readFileSync(`${work}.s`, 'utf8'), { keeps });
 }
 
 // --- clang's syntax tree of a file, with every place in it as an offset in the file it's in
@@ -184,9 +184,11 @@ function heldLocals(body, info, text, file, fn = null) {
 /**
  * `text`, a game's C file at `file`, with the console's stack: for each function `map` has and `matched` holds, its
  * start and return, its calls' return addresses and registers, and its stack locals at the console's addresses.
- * `addressOf(name)` is where the original has a function, odd in Thumb code, or null. Gives { text, gaps }.
+ * `addressOf(name)` is where the original has a function, odd in Thumb code, or null. `keeps` is the registers of r1 to r3
+ * each function of a shared library leaves as they were, by its name, and at a call of one that leaves r2, as a stub
+ * of the BIOS's does, r2 is said, for the BIOS to push. Gives { text, gaps }.
  */
-export function withStack({ file, text, tree, map, matched, addressOf, starts = new Set(), without = new Set(), routines = null, valueOf = () => null }) {
+export function withStack({ file, text, tree, map, matched, addressOf, starts = new Set(), without = new Set(), routines = null, valueOf = () => null, keeps = new Map() }) {
   placed(tree);
   // a use of a function-like macro ends at its closing bracket, where clang names only the macro
   for (const node of everything(tree)) {
@@ -316,10 +318,21 @@ export function withStack({ file, text, tree, map, matched, addressOf, starts = 
           ? (held.get(reg) ?? []).filter(l => call.place.begin >= l.scope.begin && call.place.end <= l.scope.end && l.lines.every(r => line < r.from || line > r.to)
             && l.uses.some(at => at >= call.place.begin) && writers.every(w => !w.entry && l.lines.some(r => w.line >= r.from && w.line <= r.to) && (!w.file || w.file.split('/').pop() === file.split('/').pop())))
           : [];
+        // a register that holds another of the caller's as the function started, as a high one is saved through a
+        // low one, holds what the kit kept of that one then, or nothing known where it kept nothing (#2120)
+        if (v.caller !== undefined && REGISTER[v.caller] !== undefined && !without.has('callers')) {
+          hooks.push(`gba_stack_set(${REGISTER[reg]}, gba_stack_asm_caller(${REGISTER[v.caller]}));`);
+          continue;
+        }
         const c = local.length === 1
           ? (local[0].pointer ? pointer(`((uint32_t)(uintptr_t)(${local[0].name}))`) : `((uint32_t)(${local[0].name}))`)
           : value(v, `${fn.name} line ${line}, ${reg} at its call of ${called}`, pointers);
         hooks.push(c === null ? `gba_stack_unknown(${REGISTER[reg]});` : `gba_stack_reg(${REGISTER[reg]}, ${c});`);
+      }
+      // r2 as the call leaves it to a function that hands it on as it is, as a BIOS stub does to its swi (#2120)
+      if (!pointed && keeps.get(name)?.includes(2) && !without.has('bios r2')) {
+        const c = site.args?.r2 && !('unknown' in site.args.r2) ? value(site.args.r2, `${fn.name} line ${line}, r2 at its call of ${called}`, pointers) : null;
+        if (c !== null) hooks.push(`gba_stack_reg(2, ${c});`);
       }
       for (const store of (info.stores ?? []).filter(s => s.line === line)) {
         const c = value(store.value, `${fn.name} line ${line}, its store at frame ${store.fbreg}`, pointers);
@@ -680,7 +693,7 @@ export function reachedFrom(start, files) {
 // be said: the tools, the two compilers and what each is asked, the file and every file it can take in, of those
 // clang's tree is read from (`filesTree`) and those the console's compiler's preprocessor is given (`root`), and what
 // the version's proofs say of the functions the file defines. `seen` keeps what was read for the next file's key.
-function copyKey({ file, repo, root, includes, compiler, args, filesTree, clang, defined, matched, same, routines, routinesFrom, seen }) {
+function copyKey({ file, repo, root, includes, compiler, args, filesTree, clang, defined, matched, same, routines, routinesFrom, seen, keeps = new Map() }) {
   const inRepo = path => relative(repo, path).split('\\').join('/');
   const once = (what, make) => {
     if (!seen.has(what)) seen.set(what, make());
@@ -699,6 +712,7 @@ function copyKey({ file, repo, root, includes, compiler, args, filesTree, clang,
   return sha1(JSON.stringify([
     2070, tools, clang, compiler.name, compiler.flags, cc, args, start, inRepo(root), includes.map(inRepo), reached,
     defined.map(t => [t.name, t.address]), [...matched].sort(), defined.map(t => same.get(t.name) ?? 0), routinesFrom === undefined ? null : sha1(routinesFrom),
+    [...keeps].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
   ]));
 }
 
@@ -711,14 +725,15 @@ function copyKey({ file, repo, root, includes, compiler, args, filesTree, clang,
  *   routines, routinesFrom: a shared library's table of routines for it, and the text the table was read from
  *   addressOf(name), valueOf(name): where the original has a function, odd in Thumb code, and a value, or null
  *   clang: the version of the compiler that writes the tree, or null, with which nothing is kept
+ *   keeps: the registers of r1 to r3 each shared library's function leaves as they were, by its name (withStack)
  * A copy kept is taken as it is when its key is the one it was made with (copyKey), every name it asked addressOf and
  * valueOf of still gets the answer it got, and the copy on the disk is still the one written. Answers { copy, gaps,
  * made }: the copy's path, what its stack can't hold, and whether it was made now; or { error }, when the console's
  * compiler didn't build the file.
  */
-export async function stackedCopy({ file, repo, out, root, includes, compiler, args, filesTree, clang = null, defined, matched, same = new Map(), routines = null, routinesFrom, addressOf, valueOf = () => null, seen = new Map() }) {
+export async function stackedCopy({ file, repo, out, root, includes, compiler, args, filesTree, clang = null, defined, matched, same = new Map(), routines = null, routinesFrom, addressOf, valueOf = () => null, seen = new Map(), keeps = new Map() }) {
   const name = basename(file), copy = join(out, name), record = join(out, 'kept', `${name}.json`);
-  const key = copyKey({ file, repo, root, includes, compiler, args, filesTree, clang, defined, matched, same, routines, routinesFrom, seen });
+  const key = copyKey({ file, repo, root, includes, compiler, args, filesTree, clang, defined, matched, same, routines, routinesFrom, seen, keeps });
   if (key && existsSync(record) && existsSync(copy)) {
     let kept = null;
     try {
@@ -727,7 +742,7 @@ export async function stackedCopy({ file, repo, out, root, includes, compiler, a
     const asks = (list, ask) => Array.isArray(list) && list.every(([asked, answer]) => ask(asked) === answer);
     if (kept?.key === key && Array.isArray(kept.gaps) && asks(kept.address, addressOf) && asks(kept.value, valueOf) && sha1(readFileSync(copy)) === kept.copy) return { copy, gaps: kept.gaps, made: false };
   }
-  const map = await stackOfFile({ file, root, includes, compiler, work: join(out, 'work', basename(file, '.c')) });
+  const map = await stackOfFile({ file, root, includes, compiler, work: join(out, 'work', basename(file, '.c')), keeps });
   if (map.error) return { error: map.error };
   const text = readFileSync(file, 'utf8');
   const tree = await syntaxOf(file, repo, args, filesTree);
@@ -743,7 +758,7 @@ export async function stackedCopy({ file, repo, out, root, includes, compiler, a
     asked.set(what, ask(what));
     return asked.get(what);
   };
-  const made = withStack({ file: relative(repo, file).split('\\').join('/'), text, tree, map, matched, addressOf: noting(address, addressOf), starts, routines, valueOf: noting(value, valueOf) });
+  const made = withStack({ file: relative(repo, file).split('\\').join('/'), text, tree, map, matched, addressOf: noting(address, addressOf), starts, routines, valueOf: noting(value, valueOf), keeps });
   const written = `${made.header}\n#line 1 "${name}"\n${made.text}`;
   writeFileSync(copy, written);
   if (key) {
@@ -784,9 +799,19 @@ export async function stackSources({ game, folder, own, args, filesTree, out, re
   }
   const sources = [], gaps = [], made = [], seen = new Map();
   mkdirSync(out, { recursive: true });
+  const keyOf = t => t.address.toString(16).toUpperCase().padStart(8, '0');
+  // what each function of a shared library proven by the same bytes, the original's own code, leaves of r1 to r3, as a
+  // BIOS stub leaves r2 for its swi and after it, for the calls of it in the version's files (#2120)
+  const keeps = new Map();
+  for (const file of new Set(libraries.flatMap(l => l.files))) {
+    const defined = (twinsOf.get(file) ?? []).filter(t => t.address !== null && bytes.has(keyOf(t)));
+    if (!defined.length) continue;
+    const map = await stackOfFile({ file, root: dirname(file), includes: [dirname(file)], compiler: compilerAt(compiler, defined[0].address), work: join(out, 'work', `library-${basename(file, '.c')}`) });
+    if (map.error) continue;
+    for (const t of defined) if (map.functions[t.name]?.leaves?.length) keeps.set(t.name, map.functions[t.name].leaves);
+  }
   for (const file of own) {
     const defined = (twinsOf.get(file) ?? []).filter(t => t.address !== null);
-    const keyOf = t => t.address.toString(16).toUpperCase().padStart(8, '0');
     const matched = new Set(defined.filter(t => bytes.has(keyOf(t))).map(t => t.name));
     if (!defined.length) {
       sources.push(file);
@@ -796,7 +821,7 @@ export async function stackSources({ game, folder, own, args, filesTree, out, re
     const inside = !relative(folder, file).startsWith('..');
     const copied = await stackedCopy({
       file, repo, out, root: inside ? folder : dirname(file), includes: inside ? [dirname(file), join(folder, 'src')] : [dirname(file)], compiler: compilerAt(compiler, defined[0].address),
-      args, filesTree, clang, defined, matched, addressOf, valueOf, seen, ...(routinesOf.get(file) ?? {}),
+      args, filesTree, clang, defined, matched, addressOf, valueOf, seen, keeps, ...(routinesOf.get(file) ?? {}),
       // how many of each function's first bytes `match` found the same
       same: new Map(defined.map(t => [t.name, proofs.starts?.get(keyOf(t))?.bytes ?? 0])),
     });

@@ -14,9 +14,11 @@ extern int gMore, gFirst, gSecond, gThrough, gSeen, gSeed, gLocal, gPass, gWrap,
 extern char gFar[];
 // what each of the later functions left on the stack, as Look finds it
 struct Left { int word[6]; };
-extern int gThroughLeft[6], gFarLeft[6], gLocalLeft[6], gPassLeft[6], gHandLeft[6], gHoldLeft[6], gFieldLeft[6], gPickLeft[6];
+extern int gThroughLeft[6], gFarLeft[6], gLocalLeft[6], gPassLeft[6], gHandLeft[6], gHoldLeft[6], gFieldLeft[6], gPickLeft[6], gSpareLeft[6];
 // what Hold is handed, the box Field is handed, and which way Pick went
-extern int gHeld, gPick;
+extern int gHeld, gPick, gSpared;
+// what Wider, Wide and Four keep the addresses of
+extern int gWider[6], gWide[6], gFour[4];
 extern struct Box gBox;
 // what Top finds from its own frame's start up, and a value it keeps across its call
 extern int gTop, gTopLeft[6];
@@ -203,8 +205,59 @@ void Pick(void) {
   }
 }
 
-/** Params, 0x08000A80: Hold, Field and Pick, each followed by a look at what it left, for Main, which has no room for
- *  more. */
+/** Spare, 0x08000B00: divides twice by the BIOS with the pointer it's handed still in r2, which the BIOS pushes each
+ *  time and the first division leaves as it was (#2120). */
+void Spare(int num, int denom, int *out) {
+  Div(num, denom);
+  *out = Div(denom, num);
+}
+
+/** Four, 0x08000B40: keeps four numbers it read across its call, so it saves four of its caller's registers. */
+void Four(void) {
+  int a = gFour[0], b = gFour[1], c = gFour[2], d = gFour[3];
+  Inner();
+  gFour[0] = d;
+  gFour[1] = c;
+  gFour[2] = b;
+  gFour[3] = a;
+}
+
+/** Wide, 0x08000B80: keeps six numbers it read across its call of Inner, so it saves two of its caller's high registers
+ *  through low ones, and calls Four before it reads them, so Four saves its caller's high registers as Wide started
+ *  (#2120). */
+void Wide(void) {
+  int a, b, c, d, e, f;
+  Four();
+  a = gWide[0];
+  b = gWide[1];
+  c = gWide[2];
+  d = gWide[3];
+  e = gWide[4];
+  f = gWide[5];
+  Inner();
+  gWide[0] = f;
+  gWide[1] = e;
+  gWide[2] = d;
+  gWide[3] = c;
+  gWide[4] = b;
+  gWide[5] = a;
+}
+
+/** Wider, 0x08000C00: keeps six numbers it worked out from memory across its call of Wide, two of them in high
+ *  registers, each a local of its own. */
+void Wider(void) {
+  int a = gWider[0] + 1, b = gWider[1] + 2, c = gWider[2] + 3, d = gWider[3] + 4, e = gWider[4] + 5, f = gWider[5] + 6;
+  Wide();
+  gWider[0] = a;
+  gWider[1] = b;
+  gWider[2] = c;
+  gWider[3] = d;
+  gWider[4] = e;
+  gWider[5] = f;
+}
+
+/** Params, 0x08000C80: Hold, Field, Pick, Spare and Wider, each but the last followed by a look at what it left, for
+ *  Main, which has no room for more. */
 void Params(void) {
   Hold(&gHeld);
   Look(gHoldLeft);
@@ -212,6 +265,9 @@ void Params(void) {
   Look(gFieldLeft);
   Pick();
   Look(gPickLeft);
+  Spare(gSeed, 3, &gSpared);
+  Look(gSpareLeft);
+  Wider();
 }
 
 /** Main, 0x08000740: Keep, then Read, at the same depth, and then each of the rest, with two addresses kept across
