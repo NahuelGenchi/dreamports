@@ -430,3 +430,287 @@ void PlayerUpdateAirRotation(struct StagePlayer *p) {
   }
   p->unk14 = rot;
 }
+
+u16 ArcTan2(s32 x, s32 y);
+s32 PlayerSensorPairUpTurned(struct StagePlayer *p, u8 *rot, s32 *out);
+s32 PlayerSensorPairDownTurned(struct StagePlayer *p, u8 *rot, s32 *out);
+void PlayerLand(struct StagePlayer *p);
+
+/** PlayerAirCollideDown, 0x080428CC: falling, the walls at the player's sides stop it, and the ground under its feet,
+ *  if it's near enough for the fall's speed, lands it: on a wall-steep slope its speed is the fall's, at most
+ *  0xBD0, on a flat one its run is the air's, and between, half the fall's. */
+void PlayerAirCollideDown(struct StagePlayer *p) {
+  u8 rotation;
+  s32 fnOut;
+  s32 result;
+  s32 playerX, playerY;
+  s32 playerX2, playerY2;
+  s32 *ptr;
+  u32 mask;
+  u32 mask2 = p->unk27;
+
+  playerX = (p->x >> 8) - (3 + p->unkE);
+  playerY = p->y >> 8;
+  mask = mask2;
+  if (p->speedAirY < 0x300) {
+    mask = 0x80;
+    mask |= mask2;
+  }
+  result = PlayerSensorCast(playerX, playerY, mask, -8, NULL, CODE(GetTileWidthAndRotation));
+  if (result <= 0) {
+    p->x -= result << 8;
+    p->speedAirX = 0;
+  }
+
+  playerX2 = (p->x >> 8) + (3 + p->unkE);
+  playerY2 = p->y >> 8;
+  mask = mask2;
+  if (p->speedAirY < 0x300) mask |= 0x80;
+  result = PlayerSensorCast(playerX2, playerY2, mask, 8, NULL, CODE(GetTileWidthAndRotation));
+  if (result <= 0) {
+    p->x += result << 8;
+    p->speedAirX = 0;
+  }
+
+  ptr = &fnOut;
+  if (gStageFlags & 0x80) {
+    result = PlayerSensorPairUpTurned(p, &rotation, ptr);
+  } else {
+    result = PlayerSensorPairDownTurned(p, &rotation, ptr);
+  }
+
+  if (result < 0) {
+    s8 rotCopy;
+    s32 near = p->speedAirY >> 8;
+    near += 6;
+    near = -near;
+
+    if (result >= near || fnOut >= near) {
+      s32 airY;
+      p->unk14 = rotation;
+      if (gStageFlags & 0x80) result = -result;
+      p->y += result << 8;
+      PlayerLand(p);
+
+      if ((rotation + 32) & 0x40) {
+        p->speedAirX = 0;
+        if (p->speedAirY > 0xBD0) p->speedAirY = 0xBD0;
+      } else if (!((rotation + 16) & 0x20)) {
+        p->speedAirY = 0;
+        p->speedGroundX = p->speedAirX;
+        return;
+      } else {
+        p->speedAirY >>= 1;
+      }
+
+      airY = p->speedAirY;
+      if (airY < 0) airY = -airY;
+      p->speedGroundX = airY;
+      rotCopy = rotation;
+      if (rotCopy < 0) p->speedGroundX = -airY;
+    }
+  }
+}
+
+/** PlayerAirCollideUp, 0x08042A34: rising, the walls at the player's sides stop it, and a ceiling over it stops the
+ *  rise, or, steep enough to run on, takes the player onto it at the rise's speed. */
+void PlayerAirCollideUp(struct StagePlayer *p) {
+  u8 rotation;
+  s32 fnOut;
+  s32 result;
+  s32 playerX, playerY;
+  s32 playerX2, playerY2;
+  s32 *ptr;
+  u32 mask;
+  u32 mask2 = p->unk27;
+
+  playerX = (p->x >> 8) - (3 + p->unkE);
+  playerY = p->y >> 8;
+  mask = mask2;
+  if (p->speedAirY < 0x300) {
+    mask = 0x80;
+    mask |= mask2;
+  }
+  result = PlayerSensorCast(playerX, playerY, mask, -8, NULL, CODE(GetTileWidthAndRotation));
+  if (result <= 0) {
+    p->x -= result << 8;
+    p->speedAirX = 0;
+  }
+
+  playerX2 = (p->x >> 8) + (3 + p->unkE);
+  playerY2 = p->y >> 8;
+  mask = mask2;
+  if (p->speedAirY < 0x300) mask |= 0x80;
+  result = PlayerSensorCast(playerX2, playerY2, mask, 8, NULL, CODE(GetTileWidthAndRotation));
+  if (result <= 0) {
+    p->x += result << 8;
+    p->speedAirX = 0;
+  }
+
+  ptr = &fnOut;
+  if (gStageFlags & 0x80) {
+    result = PlayerSensorPairDownTurned(p, &rotation, ptr);
+  } else {
+    result = PlayerSensorPairUpTurned(p, &rotation, ptr);
+  }
+
+  if (result <= 0) {
+    if (gStageFlags & 0x80) result = -result;
+    p->y -= result << 8;
+
+    if ((rotation + 32) & 0x40) {
+      s8 *pt = (s8 *)&rotation;
+      if ((*pt - 0x40) > 0) {
+        s32 speed;
+        p->unk14 = rotation;
+        PlayerLand(p);
+        speed = p->speedAirY;
+        if (speed < 0) speed = -speed;
+        p->speedGroundX = speed;
+        return;
+      }
+    }
+    p->speedAirY = 0;
+  }
+}
+
+/** PlayerAirCollideLeft, 0x08042B5C: going left, a wall there stops the player, keeping the fall as its run; a
+ *  ceiling stops a rise, and the ground under its feet lands it, its run the air's. */
+void PlayerAirCollideLeft(struct StagePlayer *p) {
+  u8 rotation;
+  s32 fnOut;
+  s32 result;
+  s32 *ptr;
+  u16 gravity;
+  u32 mask;
+  u32 mask2 = p->unk27;
+
+  gravity = gStageFlags & 0x80;
+  if (!gravity) {
+    s32 playerX = (p->x >> 8) - (3 + p->unkE);
+    s32 playerY = p->y >> 8;
+    mask = mask2;
+    if (p->speedAirY < 0x300) mask |= 0x80;
+    result = PlayerSensorCast(playerX, playerY, mask, -8, NULL, CODE(GetTileWidthAndRotation));
+  } else {
+    s32 playerX = (p->x >> 8) - (3 + p->unkE);
+    s32 playerY = p->y >> 8;
+    result = PlayerSensorCast(playerX, playerY, mask2, -8, NULL, CODE(GetTileWidthAndRotation));
+  }
+
+  if (result <= 0) {
+    p->x -= result << 8;
+    p->speedAirX = 0;
+    p->speedGroundX = p->speedAirY;
+  }
+
+  ptr = &fnOut;
+  if (gStageFlags & 0x80) {
+    result = PlayerSensorPairDownTurned(p, &rotation, ptr);
+  } else {
+    result = PlayerSensorPairUpTurned(p, &rotation, ptr);
+  }
+
+  if (result <= 0) {
+    if (gStageFlags & 0x80) result = -result;
+    p->y -= result << 8;
+    if (p->speedAirY < 0) p->speedAirY = 0;
+  } else if (p->speedAirY >= 0) {
+    if (gStageFlags & 0x80) {
+      result = PlayerSensorPairUpTurned(p, &rotation, &fnOut);
+    } else {
+      result = PlayerSensorPairDownTurned(p, &rotation, &fnOut);
+    }
+    if (result <= 0) {
+      if (gStageFlags & 0x80) result = -result;
+      p->y += result << 8;
+      p->unk14 = rotation;
+      PlayerLand(p);
+      p->speedAirY = 0;
+      p->speedGroundX = p->speedAirX;
+    }
+  }
+}
+
+/** PlayerAirCollideRight, 0x08042CB8: going right, the same as PlayerAirCollideLeft going left. */
+void PlayerAirCollideRight(struct StagePlayer *p) {
+  u8 rotation;
+  s32 fnOut;
+  s32 result;
+  s32 *ptr;
+  u16 gravity;
+  u32 mask;
+  u32 mask2 = p->unk27;
+
+  gravity = gStageFlags & 0x80;
+  if (!gravity) {
+    s32 playerX = (p->x >> 8) + (3 + p->unkE);
+    s32 playerY = p->y >> 8;
+    mask = mask2;
+    if (p->speedAirY < 0x300) mask |= 0x80;
+    result = PlayerSensorCast(playerX, playerY, mask, 8, NULL, CODE(GetTileWidthAndRotation));
+  } else {
+    s32 playerX = (p->x >> 8) + (3 + p->unkE);
+    s32 playerY = p->y >> 8;
+    result = PlayerSensorCast(playerX, playerY, mask2, 8, NULL, CODE(GetTileWidthAndRotation));
+  }
+
+  if (result <= 0) {
+    p->x += result << 8;
+    p->speedAirX = 0;
+    p->speedGroundX = p->speedAirY;
+  }
+
+  ptr = &fnOut;
+  if (gStageFlags & 0x80) {
+    result = PlayerSensorPairDownTurned(p, &rotation, ptr);
+  } else {
+    result = PlayerSensorPairUpTurned(p, &rotation, ptr);
+  }
+
+  if (result <= 0) {
+    if (gStageFlags & 0x80) result = -result;
+    p->y -= result << 8;
+    if (p->speedAirY < 0) p->speedAirY = 0;
+  } else if (p->speedAirY >= 0) {
+    if (gStageFlags & 0x80) {
+      result = PlayerSensorPairUpTurned(p, &rotation, &fnOut);
+    } else {
+      result = PlayerSensorPairDownTurned(p, &rotation, &fnOut);
+    }
+    if (result <= 0) {
+      if (gStageFlags & 0x80) result = -result;
+      p->y += result << 8;
+      p->unk14 = rotation;
+      PlayerLand(p);
+      p->speedAirY = 0;
+      p->speedGroundX = p->speedAirX;
+    }
+  }
+}
+
+/** PlayerAirCollision, 0x08042E08: the player's collision in the air, by which way it's moving, a quarter of a turn
+ *  each, the way being straight down when it's still. */
+void PlayerAirCollision(struct StagePlayer *p) {
+  s16 airY = p->speedAirY;
+  u8 arcResult = (gStageFlags & 0x80) ? 0x80 : 0;
+  s16 airX = p->speedAirX;
+
+  if (airX || airY) arcResult = ArcTan2(airX, airY) >> 8;
+  arcResult = (arcResult - 0x20) & 0xC0;
+
+  switch (arcResult >> 6) {
+    case 0:
+      PlayerAirCollideDown(p);
+      break;
+    case 2:
+      PlayerAirCollideUp(p);
+      break;
+    case 1:
+      PlayerAirCollideLeft(p);
+      break;
+    case 3:
+      PlayerAirCollideRight(p);
+      break;
+  }
+}
