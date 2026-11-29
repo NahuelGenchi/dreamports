@@ -233,3 +233,18 @@ u32 *all_ones_002CD840(u32 *object) {
 
 /** 0x002D40D8: nothing to do */
 void nothing_002D40D8(void) {}
+
+// the first object of a list each new one goes in front of, and a value the game keeps as it's given
+extern u32 list_first_003D02B8, kept_003D0304;
+
+/** 0x0024B850: an object put first in the list, with the one that was first after it */
+void put_first_0024B850(u32 *object) {
+  object[0] = list_first_003D02B8;
+  list_first_003D02B8 = (u32)object;
+}
+
+/** 0x00260920: a value kept, and given back */
+u32 *keep_00260920(u32 *value) {
+  kept_003D0304 = (u32)value;
+  return value;
+}
