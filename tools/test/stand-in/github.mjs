@@ -78,7 +78,11 @@ export function github(site, { repository = site.repository, files = filesHere }
       if (part === 'comments') return page(issue.comments);
       if (part === 'timeline') return page([]);
       if (path === '/pulls' || path === '/forks' || path === '/milestones') return page([]);
-      if (path.startsWith('/labels/')) return { status: 200, body: { name: decodeURIComponent(path.slice(8)), description: `in games/${decodeURIComponent(path.slice(8))}/` } };
+      if (path.startsWith('/labels/')) {
+        // a label says what it's for: a game's folder, or a kit's for one named kit-<folder>, unless the site says otherwise
+        const name = decodeURIComponent(path.slice(8)), kit = /^kit-(.+)$/.exec(name)?.[1];
+        return { status: 200, body: { name, description: site.labels?.[name] ?? (kit ? `in kit/${kit}/` : `in games/${name}/`) } };
+      }
       if (path.startsWith('/branches/')) return { status: 404, body: { message: 'Not Found' } };
       if (path.startsWith('/contents/')) {
         const file = files(decodeURIComponent(path.slice('/contents/'.length)));
@@ -201,7 +205,7 @@ if (repository !== site.repository) {
 const sent = args.includes('--input') ? JSON.parse(readFileSync(0, 'utf8')) : undefined;
 const { status, body } = github(site, { repository }).request(method, path, sent, who);
 if (status >= 400) { save(); process.stderr.write('gh: ' + body.message + ' (HTTP ' + status + ')\\n'); process.exit(1); }
-const started = method === 'POST' && (path === '/issues' ? /^### Game folder/m.test(sent.body ?? '') && body.number : /^\\/issues\\/\\d+\\/comments$/.test(path) && /^\\/(claim|release)/.test(sent.body) && Number(path.split('/')[2]));
+const started = method === 'POST' && (path === '/issues' ? /^### (Game|Kit) folder/m.test(sent.body ?? '') && body.number : /^\\/issues\\/\\d+\\/comments$/.test(path) && /^\\/(claim|release)/.test(sent.body) && Number(path.split('/')[2]));
 if (started) await runClaims(site, started, process.env.STAND_IN_WORK, { repository });
 save();
 process.stdout.write(JSON.stringify(body));

@@ -144,6 +144,7 @@ function list(here, claims) {
     console.log(`${game.padEnd(width(0))}  ${title.padEnd(width(1))}  ${(lead ? `@${lead}` : 'no lead').padEnd(width(2) + 1)}  ${more}`);
   }
   console.log('\nnpm run dp -- find <game> shows one in full: its claims, its free tasks and its team build.');
+  console.log('npm run dp -- kit lists each console\'s kit, what the games on it share, and the kit tasks free to take.');
   return 0;
 }
 

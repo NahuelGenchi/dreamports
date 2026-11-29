@@ -237,3 +237,5 @@ In JavaScript there's no kit of its own for another console yet. A game starts o
 ## Adding a console
 
 The GameCube came in this way ([#1906](https://github.com/NahuelGenchi/dreamports/issues/1906)). Add it to `kit/consoles.js` and to `CORES` in `tools/consoles.mjs`, with a core whose source is at a fixed commit and whose license lets anyone build it, the settings that make it the same on every computer, and what tells a copy of its games in `tools/lib/read-copy.mjs`. Then make a game's first recording and run `prove`, which checks the numbers.
+
+Each of those is a kit task anyone can take, and so is each thing a console's kit can't do yet ([A console's kit](TEAMS.md#a-consoles-kit)): `npm run dp -- kit <console>` says what a console has and lists its kit's tasks. When someone asks `/dreamport` for a game on a console with no kit, it opens the tasks the game's first part needs and makes them first, so a console is added by the first game that needs it.
