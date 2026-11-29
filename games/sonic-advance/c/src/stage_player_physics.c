@@ -301,3 +301,132 @@ void PlayerAirSpecialAction(struct StagePlayer *p) {
   }
   p->speedAirY = 0;
 }
+
+void PlayerSonicAirAction(struct StagePlayer *p);
+void PlayerTailsAirAction(struct StagePlayer *p);
+void PlayerKnucklesAirAction(struct StagePlayer *p);
+
+/** PlayerAirGravity, 0x0804456C: left and right in the air, twice as quick as on the ground and up to the top speed,
+ *  turning the player to face that way unless it's springing, and while it rises, the air slowing it a little. */
+void PlayerAirGravity(struct StagePlayer *p) {
+  s32 accel = p->unk30 * 2;
+  s32 top = p->unk2C;
+
+  if ((s8)p->unk40 == 15) return;
+
+  if (!(p->moveState & 0x10)) {
+    // the speed as the original's compiler kept it: a halfword, and the signed number it reads as
+    s16 signedSpeed;
+    u16 speed = p->speedAirX;
+
+    if (p->unk38 & 0x20) {
+#ifdef MATCHING
+      signedSpeed = speed;
+#endif
+      if ((s8)p->unk40 != 23) p->moveState |= 1;
+      signedSpeed = speed;
+      speed = signedSpeed - accel;
+      signedSpeed = speed;
+      if (signedSpeed < -top) {
+        speed = signedSpeed + accel;
+        signedSpeed = speed;
+        if (signedSpeed > -top) speed = -top;
+      }
+    } else if (p->unk38 & 0x10) {
+      if ((s8)p->unk40 != 23) p->moveState &= ~1;
+      signedSpeed = speed;
+      speed = signedSpeed + accel;
+      signedSpeed = speed;
+      if (signedSpeed > top) {
+        speed = signedSpeed - accel;
+        signedSpeed = speed;
+        if (signedSpeed < top) speed = top;
+      }
+    }
+#ifdef MATCHING
+    p->speedAirX = (accel = speed);
+#else
+    p->speedAirX = speed;
+#endif
+  }
+
+  // the air's drag, a thirty-second of the speed, while rising
+  if ((u16)p->speedAirY > 0xBCFF) {
+    s16 speed = p->speedAirX;
+    s16 drag = p->speedAirX >> 5;
+    if (drag < 0) {
+      speed -= drag;
+      if (speed > 0) speed = 0;
+      p->speedAirX = speed;
+    } else if (drag > 0) {
+      speed -= drag;
+      if (speed < 0) speed = 0;
+      p->speedAirX = speed;
+    }
+  }
+}
+
+/** PlayerAirControl, 0x0804463C: a jump cut short when its button is let go, the character's own move when it's
+ *  pressed again in the air, and a fall's speed kept under its limit. */
+void PlayerAirControl(struct StagePlayer *p) {
+  u32 state = p->moveState;
+  u32 underwater = state & 0x40;
+  s16 cap = -0x180;
+
+  if (!underwater) cap = -0x300;
+
+  if (state & 0x100) {
+    if (p->speedAirY < cap) {
+      if (!(p->unk38 & gUnknown_030060E0[0])) p->speedAirY = cap;
+    } else if (gGameMode != 6 && (s8)p->unk3D == 0 && (p->unk3A & gUnknown_030060E0[0]) && (s8)p->unk40 != 15) {
+      p->moveState = state & ~0x10;
+      p->unk3D = 1;
+      switch (p->character) {
+        case 0:
+          PlayerSonicAirAction(p);
+          break;
+        case 1:
+          PlayerTailsAirAction(p);
+          break;
+        case 2:
+          PlayerKnucklesAirAction(p);
+          break;
+      }
+    }
+  } else if (!(state & 0x200)) {
+    if (p->speedAirY < -0xBD0) p->speedAirY = -0xBD0;
+  }
+}
+
+/** PlayerApplyGravity, 0x08047100: the fall a frame faster, less under water. */
+void PlayerApplyGravity(struct StagePlayer *p) {
+  if (!(p->moveState & 0x40)) {
+    p->speedAirY += 42;
+  } else {
+    p->speedAirY += 12;
+  }
+}
+
+/** PlayerUpdateAirRotation, 0x080471F0: in the air the player turns back upright two steps a frame, or spins four
+ *  a frame the way it faces in its tumbling pose. */
+void PlayerUpdateAirRotation(struct StagePlayer *p) {
+  s32 rot = (s8)p->unk14;
+
+  if ((s8)p->unk40 == 23) {
+    if (p->moveState & 1) {
+      p->unk14 -= 4;
+    } else {
+      p->unk14 += 4;
+    }
+    return;
+  }
+
+  if (rot < 0) {
+    rot += 2;
+    if (rot > 0) rot = 0;
+  } else if (rot > 0) {
+    rot -= 2;
+    if (rot < 0) rot = 0;
+  }
+  p->unk14 = rot;
+}
