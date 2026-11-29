@@ -14,9 +14,9 @@ extern int gMore, gFirst, gSecond, gThrough, gSeen, gSeed, gLocal, gPass, gWrap,
 extern char gFar[];
 // what each of the later functions left on the stack, as Look finds it
 struct Left { int word[6]; };
-extern int gThroughLeft[6], gFarLeft[6], gLocalLeft[6], gPassLeft[6], gHandLeft[6], gHoldLeft[6], gFieldLeft[6];
-// what Hold is handed, and the box Field is handed
-extern int gHeld;
+extern int gThroughLeft[6], gFarLeft[6], gLocalLeft[6], gPassLeft[6], gHandLeft[6], gHoldLeft[6], gFieldLeft[6], gPickLeft[6];
+// what Hold is handed, the box Field is handed, and which way Pick went
+extern int gHeld, gPick;
 extern struct Box gBox;
 // what Top finds from its own frame's start up, and a value it keeps across its call
 extern int gTop, gTopLeft[6];
@@ -191,12 +191,27 @@ void Field(struct Box *box) {
   Poke(c);
 }
 
-/** Params, 0x08000A80: Hold and Field, each followed by a look at what it left, for Main, which has no room for more. */
+/** Pick, 0x08000AC0: keeps a number it worked out from memory across its call of Inner, and then goes by it, so at each
+ *  call of Deep, which saves it, the register still holds the number of the case it's in, which only the branch says
+ *  (#2119). */
+void Pick(void) {
+  int side = gSeed >> 1;
+  Inner();
+  switch (side) {
+    case 3: Deep(); gPick = 1; break;
+    case 5: Deep(); gPick = 2; break;
+  }
+}
+
+/** Params, 0x08000A80: Hold, Field and Pick, each followed by a look at what it left, for Main, which has no room for
+ *  more. */
 void Params(void) {
   Hold(&gHeld);
   Look(gHoldLeft);
   Field(&gBox);
   Look(gFieldLeft);
+  Pick();
+  Look(gPickLeft);
 }
 
 /** Main, 0x08000740: Keep, then Read, at the same depth, and then each of the rest, with two addresses kept across
