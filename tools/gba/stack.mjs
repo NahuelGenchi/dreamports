@@ -129,7 +129,7 @@ const bare = node => {
 // The locals of a function's body that a register can be taken to hold: for each register the debugging records keep
 // a four-byte local in, the local's name, whether it's a pointer, the lines of the one place the C assigns it, the
 // stretch of the file where its name is the local, from its declaration to the end of its block, and where it's used.
-function heldLocals(body, info, text, file) {
+function heldLocals(body, info, text, file, fn = null) {
   const held = new Map(), all = [...everything(body)];
   for (const { name, reg, bytes } of info.registers ?? []) {
     if (bytes !== 4 || info.registers.filter(r => r.name === name).length !== 1 || info.params.some(p => p.name === name)) continue;
@@ -153,7 +153,30 @@ function heldLocals(body, info, text, file) {
     if (!certain || places.length !== 1 || !at || at.file !== file || (at.endsInMacro && !at.closed)) continue;
     if (!held.has(reg)) held.set(reg, []);
     const uses = all.filter(node => node.kind === 'DeclRefExpr' && node.referencedDecl?.id === decl.id).map(ref => ref.written?.begin ?? ref.name_at?.offset).filter(at => at !== undefined);
-    held.get(reg).push({ name, pointer: isPointer(decl), from: lineOf(text, at.begin), to: lineOf(text, at.end), scope: { begin: declared.written.end, end: block.written.end }, uses });
+    held.get(reg).push({ name, pointer: isPointer(decl), lines: [{ from: lineOf(text, at.begin), to: lineOf(text, at.end) }], scope: { begin: declared.written.end, end: block.written.end }, uses });
+  }
+  // A parameter the debugging records keep in one register all through, which the C sets with = and nothing else, as
+  // `if (rot == NULL) rot = &own;` does (#2117): the register holds its value wherever every instruction that can
+  // have written it last is on the function's opening lines, where the parameter is moved there, or on one of those
+  // assignments' lines.
+  const opening = fn?.written && body.written && fn.written.file === file ? { from: lineOf(text, fn.written.begin), to: lineOf(text, body.written.begin) } : null;
+  for (const param of info.params ?? []) {
+    if (!opening || param.bytes !== 4 || !param.location?.reg) continue;
+    const decl = kids(fn).find(node => node.kind === 'ParmVarDecl' && node.name === param.name);
+    if (!decl) continue;
+    const isIt = node => bare(node)?.kind === 'DeclRefExpr' && bare(node).referencedDecl?.id === decl.id;
+    const places = [];
+    let certain = true;
+    for (const node of all) {
+      if (node.kind === 'BinaryOperator' && node.opcode === '=' && isIt(kids(node)[0])) places.push(node.written);
+      else if (node.kind === 'CompoundAssignOperator' && isIt(kids(node)[0])) certain = false;
+      else if (node.kind === 'UnaryOperator' && ['++', '--', '&'].includes(node.opcode) && isIt(kids(node)[0])) certain = false;
+    }
+    if (!certain || !places.length || places.some(at => !at || at.file !== file || (at.endsInMacro && !at.closed))) continue;
+    const reg = param.location.reg;
+    if (!held.has(reg)) held.set(reg, []);
+    const uses = all.filter(node => node.kind === 'DeclRefExpr' && node.referencedDecl?.id === decl.id).map(ref => ref.written?.begin ?? ref.name_at?.offset).filter(at => at !== undefined);
+    held.get(reg).push({ name: param.name, pointer: isPointer(decl), lines: [opening, ...places.map(at => ({ from: lineOf(text, at.begin), to: lineOf(text, at.end) }))], scope: { begin: body.written.begin, end: body.written.end }, uses });
   }
   return held;
 }
@@ -189,7 +212,10 @@ export function withStack({ file, text, tree, map, matched, addressOf, starts = 
       const code = addressOf(v.symbol);
       return code !== null ? `(${hex(code)}${add})` : pointer(`((uint32_t)(uintptr_t)&${v.symbol}${add})`);
     }
-    if (v.param !== undefined) return pointers.has(v.param) ? pointer(`((uint32_t)(uintptr_t)(${v.param}))`) : `((uint32_t)(uintptr_t)(${v.param}))`;
+    if (v.param !== undefined) {
+      const whole = pointers.has(v.param) ? pointer(`((uint32_t)(uintptr_t)(${v.param}))`) : `((uint32_t)(uintptr_t)(${v.param}))`;
+      return v.add ? `(${whole} + ${hex(v.add)})` : whole;
+    }
     if (v.sp !== undefined) return `(gba_stack_sp() + ${hex(v.sp)})`;
     gaps.push(`${where}: ${v.unknown ?? 'a value the C doesn\'t give'}`);
     return null;
@@ -229,7 +255,7 @@ export function withStack({ file, text, tree, map, matched, addressOf, starts = 
       continue;
     }
     const pointers = new Set(kids(fn).filter(node => node.kind === 'ParmVarDecl' && isPointer(node)).map(node => node.name));
-    const held = without.has('locals') ? new Map() : heldLocals(body, info, text, file);
+    const held = without.has('locals') ? new Map() : heldLocals(body, info, text, file, without.has('params') ? null : fn);
     // the calls through a pointer, each by its line, to tell one from another
     const through = [...everything(body)].filter(node => node.kind === 'CallExpr' && calleeName(node) === null);
     // its stack locals, kept where the console keeps them, with every use of each there
@@ -287,8 +313,8 @@ export function withStack({ file, text, tree, map, matched, addressOf, starts = 
         // a register the arithmetic can't follow may still be a local's own
         const writers = site.writers?.[reg] ?? [{ entry: true }];
         const local = v.unknown !== undefined && v.caller === undefined
-          ? (held.get(reg) ?? []).filter(l => call.place.begin >= l.scope.begin && call.place.end <= l.scope.end && (line < l.from || line > l.to)
-            && l.uses.some(at => at >= call.place.begin) && writers.every(w => !w.entry && w.line >= l.from && w.line <= l.to && (!w.file || w.file.split('/').pop() === file.split('/').pop())))
+          ? (held.get(reg) ?? []).filter(l => call.place.begin >= l.scope.begin && call.place.end <= l.scope.end && l.lines.every(r => line < r.from || line > r.to)
+            && l.uses.some(at => at >= call.place.begin) && writers.every(w => !w.entry && l.lines.some(r => w.line >= r.from && w.line <= r.to) && (!w.file || w.file.split('/').pop() === file.split('/').pop())))
           : [];
         const c = local.length === 1
           ? (local[0].pointer ? pointer(`((uint32_t)(uintptr_t)(${local[0].name}))`) : `((uint32_t)(${local[0].name}))`)

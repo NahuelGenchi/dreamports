@@ -747,7 +747,12 @@ function isOwnValue(v, info, bytes = 4) {
 function exported(v, base, params, bytes = 4) {
   if ('const' in v) return { const: v.const };
   if ('symbol' in v) return { symbol: v.symbol, add: v.add };
-  if ('param' in v) return isOwnValue(v, params.get(v.param), bytes) ? { param: v.param } : unknown(describe(v));
+  if ('param' in v) {
+    if (isOwnValue(v, params.get(v.param), bytes)) return { param: v.param };
+    // a whole word's parameter with a number added, as a pointer to one of a struct's fields is, written whole (#2117)
+    if (v.add && !v.shl && v.bits === 32 && bytes === 4 && (params.get(v.param)?.bytes ?? 4) === 4) return { param: v.param, add: v.add };
+    return unknown(describe(v));
+  }
   if ('sp' in v) return base === null ? unknown('an address in the frame, whose base is unknown') : { sp: v.sp - base };
   if ('caller' in v) return { unknown: `the caller's ${v.caller}, as it was on entry`, caller: v.caller };
   return { unknown: v.unknown };
