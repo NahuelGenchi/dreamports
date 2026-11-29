@@ -49,7 +49,7 @@ const AT = { location: 0x02, name: 0x03, byteSize: 0x0b, bitSize: 0x0d, lowPc: 0
  * A value is { const }, { symbol, add }, { param } (as it arrived), { sp } (an address in the frame, from the frame
  * base) or { unknown: why }; an unknown that is a register the function's caller left gives `caller` too.
  */
-export function stackMap(assemblyText) {
+export function stackMap(assemblyText, { keeps = new Map() } = {}) {
   const { code, codeLines, debugLines } = splitSections(assemblyText);
   const made = assemble(code.join('\n'));
   // Where each line of the code went: its section and the offset of its first byte.
@@ -81,7 +81,7 @@ export function stackMap(assemblyText) {
   const described = readInfo(debug);
   const words = new Map(made.relocations.filter(r => r.kind === 'word').map(r => [`${r.section}:${r.at}`, r]));
   const functions = {};
-  for (const fn of readFunctions(codeLines, made, where)) functions[fn.name] = mapFunction(fn, made, words, described.get(fn.name), rowAt);
+  for (const fn of readFunctions(codeLines, made, where)) functions[fn.name] = mapFunction(fn, made, words, described.get(fn.name), rowAt, keeps);
   return { functions, lines: rows };
 }
 
@@ -930,7 +930,8 @@ function transfer(ctx, i, state, record) {
       if (record) record({ kind: 'call', i, callee: through ? null : name, through, target: through ? r[REGISTERS[through]] : undefined, r: r.slice(), d: state.d });
       const what = through ? `the function in ${through}` : name;
       r[0] = unknown(`what ${what} returns`);
-      for (const n of [1, 2, 3, 12, LR]) r[n] = unknown(`changed by the call to ${what}`);
+      const kept = through ? [] : ctx.keeps?.(name) ?? [];
+      for (const n of [1, 2, 3, 12, LR]) if (!kept.includes(n)) r[n] = unknown(`changed by the call to ${what}`);
       // what the call can't reach: in a routine, its own frame above where the call starts
       slots = ctx.routine?.ownFrame && 'sp' in r[SP] ? Object.fromEntries(Object.entries(slots).filter(([at]) => +at < 0 && +at >= r[SP].sp)) : {};
       break;
@@ -941,7 +942,9 @@ function transfer(ctx, i, state, record) {
     case 'bx':
       return done();
     case 'swi':
-      for (const n of [0, 1, 2, 3, 12]) r[n] = unknown('changed by the BIOS');
+      // mGBA's BIOS pushes r2 as a swi starts and pops it as it ends (hle-bios.s), and its routines give back in r0, r1
+      // and r3 (#2120)
+      for (const n of [0, 1, 3, 12]) r[n] = unknown('changed by the BIOS');
       break;
     default:
       if (CONDITIONAL.test(op)) {
@@ -976,7 +979,7 @@ function along(state, edges, to) {
   return { ...state, r };
 }
 
-function mapFunction(fn, made, words, info, rowAt) {
+function mapFunction(fn, made, words, info, rowAt, keeps = new Map()) {
   const notes = [];
   const index = new Map(fn.instrs.map((ins, i) => [ins.at, i]));
   const size = made.sizes.get(fn.name), end = size === undefined ? Infinity : fn.start + size;
@@ -986,6 +989,8 @@ function mapFunction(fn, made, words, info, rowAt) {
     start: fn.start,
     note: text => { if (!notes.includes(text)) notes.push(text); },
     isFunction: name => !!made.symbols.get(name)?.function,
+    // the registers of r1 to r3 a function of another file leaves as they were, as a shared library's map says (#2120)
+    keeps: name => keeps.get(name) ?? [],
     target: name => {
       const symbol = made.symbols.get(name);
       return symbol && symbol.section === fn.section ? index.get(symbol.at) : undefined;
@@ -1090,7 +1095,10 @@ function mapFunction(fn, made, words, info, rowAt) {
   states.forEach((state, i) => { if (state) transfer(ctx, i, state, record); });
 
   const start = { bytes: last < 0 ? 0 : fn.instrs[last].at + 2 - fn.start, loads: fn.instrs.slice(0, last + 1).some(ins => ins.op === 'ldr') };
-  const map = { pushes, frame: frameBytes, frameBase: base, params: paramList, locals: info?.locals ?? [], registers: info?.registers ?? [], start, calls, stores };
+  // which of r1 to r3 it leaves as they were: none of its instructions writes one before any of its returns (#2120)
+  const returns = fn.instrs.map((ins, i) => (states[i] && (ins.op === 'bx' || (ins.op === 'pop' && registerList(ins.args.join(',')).includes(PC))) ? states[i] : null)).filter(Boolean);
+  const leaves = returns.length ? [1, 2, 3].filter(n => returns.every(s => s.d[n].length === 1 && s.d[n][0] === -1)) : [];
+  const map = { pushes, frame: frameBytes, frameBase: base, params: paramList, locals: info?.locals ?? [], registers: info?.registers ?? [], start, calls, stores, leaves };
   if (notes.length) map.notes = notes;
   return map;
 }
