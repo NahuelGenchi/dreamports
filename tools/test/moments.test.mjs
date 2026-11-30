@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { KEY } from '../gba/original.mjs';
-import { WINDOW, shortlist, stretches } from '../lib/moments.mjs';
+import { WINDOW, lastPlayed, shortlist, stretches } from '../lib/moments.mjs';
 
 const frame = moved => ({ hash: 0, colours: 100, moved, light: 15, colourful: 20 });
 const frames = movedAt => Array.from({ length: WINDOW * 2 }, (_, i) => frame(movedAt(i)));
@@ -42,4 +42,12 @@ test('the best comes first, since it\'s taken when nobody chooses', () => {
   const list = Array.from({ length: WINDOW * 3 }, (_, i) => (i < WINDOW ? { ...dull, moved: 0.02 } : bright));
   const [first] = shortlist(list, Array(list.length).fill(KEY.A));
   assert.ok(first >= WINDOW);
+});
+
+test('the last seconds played are offered whatever they show, once there are enough of them', () => {
+  assert.equal(lastPlayed(149), null);
+  assert.deepEqual(lastPlayed(150), { from: 0, to: 150 });
+  assert.deepEqual(lastPlayed(4000), { from: 3700, to: 4000 });
+  // a still menu, which no rule of play lets through
+  assert.equal(shortlist(frames(() => 0), playing).length, 0);
 });

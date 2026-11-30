@@ -11,7 +11,7 @@ import { LOCAL, REPO, gameFolder, proofFolder, resultFolder } from '../lib/paths
 import { startingEntry, startingFiles } from '../lib/new-game.mjs';
 import { fileAt, makePreview } from '../lib/preview.mjs';
 import { serveRepository } from '../lib/server.mjs';
-import { giveFile, go, openChrome, until } from '../lib/chrome.mjs';
+import { connect, giveFile, go, openChrome, until } from '../lib/chrome.mjs';
 import { createHash } from 'node:crypto';
 
 const GAME = 'test-made-up';
@@ -37,6 +37,43 @@ const dpWith = (env, ...args) => {
   return { status, out: stdout + stderr };
 };
 const dp = (...args) => dpWith({}, ...args);
+
+// The capture's own window, where nobody sees it, with nothing pressed: a screen that stands still, as a game's menu
+// does, which no rule of play offers. Finishing still gives the last seconds played to choose, and choosing keeps them.
+async function lastSecondsPlayed() {
+  const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const still = join(MEDIA, `${GAME}-dreamport-still.webp`), windowFile = join(CAPTURES, 'window.json'), portFile = join(LOCAL, 'chrome', 'capture', 'DevToolsActivePort');
+  rmSync(still, { force: true });
+  rmSync(portFile, { force: true });
+  const tool = spawn(process.execPath, [join(REPO, 'tools', 'dp.mjs'), 'capture', GAME], { cwd: REPO, stdio: 'ignore', env: { ...process.env, DP_CAPTURE_UNSEEN: '1' } });
+  const ended = new Promise(resolve => tool.once('exit', resolve));
+  let page, said = 'the window never opened';
+  try {
+    for (let i = 0; i < 240 && !(existsSync(windowFile) && existsSync(portFile)); i++) await wait(250);
+    const port = readFileSync(portFile, 'utf8').split('\n')[0];
+    const pages = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+    page = await connect(pages.find(one => one.url.includes('/tools/capture/')).webSocketDebuggerUrl);
+    await until(page, `window.__capture?.where().phase === 'intro'`, 'the window', 30_000);
+    await page.evaluate('__capture.start()');
+    await until(page, '__capture.where().played > 200', 'a still screen to play', 60_000);
+    await page.evaluate('__capture.finish()');
+    await until(page, `__capture.where().phase === 'choose'`, 'something to choose', 60_000);
+    const offered = await page.evaluate(`[...document.querySelectorAll('.moment')].map(m => m.classList.contains('last'))`);
+    said = JSON.stringify(offered);
+    check(offered.length === 1 && offered[0], `a screen that stood still has its last seconds to choose, and nothing else: ${said}`);
+    await page.evaluate(`document.querySelector('.moment').click()`);
+    await Promise.race([ended, wait(120_000)]);
+    const kept = JSON.parse(readFileSync(join(CAPTURES, 'play.json'), 'utf8'));
+    check(existsSync(still) && kept.chosen === 0 && kept.moments[0].last === true, 'and choosing them keeps them as the capture');
+    const run = dp('capture', GAME, '--from', join(WORK, 'presses.json'));
+    check(run.status === 0, `presses still take ranked play alone after it: ${lastLine(run)}`);
+  } catch (error) {
+    check(false, `the last seconds played can be chosen: ${error.message}, ${said}`);
+  } finally {
+    page?.disconnect();
+    tool.kill();
+  }
+}
 const report = (recording, game = GAME) => JSON.parse(readFileSync(join(resultFolder(game, recording), 'report.json'), 'utf8'));
 const lastLine = ({ out }) => out.trim().split('\n').at(-1);
 
@@ -241,6 +278,7 @@ async function main() {
   check(run.status === 0 && existsSync(join(MEDIA, `${GAME}-dreamport-still.webp`)), `capture keeps a moment of it from presses: ${lastLine(run)}`);
   if (run.status) console.log(run.out);
   check(readFileSync(join(gameFolder(GAME), 'entry.md'), 'utf8').includes(`/media/${GAME}-dreamport`), 'its entry names the capture');
+  await lastSecondsPlayed();
 
   const stopped = await startPreview(copy);
   check(!stopped, `its preview opens with what it holds, takes the copy and starts${stopped && `: ${stopped}`}`);

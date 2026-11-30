@@ -92,6 +92,15 @@ export function shortlist(frames, buttons, count = 6) {
 }
 
 /**
+ * The last seconds of what was played, as { from, to }, or null when less was played than a moment lasts. It's offered
+ * to a person next to the moments found, whatever it shows, so that a game's own menu can be its capture: they stop on
+ * it and finish (#2143). Nothing ranks it, so it's never taken for them.
+ */
+export function lastPlayed(length) {
+  return length < SHORTEST ? null : { from: Math.max(0, length - AROUND), to: length };
+}
+
+/**
  * What each stretch of what was played is like, in numbers, to say where a list of presses led with no picture: at most
  * about forty stretches of { from, moved, colours, held }, with `held` the share of its frames buttons that play were held.
  */
