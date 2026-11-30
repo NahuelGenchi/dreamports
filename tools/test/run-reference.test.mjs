@@ -5,7 +5,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { removeOnceFree, runReference } from '../lib/run-reference.mjs';
+import { runReference } from '../lib/run-reference.mjs';
 
 const WIDTH = 4, HEIGHT = 2, FRAMES = 4;
 // Every pixel is 0x0400, the lower screen's colour in the Nintendo DS's test while X is held: two of them read as a
@@ -55,17 +55,4 @@ test('a stream with more than was asked for is one too', async () => {
 test('with no functions, where the stream\'s size is known, a short or a long one is a plain error', async () => {
   await assert.rejects(run({ functions: [], lose: 2 }), /handed over 64 bytes, which don't hold its 4 frames as the tools read them: 80 were wanted/);
   await assert.rejects(run({ functions: [], handed: 3, wanted: 2 }), /handed over 96 bytes, which don't hold its 4 frames as the tools read them: 80 were wanted/);
-});
-
-test('a file Windows keeps busy for a moment after the emulator ends is removed again, and one that never frees fails as it did', () => {
-  const busy = Object.assign(new Error('EBUSY: resource busy or locked, unlink'), { code: 'EBUSY' });
-  let calls = 0;
-  removeOnceFree('copy.iso', { pause: 1, remove: (file, options) => { assert.equal(file, 'copy.iso'); assert.deepEqual(options, { force: true }); if (++calls < 3) throw busy; } });
-  assert.equal(calls, 3);
-  calls = 0;
-  assert.throws(() => removeOnceFree('copy.iso', { pause: 1, tries: 4, remove: () => { calls++; throw busy; } }), /EBUSY/);
-  assert.equal(calls, 4);
-  calls = 0;
-  assert.throws(() => removeOnceFree('copy.iso', { pause: 1, remove: () => { calls++; throw Object.assign(new Error('EISDIR'), { code: 'EISDIR' }); } }), /EISDIR/);
-  assert.equal(calls, 1);
 });

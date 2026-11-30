@@ -272,22 +272,3 @@ export function playReference({ program, args, cwd, env, width, height, buttonBy
     }),
   };
 }
-
-// what Windows says of a file something still has open
-const BUSY = ['EBUSY', 'EPERM', 'EACCES'];
-
-/**
- * Removes a file a run of the original's emulator read, such as its link to a disc, once that run has ended. Windows
- * keeps such a file busy for a moment after the program that read it ends, so while it says so this waits and removes
- * it again, `tries` times at most, `pause` milliseconds apart, and then fails with the error it met.
- */
-export function removeOnceFree(file, { remove = rmSync, tries = 25, pause = 200 } = {}) {
-  for (let n = 1; ; n++) {
-    try {
-      return remove(file, { force: true });
-    } catch (error) {
-      if (!BUSY.includes(error.code) || n >= tries) throw error;
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, pause);
-    }
-  }
-}

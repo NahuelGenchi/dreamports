@@ -97,9 +97,8 @@ export const PARTS = [
     ],
   },
   // the PlayStation's kit in C, proven against PCSX ReARMed with programs of the project's own; it ran in the
-  // consoles part until its second program took that part past its 15 minutes (#1558). A change to what plays the
-  // original builds PCSX ReARMed again, with nothing kept from before, which took this part past them too (#2134)
-  { part: 'ps1 kit', minutes: 25, commands: [{ run: 'npm run test:ps1-kit', of: ['ps1'] }, { run: 'npm run test:ps1-parts', of: ['ps1'] }] },
+  // consoles part until its second program took that part past its 15 minutes (#1558)
+  { part: 'ps1 kit', commands: [{ run: 'npm run test:ps1-kit', of: ['ps1'] }, { run: 'npm run test:ps1-parts', of: ['ps1'] }] },
   // a game made a function at a time, with the same program: match and twin keep each proof, and its tasks go by
   // them; a big game's tasks of functions, each under its stretch's issue, and no issue past what GitHub holds
   // under one; and a shared library of the project's own, proven in two made-up games at addresses of their own;
