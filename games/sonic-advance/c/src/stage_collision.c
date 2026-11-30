@@ -95,3 +95,48 @@ u32 Coll_Player_Gate(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p, u32 
   sub_800CBBC(s, x, y, (struct Box *)body, 0, p, &result);
   return result;
 }
+
+/** A box around a point: how far each side is from it. */
+struct CollisionBox {
+  s8 left, top, right, bottom;
+};
+
+// a box's sides from the point it's around
+#define BOX_LEFT(x, box) ((x) + (box)->left)
+#define BOX_RIGHT(x, box) (BOX_LEFT(x, box) + ((box)->right - (box)->left))
+#define BOX_TOP(y, box) ((y) + (box)->top)
+#define BOX_BOTTOM(y, box) (BOX_TOP(y, box) + ((box)->bottom - (box)->top))
+// whether two boxes touch: across, then down, each with either one first
+#define BOXES_TOUCH(x0, y0, b0, x1, y1, b1)                                                          \
+  (((BOX_LEFT(x0, b0) <= BOX_LEFT(x1, b1) && BOX_RIGHT(x0, b0) >= BOX_LEFT(x1, b1))                  \
+    || (BOX_LEFT(x0, b0) >= BOX_LEFT(x1, b1) && BOX_RIGHT(x1, b1) >= BOX_LEFT(x0, b0)))              \
+   && ((BOX_TOP(y0, b0) <= BOX_TOP(y1, b1) && BOX_BOTTOM(y0, b0) >= BOX_TOP(y1, b1))                 \
+       || (BOX_TOP(y0, b0) >= BOX_TOP(y1, b1) && BOX_BOTTOM(y1, b1) >= BOX_TOP(y0, b0))))
+
+// what the test answers when they touch
+#define COLL_TOUCHING 0x80000
+
+/** Coll_Player_Entity_RectIntersection, 0x0800A6A4: whether an object's sprite, with a box, touches the box given
+ *  around a character who is alive. */
+u32 Coll_Player_Entity_RectIntersection(struct Sprite *s, s16 sx, s16 sy, struct StagePlayer *p,
+                                        struct CollisionBox *box) {
+  u32 result = 0;
+
+  if (s->hitboxes[0].index == -1 || (p->moveState & 0x80)) {
+    return result;
+  }
+
+  if (BOXES_TOUCH(sx, sy, (struct CollisionBox *)&s->hitboxes[0].left, p->x >> 8, p->y >> 8, box)) {
+    result |= COLL_TOUCHING;
+  }
+
+  return result;
+}
+
+/** Coll_Player_Entity_Intersection, 0x0800CE34: whether an object's sprite touches a character, by the box as wide
+ *  and as high as they are now. */
+u32 Coll_Player_Entity_Intersection(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p) {
+  s8 box[4] = { -p->unkE, -p->unkF, +p->unkE, +p->unkF };
+
+  return Coll_Player_Entity_RectIntersection(s, x, y, p, (struct CollisionBox *)&box);
+}

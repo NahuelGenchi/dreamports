@@ -17,17 +17,6 @@ u32 Coll_Player_Enemy_Attack(struct Sprite *s, s16 x, s16 y) { // dp:stop 0x0800
   return 0;
 }
 
-/** Coll_Player_Entity_Intersection, 0x0800CE34: whether a character touches an object's sprite, which Neo Green Hill
- *  act 1's task ports. */
-u32 Coll_Player_Entity_Intersection(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p) { // dp:stop 0x0800CE34
-  return 0;
-}
-
-/** Player_TransitionCancelFlyingAndBoost, 0x08046CB8: a character's flight or boost ended as an object takes them,
- *  which another part's task ports. */
-void Player_TransitionCancelFlyingAndBoost(struct StagePlayer *p) { // dp:stop 0x08046CB8
-}
-
 /** Coll_Player_Projectile, 0x0800B798: a shot hitting a character, which Neo Green Hill act 1's task ports. */
 u32 Coll_Player_Projectile(struct Sprite *s, s16 x, s16 y) { // dp:stop 0x0800B798
   return 0;

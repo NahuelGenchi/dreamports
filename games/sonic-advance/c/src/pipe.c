@@ -86,6 +86,7 @@ extern u16 gStageFlags;
 
 s32 Div(s32 num, s32 denom);
 u32 sub_80096B0(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p);
+u32 Coll_Player_Entity_Intersection(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p);
 void Player_TransitionCancelFlyingAndBoost(struct StagePlayer *p);
 void PlayerSetHeight(struct StagePlayer *p, s32 height);
 
@@ -832,6 +833,77 @@ void Task_8096724(void) {
       TaskDestroy(gCurTask);
       return;
     }
+  }
+
+  UpdateSpriteAnimation(s);
+
+  if (pipe->unk3C == 0) {
+    DisplaySprite(s);
+  }
+}
+
+/** Task_PipeExit, 0x080960A8: an exit waiting. A character an entrance carries, on an earlier pipe than this, who
+ *  touches its mouth is taken to its middle, curled up and still, with no buttons held; anyone else meets it as
+ *  something solid. A character who died is let go. It goes once it's off the screen, and only the first is drawn. */
+void Task_PipeExit(void) {
+  struct PipeExit *pipe = TASK_DATA(gCurTask);
+  struct MapEntity *me = pipe->base.me;
+  struct Sprite *s = &pipe->s;
+  struct StagePlayer *p = PLAYER(pipe->unk3C);
+  s16 worldX, worldY;
+
+  worldX = TO_WORLD_POS(pipe->base.meX, pipe->base.regionX);
+  worldY = TO_WORLD_POS(me->y, pipe->base.regionY);
+
+  s->x = worldX - gStageCamera.x;
+  s->y = worldY - gStageCamera.y;
+
+  if (IS_ALIVE(p)) {
+    if (p->moveState & MOVESTATE_IA_OVERRIDE) {
+      if ((s8)p->unk6D[0] < pipe->unk3D) {
+        if (Coll_Player_Entity_Intersection(s, worldX, worldY, p)) {
+          pipe->unk3E = 0;
+          Player_TransitionCancelFlyingAndBoost(p);
+          p->moveState &= ~MOVESTATE_STOOD_ON_OBJ;
+          p->moveState &= ~MOVESTATE_IN_AIR;
+          p->moveState &= ~MOVESTATE_100;
+          p->moveState &= ~MOVESTATE_FLIP_WITH_MOVE_DIR;
+          p->moveState &= ~MOVESTATE_20;
+          p->moveState |= MOVESTATE_4;
+          p->moveState |= MOVESTATE_IA_OVERRIDE;
+
+          p->unk40 = CHARSTATE_SPINATTACK;
+
+          p->y = worldY << 8;
+          p->x = worldX << 8;
+          p->speedAirY = 0;
+          p->speedAirX = 0;
+          p->speedGroundX = 0;
+          p->unk38 = 0;
+          p->unk3A = 0;
+          p->unk6D[0] = 0x7F;
+
+          PIPE_CURL_UP(p);
+
+          gCurTask->main = CODE(Task_809656C);
+          p->itemEffect |= ITEM_EFFECT_HELD;
+        }
+      }
+    } else {
+      sub_80096B0(s, worldX, worldY, p);
+    }
+  } else {
+    Player_TransitionCancelFlyingAndBoost(p);
+    p->moveState |= MOVESTATE_DEAD;
+    p->unk40 = CHARSTATE_DEAD;
+  }
+
+  if (IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
+    if (pipe->unk3C == 0) {
+      SET_MAP_ENTITY_NOT_INITIALIZED(me, pipe->base.meX);
+    }
+    TaskDestroy(gCurTask);
+    return;
   }
 
   UpdateSpriteAnimation(s);
