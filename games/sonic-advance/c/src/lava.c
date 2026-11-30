@@ -5,7 +5,7 @@
 #include "task.h"
 
 s32 Div(s32 num, s32 denom);
-void Coll_DamagePlayer(struct StagePlayer *p);
+u32 Coll_DamagePlayer(struct StagePlayer *p);
 
 // a character's state while an object moves them, and their item that keeps harm away
 #define MOVESTATE_IA_OVERRIDE 0x400000
