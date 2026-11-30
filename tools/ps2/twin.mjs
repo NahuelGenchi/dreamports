@@ -226,16 +226,36 @@ export function typeOf(code) {
   return null;
 }
 
-/** The register the program reaches its small values through, gp: as its start sets it, with LUI and ADDIU or ORI. */
+// ADDU, OR and DADDU with no shift, which move a register when the other one is zero, by their low eleven bits
+const MOVES = [0x21, 0x25, 0x2D];
+// the instructions with a number in them that write the register they name second: the sums, tests and logic with a
+// number, DADDI and DADDIU, and every load of a whole number, LDL, LDR and LQ among them
+const WRITES_RT = new Set([0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x18, 0x19, 0x1A, 0x1B, 0x1E, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x37]);
+
+/**
+ * The register the program reaches its small values through, gp: as its start sets it, with LUI and ADDIU or ORI, in
+ * gp itself or in another register the start then moves into gp, as `lui a0`, `addiu a0, a0` and `move gp, a0` do.
+ */
 export function gpOf(elf) {
   const { entry, wordAt } = programOf(elf);
-  let high = null;
+  // the address each register holds so far, where the start made one: its upper half alone, or the whole of it
+  const made = new Map();
   for (let address = entry; address < entry + 64 * 4; address += 4) {
     const word = wordAt(address);
     if (word === null) break;
-    const op = word >>> 26, rs = (word >>> 21) & 31, rt = (word >>> 16) & 31, imm = word & 0xFFFF;
-    if (op === 0x0F && rt === 28) high = imm << 16;
-    else if (high !== null && rt === 28 && rs === 28 && (op === 0x09 || op === 0x0D)) return (op === 0x0D ? high | imm : high + ((imm << 16) >> 16)) >>> 0;
+    const op = word >>> 26, rs = (word >>> 21) & 31, rt = (word >>> 16) & 31, rd = (word >>> 11) & 31, imm = word & 0xFFFF;
+    if (op === 0x0F) made.set(rt, { value: imm << 16, whole: false });
+    else if ((op === 0x09 || op === 0x0D) && rs === rt && made.has(rs) && !made.get(rs).whole) {
+      const high = made.get(rs).value;
+      made.set(rt, { value: (op === 0x0D ? high | imm : high + ((imm << 16) >> 16)) >>> 0, whole: true });
+    } else if (op === 0 && MOVES.includes(word & 0x7FF) && (rs === 0 || rt === 0)) {
+      // a move: ADDU, OR or DADDU of a register and zero
+      const from = made.get(rs === 0 ? rt : rs);
+      if (from) made.set(rd, from);
+      else made.delete(rd);
+    } else if (op === 0) made.delete(rd);
+    else if (WRITES_RT.has(op)) made.delete(rt);
+    if (made.get(28)?.whole) return made.get(28).value;
   }
   return 0;
 }

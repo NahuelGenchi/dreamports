@@ -51,6 +51,33 @@ console.log('The twins name the program\'s functions:');
   check(twins.length === TWINS.length && !wrong.length, `each of the ${TWINS.length} names the address of its function in the made-up program${wrong.length ? `, but ${wrong.map(t => t.name).join(', ')}` : ''}`);
 }
 
+console.log('The program\'s gp:');
+{
+  // the made-up program's start, with its first three words changed: where in the file its entry is, from its headers
+  const startOf = bytes => {
+    const entry = bytes.readUInt32LE(24);
+    for (let n = 0; n < bytes.readUInt16LE(44); n++) {
+      const o = bytes.readUInt32LE(28) + n * 32, address = bytes.readUInt32LE(o + 8);
+      if (bytes.readUInt32LE(o) === 1 && entry >= address && entry < address + bytes.readUInt32LE(o + 16)) return bytes.readUInt32LE(o + 4) + entry - address;
+    }
+    throw new Error('The made-up program has no segment with its entry.');
+  };
+  const startWith = words => {
+    const changed = Buffer.from(elf), at = startOf(changed);
+    words.forEach((word, n) => changed.writeUInt32LE(word >>> 0, at + n * 4));
+    return changed;
+  };
+  const gp = gpOf(elf), high = ((gp + 0x8000) >>> 16) & 0xFFFF, low = gp & 0xFFFF, A0 = 4, GP = 28;
+  const lui = rt => (0x0F << 26) | (rt << 16) | high, addiu = rt => (0x09 << 26) | (rt << 21) | (rt << 16) | low;
+  const move = (rd, rs, funct) => (rs << 21) | (rd << 11) | funct, load = rt => (0x23 << 26) | (rt << 21) | (rt << 16);
+  check(gp === labels.values, `written in gp itself, with LUI and ADDIU, it's found, 0x${gp.toString(16)}`);
+  const moved = [0x2D, 0x21, 0x25].map(funct => gpOf(startWith([lui(A0), addiu(A0), move(GP, A0, funct)])));
+  check(moved.every(found => found === gp), `made in another register and moved into gp, with DADDU, ADDU or OR, it's found too (${moved.map(found => `0x${found.toString(16)}`).join(', ')})`);
+  check(gpOf(startWith([lui(A0), move(GP, A0, 0x2D), addiu(GP)])) === gp, 'its upper half moved into gp and the rest added there, it\'s found');
+  check(gpOf(startWith([lui(A0), addiu(A0), load(A0), move(GP, A0, 0x2D)])) === 0, 'a register loaded from memory before it\'s moved into gp isn\'t taken as an address the start made');
+  check(gpOf(startWith([lui(A0), move(GP, A0, 0x2D), 0])) === 0, 'an upper half alone isn\'t taken as gp');
+}
+
 const original = new Original(await buildCaller(), 'ee');
 let tries = 0;
 // the twins with `changes` made, each [what's there, what goes there instead], built and checked: every result by name
