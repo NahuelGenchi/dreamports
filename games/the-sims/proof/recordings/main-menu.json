@@ -1,0 +1,5 @@
+{
+  "about": "Switching on, nothing pressed through the logos and the intro, Start on the title screen, then the main menu: down to Options and Credits, back up to Get a Life, Cross on it, down to Load, back up to Start a Life, and Cross on it.",
+  "frames": 4330,
+  "held": [[0, []], [2200, ["START"]], [2210, []], [3560, ["DOWN"]], [3566, []], [3640, ["DOWN"]], [3646, []], [3720, ["UP"]], [3726, []], [3800, ["UP"]], [3806, []], [3920, ["CROSS"]], [3926, []], [4040, ["DOWN"]], [4046, []], [4120, ["UP"]], [4126, []], [4220, ["CROSS"]], [4226, []]]
+}
