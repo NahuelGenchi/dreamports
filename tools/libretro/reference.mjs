@@ -23,7 +23,7 @@ function plainlyNamed(copy, run) {
     for (const make of [symlinkSync, linkSync]) {
       try {
         make(resolve(copy), link);
-        return { path: basename(link), done: () => rmSync(link, { force: true }) };
+        return { path: basename(link), done: () => rmSync(link, { force: true, maxRetries: 20, retryDelay: 100 }) };
       } catch {
         // the other kind, or at worst the name it has
       }
@@ -56,7 +56,7 @@ export function libretroReference(machine) {
     // and on Windows, where one that draws with OpenGL finds Mesa's, which draws on the processor (build.mjs)
     const openGl = core.graphics && process.platform === 'win32' && { DP_OPENGL: OPENGL };
     const env = { DP_SYSTEM: system, DP_SAVE_FOLDER: saves, ...home, ...openGl, ...(machine.touch !== undefined && { DP_TOUCH: '1' }), ...(core.gameChoosesRate && { DP_SOUND_RATE: String(machine.sound) }), ...(core.leaves && { DP_LEAVE: '1' }) };
-    return { env, path: named.path, done: () => { named.done(); rmSync(saves, { recursive: true, force: true }); } };
+    return { env, path: named.path, done: () => { named.done(); rmSync(saves, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); } };
   };
   return {
     KEY: machine.keys,
@@ -109,9 +109,10 @@ export function libretroReference(machine) {
       const named = forRun(copy);
       return { program: HOST, args: [coreFile(core), named.path === copy ? copy : join(FROM, named.path), 'route', spec, ...options], env: named.env, buttonBytes: 4, done: named.done };
     },
-    playOriginal(copy) {
+    // `env` adds to the emulator's environment, as it does for a run: a capture's DP_ANY_GRAPHICS (capture.mjs)
+    playOriginal(copy, { env = {} } = {}) {
       const named = forRun(copy);
-      const live = playReference({ program: HOST, cwd: FROM, env: named.env, width, height, buttonBytes: 4, sized: true, args: [coreFile(core), named.path, 'live', String(width), String(height), ...options] });
+      const live = playReference({ program: HOST, cwd: FROM, env: { ...named.env, ...env }, width, height, buttonBytes: 4, sized: true, args: [coreFile(core), named.path, 'live', String(width), String(height), ...options] });
       let frame = 0;
       return {
         ...live,
@@ -123,7 +124,8 @@ export function libretroReference(machine) {
           frame++;
           return shown;
         },
-        end() { live.end(); named.done(); },
+        // its copy's link and its saves go once it has let go of them, which on Windows is when it has ended
+        end: () => live.end().then(() => { try { named.done(); } catch { /* still held: it goes with the next run's */ } }),
       };
     },
   };

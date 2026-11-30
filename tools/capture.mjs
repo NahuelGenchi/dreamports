@@ -36,6 +36,46 @@ const USAGE = 'Usage: npm run dp -- capture <game> [--choose | --open | --pick |
 const CLIP_LIMIT = 1.4e6, CLIP_TARGET = 1.2e6;   // a clip's bytes: visitors download it when they select the game
 // what plays the original, for the game's console
 let machine, KEY, ensureOriginal, playOriginal, runOriginal, FRAME_SECONDS;
+// A console whose emulator draws with OpenGL, as the PlayStation 2's does, is drawn on the processor wherever a picture
+// has to be the same on every computer, which keeps three of its cores busy for The Sims in its house. A capture is a
+// picture for a card, which proves nothing, so it's drawn on this computer's graphics card instead, when it has one
+// that can, while it's played and again when its moments are drawn (libretro/host.c, DP_ANY_GRAPHICS): one core busy,
+// measured on the same frames. It plays no faster, as the emulator's exact arithmetic is what a busy scene waits on,
+// about 50 ms a frame there, drawn either way (#2133).
+let onCard = false;
+const CARD = { DP_ANY_GRAPHICS: '1' };
+const drawnOn = () => (onCard ? { env: CARD } : {});
+
+// The original from power-on, played a frame at a time, on the graphics card where the console is drawn with one: a
+// card that can't draw it says so at its first frame, and the processor draws it instead, as everywhere else.
+function playLive(copy) {
+  let live = playOriginal(copy, drawnOn()), first = true;
+  return {
+    async frame(mask) {
+      if (!first || !onCard) return live.frame(mask);
+      first = false;
+      try {
+        return await live.frame(mask);
+      } catch {
+        await live.end();
+        onCard = false;
+        live = playOriginal(copy);
+        return live.frame(mask);
+      }
+    },
+    end: () => live.end(),
+  };
+}
+
+// Whether the original drew a frame again as it did when it was played. On a console drawn by the processor it's the
+// same picture or it isn't. One drawn with OpenGL can give a few pixels another shade from one run to the next, with
+// the same game behind them, so there it's a picture that looks the same: as bright, as vivid, with as many colours.
+function drawnAgain(played, again) {
+  if (played.hash === again.hash) return true;
+  if (!machine.core?.graphics) return false;
+  const near = (a, b, by) => Math.abs(a - b) <= by;
+  return near(played.light, again.light, 1) && near(played.colourful, again.colourful, 1) && near(played.colours, again.colours, Math.max(64, played.colours * 0.25));
+}
 const IDLE_MS = 120_000;                         // this long since their last press, and they aren't using the window
 const LONGEST_WAIT_MS = 900_000, WINDOW_MS = 60_000, CLOSING_MS = 300_000;
 const MOST_FRAMES = 216_000;                     // an hour of play is more than a list of presses needs
@@ -65,6 +105,7 @@ function playedFor({ game, copy }) {
   const play = {
     buttons: [], frames: [],
     moments: [],            // { from, to, size, pictures }: the frames to choose among, the last of them not shown, and the size they show
+    finding: null,          // how far drawing the moments again has got, from 0 to 1, while it's being done
     chosen: null,           // which of them the person pressed, if they did
     // the presses as a list of changes, which is all that has to be kept to see the same frames again
     keep() {
@@ -76,12 +117,18 @@ function playedFor({ game, copy }) {
     // the moments' pictures, which the original draws again from the presses, and a check that they're what was played
     async picturesOf(wanted) {
       const list = [...new Set(wanted.flatMap(({ from, to }) => Array.from({ length: to - from + 1 }, (_, i) => from + i)))].sort((a, b) => a - b);
-      const { pictures, outside } = await runOriginal({ copy: copy.path, frames: list[list.length - 1] + 1, buttons: play.buttons, pictures: list });
-      play.sizes = outside.sizes ?? null;
-      for (const frame of list) {
-        if (play.frames[frame]?.hash !== measure(pictures.get(frame), null).hash) throw new Error(`The original didn't draw frame ${frame} the same way again, so these moments can't be trusted.`);
+      play.finding = 0;
+      try {
+        const { pictures, outside } = await runOriginal({ copy: copy.path, frames: list[list.length - 1] + 1, buttons: play.buttons, pictures: list, progress: share => { play.finding = share; }, ...drawnOn() });
+        play.sizes = outside.sizes ?? null;
+        // only what was played here has anything to compare with: moments read back from their presses have none
+        for (const frame of list) {
+          if (play.frames[frame] && !drawnAgain(play.frames[frame], measure(pictures.get(frame), null))) throw new Error(`The original didn't draw frame ${frame} the same way again, so these moments can't be trusted.`);
+        }
+        return pictures;
+      } finally {
+        play.finding = null;
       }
-      return pictures;
     },
     // a moment as it's kept, at the size it shows: a game that lists a larger size for another part keeps its pictures with
     // room for that one, and no band of black reaches its card
@@ -285,7 +332,7 @@ async function fromPresses(session, file) {
     if (!KEY[button]) throw new Error(`${file}: "${button}" isn't one of the console's buttons, which are ${Object.keys(KEY).join(', ')}.`);
     return mask | KEY[button];
   }, 0));
-  const play = playedFor(session), live = playOriginal(copy.path);
+  const play = playedFor(session), live = playLive(copy.path);
   try {
     let last = null;
     for (const mask of masks) {
@@ -295,7 +342,7 @@ async function fromPresses(session, file) {
       last = picture;
     }
   } finally {
-    live.end();
+    await live.end();
   }
   await play.find();
   if (!play.moments.length) {
@@ -313,6 +360,8 @@ async function fromPresses(session, file) {
 function answerer({ original }, play, { live = null, choosing = false, touch = () => {}, idle = () => 0, choose = () => {}, stop = () => {} }) {
   let last = null;          // the frame before, to see what moved
   const allButtons = Object.values(KEY).reduce((all, bit) => all | bit, 0);
+  // the moments are found once at a time, however often the page asks
+  let finding = null;
   return async (request, response, path) => {
     if (!path.startsWith('/capture/')) return false;
     const step = path.slice('/capture/'.length);
@@ -321,7 +370,7 @@ function answerer({ original }, play, { live = null, choosing = false, touch = (
     } else if (step === 'about') {
       json(response, { name: original.name, choosing });
     } else if (step === 'state') {
-      json(response, { idle: idle() });
+      json(response, { idle: idle(), finding: play.finding });
     } else if (step === 'stop') {
       json(response, true);
       stop();
@@ -330,19 +379,36 @@ function answerer({ original }, play, { live = null, choosing = false, touch = (
       try {
         const { picture, sound } = await live.frame(mask);
         if (mask !== (play.buttons[play.buttons.length - 1] ?? 0)) touch();
+        // the picture is on its way to the page before it's measured, which the person playing needn't wait for
+        response.writeHead(200, { 'content-type': 'application/octet-stream', 'cache-control': 'no-store' });
+        response.write(Buffer.from(picture.buffer));
+        response.end(sound);
         play.buttons.push(mask);
         play.frames.push(measure(picture, last));
         last = picture;
-        response.writeHead(200, { 'content-type': 'application/octet-stream', 'cache-control': 'no-store' });
-        response.end(Buffer.concat([Buffer.from(picture.buffer), sound]));
       } catch (error) {
-        response.writeHead(500);
-        response.end(error.message);
+        // with the picture gone already there's no saying so, and the page finds the connection ended
+        if (response.headersSent) response.destroy();
+        else {
+          response.writeHead(500);
+          response.end(error.message);
+        }
       }
     } else if (step === 'finish') {
       touch();
-      await play.find();
-      json(response, play.moments.map(m => ({ frames: m.pictures.length, size: m.size })));
+      // the page is told what stopped it, in a sentence, and goes on: an error here once ended the tool, and left the
+      // window on "Finding the best moments…" for good (#2133)
+      try {
+        finding ??= play.find();
+        await finding;
+        json(response, play.moments.map(m => ({ frames: m.pictures.length, size: m.size })));
+      } catch (error) {
+        response.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' });
+        response.end(error.message);
+      } finally {
+        finding = null;
+        touch();
+      }
     } else if (step === 'moments') {
       json(response, play.moments.map(m => ({ frames: m.pictures.length, size: m.size })));
     } else if (step.startsWith('moment/')) {
@@ -365,7 +431,7 @@ async function inWindow(session, again) {
   const { game, copy, original, yes } = session;
   const play = playedFor(session);
   if (again && !(await play.read())) throw new Error(`Nothing played yet to choose from: npm run dp -- capture ${game} plays it first.`);
-  const live = again ? null : playOriginal(copy.path);
+  const live = again ? null : playLive(copy.path);
   let touched = Date.now(), choose, stop;
   const chosen = new Promise(resolve => { choose = resolve; });
   const stopped = new Promise(resolve => { stop = () => resolve(null); });
@@ -384,6 +450,8 @@ async function inWindow(session, again) {
     if (choice === null) {
       await page.close();
       if (!again && play.buttons.length) {
+        // what was played is kept whatever comes of its moments
+        play.keep();
         await play.find();
         console.log(play.moments.length ? `The window closed before you chose. npm run dp -- capture ${game} --choose shows the same moments again.`
           : `The window closed with no moments to choose from yet. Move around more next time, for at least ${Math.ceil(WINDOW / 60)} seconds of play.`);
@@ -399,7 +467,7 @@ async function inWindow(session, again) {
     return 0;
   } finally {
     rmSync(windowFile(game), { force: true });
-    live?.end();
+    await live?.end();
     await page?.close();
     await server.close();
   }
@@ -426,6 +494,7 @@ export async function run(args) {
   ({ machine, KEY, ensureOriginal, playOriginal, runOriginal } = await referenceOf(original));
   FRAME_SECONDS = machine.frame[0] / machine.frame[1];
   forConsole({ screen: machine.screen, keys: machine.keys });
+  onCard = !!machine.core?.graphics;
   const copy = copyOf(game, original.sha1);
   if (!copy) throw new Error(`Show the tools your copy of ${original.name} first: npm run dp -- rom <file>.`);
   if (!existsSync(entryPath(game))) throw new Error(`games/${game}/ has no entry.md yet, which the capture is named in.`);
