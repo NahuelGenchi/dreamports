@@ -109,7 +109,7 @@ function hear(bytes) {
 }
 
 let next = 0, busy = false, played = 0, startedAt = 0, started = false;
-// A console whose emulator can't keep up with it here, as the PlayStation 2's can't in a busy 3D scene, plays slower than
+// A console whose emulator can't keep up with it here, as the PlayStation 2's can't in a busy 3D scene even its quick way, plays slower than
 // it should, which a person takes for something broken unless they're told: two stretches in a row under four fifths of
 // its speed, and the window says so, once
 const SPEED_OVER_MS = 2000, TOO_SLOW = 0.8;

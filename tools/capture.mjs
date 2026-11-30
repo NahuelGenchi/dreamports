@@ -40,11 +40,15 @@ let machine, KEY, ensureOriginal, playOriginal, runOriginal, FRAME_SECONDS;
 // has to be the same on every computer, which keeps three of its cores busy for The Sims in its house. A capture is a
 // picture for a card, which proves nothing, so it's drawn on this computer's graphics card instead, when it has one
 // that can, while it's played and again when its moments are drawn (libretro/host.c, DP_ANY_GRAPHICS): one core busy,
-// measured on the same frames. It plays no faster, as the emulator's exact arithmetic is what a busy scene waits on,
-// about 50 ms a frame there, drawn either way (#2133).
-let onCard = false;
-const CARD = { DP_ANY_GRAPHICS: '1' };
-const drawnOn = () => (onCard ? { env: CARD } : {});
+// measured on the same frames (#2133).
+//
+// And an emulator the tools made exact, a sum at a time, as the PlayStation 2's is, runs its own quick way for a
+// capture (DP_QUICK, libretro/play.patch): The Sims in its house, 85 to 105 ms a frame exact and 22 to 27 quick, on the
+// computer it was measured on (#2141). Both hold while it's played and again when its moments
+// are drawn, so the frames drawn again are the frames that were played.
+let onCard = false, quick = false;
+const CARD = { DP_ANY_GRAPHICS: '1' }, QUICK = { DP_QUICK: '1' };
+const drawnOn = () => ({ env: { ...(onCard && CARD), ...(quick && QUICK) } });
 
 // The original from power-on, played a frame at a time, on the graphics card where the console is drawn with one: a
 // card that can't draw it says so at its first frame, and the processor draws it instead, as everywhere else.
@@ -59,7 +63,7 @@ function playLive(copy) {
       } catch {
         await live.end();
         onCard = false;
-        live = playOriginal(copy);
+        live = playOriginal(copy, drawnOn());
         return live.frame(mask);
       }
     },
@@ -495,6 +499,7 @@ export async function run(args) {
   FRAME_SECONDS = machine.frame[0] / machine.frame[1];
   forConsole({ screen: machine.screen, keys: machine.keys });
   onCard = !!machine.core?.graphics;
+  quick = !!machine.core?.quick;
   const copy = copyOf(game, original.sha1);
   if (!copy) throw new Error(`Show the tools your copy of ${original.name} first: npm run dp -- rom <file>.`);
   if (!existsSync(entryPath(game))) throw new Error(`games/${game}/ has no entry.md yet, which the capture is named in.`);

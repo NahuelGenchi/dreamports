@@ -67,8 +67,18 @@ are kept, the upper half's result is the one kept when both halves of a pair wri
 program left on its way lands as it ends. SUBAq, which Play! left out, is there (kit/ps2/c/README.md says where each
 rule comes from, and what the emulator still does its own way).
 
+All of that exactness is for proofs, and costs a busy 3D scene most of its time: The Sims in its house takes 85 to 105 ms
+a frame with it on the computer it was measured on, about a tenth of the console's speed. So the frontend can ask, before
+a game loads, for the quick way (dreamports_quick, Dreamports::g_quick in Source/DreamportsWatch.h), which only a game's
+capture does (tools/capture.mjs, DP_QUICK in tools/libretro/host.c), a picture for its card that proves nothing. With it
+the FPU and the vector units compile to Play!'s own code again, the computer's sums, kept here beside the exact ones:
+each function starts with the exact way unless g_quick, and Play!'s lines follow as they were. The vector units'
+divisions, roots and EFU sums keep their timing and go to stand-ins by the computer's sums (Glue.cpp), Play!'s guess of
+which MAC flags are never read is used again, no draw list is hashed, and the console's thread wakes the frontend as it
+reaches a V-blank. Nothing else differs, and without the asking nothing does at all: a block compiles to what it did.
+
 diff --git a/Source/BasicBlock.cpp b/Source/BasicBlock.cpp
-index 4c460e6..1fec7a8 100644
+index 4c460e6..a963497 100644
 --- a/Source/BasicBlock.cpp
 +++ b/Source/BasicBlock.cpp
 @@ -3,6 +3,8 @@
@@ -80,7 +90,7 @@ index 4c460e6..1fec7a8 100644
  
  #if defined(AOT_BUILD_CACHE) || defined(AOT_USE_CACHE)
  #define AOT_ENABLED
-@@ -42,6 +44,117 @@ extern "C"
+@@ -42,6 +44,118 @@ extern "C"
  
  #define INVALID_LINK_SLOT (~0U)
  
@@ -91,6 +101,7 @@ index 4c460e6..1fec7a8 100644
 +void (*Dreamports::g_step)(DREAMPORTS_BLOCK*, uint32, const void*) = nullptr;
 +void (*Dreamports::g_sectorRead)(uint32) = nullptr;
 +void (*Dreamports::g_moduleLoaded)(uint32, uint32, uint32) = nullptr;
++bool Dreamports::g_quick = false;
 +uint64 Dreamports::g_vblanks = 0;
 +uint32 Dreamports::g_vblankMilliHertz = 59940;
 +uint32 Dreamports::g_memoryCardChanges = 0;
@@ -198,7 +209,7 @@ index 4c460e6..1fec7a8 100644
  CBasicBlock::CBasicBlock(CMIPS& context, uint32 begin, uint32 end, BLOCK_CATEGORY category)
      : m_begin(begin)
      , m_end(end)
-@@ -76,6 +189,7 @@ void CBasicBlock::SetAotBlockOutputStream(Framework::CStdStream* outputStream)
+@@ -76,6 +190,7 @@ void CBasicBlock::SetAotBlockOutputStream(Framework::CStdStream* outputStream)
  
  void CBasicBlock::Compile()
  {
@@ -206,7 +217,7 @@ index 4c460e6..1fec7a8 100644
  #ifndef AOT_USE_CACHE
  
  	Framework::CMemStream stream;
-@@ -225,6 +339,7 @@ void CBasicBlock::CompileRange(CMipsJitter* jitter)
+@@ -225,6 +340,7 @@ void CBasicBlock::CompileRange(CMipsJitter* jitter)
  
  	for(uint32 address = m_begin; address <= m_end; address += 4)
  	{
@@ -214,7 +225,7 @@ index 4c460e6..1fec7a8 100644
  		m_context.m_pArch->CompileInstruction(
  		    address,
  		    jitter,
-@@ -257,6 +372,15 @@ void CBasicBlock::CompileProlog(CMipsJitter* jitter)
+@@ -257,6 +373,15 @@ void CBasicBlock::CompileProlog(CMipsJitter* jitter)
  
  void CBasicBlock::CompileEpilog(CMipsJitter* jitter, bool loopsOnItself)
  {
@@ -256,18 +267,19 @@ index 0eb6a2e..7a12591 100644
  	add_precompiled_header(PlayCore Pch.h FORCEINCLUDE SOURCE_CXX Pch.cpp)
  endif()
 diff --git a/Source/COP_FPU.cpp b/Source/COP_FPU.cpp
-index 438943a..04f2901 100644
+index 438943a..c12c40e 100644
 --- a/Source/COP_FPU.cpp
 +++ b/Source/COP_FPU.cpp
-@@ -8,6 +8,7 @@
+@@ -8,6 +8,8 @@
  #include "FpUtils.h"
  #include "ee/MA_EE.h"
  #include "ee/FpAddTruncate.h"
 +#include "ee/dreamports/Glue.h"
++#include "DreamportsWatch.h"
  
  // clang-format off
  const uint32 CCOP_FPU::m_ccMask[8] =
-@@ -23,6 +24,40 @@ const uint32 CCOP_FPU::m_ccMask[8] =
+@@ -23,6 +25,40 @@ const uint32 CCOP_FPU::m_ccMask[8] =
  };
  // clang-format on
  
@@ -308,342 +320,239 @@ index 438943a..04f2901 100644
  CCOP_FPU::CCOP_FPU(MIPS_REGSIZE regSize)
      : CMIPSCoprocessor(regSize)
  {
-@@ -248,97 +283,40 @@ void CCOP_FPU::BC1TL()
+@@ -248,6 +284,8 @@ void CCOP_FPU::BC1TL()
  //00
  void CCOP_FPU::ADD_S()
  {
--	if(m_compileHints & CMA_EE::COMPILEHINT_FPU_USE_ACCURATE_ADD_SUB)
--	{
--		m_codeGen->PushRel(offsetof(CMIPS, m_State.nCOP1[m_fs]));
--		m_codeGen->PushRel(offsetof(CMIPS, m_State.nCOP1[m_ft]));
--		m_codeGen->Call(reinterpret_cast<void*>(&FpAddTruncate), 2, Jitter::CJitter::RETURN_VALUE_32);
--		m_codeGen->PullRel(offsetof(CMIPS, m_State.nCOP1[m_fd]));
--	}
--	else
--	{
--		m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_fs]));
--		m_codeGen->FP_ClampS();
--		m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_ft]));
--		m_codeGen->FP_ClampS();
--		m_codeGen->FP_AddS();
--		m_codeGen->FP_PullRel32(offsetof(CMIPS, m_State.nCOP1[m_fd]));
--	}
-+	DpFpu(m_codeGen, DP_ADD, DP_FS, DP_FT, DP_FD);
- }
- 
++	//Dreamports: exact, unless a capture asks for the computer's own sums (DP_QUICK)
++	if(!Dreamports::g_quick) return DpFpu(m_codeGen, DP_ADD, DP_FS, DP_FT, DP_FD);
+ 	if(m_compileHints & CMA_EE::COMPILEHINT_FPU_USE_ACCURATE_ADD_SUB)
+ 	{
+ 		m_codeGen->PushRel(offsetof(CMIPS, m_State.nCOP1[m_fs]));
+@@ -269,6 +307,8 @@ void CCOP_FPU::ADD_S()
  //01
  void CCOP_FPU::SUB_S()
  {
--	if(m_compileHints & CMA_EE::COMPILEHINT_FPU_USE_ACCURATE_ADD_SUB)
--	{
--		m_codeGen->PushRel(offsetof(CMIPS, m_State.nCOP1[m_fs]));
--		m_codeGen->PushRel(offsetof(CMIPS, m_State.nCOP1[m_ft]));
--		m_codeGen->PushCst(0x80000000);
--		m_codeGen->Xor();
--		m_codeGen->Call(reinterpret_cast<void*>(&FpAddTruncate), 2, Jitter::CJitter::RETURN_VALUE_32);
--		m_codeGen->PullRel(offsetof(CMIPS, m_State.nCOP1[m_fd]));
--	}
--	else
--	{
--		m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_fs]));
--		m_codeGen->FP_ClampS();
--		m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_ft]));
--		m_codeGen->FP_ClampS();
--		m_codeGen->FP_SubS();
--		m_codeGen->FP_PullRel32(offsetof(CMIPS, m_State.nCOP1[m_fd]));
--	}
-+	DpFpu(m_codeGen, DP_SUB, DP_FS, DP_FT, DP_FD);
- }
- 
++	//Dreamports: exact, unless a capture asks for the computer's own sums (DP_QUICK)
++	if(!Dreamports::g_quick) return DpFpu(m_codeGen, DP_SUB, DP_FS, DP_FT, DP_FD);
+ 	if(m_compileHints & CMA_EE::COMPILEHINT_FPU_USE_ACCURATE_ADD_SUB)
+ 	{
+ 		m_codeGen->PushRel(offsetof(CMIPS, m_State.nCOP1[m_fs]));
+@@ -292,6 +332,8 @@ void CCOP_FPU::SUB_S()
  //02
  void CCOP_FPU::MUL_S()
  {
--	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_fs]));
--	m_codeGen->FP_ClampS();
--	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_ft]));
--	m_codeGen->FP_ClampS();
--	m_codeGen->FP_MulS();
--	m_codeGen->FP_PullRel32(offsetof(CMIPS, m_State.nCOP1[m_fd]));
-+	DpFpu(m_codeGen, DP_MUL, DP_FS, DP_FT, DP_FD);
- }
- 
++	//Dreamports: exact, unless a capture asks for the computer's own sums (DP_QUICK)
++	if(!Dreamports::g_quick) return DpFpu(m_codeGen, DP_MUL, DP_FS, DP_FT, DP_FD);
+ 	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_fs]));
+ 	m_codeGen->FP_ClampS();
+ 	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_ft]));
+@@ -303,6 +345,8 @@ void CCOP_FPU::MUL_S()
  //03
  void CCOP_FPU::DIV_S()
  {
--	FpUtils::IsZero(m_codeGen, offsetof(CMIPS, m_State.nCOP1[m_ft]));
--	m_codeGen->BeginIf(Jitter::CONDITION_EQ);
--	{
--		FpUtils::ComputeDivisionByZero(m_codeGen,
--		                               offsetof(CMIPS, m_State.nCOP1[m_fs]),
--		                               offsetof(CMIPS, m_State.nCOP1[m_ft]));
--		m_codeGen->PullRel(offsetof(CMIPS, m_State.nCOP1[m_fd]));
--	}
--	m_codeGen->Else();
--	{
--		m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_fs]));
--		m_codeGen->FP_ClampS();
--		m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_ft]));
--		m_codeGen->FP_ClampS();
--		m_codeGen->FP_DivS();
--		m_codeGen->FP_PullRel32(offsetof(CMIPS, m_State.nCOP1[m_fd]));
--	}
--	m_codeGen->EndIf();
-+	DpFpu(m_codeGen, DP_DIV, DP_FS, DP_FT, DP_FD);
- }
- 
++	//Dreamports: exact, unless a capture asks for the computer's own sums (DP_QUICK)
++	if(!Dreamports::g_quick) return DpFpu(m_codeGen, DP_DIV, DP_FS, DP_FT, DP_FD);
+ 	FpUtils::IsZero(m_codeGen, offsetof(CMIPS, m_State.nCOP1[m_ft]));
+ 	m_codeGen->BeginIf(Jitter::CONDITION_EQ);
+ 	{
+@@ -326,6 +370,8 @@ void CCOP_FPU::DIV_S()
  //04
  void CCOP_FPU::SQRT_S()
  {
--	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_ft]));
--	m_codeGen->FP_ClampS();
--	m_codeGen->FP_AbsS();
--	m_codeGen->FP_SqrtS();
--	m_codeGen->FP_PullRel32(offsetof(CMIPS, m_State.nCOP1[m_fd]));
-+	DpFpu(m_codeGen, DP_SQRT, DP_FS, DP_FT, DP_FD);
- }
- 
++	//Dreamports: exact, unless a capture asks for the computer's own sums (DP_QUICK)
++	if(!Dreamports::g_quick) return DpFpu(m_codeGen, DP_SQRT, DP_FS, DP_FT, DP_FD);
+ 	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_ft]));
+ 	m_codeGen->FP_ClampS();
+ 	m_codeGen->FP_AbsS();
+@@ -336,6 +382,15 @@ void CCOP_FPU::SQRT_S()
  //05
  void CCOP_FPU::ABS_S()
  {
--	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_fs]));
-+	m_codeGen->FP_PushRel32(DP_FS);
++	//Dreamports: exact, unless a capture asks for the computer's own sums (DP_QUICK)
++	if(!Dreamports::g_quick)
++	{
++		m_codeGen->FP_PushRel32(DP_FS);
++		m_codeGen->FP_AbsS();
++		m_codeGen->FP_PullRel32(DP_FD);
++		DpFpu(m_codeGen, DP_CLEAR, DP_FS, DP_FT, DP_FD);
++		return;
++	}
+ 	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_fs]));
  	m_codeGen->FP_AbsS();
--	m_codeGen->FP_PullRel32(offsetof(CMIPS, m_State.nCOP1[m_fd]));
-+	m_codeGen->FP_PullRel32(DP_FD);
-+	DpFpu(m_codeGen, DP_CLEAR, DP_FS, DP_FT, DP_FD);
- }
- 
- //06
-@@ -351,162 +329,82 @@ void CCOP_FPU::MOV_S()
+ 	m_codeGen->FP_PullRel32(offsetof(CMIPS, m_State.nCOP1[m_fd]));
+@@ -351,6 +406,15 @@ void CCOP_FPU::MOV_S()
  //07
  void CCOP_FPU::NEG_S()
  {
--	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_fs]));
-+	m_codeGen->FP_PushRel32(DP_FS);
++	//Dreamports: exact, unless a capture asks for the computer's own sums (DP_QUICK)
++	if(!Dreamports::g_quick)
++	{
++		m_codeGen->FP_PushRel32(DP_FS);
++		m_codeGen->FP_NegS();
++		m_codeGen->FP_PullRel32(DP_FD);
++		DpFpu(m_codeGen, DP_CLEAR, DP_FS, DP_FT, DP_FD);
++		return;
++	}
+ 	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_fs]));
  	m_codeGen->FP_NegS();
--	m_codeGen->FP_PullRel32(offsetof(CMIPS, m_State.nCOP1[m_fd]));
-+	m_codeGen->FP_PullRel32(DP_FD);
-+	DpFpu(m_codeGen, DP_CLEAR, DP_FS, DP_FT, DP_FD);
- }
- 
+ 	m_codeGen->FP_PullRel32(offsetof(CMIPS, m_State.nCOP1[m_fd]));
+@@ -359,6 +423,8 @@ void CCOP_FPU::NEG_S()
  //0D
  void CCOP_FPU::TRUNC_W_S()
  {
--	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_fs]));
--	m_codeGen->FP_ToInt32TruncateS();
--	m_codeGen->FP_PullRel32(offsetof(CMIPS, m_State.nCOP1[m_fd]));
-+	DpFpu(m_codeGen, DP_CVTW, DP_FS, DP_FT, DP_FD);
- }
- 
++	//Dreamports: exact, unless a capture asks for the computer's own sums (DP_QUICK)
++	if(!Dreamports::g_quick) return DpFpu(m_codeGen, DP_CVTW, DP_FS, DP_FT, DP_FD);
+ 	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_fs]));
+ 	m_codeGen->FP_ToInt32TruncateS();
+ 	m_codeGen->FP_PullRel32(offsetof(CMIPS, m_State.nCOP1[m_fd]));
+@@ -367,6 +433,8 @@ void CCOP_FPU::TRUNC_W_S()
  //16
  void CCOP_FPU::RSQRT_S()
  {
--	FpUtils::IsZero(m_codeGen, offsetof(CMIPS, m_State.nCOP1[m_ft]));
--	m_codeGen->BeginIf(Jitter::CONDITION_EQ);
--	{
--		FpUtils::ComputeDivisionByZero(m_codeGen,
--		                               offsetof(CMIPS, m_State.nCOP1[m_fs]),
--		                               offsetof(CMIPS, m_State.nCOP1[m_ft]));
--		m_codeGen->PullRel(offsetof(CMIPS, m_State.nCOP1[m_fd]));
--	}
--	m_codeGen->Else();
--	{
--		m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_fs]));
--		m_codeGen->FP_ClampS();
--		m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_ft]));
--		m_codeGen->FP_ClampS();
--		m_codeGen->FP_RsqrtS();
--		m_codeGen->FP_MulS();
--		m_codeGen->FP_PullRel32(offsetof(CMIPS, m_State.nCOP1[m_fd]));
--	}
--	m_codeGen->EndIf();
-+	DpFpu(m_codeGen, DP_RSQRT, DP_FS, DP_FT, DP_FD);
- }
- 
++	//Dreamports: exact, unless a capture asks for the computer's own sums (DP_QUICK)
++	if(!Dreamports::g_quick) return DpFpu(m_codeGen, DP_RSQRT, DP_FS, DP_FT, DP_FD);
+ 	FpUtils::IsZero(m_codeGen, offsetof(CMIPS, m_State.nCOP1[m_ft]));
+ 	m_codeGen->BeginIf(Jitter::CONDITION_EQ);
+ 	{
+@@ -391,6 +459,8 @@ void CCOP_FPU::RSQRT_S()
  //18
  void CCOP_FPU::ADDA_S()
  {
--	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_fs]));
--	m_codeGen->FP_ClampS();
--	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_ft]));
--	m_codeGen->FP_ClampS();
--	m_codeGen->FP_AddS();
--	m_codeGen->FP_PullRel32(offsetof(CMIPS, m_State.nCOP1A));
-+	DpFpu(m_codeGen, DP_ADD, DP_FS, DP_FT, DP_ACC);
- }
- 
++	//Dreamports: exact, unless a capture asks for the computer's own sums (DP_QUICK)
++	if(!Dreamports::g_quick) return DpFpu(m_codeGen, DP_ADD, DP_FS, DP_FT, DP_ACC);
+ 	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_fs]));
+ 	m_codeGen->FP_ClampS();
+ 	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_ft]));
+@@ -402,6 +472,8 @@ void CCOP_FPU::ADDA_S()
  //19
  void CCOP_FPU::SUBA_S()
  {
--	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_fs]));
--	m_codeGen->FP_ClampS();
--	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_ft]));
--	m_codeGen->FP_ClampS();
--	m_codeGen->FP_SubS();
--	m_codeGen->FP_PullRel32(offsetof(CMIPS, m_State.nCOP1A));
-+	DpFpu(m_codeGen, DP_SUB, DP_FS, DP_FT, DP_ACC);
- }
- 
++	//Dreamports: exact, unless a capture asks for the computer's own sums (DP_QUICK)
++	if(!Dreamports::g_quick) return DpFpu(m_codeGen, DP_SUB, DP_FS, DP_FT, DP_ACC);
+ 	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_fs]));
+ 	m_codeGen->FP_ClampS();
+ 	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_ft]));
+@@ -413,6 +485,8 @@ void CCOP_FPU::SUBA_S()
  //1A
  void CCOP_FPU::MULA_S()
  {
--	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_fs]));
--	m_codeGen->FP_ClampS();
--	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_ft]));
--	m_codeGen->FP_ClampS();
--	m_codeGen->FP_MulS();
--	m_codeGen->FP_PullRel32(offsetof(CMIPS, m_State.nCOP1A));
-+	DpFpu(m_codeGen, DP_MUL, DP_FS, DP_FT, DP_ACC);
- }
- 
++	//Dreamports: exact, unless a capture asks for the computer's own sums (DP_QUICK)
++	if(!Dreamports::g_quick) return DpFpu(m_codeGen, DP_MUL, DP_FS, DP_FT, DP_ACC);
+ 	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_fs]));
+ 	m_codeGen->FP_ClampS();
+ 	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_ft]));
+@@ -424,6 +498,8 @@ void CCOP_FPU::MULA_S()
  //1C
  void CCOP_FPU::MADD_S()
  {
--	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1A));
--	m_codeGen->FP_ClampS();
--	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_fs]));
--	m_codeGen->FP_ClampS();
--	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_ft]));
--	m_codeGen->FP_ClampS();
--	m_codeGen->FP_MulS();
--	m_codeGen->FP_AddS();
--	m_codeGen->FP_PullRel32(offsetof(CMIPS, m_State.nCOP1[m_fd]));
-+	DpFpu(m_codeGen, DP_MADD, DP_FS, DP_FT, DP_FD);
- }
- 
++	//Dreamports: exact, unless a capture asks for the computer's own sums (DP_QUICK)
++	if(!Dreamports::g_quick) return DpFpu(m_codeGen, DP_MADD, DP_FS, DP_FT, DP_FD);
+ 	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1A));
+ 	m_codeGen->FP_ClampS();
+ 	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_fs]));
+@@ -438,6 +514,8 @@ void CCOP_FPU::MADD_S()
  //1D
  void CCOP_FPU::MSUB_S()
  {
--	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1A));
--	m_codeGen->FP_ClampS();
--	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_fs]));
--	m_codeGen->FP_ClampS();
--	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_ft]));
--	m_codeGen->FP_ClampS();
--	m_codeGen->FP_MulS();
--	m_codeGen->FP_SubS();
--	m_codeGen->FP_PullRel32(offsetof(CMIPS, m_State.nCOP1[m_fd]));
-+	DpFpu(m_codeGen, DP_MSUB, DP_FS, DP_FT, DP_FD);
- }
- 
++	//Dreamports: exact, unless a capture asks for the computer's own sums (DP_QUICK)
++	if(!Dreamports::g_quick) return DpFpu(m_codeGen, DP_MSUB, DP_FS, DP_FT, DP_FD);
+ 	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1A));
+ 	m_codeGen->FP_ClampS();
+ 	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_fs]));
+@@ -452,6 +530,8 @@ void CCOP_FPU::MSUB_S()
  //1E
  void CCOP_FPU::MADDA_S()
  {
--	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1A));
--	m_codeGen->FP_ClampS();
--	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_fs]));
--	m_codeGen->FP_ClampS();
--	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_ft]));
--	m_codeGen->FP_ClampS();
--	m_codeGen->FP_MulS();
--	m_codeGen->FP_AddS();
--	m_codeGen->FP_PullRel32(offsetof(CMIPS, m_State.nCOP1A));
-+	DpFpu(m_codeGen, DP_MADD, DP_FS, DP_FT, DP_ACC);
- }
- 
++	//Dreamports: exact, unless a capture asks for the computer's own sums (DP_QUICK)
++	if(!Dreamports::g_quick) return DpFpu(m_codeGen, DP_MADD, DP_FS, DP_FT, DP_ACC);
+ 	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1A));
+ 	m_codeGen->FP_ClampS();
+ 	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_fs]));
+@@ -466,6 +546,8 @@ void CCOP_FPU::MADDA_S()
  //1F
  void CCOP_FPU::MSUBA_S()
  {
--	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1A));
--	m_codeGen->FP_ClampS();
--	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_fs]));
--	m_codeGen->FP_ClampS();
--	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_ft]));
--	m_codeGen->FP_ClampS();
--	m_codeGen->FP_MulS();
--	m_codeGen->FP_SubS();
--	m_codeGen->FP_PullRel32(offsetof(CMIPS, m_State.nCOP1A));
-+	DpFpu(m_codeGen, DP_MSUB, DP_FS, DP_FT, DP_ACC);
- }
- 
++	//Dreamports: exact, unless a capture asks for the computer's own sums (DP_QUICK)
++	if(!Dreamports::g_quick) return DpFpu(m_codeGen, DP_MSUB, DP_FS, DP_FT, DP_ACC);
+ 	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1A));
+ 	m_codeGen->FP_ClampS();
+ 	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_fs]));
+@@ -480,6 +562,8 @@ void CCOP_FPU::MSUBA_S()
  //24
  void CCOP_FPU::CVT_W_S()
  {
--	//Load the rounding mode from FCSR?
--	//PS2 only supports truncate rounding mode
--	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_fs]));
--	m_codeGen->FP_ToInt32TruncateS();
--	m_codeGen->FP_PullRel32(offsetof(CMIPS, m_State.nCOP1[m_fd]));
-+	DpFpu(m_codeGen, DP_CVTW, DP_FS, DP_FT, DP_FD);
- }
- 
++	//Dreamports: exact, unless a capture asks for the computer's own sums (DP_QUICK)
++	if(!Dreamports::g_quick) return DpFpu(m_codeGen, DP_CVTW, DP_FS, DP_FT, DP_FD);
+ 	//Load the rounding mode from FCSR?
+ 	//PS2 only supports truncate rounding mode
+ 	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_fs]));
+@@ -490,6 +574,8 @@ void CCOP_FPU::CVT_W_S()
  //28
  void CCOP_FPU::MAX_S()
  {
--	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_fs]));
--	m_codeGen->FP_ClampS();
--	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_ft]));
--	m_codeGen->FP_ClampS();
--	m_codeGen->FP_MaxS();
--	m_codeGen->FP_PullRel32(offsetof(CMIPS, m_State.nCOP1[m_fd]));
-+	DpFpu(m_codeGen, DP_MAX, DP_FS, DP_FT, DP_FD);
- }
- 
++	//Dreamports: exact, unless a capture asks for the computer's own sums (DP_QUICK)
++	if(!Dreamports::g_quick) return DpFpu(m_codeGen, DP_MAX, DP_FS, DP_FT, DP_FD);
+ 	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_fs]));
+ 	m_codeGen->FP_ClampS();
+ 	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_ft]));
+@@ -501,6 +587,8 @@ void CCOP_FPU::MAX_S()
  //29
  void CCOP_FPU::MIN_S()
  {
--	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_fs]));
--	m_codeGen->FP_ClampS();
--	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_ft]));
--	m_codeGen->FP_ClampS();
--	m_codeGen->FP_MinS();
--	m_codeGen->FP_PullRel32(offsetof(CMIPS, m_State.nCOP1[m_fd]));
-+	DpFpu(m_codeGen, DP_MIN, DP_FS, DP_FT, DP_FD);
- }
- 
- //30
-@@ -519,42 +417,21 @@ void CCOP_FPU::C_F_S()
++	//Dreamports: exact, unless a capture asks for the computer's own sums (DP_QUICK)
++	if(!Dreamports::g_quick) return DpFpu(m_codeGen, DP_MIN, DP_FS, DP_FT, DP_FD);
+ 	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_fs]));
+ 	m_codeGen->FP_ClampS();
+ 	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_ft]));
+@@ -519,6 +607,13 @@ void CCOP_FPU::C_F_S()
  //32
  void CCOP_FPU::C_EQ_S()
  {
--	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_fs]));
--	m_codeGen->FP_ClampS();
--
--	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_ft]));
--	m_codeGen->FP_ClampS();
--
--	m_codeGen->FP_CmpS(Jitter::CONDITION_EQ);
--
-+	DpFpuCompareOp(m_codeGen, DP_EQ, DP_FS, DP_FT);
- 	SetCCBit(true, m_ccMask[((m_nOpcode >> 8) & 0x07)]);
- }
++	//Dreamports: exact, unless a capture asks for the computer's own sums (DP_QUICK)
++	if(!Dreamports::g_quick)
++	{
++		DpFpuCompareOp(m_codeGen, DP_EQ, DP_FS, DP_FT);
++		SetCCBit(true, m_ccMask[((m_nOpcode >> 8) & 0x07)]);
++		return;
++	}
+ 	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_fs]));
+ 	m_codeGen->FP_ClampS();
  
+@@ -533,6 +628,13 @@ void CCOP_FPU::C_EQ_S()
  //34
  void CCOP_FPU::C_LT_S()
  {
--	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_fs]));
--	m_codeGen->FP_ClampS();
--
--	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_ft]));
--	m_codeGen->FP_ClampS();
--
--	m_codeGen->FP_CmpS(Jitter::CONDITION_BL);
--
-+	DpFpuCompareOp(m_codeGen, DP_LT, DP_FS, DP_FT);
- 	SetCCBit(true, m_ccMask[((m_nOpcode >> 8) & 0x07)]);
- }
++	//Dreamports: exact, unless a capture asks for the computer's own sums (DP_QUICK)
++	if(!Dreamports::g_quick)
++	{
++		DpFpuCompareOp(m_codeGen, DP_LT, DP_FS, DP_FT);
++		SetCCBit(true, m_ccMask[((m_nOpcode >> 8) & 0x07)]);
++		return;
++	}
+ 	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_fs]));
+ 	m_codeGen->FP_ClampS();
  
+@@ -547,6 +649,13 @@ void CCOP_FPU::C_LT_S()
  //36
  void CCOP_FPU::C_LE_S()
  {
--	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_fs]));
--	m_codeGen->FP_ClampS();
--
--	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_ft]));
--	m_codeGen->FP_ClampS();
--
--	m_codeGen->FP_CmpS(Jitter::CONDITION_BE);
--
-+	DpFpuCompareOp(m_codeGen, DP_LE, DP_FS, DP_FT);
- 	SetCCBit(true, m_ccMask[((m_nOpcode >> 8) & 0x07)]);
- }
++	//Dreamports: exact, unless a capture asks for the computer's own sums (DP_QUICK)
++	if(!Dreamports::g_quick)
++	{
++		DpFpuCompareOp(m_codeGen, DP_LE, DP_FS, DP_FT);
++		SetCCBit(true, m_ccMask[((m_nOpcode >> 8) & 0x07)]);
++		return;
++	}
+ 	m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_fs]));
+ 	m_codeGen->FP_ClampS();
  
 diff --git a/Source/DreamportsWatch.h b/Source/DreamportsWatch.h
 new file mode 100644
-index 0000000..151fd96
+index 0000000..2527ffe
 --- /dev/null
 +++ b/Source/DreamportsWatch.h
-@@ -0,0 +1,70 @@
+@@ -0,0 +1,75 @@
 +#pragma once
 +
 +// Dreamports: what the tools' program is told of the console as it plays (tools/libretro/play.patch, ran-ps2.h). Nothing
@@ -710,6 +619,11 @@ index 0000000..151fd96
 +	{
 +		return CLOCK_START + static_cast<time_t>(g_vblanks * 1000 / g_vblankMilliHertz);
 +	}
++
++	// Set by the frontend before a game loads, when it asks (dreamports_quick): the FPU and the vector units do their
++	// sums the computer's own way, as Play! itself does, which is several times as fast and not the console's to the
++	// last bit. For a capture, which proves nothing (tools/capture.mjs). Nothing that proves anything asks for it
++	extern bool g_quick;
 +
 +	// how many times a memory card has been changed, for the tools to read its files again (Iop_McServ.cpp)
 +	extern uint32 g_memoryCardChanges;
@@ -942,10 +856,10 @@ index 9df6066..685fc66 100644
  		void OPMULA();
  
 diff --git a/Source/ee/MA_VU_Lower.cpp b/Source/ee/MA_VU_Lower.cpp
-index 62b3f2c..57b1c00 100644
+index 62b3f2c..44b8417 100644
 --- a/Source/ee/MA_VU_Lower.cpp
 +++ b/Source/ee/MA_VU_Lower.cpp
-@@ -5,18 +5,20 @@
+@@ -5,18 +5,21 @@
  #include "Vpu.h"
  #include "VUShared.h"
  #include "offsetof_def.h"
@@ -962,6 +876,7 @@ index 62b3f2c..57b1c00 100644
 -#define LATENCY_ESQRT 11
 -#define LATENCY_ESUM 11
 +#include "dreamports/Glue.h"
++#include "../DreamportsWatch.h"
 +
 +//Dreamports: when P has an EFU sum's result, which is a cycle after WAITP has waited for it (VuBasicBlock.cpp)
 +#define LATENCY_EATAN 54
@@ -978,7 +893,7 @@ index 62b3f2c..57b1c00 100644
  
  CMA_VU::CLower::CLower(uint32 vuMemAddressMask)
      : CMIPSInstructionFactory(MIPS_REGSIZE_32)
-@@ -108,6 +110,20 @@ void CMA_VU::CLower::ApplySumSeries(size_t target, const uint32* seriesConstants
+@@ -108,6 +111,20 @@ void CMA_VU::CLower::ApplySumSeries(size_t target, const uint32* seriesConstants
  	}
  }
  
@@ -992,14 +907,14 @@ index 62b3f2c..57b1c00 100644
 +		codeGen->PushRel(offsetof(CMIPS, m_State.nCOP2[is].nV[i]));
 +	}
 +	codeGen->PushRel(offsetof(CMIPS, m_State.nCOP2[is].nV[fsf]));
-+	codeGen->Call(reinterpret_cast<void*>(&fpu_efu), 6, Jitter::CJitter::RETURN_VALUE_32);
++	codeGen->Call(Dreamports::g_quick ? reinterpret_cast<void*>(&DpVuEfuQuick) : reinterpret_cast<void*>(&fpu_efu), 6, Jitter::CJitter::RETURN_VALUE_32);
 +	codeGen->PullRel(VUShared::g_pipeInfoP.heldValue);
 +}
 +
  void CMA_VU::CLower::GenerateEATAN()
  {
  	auto destination = VUShared::g_pipeInfoP.heldValue;
-@@ -257,10 +273,7 @@ void CMA_VU::CLower::FCEQ()
+@@ -257,10 +274,7 @@ void CMA_VU::CLower::FCEQ()
  void CMA_VU::CLower::FCSET()
  {
  	m_codeGen->PushCst(m_nImm24);
@@ -1011,7 +926,7 @@ index 62b3f2c..57b1c00 100644
  }
  
  //12
-@@ -296,9 +309,7 @@ void CMA_VU::CLower::FCOR()
+@@ -296,9 +310,7 @@ void CMA_VU::CLower::FCOR()
  //15
  void CMA_VU::CLower::FSSET()
  {
@@ -1022,7 +937,7 @@ index 62b3f2c..57b1c00 100644
  }
  
  //16
-@@ -643,88 +654,25 @@ void CMA_VU::CLower::XGKICK()
+@@ -643,88 +655,25 @@ void CMA_VU::CLower::XGKICK()
  //1C
  void CMA_VU::CLower::ESADD()
  {
@@ -1115,7 +1030,7 @@ index 62b3f2c..57b1c00 100644
  }
  
  //////////////////////////////////////////////////
-@@ -779,65 +727,19 @@ void CMA_VU::CLower::XITOP()
+@@ -779,65 +728,19 @@ void CMA_VU::CLower::XITOP()
  //1C
  void CMA_VU::CLower::ERSADD()
  {
@@ -1184,7 +1099,7 @@ index 62b3f2c..57b1c00 100644
  }
  
  //////////////////////////////////////////////////
-@@ -871,108 +773,25 @@ void CMA_VU::CLower::RINIT()
+@@ -871,108 +774,25 @@ void CMA_VU::CLower::RINIT()
  //1C
  void CMA_VU::CLower::ELENG()
  {
@@ -1297,7 +1212,7 @@ index 62b3f2c..57b1c00 100644
  }
  
  //////////////////////////////////////////////////
-@@ -1006,36 +825,7 @@ void CMA_VU::CLower::RXOR()
+@@ -1006,36 +826,7 @@ void CMA_VU::CLower::RXOR()
  //1C
  void CMA_VU::CLower::ERLENG()
  {
@@ -1392,14 +1307,15 @@ index a0afcf4..80a849a 100644
  	{	"SUBA",		NULL,			ReflOpAffWrAMfRdFsFt	},
  	{	NULL,		NULL,			NULL					},
 diff --git a/Source/ee/VUShared.cpp b/Source/ee/VUShared.cpp
-index 52360eb..81ca372 100644
+index 52360eb..c5141d9 100644
 --- a/Source/ee/VUShared.cpp
 +++ b/Source/ee/VUShared.cpp
-@@ -5,9 +5,14 @@
+@@ -5,9 +5,15 @@
  #include "FpAddTruncate.h"
  #include "../FpUtils.h"
  #include "Vpu.h"
 +#include "dreamports/Glue.h"
++#include "../DreamportsWatch.h"
  
  #define STATUS_Z 0x01
  #define STATUS_S 0x02
@@ -1410,7 +1326,7 @@ index 52360eb..81ca372 100644
  #define STATUS_I 0x10
  #define STATUS_D 0x20
  #define STATUS_ZS 0x40
-@@ -55,6 +60,8 @@ const VUShared::FLAG_PIPEINFO VUShared::g_pipeInfoClip =
+@@ -55,6 +61,8 @@ const VUShared::FLAG_PIPEINFO VUShared::g_pipeInfoClip =
  
  using namespace VUShared;
  
@@ -1419,7 +1335,7 @@ index 52360eb..81ca372 100644
  bool VUShared::DestinationHasElement(uint8 nDest, unsigned int nElement)
  {
  	return (nDest & (1 << (nElement ^ 0x03))) != 0;
-@@ -252,6 +259,68 @@ void VUShared::MakeComparableFromFloat(CMipsJitter* codeGen)
+@@ -252,6 +260,68 @@ void VUShared::MakeComparableFromFloat(CMipsJitter* codeGen)
  	codeGen->PullTop();
  }
  
@@ -1488,7 +1404,7 @@ index 52360eb..81ca372 100644
  void VUShared::TestSZFlags(CMipsJitter* codeGen, uint8 dest, size_t regOffset, uint32 relativePipeTime, uint32 compileHints)
  {
  	codeGen->MD_PushRel(regOffset);
-@@ -362,18 +431,68 @@ void VUShared::GetStatus(CMipsJitter* codeGen, size_t dstOffset, uint32 relative
+@@ -362,18 +432,68 @@ void VUShared::GetStatus(CMipsJitter* codeGen, size_t dstOffset, uint32 relative
  	}
  	codeGen->EndIf();
  
@@ -1512,16 +1428,17 @@ index 52360eb..81ca372 100644
 +	codeGen->PushRel(offsetof(CMIPS, m_State.nCOP2MF));
 +	codeGen->PushCst(0xF000);
 +	codeGen->And();
-+	codeGen->PushCst(0);
-+	codeGen->BeginIf(Jitter::CONDITION_NE);
-+	{
-+		codeGen->PushRel(dstOffset);
+ 	codeGen->PushCst(0);
+ 	codeGen->BeginIf(Jitter::CONDITION_NE);
+ 	{
+ 		codeGen->PushRel(dstOffset);
+-		codeGen->PushCst(STATUS_D);
 +		codeGen->PushCst(STATUS_O);
-+		codeGen->Or();
-+		codeGen->PullRel(dstOffset);
-+	}
-+	codeGen->EndIf();
-+
+ 		codeGen->Or();
+ 		codeGen->PullRel(dstOffset);
+ 	}
+ 	codeGen->EndIf();
+ 
 +	//Check US flag
 +	codeGen->PushRel(offsetof(CMIPS, m_State.nCOP2SF));
 +	codeGen->PushCst(0x0F00);
@@ -1540,17 +1457,16 @@ index 52360eb..81ca372 100644
 +	codeGen->PushRel(offsetof(CMIPS, m_State.nCOP2SF));
 +	codeGen->PushCst(0xF000);
 +	codeGen->And();
- 	codeGen->PushCst(0);
- 	codeGen->BeginIf(Jitter::CONDITION_NE);
- 	{
- 		codeGen->PushRel(dstOffset);
--		codeGen->PushCst(STATUS_D);
++	codeGen->PushCst(0);
++	codeGen->BeginIf(Jitter::CONDITION_NE);
++	{
++		codeGen->PushRel(dstOffset);
 +		codeGen->PushCst(STATUS_OS);
- 		codeGen->Or();
- 		codeGen->PullRel(dstOffset);
- 	}
- 	codeGen->EndIf();
- 
++		codeGen->Or();
++		codeGen->PullRel(dstOffset);
++	}
++	codeGen->EndIf();
++
 +	//Dreamports: I, D, IS and DS, as the division and the FSSET on their way have made them by now
 +	PushDivisionFlags(codeGen, relativePipeTime);
 +	codeGen->PushRel(dstOffset);
@@ -1560,7 +1476,7 @@ index 52360eb..81ca372 100644
  	//TODO: Check other flags
  }
  
-@@ -411,218 +530,97 @@ void VUShared::SetStatus(CMipsJitter* codeGen, size_t srcOffset)
+@@ -411,12 +531,53 @@ void VUShared::SetStatus(CMipsJitter* codeGen, size_t srcOffset)
  	}
  	codeGen->EndIf();
  
@@ -1609,296 +1525,127 @@ index 52360eb..81ca372 100644
  
  void VUShared::ADD_base(CMipsJitter* codeGen, uint8 dest, size_t fd, size_t fs, size_t ft, bool expand, uint32 relativePipeTime, uint32 compileHints)
  {
--	codeGen->MD_PushRel(fs);
--	if(UseClamping(compileHints))
--	{
--		codeGen->MD_ClampS();
--	}
--	if(expand)
--	{
--		PushBcElement(codeGen, ft);
--	}
--	else
--	{
--		codeGen->MD_PushRel(ft);
--	}
--	codeGen->MD_AddS();
--	PullVector(codeGen, dest, fd);
--	TestSZFlags(codeGen, dest, fd, relativePipeTime, compileHints);
-+	DpFmac(codeGen, DP_ADD, dest, fd, fs, ft, expand, relativePipeTime, compileHints);
- }
++	//Dreamports: exact, unless a capture asks for the computer's own sums (DP_QUICK)
++	if(!Dreamports::g_quick) return DpFmac(codeGen, DP_ADD, dest, fd, fs, ft, expand, relativePipeTime, compileHints);
+ 	codeGen->MD_PushRel(fs);
+ 	if(UseClamping(compileHints))
+ 	{
+@@ -437,6 +598,8 @@ void VUShared::ADD_base(CMipsJitter* codeGen, uint8 dest, size_t fd, size_t fs,
  
  void VUShared::ADDA_base(CMipsJitter* codeGen, uint8 dest, size_t fs, size_t ft, bool expand, uint32 relativePipeTime, uint32 compileHints)
  {
--	codeGen->MD_PushRel(fs);
--	if(expand)
--	{
--		PushBcElement(codeGen, ft);
--	}
--	else
--	{
--		codeGen->MD_PushRel(ft);
--	}
--	codeGen->MD_AddS();
--	PullVector(codeGen, dest, offsetof(CMIPS, m_State.nCOP2A));
--	TestSZFlags(codeGen, dest, offsetof(CMIPS, m_State.nCOP2A), relativePipeTime, compileHints);
-+	DpFmac(codeGen, DP_ADD, dest, offsetof(CMIPS, m_State.nCOP2A), fs, ft, expand, relativePipeTime, compileHints);
- }
++	//Dreamports: exact, unless a capture asks for the computer's own sums (DP_QUICK)
++	if(!Dreamports::g_quick) return DpFmac(codeGen, DP_ADD, dest, offsetof(CMIPS, m_State.nCOP2A), fs, ft, expand, relativePipeTime, compileHints);
+ 	codeGen->MD_PushRel(fs);
+ 	if(expand)
+ 	{
+@@ -453,6 +616,8 @@ void VUShared::ADDA_base(CMipsJitter* codeGen, uint8 dest, size_t fs, size_t ft,
  
  void VUShared::MADD_base(CMipsJitter* codeGen, uint8 dest, size_t fd, size_t fs, size_t ft, bool expand, uint32 relativePipeTime, uint32 compileHints)
  {
--	codeGen->MD_PushRel(offsetof(CMIPS, m_State.nCOP2A));
--	codeGen->MD_PushRel(fs);
--	//Clamping is needed by Baldur's Gate Deadly Alliance here because it multiplies junk values (potentially NaN/INF) by 0
--	if(UseClamping(compileHints))
--	{
--		codeGen->MD_ClampS();
--	}
--	if(expand)
--	{
--		PushBcElement(codeGen, ft);
--		if(UseClamping(compileHints))
--		{
--			codeGen->MD_ClampS(); //Fatal Frame 1's door-blocking bug can be fixed by this
--		}
--	}
--	else
--	{
--		codeGen->MD_PushRel(ft);
--	}
--	codeGen->MD_MulS();
--	codeGen->MD_AddS();
--	PullVector(codeGen, dest, fd);
--	TestSZFlags(codeGen, dest, fd, relativePipeTime, compileHints);
-+	DpFmac(codeGen, DP_MADD, dest, fd, fs, ft, expand, relativePipeTime, compileHints);
- }
++	//Dreamports: exact, unless a capture asks for the computer's own sums (DP_QUICK)
++	if(!Dreamports::g_quick) return DpFmac(codeGen, DP_MADD, dest, fd, fs, ft, expand, relativePipeTime, compileHints);
+ 	codeGen->MD_PushRel(offsetof(CMIPS, m_State.nCOP2A));
+ 	codeGen->MD_PushRel(fs);
+ 	//Clamping is needed by Baldur's Gate Deadly Alliance here because it multiplies junk values (potentially NaN/INF) by 0
+@@ -480,6 +645,8 @@ void VUShared::MADD_base(CMipsJitter* codeGen, uint8 dest, size_t fd, size_t fs,
  
  void VUShared::MADDA_base(CMipsJitter* codeGen, uint8 dest, size_t fs, size_t ft, bool expand, uint32 relativePipeTime, uint32 compileHints)
  {
--	codeGen->MD_PushRel(offsetof(CMIPS, m_State.nCOP2A));
--	codeGen->MD_PushRel(fs);
--	if(UseClamping(compileHints))
--	{
--		//Clamping is needed by Dynasty Warriors 2 here because it multiplies junk values (potentially NaN/INF) by some other value
--		codeGen->MD_ClampS();
--	}
--	if(expand)
--	{
--		PushBcElement(codeGen, ft);
--	}
--	else
--	{
--		codeGen->MD_PushRel(ft);
--	}
--	if(UseClamping(compileHints))
--	{
--		codeGen->MD_ClampS();
--	}
--	codeGen->MD_MulS();
--	codeGen->MD_AddS();
--	PullVector(codeGen, dest, offsetof(CMIPS, m_State.nCOP2A));
--	TestSZFlags(codeGen, dest, offsetof(CMIPS, m_State.nCOP2A), relativePipeTime, compileHints);
-+	DpFmac(codeGen, DP_MADD, dest, offsetof(CMIPS, m_State.nCOP2A), fs, ft, expand, relativePipeTime, compileHints);
- }
++	//Dreamports: exact, unless a capture asks for the computer's own sums (DP_QUICK)
++	if(!Dreamports::g_quick) return DpFmac(codeGen, DP_MADD, dest, offsetof(CMIPS, m_State.nCOP2A), fs, ft, expand, relativePipeTime, compileHints);
+ 	codeGen->MD_PushRel(offsetof(CMIPS, m_State.nCOP2A));
+ 	codeGen->MD_PushRel(fs);
+ 	if(UseClamping(compileHints))
+@@ -507,6 +674,8 @@ void VUShared::MADDA_base(CMipsJitter* codeGen, uint8 dest, size_t fs, size_t ft
  
  void VUShared::SUB_base(CMipsJitter* codeGen, uint8 dest, size_t fd, size_t fs, size_t ft, bool expand, uint32 relativePipeTime, uint32 compileHints)
  {
--	codeGen->MD_PushRel(fs);
--	if(UseClamping(compileHints))
--	{
--		codeGen->MD_ClampS();
--	}
--	if(expand)
--	{
--		PushBcElement(codeGen, ft);
--	}
--	else
--	{
--		codeGen->MD_PushRel(ft);
--	}
--	if(UseClamping(compileHints))
--	{
--		codeGen->MD_ClampS();
--	}
--	codeGen->MD_SubS();
--	PullVector(codeGen, dest, fd);
--	TestSZFlags(codeGen, dest, fd, relativePipeTime, compileHints);
-+	DpFmac(codeGen, DP_SUB, dest, fd, fs, ft, expand, relativePipeTime, compileHints);
- }
++	//Dreamports: exact, unless a capture asks for the computer's own sums (DP_QUICK)
++	if(!Dreamports::g_quick) return DpFmac(codeGen, DP_SUB, dest, fd, fs, ft, expand, relativePipeTime, compileHints);
+ 	codeGen->MD_PushRel(fs);
+ 	if(UseClamping(compileHints))
+ 	{
+@@ -531,6 +700,8 @@ void VUShared::SUB_base(CMipsJitter* codeGen, uint8 dest, size_t fd, size_t fs,
  
  void VUShared::SUBA_base(CMipsJitter* codeGen, uint8 dest, size_t fs, size_t ft, bool expand, uint32 relativePipeTime, uint32 compileHints)
  {
--	codeGen->MD_PushRel(fs);
--	if(expand)
--	{
--		PushBcElement(codeGen, ft);
--	}
--	else
--	{
--		codeGen->MD_PushRel(ft);
--	}
--	codeGen->MD_SubS();
--	PullVector(codeGen, dest, offsetof(CMIPS, m_State.nCOP2A));
--	TestSZFlags(codeGen, dest, offsetof(CMIPS, m_State.nCOP2A), relativePipeTime, compileHints);
-+	DpFmac(codeGen, DP_SUB, dest, offsetof(CMIPS, m_State.nCOP2A), fs, ft, expand, relativePipeTime, compileHints);
- }
++	//Dreamports: exact, unless a capture asks for the computer's own sums (DP_QUICK)
++	if(!Dreamports::g_quick) return DpFmac(codeGen, DP_SUB, dest, offsetof(CMIPS, m_State.nCOP2A), fs, ft, expand, relativePipeTime, compileHints);
+ 	codeGen->MD_PushRel(fs);
+ 	if(expand)
+ 	{
+@@ -547,6 +718,8 @@ void VUShared::SUBA_base(CMipsJitter* codeGen, uint8 dest, size_t fs, size_t ft,
  
  void VUShared::MSUB_base(CMipsJitter* codeGen, uint8 dest, size_t fd, size_t fs, size_t ft, bool expand, uint32 relativePipeTime, uint32 compileHints)
  {
--	codeGen->MD_PushRel(offsetof(CMIPS, m_State.nCOP2A));
--	codeGen->MD_PushRel(fs);
--	if(expand)
--	{
--		PushBcElement(codeGen, ft);
--	}
--	else
--	{
--		codeGen->MD_PushRel(ft);
--	}
--	codeGen->MD_MulS();
--	codeGen->MD_SubS();
--	PullVector(codeGen, dest, fd);
--	TestSZFlags(codeGen, dest, fd, relativePipeTime, compileHints);
-+	DpFmac(codeGen, DP_MSUB, dest, fd, fs, ft, expand, relativePipeTime, compileHints);
- }
++	//Dreamports: exact, unless a capture asks for the computer's own sums (DP_QUICK)
++	if(!Dreamports::g_quick) return DpFmac(codeGen, DP_MSUB, dest, fd, fs, ft, expand, relativePipeTime, compileHints);
+ 	codeGen->MD_PushRel(offsetof(CMIPS, m_State.nCOP2A));
+ 	codeGen->MD_PushRel(fs);
+ 	if(expand)
+@@ -565,6 +738,8 @@ void VUShared::MSUB_base(CMipsJitter* codeGen, uint8 dest, size_t fd, size_t fs,
  
  void VUShared::MSUBA_base(CMipsJitter* codeGen, uint8 dest, size_t fs, size_t ft, bool expand, uint32 relativePipeTime, uint32 compileHints)
  {
--	codeGen->MD_PushRel(offsetof(CMIPS, m_State.nCOP2A));
--	codeGen->MD_PushRel(fs);
--	if(expand)
--	{
--		PushBcElement(codeGen, ft);
--	}
--	else
--	{
--		codeGen->MD_PushRel(ft);
--	}
--	codeGen->MD_MulS();
--	codeGen->MD_SubS();
--	PullVector(codeGen, dest, offsetof(CMIPS, m_State.nCOP2A));
--	TestSZFlags(codeGen, dest, offsetof(CMIPS, m_State.nCOP2A), relativePipeTime, compileHints);
-+	DpFmac(codeGen, DP_MSUB, dest, offsetof(CMIPS, m_State.nCOP2A), fs, ft, expand, relativePipeTime, compileHints);
- }
++	//Dreamports: exact, unless a capture asks for the computer's own sums (DP_QUICK)
++	if(!Dreamports::g_quick) return DpFmac(codeGen, DP_MSUB, dest, offsetof(CMIPS, m_State.nCOP2A), fs, ft, expand, relativePipeTime, compileHints);
+ 	codeGen->MD_PushRel(offsetof(CMIPS, m_State.nCOP2A));
+ 	codeGen->MD_PushRel(fs);
+ 	if(expand)
+@@ -583,6 +758,8 @@ void VUShared::MSUBA_base(CMipsJitter* codeGen, uint8 dest, size_t fs, size_t ft
  
  void VUShared::MUL_base(CMipsJitter* codeGen, uint8 dest, size_t fd, size_t fs, size_t ft, bool expand, uint32 relativePipeTime, uint32 compileHints)
  {
--	codeGen->MD_PushRel(fs);
--	if(UseClamping(compileHints))
--	{
--		codeGen->MD_ClampS();
--	}
--	if(expand)
--	{
--		PushBcElement(codeGen, ft);
--	}
--	else
--	{
--		codeGen->MD_PushRel(ft);
--	}
--	if(UseClamping(compileHints))
--	{
--		codeGen->MD_ClampS();
--	}
--	codeGen->MD_MulS();
--	PullVector(codeGen, dest, fd);
--	TestSZFlags(codeGen, dest, fd, relativePipeTime, compileHints);
-+	DpFmac(codeGen, DP_MUL, dest, fd, fs, ft, expand, relativePipeTime, compileHints);
- }
++	//Dreamports: exact, unless a capture asks for the computer's own sums (DP_QUICK)
++	if(!Dreamports::g_quick) return DpFmac(codeGen, DP_MUL, dest, fd, fs, ft, expand, relativePipeTime, compileHints);
+ 	codeGen->MD_PushRel(fs);
+ 	if(UseClamping(compileHints))
+ 	{
+@@ -607,6 +784,8 @@ void VUShared::MUL_base(CMipsJitter* codeGen, uint8 dest, size_t fd, size_t fs,
  
  void VUShared::MULA_base(CMipsJitter* codeGen, uint8 dest, size_t fs, size_t ft, bool expand, uint32 relativePipeTime, uint32 compileHints)
  {
--	codeGen->MD_PushRel(fs);
--	if(UseClamping(compileHints))
--	{
--		codeGen->MD_ClampS();
--	}
--	if(expand)
--	{
--		PushBcElement(codeGen, ft);
--	}
--	else
--	{
--		codeGen->MD_PushRel(ft);
--	}
--	codeGen->MD_MulS();
--	PullVector(codeGen, dest, offsetof(CMIPS, m_State.nCOP2A));
--	TestSZFlags(codeGen, dest, offsetof(CMIPS, m_State.nCOP2A), relativePipeTime, compileHints);
-+	DpFmac(codeGen, DP_MUL, dest, offsetof(CMIPS, m_State.nCOP2A), fs, ft, expand, relativePipeTime, compileHints);
- }
- 
- void VUShared::MINI_base(CMipsJitter* codeGen, uint8 dest, size_t fd, size_t fs, size_t ft, bool expand)
-@@ -708,59 +706,20 @@ void VUShared::ADD(CMipsJitter* codeGen, uint8 dest, uint8 fd, uint8 fs, uint8 f
++	//Dreamports: exact, unless a capture asks for the computer's own sums (DP_QUICK)
++	if(!Dreamports::g_quick) return DpFmac(codeGen, DP_MUL, dest, offsetof(CMIPS, m_State.nCOP2A), fs, ft, expand, relativePipeTime, compileHints);
+ 	codeGen->MD_PushRel(fs);
+ 	if(UseClamping(compileHints))
+ 	{
+@@ -708,6 +887,16 @@ void VUShared::ADD(CMipsJitter* codeGen, uint8 dest, uint8 fd, uint8 fs, uint8 f
  
  void VUShared::ADDbc(CMipsJitter* codeGen, uint8 dest, uint8 fd, uint8 fs, uint8 ft, uint8 bc, uint32 relativePipeTime, uint32 compileHints)
  {
--	if((fd != 0) && (ft == 0) && (bc != 3))
--	{
--		//Using VF0 (other than W component) as broadcast value, which basically means add with 0.
--		//Do a simple move to the destination register to avoid clamping which can alter the other addend.
--		//Piposaru 2001 uses this to move some integer values (0xFFFF8000) between VF regs.
--		codeGen->MD_PushRel(offsetof(CMIPS, m_State.nCOP2[fs]));
--		PullVector(codeGen, dest, offsetof(CMIPS, m_State.nCOP2[fd]));
--		TestSZFlags(codeGen, dest, offsetof(CMIPS, m_State.nCOP2[fd]), relativePipeTime, compileHints);
--	}
--	else
--	{
--		ADD_base(codeGen, dest,
--		         offsetof(CMIPS, m_State.nCOP2[(fd != 0) ? fd : 32]),
--		         offsetof(CMIPS, m_State.nCOP2[fs]),
--		         offsetof(CMIPS, m_State.nCOP2[ft].nV[bc]),
--		         true, relativePipeTime, compileHints);
--	}
-+	ADD_base(codeGen, dest,
-+	         offsetof(CMIPS, m_State.nCOP2[(fd != 0) ? fd : 32]),
-+	         offsetof(CMIPS, m_State.nCOP2[fs]),
-+	         offsetof(CMIPS, m_State.nCOP2[ft].nV[bc]),
-+	         true, relativePipeTime, compileHints);
- }
++	//Dreamports: exact, unless a capture asks for the computer's own sums (DP_QUICK)
++	if(!Dreamports::g_quick)
++	{
++		ADD_base(codeGen, dest,
++		         offsetof(CMIPS, m_State.nCOP2[(fd != 0) ? fd : 32]),
++		         offsetof(CMIPS, m_State.nCOP2[fs]),
++		         offsetof(CMIPS, m_State.nCOP2[ft].nV[bc]),
++		         true, relativePipeTime, compileHints);
++		return;
++	}
+ 	if((fd != 0) && (ft == 0) && (bc != 3))
+ 	{
+ 		//Using VF0 (other than W component) as broadcast value, which basically means add with 0.
+@@ -729,6 +918,16 @@ void VUShared::ADDbc(CMipsJitter* codeGen, uint8 dest, uint8 fd, uint8 fs, uint8
  
  void VUShared::ADDi(CMipsJitter* codeGen, uint8 nDest, uint8 nFd, uint8 nFs, uint32 relativePipeTime, uint32 compileHints)
  {
--	if(nFd == 0)
--	{
--		//Use the temporary register to store the result
--		nFd = 32;
--	}
--
--	//Use FpAddTruncate on all platforms, except JavaScript
--	//On JavaScript, using it doesn't seem to help Tri-Ace games
--	//there's probably some other rounding issue on that platform
--#if !defined(__EMSCRIPTEN__)
--	if(compileHints & COMPILEHINT_USE_ACCURATE_ADDI)
--	{
--		for(unsigned int i = 0; i < 4; i++)
--		{
--			if(!VUShared::DestinationHasElement(nDest, i)) continue;
--
--			codeGen->PushRel(offsetof(CMIPS, m_State.nCOP2[nFs].nV[i]));
--			codeGen->PushRel(offsetof(CMIPS, m_State.nCOP2I));
--			codeGen->Call(reinterpret_cast<void*>(&FpAddTruncate), 2, Jitter::CJitter::RETURN_VALUE_32);
--			codeGen->PullRel(offsetof(CMIPS, m_State.nCOP2[nFd].nV[i]));
--		}
--	}
--	else
--#endif
--	{
--		codeGen->MD_PushRel(offsetof(CMIPS, m_State.nCOP2[nFs]));
--		codeGen->PushRel(offsetof(CMIPS, m_State.nCOP2I));
--		codeGen->MD_ExpandW();
--		codeGen->MD_AddS();
--		PullVector(codeGen, nDest, offsetof(CMIPS, m_State.nCOP2[nFd]));
--	}
--	TestSZFlags(codeGen, nDest, offsetof(CMIPS, m_State.nCOP2[nFd]), relativePipeTime, compileHints);
-+	ADD_base(codeGen, nDest,
-+	         offsetof(CMIPS, m_State.nCOP2[(nFd != 0) ? nFd : 32]),
-+	         offsetof(CMIPS, m_State.nCOP2[nFs]),
-+	         offsetof(CMIPS, m_State.nCOP2I),
-+	         true, relativePipeTime, compileHints);
- }
- 
- void VUShared::ADDq(CMipsJitter* codeGen, uint8 dest, uint8 fd, uint8 fs, uint32 relativePipeTime, uint32 compileHints)
-@@ -822,117 +781,153 @@ void VUShared::CLIP(CMipsJitter* codeGen, uint8 nFs, uint8 nFt, uint32 relativeP
++	//Dreamports: exact, unless a capture asks for the computer's own sums (DP_QUICK)
++	if(!Dreamports::g_quick)
++	{
++		ADD_base(codeGen, nDest,
++		         offsetof(CMIPS, m_State.nCOP2[(nFd != 0) ? nFd : 32]),
++		         offsetof(CMIPS, m_State.nCOP2[nFs]),
++		         offsetof(CMIPS, m_State.nCOP2I),
++		         true, relativePipeTime, compileHints);
++		return;
++	}
+ 	if(nFd == 0)
+ 	{
+ 		//Use the temporary register to store the result
+@@ -822,79 +1021,119 @@ void VUShared::CLIP(CMipsJitter* codeGen, uint8 nFs, uint8 nFt, uint32 relativeP
  		codeGen->Shl(6);
  	}
  
@@ -2044,12 +1791,12 @@ index 52360eb..81ca372 100644
 +	codeGen->PushCst(op);
 +	codeGen->PushRel(a);
 +	codeGen->PushRel(b);
-+	codeGen->Call(reinterpret_cast<void*>(&DpVuDivideFlags), 3, Jitter::CJitter::RETURN_VALUE_32);
++	codeGen->Call(reinterpret_cast<void*>(Dreamports::g_quick ? &DpVuDivideFlagsQuick : &DpVuDivideFlags), 3, Jitter::CJitter::RETURN_VALUE_32);
 +	codeGen->PullRel(offsetof(CMIPS, m_State.dpDivHeld));
 +	codeGen->PushCst(op);
 +	codeGen->PushRel(a);
 +	codeGen->PushRel(b);
-+	codeGen->Call(reinterpret_cast<void*>(&DpVuDivide), 3, Jitter::CJitter::RETURN_VALUE_32);
++	codeGen->Call(reinterpret_cast<void*>(Dreamports::g_quick ? &DpVuDivideQuick : &DpVuDivide), 3, Jitter::CJitter::RETURN_VALUE_32);
 +	codeGen->PullRel(VUShared::g_pipeInfoQ.heldValue);
 +}
 +
@@ -2060,180 +1807,151 @@ index 52360eb..81ca372 100644
  
  void VUShared::FTOI0(CMipsJitter* codeGen, uint8 nDest, uint8 nFt, uint8 nFs)
  {
- 	if(nFt == 0) return;
--
--	codeGen->MD_PushRel(offsetof(CMIPS, m_State.nCOP2[nFs]));
--	codeGen->MD_ToInt32TruncateS();
--	PullVector(codeGen, nDest, offsetof(CMIPS, m_State.nCOP2[nFt]));
-+	for(unsigned int i = 0; i < 4; i++)
++	//Dreamports: exact, unless a capture asks for the computer's own sums (DP_QUICK)
++	if(!Dreamports::g_quick)
 +	{
-+		if(!DestinationHasElement(nDest, i)) continue;
-+		codeGen->PushCst(0);
-+		codeGen->PushRel(GetVectorElement(nFs, i));
-+		codeGen->Call(reinterpret_cast<void*>(&DpVuFtoi), 2, Jitter::CJitter::RETURN_VALUE_32);
-+		codeGen->PullRel(GetVectorElement(nFt, i));
++		if(nFt == 0) return;
++		for(unsigned int i = 0; i < 4; i++)
++		{
++			if(!DestinationHasElement(nDest, i)) continue;
++			codeGen->PushCst(0);
++			codeGen->PushRel(GetVectorElement(nFs, i));
++			codeGen->Call(reinterpret_cast<void*>(&DpVuFtoi), 2, Jitter::CJitter::RETURN_VALUE_32);
++			codeGen->PullRel(GetVectorElement(nFt, i));
++		}
++		return;
 +	}
- }
+ 	if(nFt == 0) return;
+ 
+ 	codeGen->MD_PushRel(offsetof(CMIPS, m_State.nCOP2[nFs]));
+@@ -904,6 +1143,20 @@ void VUShared::FTOI0(CMipsJitter* codeGen, uint8 nDest, uint8 nFt, uint8 nFs)
  
  void VUShared::FTOI4(CMipsJitter* codeGen, uint8 nDest, uint8 nFt, uint8 nFs)
  {
- 	if(nFt == 0) return;
--
--	codeGen->MD_PushRel(offsetof(CMIPS, m_State.nCOP2[nFs]));
--	codeGen->MD_PushCstExpandS(16.0f);
--	codeGen->MD_MulS();
--	codeGen->MD_ToInt32TruncateS();
--	PullVector(codeGen, nDest, offsetof(CMIPS, m_State.nCOP2[nFt]));
-+	for(unsigned int i = 0; i < 4; i++)
++	//Dreamports: exact, unless a capture asks for the computer's own sums (DP_QUICK)
++	if(!Dreamports::g_quick)
 +	{
-+		if(!DestinationHasElement(nDest, i)) continue;
-+		codeGen->PushCst(4);
-+		codeGen->PushRel(GetVectorElement(nFs, i));
-+		codeGen->Call(reinterpret_cast<void*>(&DpVuFtoi), 2, Jitter::CJitter::RETURN_VALUE_32);
-+		codeGen->PullRel(GetVectorElement(nFt, i));
++		if(nFt == 0) return;
++		for(unsigned int i = 0; i < 4; i++)
++		{
++			if(!DestinationHasElement(nDest, i)) continue;
++			codeGen->PushCst(4);
++			codeGen->PushRel(GetVectorElement(nFs, i));
++			codeGen->Call(reinterpret_cast<void*>(&DpVuFtoi), 2, Jitter::CJitter::RETURN_VALUE_32);
++			codeGen->PullRel(GetVectorElement(nFt, i));
++		}
++		return;
 +	}
- }
+ 	if(nFt == 0) return;
+ 
+ 	codeGen->MD_PushRel(offsetof(CMIPS, m_State.nCOP2[nFs]));
+@@ -915,6 +1168,20 @@ void VUShared::FTOI4(CMipsJitter* codeGen, uint8 nDest, uint8 nFt, uint8 nFs)
  
  void VUShared::FTOI12(CMipsJitter* codeGen, uint8 nDest, uint8 nFt, uint8 nFs)
  {
- 	if(nFt == 0) return;
--
--	codeGen->MD_PushRel(offsetof(CMIPS, m_State.nCOP2[nFs]));
--	codeGen->MD_PushCstExpandS(4096.0f);
--	codeGen->MD_MulS();
--	codeGen->MD_ToInt32TruncateS();
--	PullVector(codeGen, nDest, offsetof(CMIPS, m_State.nCOP2[nFt]));
-+	for(unsigned int i = 0; i < 4; i++)
++	//Dreamports: exact, unless a capture asks for the computer's own sums (DP_QUICK)
++	if(!Dreamports::g_quick)
 +	{
-+		if(!DestinationHasElement(nDest, i)) continue;
-+		codeGen->PushCst(12);
-+		codeGen->PushRel(GetVectorElement(nFs, i));
-+		codeGen->Call(reinterpret_cast<void*>(&DpVuFtoi), 2, Jitter::CJitter::RETURN_VALUE_32);
-+		codeGen->PullRel(GetVectorElement(nFt, i));
++		if(nFt == 0) return;
++		for(unsigned int i = 0; i < 4; i++)
++		{
++			if(!DestinationHasElement(nDest, i)) continue;
++			codeGen->PushCst(12);
++			codeGen->PushRel(GetVectorElement(nFs, i));
++			codeGen->Call(reinterpret_cast<void*>(&DpVuFtoi), 2, Jitter::CJitter::RETURN_VALUE_32);
++			codeGen->PullRel(GetVectorElement(nFt, i));
++		}
++		return;
 +	}
- }
+ 	if(nFt == 0) return;
+ 
+ 	codeGen->MD_PushRel(offsetof(CMIPS, m_State.nCOP2[nFs]));
+@@ -926,6 +1193,20 @@ void VUShared::FTOI12(CMipsJitter* codeGen, uint8 nDest, uint8 nFt, uint8 nFs)
  
  void VUShared::FTOI15(CMipsJitter* codeGen, uint8 nDest, uint8 nFt, uint8 nFs)
  {
- 	if(nFt == 0) return;
--
--	codeGen->MD_PushRel(offsetof(CMIPS, m_State.nCOP2[nFs]));
--	codeGen->MD_PushCstExpandS(32768.0f);
--	codeGen->MD_MulS();
--	codeGen->MD_ToInt32TruncateS();
--	PullVector(codeGen, nDest, offsetof(CMIPS, m_State.nCOP2[nFt]));
-+	for(unsigned int i = 0; i < 4; i++)
++	//Dreamports: exact, unless a capture asks for the computer's own sums (DP_QUICK)
++	if(!Dreamports::g_quick)
 +	{
-+		if(!DestinationHasElement(nDest, i)) continue;
-+		codeGen->PushCst(15);
-+		codeGen->PushRel(GetVectorElement(nFs, i));
-+		codeGen->Call(reinterpret_cast<void*>(&DpVuFtoi), 2, Jitter::CJitter::RETURN_VALUE_32);
-+		codeGen->PullRel(GetVectorElement(nFt, i));
++		if(nFt == 0) return;
++		for(unsigned int i = 0; i < 4; i++)
++		{
++			if(!DestinationHasElement(nDest, i)) continue;
++			codeGen->PushCst(15);
++			codeGen->PushRel(GetVectorElement(nFs, i));
++			codeGen->Call(reinterpret_cast<void*>(&DpVuFtoi), 2, Jitter::CJitter::RETURN_VALUE_32);
++			codeGen->PullRel(GetVectorElement(nFt, i));
++		}
++		return;
 +	}
- }
+ 	if(nFt == 0) return;
  
- void VUShared::IADD(CMipsJitter* codeGen, uint8 id, uint8 is, uint8 it)
-@@ -1475,64 +1470,49 @@ void VUShared::MULAq(CMipsJitter* codeGen, uint8 dest, uint8 fs, uint32 relative
+ 	codeGen->MD_PushRel(offsetof(CMIPS, m_State.nCOP2[nFs]));
+@@ -1475,8 +1756,30 @@ void VUShared::MULAq(CMipsJitter* codeGen, uint8 dest, uint8 fs, uint32 relative
  	          true, relativePipeTime, compileHints);
  }
  
 -void VUShared::OPMULA(CMipsJitter* codeGen, uint8 nFs, uint8 nFt)
 +void VUShared::OPMULA(CMipsJitter* codeGen, uint8 nFs, uint8 nFt, uint32 relativePipeTime, uint32 compileHints)
  {
--	//ACCx
--	codeGen->FP_PushRel32(GetVectorElement(nFs, VECTOR_COMPY));
--	codeGen->FP_PushRel32(GetVectorElement(nFt, VECTOR_COMPZ));
--	codeGen->FP_MulS();
--	codeGen->FP_PullRel32(GetAccumulatorElement(VECTOR_COMPX));
--
--	//ACCy
--	codeGen->FP_PushRel32(GetVectorElement(nFs, VECTOR_COMPZ));
--	codeGen->FP_PushRel32(GetVectorElement(nFt, VECTOR_COMPX));
--	codeGen->FP_MulS();
--	codeGen->FP_PullRel32(GetAccumulatorElement(VECTOR_COMPY));
--
--	//ACCz
--	codeGen->FP_PushRel32(GetVectorElement(nFs, VECTOR_COMPX));
--	codeGen->FP_PushRel32(GetVectorElement(nFt, VECTOR_COMPY));
--	codeGen->FP_MulS();
--	codeGen->FP_PullRel32(GetAccumulatorElement(VECTOR_COMPZ));
-+	codeGen->PushCst(0);
-+	for(unsigned int i = 0; i < 3; i++)
++	//Dreamports: exact, unless a capture asks for the computer's own sums (DP_QUICK)
++	if(!Dreamports::g_quick)
 +	{
-+		codeGen->PushCst(DP_MUL | (i << 8));
-+		codeGen->PushRel(GetAccumulatorElement(i));
-+		codeGen->PushRel(GetVectorElement(nFs, (i + 1) % 3));
-+		codeGen->PushRel(GetVectorElement(nFt, (i + 2) % 3));
-+		codeGen->Call(reinterpret_cast<void*>(&DpVuLane), 4, Jitter::CJitter::RETURN_VALUE_64);
-+		codeGen->PushTop();
-+		codeGen->ExtLow64();
-+		codeGen->PullRel(GetVectorElement(32, i));
-+		codeGen->ExtHigh64();
-+		codeGen->Or();
++		codeGen->PushCst(0);
++		for(unsigned int i = 0; i < 3; i++)
++		{
++			codeGen->PushCst(DP_MUL | (i << 8));
++			codeGen->PushRel(GetAccumulatorElement(i));
++			codeGen->PushRel(GetVectorElement(nFs, (i + 1) % 3));
++			codeGen->PushRel(GetVectorElement(nFt, (i + 2) % 3));
++			codeGen->Call(reinterpret_cast<void*>(&DpVuLane), 4, Jitter::CJitter::RETURN_VALUE_64);
++			codeGen->PushTop();
++			codeGen->ExtLow64();
++			codeGen->PullRel(GetVectorElement(32, i));
++			codeGen->ExtHigh64();
++			codeGen->Or();
++		}
++		codeGen->MD_PushRel(offsetof(CMIPS, m_State.nCOP2[32]));
++		PullVector(codeGen, 0x0E, offsetof(CMIPS, m_State.nCOP2A));
++		DpQueueFlags(codeGen, relativePipeTime, compileHints);
++		return;
 +	}
-+	codeGen->MD_PushRel(offsetof(CMIPS, m_State.nCOP2[32]));
-+	PullVector(codeGen, 0x0E, offsetof(CMIPS, m_State.nCOP2A));
-+	DpQueueFlags(codeGen, relativePipeTime, compileHints);
- }
+ 	//ACCx
+ 	codeGen->FP_PushRel32(GetVectorElement(nFs, VECTOR_COMPY));
+ 	codeGen->FP_PushRel32(GetVectorElement(nFt, VECTOR_COMPZ));
+@@ -1498,6 +1801,31 @@ void VUShared::OPMULA(CMipsJitter* codeGen, uint8 nFs, uint8 nFt)
  
  void VUShared::OPMSUB(CMipsJitter* codeGen, uint8 fd, uint8 fs, uint8 ft, uint32 relativePipeTime, uint32 compileHints)
  {
--	//We keep the value in a temp register because it's possible to specify a FD which can be used as FT or FS
--	uint8 tempRegIndex = 32;
--	uint32 dest = 0x0E;
--
--	//X
--	codeGen->FP_PushRel32(GetAccumulatorElement(VECTOR_COMPX));
--	codeGen->FP_PushRel32(GetVectorElement(fs, VECTOR_COMPY));
--	codeGen->FP_PushRel32(GetVectorElement(ft, VECTOR_COMPZ));
--	codeGen->FP_MulS();
--	codeGen->FP_SubS();
--	codeGen->FP_PullRel32(GetVectorElement(tempRegIndex, VECTOR_COMPX));
--
--	//Y
--	codeGen->FP_PushRel32(GetAccumulatorElement(VECTOR_COMPY));
--	codeGen->FP_PushRel32(GetVectorElement(fs, VECTOR_COMPZ));
--	codeGen->FP_PushRel32(GetVectorElement(ft, VECTOR_COMPX));
--	codeGen->FP_MulS();
--	codeGen->FP_SubS();
--	codeGen->FP_PullRel32(GetVectorElement(tempRegIndex, VECTOR_COMPY));
--
--	//Z
--	codeGen->FP_PushRel32(GetAccumulatorElement(VECTOR_COMPZ));
--	codeGen->FP_PushRel32(GetVectorElement(fs, VECTOR_COMPX));
--	codeGen->FP_PushRel32(GetVectorElement(ft, VECTOR_COMPY));
--	codeGen->FP_MulS();
--	codeGen->FP_SubS();
--	codeGen->FP_PullRel32(GetVectorElement(tempRegIndex, VECTOR_COMPZ));
--
--	TestSZFlags(codeGen, dest, offsetof(CMIPS, m_State.nCOP2[tempRegIndex]), relativePipeTime, compileHints);
--
-+	codeGen->PushCst(0);
-+	for(unsigned int i = 0; i < 3; i++)
++	//Dreamports: exact, unless a capture asks for the computer's own sums (DP_QUICK)
++	if(!Dreamports::g_quick)
 +	{
-+		codeGen->PushCst(DP_MSUB | (i << 8));
-+		codeGen->PushRel(GetAccumulatorElement(i));
-+		codeGen->PushRel(GetVectorElement(fs, (i + 1) % 3));
-+		codeGen->PushRel(GetVectorElement(ft, (i + 2) % 3));
-+		codeGen->Call(reinterpret_cast<void*>(&DpVuLane), 4, Jitter::CJitter::RETURN_VALUE_64);
-+		codeGen->PushTop();
-+		codeGen->ExtLow64();
-+		codeGen->PullRel(GetVectorElement(32, i));
-+		codeGen->ExtHigh64();
-+		codeGen->Or();
++		codeGen->PushCst(0);
++		for(unsigned int i = 0; i < 3; i++)
++		{
++			codeGen->PushCst(DP_MSUB | (i << 8));
++			codeGen->PushRel(GetAccumulatorElement(i));
++			codeGen->PushRel(GetVectorElement(fs, (i + 1) % 3));
++			codeGen->PushRel(GetVectorElement(ft, (i + 2) % 3));
++			codeGen->Call(reinterpret_cast<void*>(&DpVuLane), 4, Jitter::CJitter::RETURN_VALUE_64);
++			codeGen->PushTop();
++			codeGen->ExtLow64();
++			codeGen->PullRel(GetVectorElement(32, i));
++			codeGen->ExtHigh64();
++			codeGen->Or();
++		}
++		if(fd != 0)
++		{
++			codeGen->MD_PushRel(offsetof(CMIPS, m_State.nCOP2[32]));
++			PullVector(codeGen, 0x0E, offsetof(CMIPS, m_State.nCOP2[fd]));
++		}
++		DpQueueFlags(codeGen, relativePipeTime, compileHints);
++		return;
 +	}
- 	if(fd != 0)
- 	{
--		codeGen->MD_PushRel(offsetof(CMIPS, m_State.nCOP2[tempRegIndex]));
--		PullVector(codeGen, dest, offsetof(CMIPS, m_State.nCOP2[fd]));
-+		codeGen->MD_PushRel(offsetof(CMIPS, m_State.nCOP2[32]));
-+		PullVector(codeGen, 0x0E, offsetof(CMIPS, m_State.nCOP2[fd]));
- 	}
-+	DpQueueFlags(codeGen, relativePipeTime, compileHints);
- }
- 
- void VUShared::RINIT(CMipsJitter* codeGen, uint8 nFs, uint8 nFsf)
-@@ -1586,33 +1566,7 @@ void VUShared::RNEXT(CMipsJitter* codeGen, uint8 dest, uint8 ft)
+ 	//We keep the value in a temp register because it's possible to specify a FD which can be used as FT or FS
+ 	uint8 tempRegIndex = 32;
+ 	uint32 dest = 0x0E;
+@@ -1586,33 +1914,7 @@ void VUShared::RNEXT(CMipsJitter* codeGen, uint8 dest, uint8 ft)
  
  void VUShared::RSQRT(CMipsJitter* codeGen, uint8 nFs, uint8 nFsf, uint8 nFt, uint8 nFtf, uint32 relativePipeTime)
  {
@@ -2268,7 +1986,7 @@ index 52360eb..81ca372 100644
  }
  
  void VUShared::RXOR(CMipsJitter* codeGen, uint8 nFs, uint8 nFsf)
-@@ -1695,37 +1649,16 @@ void VUShared::SQI(CMipsJitter* codeGen, uint8 dest, uint8 is, uint8 it, uint32
+@@ -1695,20 +1997,21 @@ void VUShared::SQI(CMipsJitter* codeGen, uint8 dest, uint8 is, uint8 it, uint32
  
  void VUShared::SQRT(CMipsJitter* codeGen, uint8 nFt, uint8 nFtf, uint32 relativePipeTime)
  {
@@ -2287,32 +2005,20 @@ index 52360eb..81ca372 100644
  
  void VUShared::SUB(CMipsJitter* codeGen, uint8 dest, uint8 fd, uint8 fs, uint8 ft, uint32 relativePipeTime, uint32 compileHints)
  {
--	auto fdOffset = offsetof(CMIPS, m_State.nCOP2[(fd != 0) ? fd : 32]);
--	if(fs == ft)
--	{
--		//Source and target registers are the same, clear the vector instead of going through a SUB instruction
--		//SUB might generate NaNs instead of clearing the values like the game intended (ex.: Homura with 0xFFFF8000)
--		codeGen->MD_PushCstExpandW(0);
--		PullVector(codeGen, dest, fdOffset);
--		TestSZFlags(codeGen, dest, fdOffset, relativePipeTime, compileHints);
--	}
--	else
--	{
--		SUB_base(codeGen, dest,
--		         fdOffset,
--		         offsetof(CMIPS, m_State.nCOP2[fs]),
--		         offsetof(CMIPS, m_State.nCOP2[ft]),
--		         false, relativePipeTime, compileHints);
--	}
-+	SUB_base(codeGen, dest,
-+	         offsetof(CMIPS, m_State.nCOP2[(fd != 0) ? fd : 32]),
-+	         offsetof(CMIPS, m_State.nCOP2[fs]),
-+	         offsetof(CMIPS, m_State.nCOP2[ft]),
-+	         false, relativePipeTime, compileHints);
- }
- 
- void VUShared::SUBbc(CMipsJitter* codeGen, uint8 dest, uint8 fd, uint8 fs, uint8 ft, uint8 bc, uint32 relativePipeTime, uint32 compileHints)
-@@ -1771,6 +1704,15 @@ void VUShared::SUBAbc(CMipsJitter* codeGen, uint8 dest, uint8 fs, uint8 ft, uint
++	//Dreamports: exact, unless a capture asks for the computer's own sums (DP_QUICK)
++	if(!Dreamports::g_quick)
++	{
++		SUB_base(codeGen, dest,
++		         offsetof(CMIPS, m_State.nCOP2[(fd != 0) ? fd : 32]),
++		         offsetof(CMIPS, m_State.nCOP2[fs]),
++		         offsetof(CMIPS, m_State.nCOP2[ft]),
++		         false, relativePipeTime, compileHints);
++		return;
++	}
+ 	auto fdOffset = offsetof(CMIPS, m_State.nCOP2[(fd != 0) ? fd : 32]);
+ 	if(fs == ft)
+ 	{
+@@ -1771,6 +2074,15 @@ void VUShared::SUBAbc(CMipsJitter* codeGen, uint8 dest, uint8 fs, uint8 ft, uint
  	          true, relativePipeTime, compileHints);
  }
  
@@ -2328,7 +2034,7 @@ index 52360eb..81ca372 100644
  void VUShared::SUBAi(CMipsJitter* codeGen, uint8 dest, uint8 fs, uint32 relativePipeTime, uint32 compileHints)
  {
  	SUBA_base(codeGen, dest,
-@@ -1798,9 +1740,12 @@ void VUShared::FlushPipeline(const REGISTER_PIPEINFO& pipeInfo, CMipsJitter* cod
+@@ -1798,9 +2110,12 @@ void VUShared::FlushPipeline(const REGISTER_PIPEINFO& pipeInfo, CMipsJitter* cod
  	codeGen->PullRel(pipeInfo.value);
  }
  
@@ -2342,7 +2048,7 @@ index 52360eb..81ca372 100644
  
  	codeGen->PushRel(offsetof(CMIPS, m_State.pipeTime));
  	codeGen->PushCst(relativePipeTime);
-@@ -1811,7 +1756,7 @@ void VUShared::SyncPipeline(const REGISTER_PIPEINFO& pipeInfo, CMipsJitter* code
+@@ -1811,7 +2126,7 @@ void VUShared::SyncPipeline(const REGISTER_PIPEINFO& pipeInfo, CMipsJitter* code
  	codeGen->BeginIf(Jitter::CONDITION_GE);
  	{
  		codeGen->PushRel(pipeInfo.counter);
@@ -2416,26 +2122,36 @@ index e21dc8b..9239f40 100644
  	m_ctx->m_State.pipeTime = 0;
  	m_ctx->m_State.pipeFmacWrite[0] = {};
 diff --git a/Source/ee/VuBasicBlock.cpp b/Source/ee/VuBasicBlock.cpp
-index a1ca3ca..44a9b36 100644
+index a1ca3ca..703a2be 100644
 --- a/Source/ee/VuBasicBlock.cpp
 +++ b/Source/ee/VuBasicBlock.cpp
-@@ -41,7 +41,8 @@ void CVuBasicBlock::CompileRange(CMipsJitter* jitter)
+@@ -3,6 +3,7 @@
+ #include "offsetof_def.h"
+ #include "MemoryUtils.h"
+ #include "Vpu.h"
++#include "../DreamportsWatch.h"
+ 
+ CVuBasicBlock::CVuBasicBlock(CMIPS& context, uint32 begin, uint32 end, BLOCK_CATEGORY category)
+     : CBasicBlock(context, begin, end, category)
+@@ -41,7 +42,9 @@ void CVuBasicBlock::CompileRange(CMipsJitter* jitter)
  	std::vector<uint32> hints;
  	hints.resize(maxInstructions);
  
 -	ComputeSkipFlagsHints(fmacPipelineInfo.stallDelays, hints);
 +	//Dreamports: every sum's MAC flags are kept. Which ones a later instruction reads can't be told ahead, as WAITQ and
-+	//WAITP take as many cycles as the division or the EFU sum before them has left
++	//WAITP take as many cycles as the division or the EFU sum before them has left. The quick way keeps Play!'s guess
++	if(Dreamports::g_quick) ComputeSkipFlagsHints(fmacPipelineInfo.stallDelays, hints);
  
  	uint32 relativePipeTime = 0;
  	uint32 instructionIndex = 0;
-@@ -121,11 +122,12 @@ void CVuBasicBlock::CompileRange(CMipsJitter* jitter)
+@@ -121,11 +124,13 @@ void CVuBasicBlock::CompileRange(CMipsJitter* jitter)
  
  		if(loOps.syncQ)
  		{
 -			VUShared::FlushPipeline(VUShared::g_pipeInfoQ, jitter);
 +			//Dreamports: the wait takes its cycles
-+			VUShared::SyncPipeline(VUShared::g_pipeInfoQ, jitter, relativePipeTime);
++			if(Dreamports::g_quick) VUShared::FlushPipeline(VUShared::g_pipeInfoQ, jitter);
++			else VUShared::SyncPipeline(VUShared::g_pipeInfoQ, jitter, relativePipeTime);
  		}
  		if(loOps.syncP)
  		{
@@ -2444,7 +2160,7 @@ index a1ca3ca..44a9b36 100644
  		}
  
  		auto fmacStallDelay = fmacPipelineInfo.stallDelays[instructionIndex];
-@@ -144,8 +146,9 @@ void CVuBasicBlock::CompileRange(CMipsJitter* jitter)
+@@ -144,8 +149,9 @@ void CVuBasicBlock::CompileRange(CMipsJitter* jitter)
  
  		if(hiOps.writeF != 0)
  		{
@@ -2477,13 +2193,15 @@ index 72e80fc..7952e38 100644
  		auto beginBlockIterator = m_cachedBlocks.lower_bound(blockKey);
 diff --git a/Source/ee/dreamports/Glue.cpp b/Source/ee/dreamports/Glue.cpp
 new file mode 100644
-index 0000000..efca5b1
+index 0000000..440d43b
 --- /dev/null
 +++ b/Source/ee/dreamports/Glue.cpp
-@@ -0,0 +1,172 @@
+@@ -0,0 +1,241 @@
 +#include "Glue.h"
 +#include "../../MIPS.h"
 +#include "../VUShared.h"
++#include <cmath>
++#include <cstring>
 +
 +#define SIGN 0x80000000U
 +#define HELD 0x80000000U
@@ -2593,6 +2311,73 @@ index 0000000..efca5b1
 +	return HELD | ((flags & FLAG_I) ? 0x10 : 0) | ((flags & FLAG_D) ? 0x20 : 0);
 +}
 +
++//The quick way: the computer's own floats, an infinity or a number that isn't one held to the largest the console has
++static float QuickFloat(uint32 value)
++{
++	float number;
++	memcpy(&number, &value, 4);
++	return number;
++}
++
++static uint32 QuickWord(float number)
++{
++	uint32 value;
++	memcpy(&value, &number, 4);
++	return ((value & 0x7F800000) == 0x7F800000) ? ((value & SIGN) | 0x7F7FFFFF) : value;
++}
++
++uint32 DpVuDivideQuick(uint32 op, uint32 a, uint32 b)
++{
++	bool byZero = (b & ~SIGN) == 0;
++	if(op == DP_SQRT) return QuickWord(sqrtf(fabsf(QuickFloat(b))));
++	if(byZero) return ((a ^ b) & SIGN) | 0x7F7FFFFF;
++	if(op == DP_DIV) return QuickWord(QuickFloat(a) / QuickFloat(b));
++	return QuickWord(QuickFloat(a) / sqrtf(fabsf(QuickFloat(b))));
++}
++
++uint32 DpVuDivideFlagsQuick(uint32 op, uint32 a, uint32 b)
++{
++	bool byZero = (b & ~SIGN) == 0, ofZero = (a & ~SIGN) == 0, negative = (b & SIGN) && !byZero;
++	bool invalid = (op == DP_DIV) ? (byZero && ofZero) : (op == DP_SQRT) ? negative : (negative || (byZero && ofZero));
++	bool division = (op != DP_SQRT) && byZero && !ofZero;
++	return HELD | (invalid ? 0x10 : 0) | (division ? 0x20 : 0);
++}
++
++uint32 DpVuEfuQuick(int which, uint32 wx, uint32 wy, uint32 wz, uint32 ww, uint32 ws)
++{
++	float x = QuickFloat(wx), y = QuickFloat(wy), z = QuickFloat(wz), w = QuickFloat(ww), s = QuickFloat(ws);
++	float squares = (x * x) + (y * y) + (z * z);
++	switch(which)
++	{
++	case EFU_ESADD:
++		return QuickWord(squares);
++	case EFU_ERSADD:
++		return QuickWord(1.0f / squares);
++	case EFU_ELENG:
++		return QuickWord(sqrtf(squares));
++	case EFU_ERLENG:
++		return QuickWord(1.0f / sqrtf(squares));
++	case EFU_ESUM:
++		return QuickWord(x + y + z + w);
++	case EFU_ESQRT:
++		return QuickWord(sqrtf(fabsf(s)));
++	case EFU_ERSQRT:
++		return QuickWord(1.0f / sqrtf(fabsf(s)));
++	case EFU_ERCPR:
++		return QuickWord(1.0f / s);
++	case EFU_ESIN:
++		return QuickWord(sinf(s));
++	case EFU_EEXP:
++		return QuickWord(expf(-s));
++	case EFU_EATAN:
++		return QuickWord(atanf(s));
++	case EFU_EATANXY:
++		return QuickWord(atan2f(y, x));
++	default:
++		return QuickWord(atan2f(z, x));
++	}
++}
++
 +uint32 DpVuFtoi(uint32 shift, uint32 value)
 +{
 +	uint32 flags = 0;
@@ -2655,10 +2440,10 @@ index 0000000..efca5b1
 +}
 diff --git a/Source/ee/dreamports/Glue.h b/Source/ee/dreamports/Glue.h
 new file mode 100644
-index 0000000..81358e4
+index 0000000..721d278
 --- /dev/null
 +++ b/Source/ee/dreamports/Glue.h
-@@ -0,0 +1,50 @@
+@@ -0,0 +1,54 @@
 +#pragma once
 +
 +// Dreamports: the console's float rules (floats.h, the same file the kit's EE and vector units use, kit/ps2/c/) as
@@ -2701,6 +2486,10 @@ index 0000000..81358e4
 +	uint32 DpVuDivide(uint32 op, uint32 a, uint32 b);
 +	uint32 DpVuDivideFlags(uint32 op, uint32 a, uint32 b);
 +	uint32 DpVuFtoi(uint32 shift, uint32 value);
++	//The quick way's stand-ins for DpVuDivide, DpVuDivideFlags and fpu_efu, by the computer's own sums (g_quick)
++	uint32 DpVuDivideQuick(uint32 op, uint32 a, uint32 b);
++	uint32 DpVuDivideFlagsQuick(uint32 op, uint32 a, uint32 b);
++	uint32 DpVuEfuQuick(int which, uint32 x, uint32 y, uint32 z, uint32 w, uint32 s);
 +	//The status flag's I, D, IS and DS as of `now`: what the division on its way and the FSSET on its way make of them
 +	uint32 DpVuDivisionFlags(uint32 flags, uint32 divHeld, uint32 divTime, uint32 stickyHeld, uint32 stickyTime, uint32 now);
 +	//What's left of something on its way: nothing once it has landed
@@ -3123,17 +2912,18 @@ index 57e58ba..e495a98 100644
  {
  	throw std::runtime_error("Screenshot feature is not implemented in current backend.");
 diff --git a/Source/gs/GSHandler.h b/Source/gs/GSHandler.h
-index 66bfe59..478f3d1 100644
+index 66bfe59..7f1f7f7 100644
 --- a/Source/gs/GSHandler.h
 +++ b/Source/gs/GSHandler.h
-@@ -1,5 +1,6 @@
+@@ -1,5 +1,7 @@
  #pragma once
  
 +#include <cstdio>
++#include "../DreamportsWatch.h"
  #include <thread>
  #include <vector>
  #include <functional>
-@@ -901,6 +902,45 @@ public:
+@@ -901,6 +903,51 @@ public:
  	void SendGSCall(const CMailBox::FunctionType&, bool = false, bool = false);
  
  	void ProcessSingleFrame();
@@ -3150,6 +2940,12 @@ index 66bfe59..478f3d1 100644
 +	FILE* m_drawListDump = nullptr;
 +	void AddToDrawList(char kind, const void* data, size_t length)
 +	{
++		// the quick way keeps no list, only its count: a capture proves nothing by it (DreamportsWatch.h)
++		if(Dreamports::g_quick && !m_drawListDump)
++		{
++			m_drawListCount++;
++			return;
++		}
 +		auto bytes = static_cast<const uint8*>(data);
 +		uint32 own = 0x811C9DC5;
 +		for(size_t i = 0; i < length; i++)
@@ -3780,7 +3576,7 @@ index 42067f7..ef20871 100644
  
  bool CSH_LibreAudio::HasFreeBuffers()
 diff --git a/Source/ui_libretro/main_libretro.cpp b/Source/ui_libretro/main_libretro.cpp
-index 8a07c26..5d27bac 100644
+index 8a07c26..7cadc71 100644
 --- a/Source/ui_libretro/main_libretro.cpp
 +++ b/Source/ui_libretro/main_libretro.cpp
 @@ -19,6 +19,12 @@
@@ -3796,7 +3592,7 @@ index 8a07c26..5d27bac 100644
  
  #define LOG_NAME "LIBRETRO"
  
-@@ -37,6 +43,211 @@ struct retro_hw_render_callback g_hw_render
+@@ -37,6 +43,223 @@ struct retro_hw_render_callback g_hw_render
  {
  };
  
@@ -3872,6 +3668,12 @@ index 8a07c26..5d27bac 100644
 +	Dreamports::g_vblanks++;
 +	if(auto gs = m_virtualMachine ? m_virtualMachine->GetGSHandler() : nullptr) Dreamports::g_vblankMilliHertz = gs->GetCrtFrameRate() == 50 ? 50000 : 59940;
 +	g_vblankCondition.notify_all();
++	// the quick way wakes the frontend at once, with a call that does nothing: it otherwise finds the V-blank reached
++	// only when its wait for the GS's next call has run out, which on Windows can be most of a frame's time
++	if(Dreamports::g_quick)
++	{
++		if(auto gs = m_virtualMachine ? m_virtualMachine->GetGSHandler() : nullptr) gs->SendGSCall([]() {});
++	}
 +	g_vblankCondition.wait(lock, [] { return g_vblanksAllowed >= g_vblanksReached; });
 +}
 +
@@ -3889,6 +3691,12 @@ index 8a07c26..5d27bac 100644
 +	std::lock_guard<std::mutex> lock(g_vblankMutex);
 +	*hash = g_soundListHash;
 +	*count = g_soundListCount;
++}
++
++// Dreamports: the quick way, for a capture alone, asked for before a game loads (DreamportsWatch.h, g_quick)
++extern "C" RETRO_API void dreamports_quick()
++{
++	Dreamports::g_quick = true;
 +}
 +
 +// Dreamports: what the tools' program asks to be told as the console plays, set before a game loads (DreamportsWatch.h):
@@ -4008,7 +3816,7 @@ index 8a07c26..5d27bac 100644
  int g_res_factor = 1;
  CGSHandler::PRESENTATION_MODE g_presentation_mode = CGSHandler::PRESENTATION_MODE::PRESENTATION_MODE_FIT;
  bool g_forceBilinearTextures = false;
-@@ -185,7 +396,7 @@ void retro_get_system_av_info(struct retro_system_av_info* info)
+@@ -185,7 +408,7 @@ void retro_get_system_av_info(struct retro_system_av_info* info)
  
  	*info = {};
  	info->timing.fps = 60.0;
@@ -4017,7 +3825,7 @@ index 8a07c26..5d27bac 100644
  	info->geometry.base_width = 640;
  	info->geometry.base_height = 448;
  	info->geometry.max_width = 640 * 8;
-@@ -258,6 +469,8 @@ bool retro_serialize(void* data, size_t size)
+@@ -258,6 +481,8 @@ bool retro_serialize(void* data, size_t size)
  		m_virtualMachine->m_ee->SaveState(archive);
  		m_virtualMachine->m_iop->SaveState(archive);
  		m_virtualMachine->m_ee->m_gs->SaveState(archive);
@@ -4026,7 +3834,7 @@ index 8a07c26..5d27bac 100644
  
  		archive.Write(stateStream);
  		stateStream.Seek(0, Framework::STREAM_SEEK_DIRECTION::STREAM_SEEK_SET);
-@@ -285,6 +498,7 @@ bool retro_unserialize(const void* data, size_t size)
+@@ -285,6 +510,7 @@ bool retro_unserialize(const void* data, size_t size)
  			m_virtualMachine->m_ee->LoadState(archive);
  			m_virtualMachine->m_iop->LoadState(archive);
  			m_virtualMachine->m_ee->m_gs->LoadState(archive);
@@ -4034,7 +3842,7 @@ index 8a07c26..5d27bac 100644
  		}
  		catch(...)
  		{
-@@ -446,15 +660,24 @@ void retro_run()
+@@ -446,15 +672,24 @@ void retro_run()
  
  	if(m_virtualMachine)
  	{
@@ -4062,7 +3870,7 @@ index 8a07c26..5d27bac 100644
  	}
  }
  
-@@ -554,7 +777,7 @@ void retro_init()
+@@ -554,7 +789,7 @@ void retro_init()
  	if(g_environ_cb(RETRO_ENVIRONMENT_GET_INPUT_BITMASKS, NULL))
  		libretro_supports_bitmasks = true;
  
@@ -4071,7 +3879,7 @@ index 8a07c26..5d27bac 100644
  
  	m_virtualMachine = new CPS2VM();
  	m_virtualMachine->Initialize();
-@@ -574,6 +797,7 @@ void retro_deinit()
+@@ -574,6 +809,7 @@ void retro_deinit()
  
  	if(m_virtualMachine)
  	{
