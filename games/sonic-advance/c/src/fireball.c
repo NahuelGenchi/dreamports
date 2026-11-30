@@ -6,7 +6,7 @@
 
 s32 Mod(s32 num, s32 denom);
 u32 Coll_Player_Entity_Intersection(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p);
-void Coll_DamagePlayer(struct StagePlayer *p);
+u32 Coll_DamagePlayer(struct StagePlayer *p);
 void TaskDestructor_EntityShared(struct Task *t);
 
 // the stage's clock, in frames

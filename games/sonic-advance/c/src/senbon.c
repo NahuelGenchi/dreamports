@@ -29,7 +29,7 @@ struct Senbon {
 
 void Task_SenbonInit(void);
 void Task_8070CB4(void);
-void Coll_DamagePlayer(struct StagePlayer *p);
+u32 Coll_DamagePlayer(struct StagePlayer *p);
 
 extern struct PlayerSpriteInfo gUnknown_03005BE0;   // the player's body sprite
 
