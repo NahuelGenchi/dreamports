@@ -3,7 +3,17 @@
 #include "stage_objects.h"
 #include "task.h"
 
-void Coll_Player_Projectile(struct Sprite *s, s32 x, s32 y);
+u32 Coll_Player_Projectile(struct Sprite *s, s16 x, s16 y);
+u32 Coll_Player_Enemy_Attack(struct Sprite *s, s16 x, s16 y);
+s32 Mod(s32 num, s32 denom);
+extern const s16 gSineTable[1280];
+
+#define SIN(angle) (gSineTable[(angle)])
+#define COS(angle) (gSineTable[(angle) + 256])
+// how near the player has to come for it to throw, in pixels
+#define TENTOU_THROW_DISTANCE 80
+// the sprite drawn mirrored
+#define TENTOU_X_FLIP 0x400
 void TaskDestructor_EntityShared(struct Task *t);
 
 // its sprite and its shots', and the tiles each takes
@@ -38,6 +48,9 @@ struct Tentou {
 };
 
 void Task_TentouMain(void);
+void Task_807473C(void);
+void sub_8074928(void);
+void CreateTentouProjectiles(s16 screenX, s16 screenY);
 void sub_8074C50(void);
 void sub_8074CE8(struct Task *t);   // TaskDestructor_TentouProjectiles, in secret_base_objects.c
 
@@ -103,8 +116,192 @@ void CreateEntity_Tentou(struct MapEntity *me, u16 regionX, u16 regionY, u8 id) 
   UpdateSpriteAnimation(s);
 }
 
-/** Task_TentouMain, 0x08074218: the Tentou walking, not ported yet. */
-void Task_TentouMain(void) { // dp:stop 0x08074218
+/** Task_TentouMain, 0x08074218: the Tentou a frame along its swing, across by a sine and up and down by a cosine of
+ *  how far its entity says, hit by the player or not, gone when too far, and drawn twice, once mirrored. At each end
+ *  of the swing it stops to look for the player. */
+void Task_TentouMain(void) {
+  struct Tentou *tentou;
+  struct Sprite *s;
+  struct MapEntity *me;
+  s32 worldX;
+  s32 worldY;
+  s32 worldX2, worldY2;
+  s32 dtUnk50;
+  s32 dtUnk54;
+  s32 dtUnk50Shift;
+  s32 dtUnk54Shift;
+
+  tentou = TASK_DATA(gCurTask);
+  s = &tentou->s;
+  me = tentou->base.me;
+
+  worldX = TO_WORLD_POS(tentou->base.meX, tentou->base.regionX);
+  worldY = TO_WORLD_POS(me->y, tentou->base.regionY);
+
+  worldX2 = worldX;
+  worldY2 = worldY;
+
+  dtUnk50 = tentou->unk50;
+  tentou->unk50 = ((me->d[2] * 8) << 8) * SIN((tentou->unk58 * (tentou->unk4E & 0x7F)) & 0x3FF) >> 14;
+  dtUnk50Shift = tentou->unk50 - dtUnk50;
+
+  dtUnk54 = tentou->unk54;
+  tentou->unk54 = ((me->d[3] * 8) << 8) * COS((tentou->unk5A * (tentou->unk4E & 0x3F)) & 0x3FF) >> 14;
+  dtUnk54Shift = tentou->unk54 - dtUnk54;
+
+  tentou->unk4E++;
+  if (tentou->unk4E == 0x40 || tentou->unk4E == 0x80) {
+    tentou->unk46 = 0;
+    tentou->s.variant = 0;
+    gCurTask->main = CODE(sub_8074928);
+  }
+  tentou->unk4E = tentou->unk4E & 0x7F;
+
+  s->x = worldX2 - gStageCamera.x + (dtUnk50 = (dtUnk50Shift >> 5));
+
+  if ((s->y = Mod(dtUnk54Shift >> 4, 0x40)) != 0x3F) {
+    s->y = worldY2 - gStageCamera.y - Mod(dtUnk54Shift >> 4, 0x40);
+
+    if (Coll_Player_Enemy_Attack(s, worldX + dtUnk50, worldY - (dtUnk54Shift >> 4))) {
+      TaskDestroy(gCurTask);
+      return;
+    }
+  } else {
+    if (Coll_Player_Enemy_Attack(s, worldX + dtUnk50, worldY)) {
+      TaskDestroy(gCurTask);
+      return;
+    }
+    s->y = worldY2 - gStageCamera.y;
+  }
+
+  if (IS_OUT_OF_DISPLAY_RANGE(worldX2, worldY2) && IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
+    SET_MAP_ENTITY_NOT_INITIALIZED(me, tentou->base.meX);
+    TaskDestroy(gCurTask);
+    return;
+  }
+
+  UpdateSpriteAnimation(s);
+
+  DisplaySprite(s);
+  s->frameFlags |= TENTOU_X_FLIP;
+  DisplaySprite(s);
+  s->frameFlags &= ~TENTOU_X_FLIP;
+}
+
+/** Task_807473C, 0x08074444: the Tentou throwing: still where it stopped, its two shots out on its fifteenth frame,
+ *  and swinging again after its thirty-second. */
+void Task_807473C(void) {
+  struct Tentou *tentou = TASK_DATA(gCurTask);
+  struct Sprite *s = &tentou->s;
+  struct MapEntity *me = tentou->base.me;
+  s32 worldX, worldY;
+  s32 invUnk50, prevUnk54;
+  s32 r6;
+
+  worldX = TO_WORLD_POS(tentou->base.meX, tentou->base.regionX);
+  worldY = TO_WORLD_POS(me->y, tentou->base.regionY);
+
+  invUnk50 = -tentou->unk50;
+
+  tentou->unk50 = ((me->d[2] * 8) << 8) * SIN((tentou->unk58 * ((tentou->unk4E - 1) & 0x7F)) & 0x3FF) >> 14;
+  prevUnk54 = tentou->unk54;
+  tentou->unk54 = ((me->d[3] * 8) << 8) * COS((tentou->unk5A * ((tentou->unk4E - 1) & 0x3F)) & 0x3FF) >> 14;
+
+  r6 = tentou->unk54 - prevUnk54;
+
+  s->x = worldX - gStageCamera.x + (invUnk50 >> 5);
+  s->y = worldY - gStageCamera.y - (r6 >> 4);
+
+  if (++tentou->unk46 == 15) {
+    CreateTentouProjectiles(worldX + (invUnk50 >> 5), worldY - (r6 >> 4) - 5);
+  }
+
+  if (IS_OUT_OF_DISPLAY_RANGE(worldX, worldY) && IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
+    SET_MAP_ENTITY_NOT_INITIALIZED(me, tentou->base.meX);
+    TaskDestroy(gCurTask);
+    return;
+  }
+
+  if (Coll_Player_Enemy_Attack(s, worldX + (invUnk50 >> 5), worldY - (r6 >> 4))) {
+    TaskDestroy(gCurTask);
+    return;
+  }
+
+  if (tentou->unk46 > 32) {
+    s->variant = 1;
+    gCurTask->main = CODE(Task_TentouMain);
+  }
+
+  UpdateSpriteAnimation(s);
+  DisplaySprite(s);
+  s->frameFlags |= TENTOU_X_FLIP;
+  DisplaySprite(s);
+  s->frameFlags &= ~TENTOU_X_FLIP;
+}
+
+/** sub_8074928, 0x08074630: the Tentou stopped at an end of its swing: it throws when the player is within 80
+ *  pixels, and swings again after a second if not. */
+void sub_8074928(void) {
+  struct Tentou *tentou = TASK_DATA(gCurTask);
+  struct Sprite *s = &tentou->s;
+  struct MapEntity *me = tentou->base.me;
+  s32 worldX, worldY;
+  s32 worldX2, worldY2;
+  s32 invUnk50, prevUnk54;
+  s32 r6;
+  s32 dtPlayerEnX, dtPlayerEnY;
+
+  worldX = TO_WORLD_POS(tentou->base.meX, tentou->base.regionX);
+  worldY = TO_WORLD_POS(me->y, tentou->base.regionY);
+
+  worldX2 = worldX;
+  worldY2 = worldY;
+
+  invUnk50 = -tentou->unk50;
+
+  tentou->unk50 = ((me->d[2] * 8) << 8) * SIN((tentou->unk58 * ((tentou->unk4E - 1) & 0x7F)) & 0x3FF) >> 14;
+  prevUnk54 = tentou->unk54;
+  tentou->unk54 = ((me->d[3] * 8) << 8) * COS((tentou->unk5A * ((tentou->unk4E - 1) & 0x3F)) & 0x3FF) >> 14;
+
+  r6 = tentou->unk54 - prevUnk54;
+
+  s->x = worldX - gStageCamera.x + (invUnk50 >> 5);
+  s->y = worldY - gStageCamera.y - (r6 >> 4);
+
+  ++tentou->unk46;
+
+  if (IS_OUT_OF_DISPLAY_RANGE(worldX2, worldY2) && IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
+    SET_MAP_ENTITY_NOT_INITIALIZED(me, tentou->base.meX);
+    TaskDestroy(gCurTask);
+    return;
+  }
+
+  if (Coll_Player_Enemy_Attack(s, worldX2 + (invUnk50 >> 5), worldY2 - (r6 >> 4))) {
+    TaskDestroy(gCurTask);
+    return;
+  }
+
+  dtPlayerEnX = ((gStagePlayer.x >> 8) - gStageCamera.x) - s->x;
+  dtPlayerEnX = dtPlayerEnX * dtPlayerEnX;
+
+  dtPlayerEnY = ((gStagePlayer.y >> 8) - gStageCamera.y) - s->y;
+  dtPlayerEnY = dtPlayerEnY * dtPlayerEnY;
+
+  if (dtPlayerEnX + dtPlayerEnY < TENTOU_THROW_DISTANCE * TENTOU_THROW_DISTANCE) {
+    tentou->unk46 = 0;
+    s->variant = 2;
+    gCurTask->main = CODE(Task_807473C);
+  } else if (tentou->unk46 >= 60) {
+    tentou->unk46 = 0;
+    s->variant = 1;
+    gCurTask->main = CODE(Task_TentouMain);
+  }
+
+  UpdateSpriteAnimation(s);
+  DisplaySprite(s);
+  s->frameFlags |= TENTOU_X_FLIP;
+  DisplaySprite(s);
+  s->frameFlags &= ~TENTOU_X_FLIP;
 }
 
 /** CreateTentouProjectiles, 0x08074888: the Tentou's two shots at a place, 8 pixels to each side, going out at six
@@ -170,7 +367,7 @@ void sub_8074C50(void) {
   worldX = s->x;
   worldY = s->y;
 
-  Coll_Player_Projectile(&shot->s, worldX, worldY);
+  Coll_Player_Projectile(s, worldX, worldY);
 
   shot->s.x -= gStageCamera.x;
   shot->s.y -= gStageCamera.y;
