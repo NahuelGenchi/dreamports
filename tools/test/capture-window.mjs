@@ -45,8 +45,8 @@ async function answer(request, response, path) {
     else if (tool.finish === 'wont') {
       response.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' });
       response.end(WONT);
-    } else json(response, tool.finish === 'none' ? [] : [{ frames: MOMENT, size: machine.screen }]);
-  } else if (step === 'moment/0') {
+    } else json(response, tool.finish === 'none' ? [] : [{ frames: MOMENT, size: machine.screen, last: false }, { frames: MOMENT, size: machine.screen, last: true }]);
+  } else if (step === 'moment/0' || step === 'moment/1') {
     response.writeHead(200, { 'content-type': 'application/octet-stream' });
     response.end(Buffer.concat(Array.from({ length: MOMENT }, (_, frame) => picture(frame))));
   } else if (step === 'choose/0') {
@@ -95,10 +95,12 @@ try {
   check((await where()).said.includes(WONT), `and the window says why: ${(await where()).said}`);
 
   await finish('none');
-  check(await reaches('play') && /Nothing to choose from yet/.test((await where()).said), 'with no moment yet it says to play longer');
+  check(await reaches('play') && /Nothing to choose from yet/.test((await where()).said), 'with too little played it says to play a few seconds');
 
   await finish('found');
-  check(await reaches('choose') && (await where()).moments === 1, 'with moments found it shows them to choose from');
+  check(await reaches('choose') && (await where()).moments === 2, 'with moments found it shows them to choose from');
+  const lasts = await page.evaluate(`[...document.querySelectorAll('.moment')].map(m => [m.classList.contains('last'), m.getAttribute('aria-label'), getComputedStyle(m, '::after').content])`);
+  check(!lasts[0][0] && lasts[1][0] && /last seconds you played/.test(lasts[1][1]) && /last seconds you played/.test(lasts[1][2]), `and the last seconds played come after them, named on their picture: ${lasts[1][1]}`);
   await page.evaluate(`document.querySelector('.moment').click()`);
   await until(page, `__capture.where().waiting.startsWith('Keeping')`, 'the choice', 4000).catch(() => {});
   check(tool.chosen === 0, 'and the one chosen reaches the tool');

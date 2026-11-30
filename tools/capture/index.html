@@ -55,6 +55,9 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .moment { display: block; padding: 0; border: 0; background: none; box-shadow: 0 -2px var(--line), 0 2px var(--line), -2px 0 var(--line), 2px 0 var(--line); }
 .moment.at { box-shadow: 0 -4px var(--blue), 0 4px var(--blue), -4px 0 var(--blue), 4px 0 var(--blue); }
 .moment:focus { outline: 0; }
+/* the last seconds played, named on its picture */
+.moment.last { position: relative; }
+.moment.last::after { content: 'The last seconds you played'; position: absolute; left: 0; bottom: 0; padding: 2px 8px; background: var(--line); color: var(--ink); font-size: 13.5px; }
 /* what the window is for, before anything plays */
 #intro { gap: 20px; max-width: 560px; }
 #intro h1 { margin: 0; font: inherit; font-size: 20px; line-height: 28px; text-align: center; text-wrap: balance; }
@@ -74,7 +77,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
   <p>Every game on dreamports.net shows a few seconds of real play. This window is where that comes from: you play your own copy, and pick the moment you like best.</p>
   <ol class="steps">
     <li>Play the game from the start until you're really playing, then keep going for a minute or so.</li>
-    <li>Press Finish. The best moments of what you played come up, moving.</li>
+    <li>Press Finish. The best moments of what you played come up, moving, and with them the last seconds you played: stop on the game's menu first if that's what you want on its card.</li>
     <li>Choose one. That's all that's kept, with no sound, and the Dreamports team looks at it before it appears.</li>
   </ol>
   <div class="keys"></div>
@@ -98,7 +101,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
   <button id="finish" class="act" type="button">Finish <kbd>Esc</kbd></button>
 </main>
 <main id="choose" hidden>
-  <p>Choose a moment of play for the game's card, with no logos in it.</p>
+  <p>Choose a moment for the game's card: play, or the game's own menu, with no publisher's logo in it.</p>
   <div id="moments"></div>
   <p class="quiet rests" role="status">The moments wait while nobody's here. Press anything to go on.</p>
   <button id="more" class="act plain" type="button">Keep playing <kbd>Esc</kbd></button>
