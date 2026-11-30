@@ -31,7 +31,7 @@ export const PARTS = [
   // what every pull request runs: the types, the tools' own checks and every test that needs no emulator
   { part: 'light', commands: [{ run: 'npm run check', always: true }] },
   // the site's build, and a new game's start in a real browser on each kind of console
-  { part: 'site', commands: [{ run: 'npm run build', site: true }, { run: 'npm run test:game', of: IDS }] },
+  { part: 'site', commands: [{ run: 'npm run build', site: true }, { run: 'npm run test:game', of: IDS }, { run: 'npm run test:capture-window', of: [] }] },
   // the Nintendo 64's kit, proven against Parallel N64, which this job builds
   { part: 'n64 kit', commands: [{ run: 'npm run test:n64-kit', of: ['n64'] }] },
   // the kits and the consoles' emulators, and the Nintendo 64's function check, here as the functions job is near

@@ -26,15 +26,18 @@ input.enabled = true;
 // the buttons held, as the bits the tool plays the original with
 const heldBits = () => (machine.id === 'gba' ? input.gbaKeys() : layout.buttons.reduce((bits, button) => (input[button] ? bits | (machine.keys[layout.console[button]] ?? 0) : bits), 0));
 const YES = machine.keys.A ?? machine.keys.CROSS, NO = machine.keys.B ?? machine.keys.CIRCLE;
+const [introKeys, playKeys] = document.querySelectorAll('.keys');
 if (machine.id !== 'gba') {
   const named = key => key.replace(/^Key|^Arrow/, '');
-  document.querySelector('.keys').replaceChildren(...Object.entries(layout.keys).map(([key, button]) => {
+  playKeys.replaceChildren(...Object.entries(layout.keys).map(([key, button]) => {
     const line = document.createElement('span'), cap = document.createElement('kbd');
     cap.textContent = named(key);
     line.append(cap, ` ${layout.console[button]}`);
     return line;
   }));
 }
+// the same keys on the introduction, so they're known before the game starts
+introKeys.replaceChildren(...[...playKeys.children].map(line => line.cloneNode(true)));
 
 // each 15-bit colour as the browser draws it
 const RGBA = new Uint32Array(32768);
@@ -51,18 +54,21 @@ function draw(context, picture, at = 0) {
   context.putImageData(image, 0, 0);
 }
 
-let phase = 'play';
-function show(view, words) {
+let phase = 'wait';
+function show(view, words, more = '') {
   phase = view;
-  for (const id of ['play', 'choose', 'wait']) $(id).hidden = id !== view;
-  if (view === 'wait') $('waiting').textContent = words;
+  for (const id of ['intro', 'play', 'choose', 'wait']) $(id).hidden = id !== view;
+  if (view === 'wait') {
+    $('waiting').textContent = words;
+    $('waiting-more').textContent = more;
+  }
   fit();
 }
 
 // the screen at a whole step, as big as the window has room for
 function fit() {
   if (phase === 'play') {
-    const scale = Math.max(1, Math.floor(Math.min((innerWidth - 40) / WIDTH, (innerHeight - 190) / HEIGHT)));
+    const scale = Math.max(1, Math.floor(Math.min((innerWidth - 40) / WIDTH, (innerHeight - ($('slow').hidden ? 190 : 250)) / HEIGHT)));
     $('screen').style.width = `${WIDTH * scale}px`;
     $('screen').style.height = `${HEIGHT * scale}px`;
   } else if (phase === 'choose' && moments.length) {
@@ -102,7 +108,25 @@ function hear(bytes) {
   soundAt += count / SOUND_RATE;
 }
 
-let next = 0, busy = false, played = 0;
+let next = 0, busy = false, played = 0, startedAt = 0, started = false;
+// A console whose emulator can't keep up with it here, as the PlayStation 2's can't in a busy 3D scene, plays slower than
+// it should, which a person takes for something broken unless they're told: two stretches in a row under four fifths of
+// its speed, and the window says so, once
+const SPEED_OVER_MS = 2000, TOO_SLOW = 0.8;
+let speedSince = 0, speedFrames = 0, slowFor = 0;
+function paced(now) {
+  speedFrames++;
+  if (now - speedSince < SPEED_OVER_MS) return;
+  slowFor = speedFrames * FRAME_MS / (now - speedSince) < TOO_SLOW ? slowFor + 1 : 0;
+  if (slowFor >= 2 && $('slow').hidden) {
+    $('slow').hidden = false;
+    fit();
+  }
+  speedSince = now;
+  speedFrames = 0;
+}
+// where a frame's time goes, for the tools' own check: waiting for the tool's frame, and showing it
+const spent = { frame: 0, shown: 0 };
 async function playFrames() {
   if (busy) return;
   busy = true;
@@ -117,12 +141,20 @@ async function playFrames() {
         finish();
         break;
       }
-      const response = await fetch(`/capture/frame?buttons=${heldBits()}`);
+      // whatever was held to start the game isn't a press in it
+      const bits = heldBits();
+      if (!bits) started = true;
+      const asked = performance.now();
+      const response = await fetch(`/capture/frame?buttons=${started ? bits : 0}`);
       if (!response.ok) throw new Error(await response.text());
       const bytes = await response.arrayBuffer();
+      const got = performance.now();
       draw(screen, new Uint16Array(bytes, 0, PICTURE / 2));
       hear(bytes.slice(PICTURE));
+      spent.frame += got - asked;
+      spent.shown += performance.now() - got;
       played++;
+      paced(performance.now());
     }
   } catch (error) {
     show('wait', `The game stopped: ${error.message}`);
@@ -130,12 +162,46 @@ async function playFrames() {
   busy = false;
 }
 
+// back to the game with a sentence under it, when there's nothing to choose from
+function playOn(words) {
+  $('said').textContent = words;
+  next = speedSince = performance.now();
+  speedFrames = slowFor = 0;
+  show('play');
+}
+
+// The moments are drawn again from what was played, which takes a while for a long session on a big console, so the
+// wait says how far it is, and a tool that couldn't do it, or has gone, says so: nothing here waits for good.
+const FINDING = 'Finding the best moments…';
 async function finish() {
   if (phase !== 'play') return;
   input.release();
-  show('wait', 'Finding the best moments…');
+  show('wait', FINDING, 'The game is played again, quickly, to draw them. Nothing to do but wait.');
   while (busy) await new Promise(resolve => setTimeout(resolve, 5));
-  await showMoments(await (await fetch('/capture/finish', { method: 'POST' })).json());
+  // an answer that comes after the wait is over says nothing
+  let waiting = true;
+  const looking = setInterval(async () => {
+    try {
+      const { finding } = await (await fetch('/capture/state')).json();
+      if (waiting && typeof finding === 'number') $('waiting').textContent = `${FINDING} ${Math.round(finding * 100)}%`;
+    } catch {
+      // the answer below says what happened
+    }
+  }, 500);
+  try {
+    const response = await fetch('/capture/finish', { method: 'POST' });
+    if (!response.ok) throw new Error(await response.text());
+    const found = await response.json();
+    waiting = false;
+    clearInterval(looking);
+    await showMoments(found);
+  } catch (error) {
+    waiting = false;
+    clearInterval(looking);
+    // the tool isn't there any more, or it answered that it couldn't
+    if (error instanceof TypeError) show('wait', 'The tool behind this window stopped, so there is nothing more to do here.', 'Close this window. What you played is kept on this computer.');
+    else playOn(`${error.message} Play on, then finish again.`);
+  }
 }
 $('finish').addEventListener('click', finish);
 
@@ -148,9 +214,7 @@ async function showMoments(found) {
   $('moments').replaceChildren();
   moments = [];
   if (!found.length) {
-    $('said').textContent = 'Nothing to choose from yet. Play longer, moving around, then finish again.';
-    next = performance.now();
-    show('play');
+    playOn('Nothing to choose from yet. Play longer, moving around, then finish again.');
     return;
   }
   show('wait', 'Getting them ready…');
@@ -187,9 +251,7 @@ async function pick(i) {
 
 function keepPlaying() {
   if (phase !== 'choose' || $('more').hidden) return;
-  $('said').textContent = 'Play on, then finish again. The list comes from all of it.';
-  next = performance.now();
-  show('play');
+  playOn('Play on, then finish again. The list comes from all of it.');
 }
 $('more').addEventListener('click', keepPlaying);
 
@@ -209,8 +271,25 @@ function chooseFrames() {
   if (pressed & NO) keepPlaying();
 }
 
+// the game starts when the person says so, having read what the window is for
+function start() {
+  if (phase !== 'intro') return;
+  sound.resume();
+  startedAt = performance.now();
+  playOn($('said').textContent);
+}
+$('start').addEventListener('click', start);
+
 addEventListener('keydown', e => {
-  if (e.key !== 'Escape' || e.repeat) return;
+  if (e.repeat) return;
+  if (phase === 'intro') {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      start();
+    }
+    return;
+  }
+  if (e.key !== 'Escape') return;
   if (phase === 'play') finish();
   else keepPlaying();
 });
@@ -230,6 +309,9 @@ function rest(on) {
   else {
     sound.resume();
     soundAt = 0;
+    // the rest wasn't the game being slow
+    speedSince = performance.now();
+    speedFrames = slowFor = 0;
   }
 }
 
@@ -238,7 +320,7 @@ function rest(on) {
   // a button held down is someone playing, and a new screen hasn't been looked at yet
   if (heldBits() || phase !== phaseBefore) touch();
   phaseBefore = phase;
-  rest(phase !== 'wait' && performance.now() - touched > RESTS_AFTER_MS);
+  rest((phase === 'play' || phase === 'choose') && performance.now() - touched > RESTS_AFTER_MS);
   if (resting) {
     setTimeout(tick, LOOKS_EVERY_MS);
     return;
@@ -246,6 +328,11 @@ function rest(on) {
   requestAnimationFrame(tick);
   if (phase === 'play') playFrames();
   else if (phase === 'choose') chooseFrames();
+  else if (phase === 'intro') {
+    // any button of a controller starts it too
+    input.poll();
+    if (heldBits()) start();
+  }
 })();
 
 // what the tool asks for once the person has chosen
@@ -323,15 +410,22 @@ window.__capture = {
   },
 
   kept() { show('wait', 'Kept. This window closes by itself.'); },
+
+  /** For the tools' own check of this window: where it is, what it says and how far the game has played. */
+  where: () => ({ phase, played, frameMs: played ? spent.frame / played : 0, shownMs: played ? spent.shown / played : 0, seconds: startedAt ? (performance.now() - startedAt) / 1000 : 0, said: $('said').textContent, waiting: $('waiting').textContent, moments: moments.length }),
+  start,
+  finish,
 };
 
 // with --choose the moments are ready, and there's no playing
 const about = await (await fetch('/capture/about')).json();
 document.title = `Capture ${about.name}`;
+$('name').textContent = about.name;
 if (about.choosing) {
   $('more').hidden = true;
   await showMoments(await (await fetch('/capture/moments')).json());
   window.__capture.loaded = true;
 } else {
-  show('play');
+  show('intro');
+  $('start').focus();
 }

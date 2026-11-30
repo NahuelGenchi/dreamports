@@ -99,7 +99,8 @@ export async function openChrome({ profile, headless = true, fresh = true, contr
     ...(headless ? UNSEEN : QUIET),
     'about:blank',
   ];
-  const chrome = spawn(findChrome(), args, { stdio: 'ignore' });
+  // a window a person plays in is one to see, which the tools ask for nothing else to be on Windows (no-windows.mjs)
+  const chrome = spawn(findChrome(), args, { stdio: 'ignore', windowsHide: headless });
   // a tool that's stopped, or ends on an error, takes with it a browser nobody could close by hand
   if (headless) {
     process.once('exit', () => chrome.kill('SIGKILL'));

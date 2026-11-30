@@ -83,7 +83,7 @@ function soundListsIn(listsFile, exactFile, frames) {
  * pointer or 'returned' to, and `mode` the processor's mode there as its emulator says it, 0 on a console with none. With `registers`, there too, also `registers`: what the processor held as functions of
  * `functions` started, each { index, a, x, y, s, p, frame }, a few for each function.
  */
-export async function runReference({ program, args, env, width, height, stateBytes = 0, buttonBytes = 2, frames, buttons, functions = [], ramCode = false, played = false, saves = false, pictures = [], sound = false, sets = [], states = [], reads = [], draws = false, soundLists = false, memory = null, entries = false, registers = false }) {
+export async function runReference({ program, args, env, width, height, stateBytes = 0, buttonBytes = 2, frames, buttons, functions = [], ramCode = false, played = false, saves = false, pictures = [], sound = false, sets = [], states = [], reads = [], draws = false, soundLists = false, memory = null, entries = false, registers = false, progress = null }) {
   const folder = join(LOCAL, 'tmp');
   mkdirSync(folder, { recursive: true });
   const id = `${process.pid}-${threadId}-${Date.now()}-${++runs}`;
@@ -118,6 +118,8 @@ export async function runReference({ program, args, env, width, height, stateByt
       received += chunk.length;
       if (size) filled += chunk.copy(whole, filled);
       else out.push(chunk);
+      // how far it has got, for a run someone waits on, when what it writes has a known size
+      if (size) progress?.(Math.min(1, received / size));
     });
     child.stderr.on('data', chunk => err.push(chunk));
     const { code, signal } = await new Promise((resolve, reject) => { child.once('error', reject); child.once('close', (code, signal) => resolve({ code, signal })); });
@@ -261,10 +263,13 @@ export function playReference({ program, args, cwd, env, width, height, buttonBy
       waiting = { resolve, reject };
       child.stdin.write(Buffer.from(pack.of(buttons).buffer));
     }),
-    end: () => {
+    // resolves once it has ended, and let go of its files
+    end: () => new Promise(resolve => {
+      if (child.exitCode !== null || child.signalCode !== null) return resolve();
+      child.once('close', resolve);
       child.stdin.end();
       child.kill();
-    },
+    }),
   };
 }
 
