@@ -222,39 +222,39 @@ bool32 sub_800CBBC(struct Sprite *s, s32 x, s32 y, struct Box *player, u32 unuse
     } else {
       p->speedAirX = 0;
     }
-    return TRUE;
-  }
-
-  at = x + s->hitboxes[0].right - player->left + 1;
-  if (PlayerSensorCast(at, p->y >> 8, p->unk27, 8, NULL, CODE(GetTileWidthAndRotation)) >= 0) {
-    p->x = at << 8;
   } else {
-    p->x = (x + s->hitboxes[0].left - player->right) << 8;
-  }
-
-  if (p->speedAirX > 0) {
-    return FALSE;
-  }
-
-  *result |= SOLID_AT_RIGHT;
-
-  if (!(p->moveState & 2) && (s8)p->unk3E == 0) {
-    if (p->speedAirX < 0) {
-      p->moveState |= SOLID_PUSHED;
-      *result |= SOLID_PUSHED;
-      p->moveState &= ~4;
-      *result &= ~4;
-      p->moveState |= 1;
-      *result |= 1;
-      p->speedGroundX = 0;
-      p->speedAirX = 0;
-      PlayerSetHeight(p, 14);
-      p->unkE = 6;
-      p->unkF = 14;
+    at = x + s->hitboxes[0].right - player->left + 1;
+    if (PlayerSensorCast(at, p->y >> 8, p->unk27, 8, NULL, CODE(GetTileWidthAndRotation)) >= 0) {
+      p->x = at << 8;
+    } else {
+      p->x = (x + s->hitboxes[0].left - player->right) << 8;
     }
-  } else {
-    p->speedAirX = 0;
+
+    if (p->speedAirX > 0) {
+      return FALSE;
+    }
+
+    *result |= SOLID_AT_RIGHT;
+
+    if (!(p->moveState & 2) && (s8)p->unk3E == 0) {
+      if (p->speedAirX < 0) {
+        p->moveState |= SOLID_PUSHED;
+        *result |= SOLID_PUSHED;
+        p->moveState &= ~4;
+        *result &= ~4;
+        p->moveState |= 1;
+        *result |= 1;
+        p->speedGroundX = 0;
+        p->speedAirX = 0;
+        PlayerSetHeight(p, 14);
+        p->unkE = 6;
+        p->unkF = 14;
+      }
+    } else {
+      p->speedAirX = 0;
+    }
   }
+
   return TRUE;
 }
 
@@ -303,7 +303,6 @@ u32 Coll_Player_Itembox(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p) {
   struct Box *wholeBox = (struct Box *)&whole[0];
   u32 result;
   s32 middleX;
-  s32 middleY;
 
   result = 0;
   if (s->hitboxes[0].index == -1) {
@@ -327,41 +326,44 @@ u32 Coll_Player_Itembox(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p) {
 
   if (p->moveState & 2) {
     middleX = x + ((s->hitboxes[0].left + s->hitboxes[0].right) >> 1);
-    middleY = y + ((s->hitboxes[0].top + s->hitboxes[0].bottom) >> 1);
+    // the middle down is worked out after the middle across, in a block of its own, as the original's compiler kept it
+    {
+      s32 middleY = y + ((s->hitboxes[0].top + s->hitboxes[0].bottom) >> 1);
 
-    if (BOXES_MEET(x, y, s->hitboxes[0], p->x >> 8, p->y >> 8, *wholeBox)) {
-      if ((!(gStageFlags & 0x80) && (p->y >> 8) <= middleY) || ((gStageFlags & 0x80) && (p->y >> 8) >= middleY)) {
-        if (p->character == 1 && (s8)p->unk3D != 0) {
-          sub_80096B0(s, x, y, p);
-          return 0;
-        } else if (p->speedAirY >= 0) {
-          result |= 8;
+      if (BOXES_MEET(x, y, s->hitboxes[0], p->x >> 8, p->y >> 8, *wholeBox)) {
+        if ((!(gStageFlags & 0x80) && (p->y >> 8) <= middleY) || ((gStageFlags & 0x80) && (p->y >> 8) >= middleY)) {
+          if (p->character == 1 && (s8)p->unk3D != 0) {
+            sub_80096B0(s, x, y, p);
+            return 0;
+          } else if (p->speedAirY >= 0) {
+            result |= 8;
 
-          if (p->speedAirY > 0) {
-            p->speedAirY = -p->speedAirY;
+            if (p->speedAirY > 0) {
+              p->speedAirY = -p->speedAirY;
+            }
           }
-        }
-      } else if (p->speedAirY < 0) {
-        p->speedAirY = 0;
+        } else if (p->speedAirY < 0) {
+          p->speedAirY = 0;
 
-        if (!(gStageFlags & 0x80)) {
-          p->y = p->y + ((((y + s->hitboxes[0].bottom) - whole[1]) << 8) - (0xFFFFFF00 & p->y));
+          if (!(gStageFlags & 0x80)) {
+            p->y = p->y + ((((y + s->hitboxes[0].bottom) - whole[1]) << 8) - (0xFFFFFF00 & p->y));
+          } else {
+            p->y = p->y - ((((y + s->hitboxes[0].bottom) - whole[1]) << 8) - (0xFFFFFF00 & p->y));
+          }
+
+          result |= 0x10000;
+        }
+      } else if (BOXES_MEET(x, y, s->hitboxes[0], p->x >> 8, p->y >> 8, *(struct Box *)&body[0])) {
+        if ((p->x >> 8) <= middleX) {
+          if (p->speedAirX > 0) {
+            p->speedAirX = 0;
+            p->x = (x + s->hitboxes[0].left - body[2]) << 8;
+          }
         } else {
-          p->y = p->y - ((((y + s->hitboxes[0].bottom) - whole[1]) << 8) - (0xFFFFFF00 & p->y));
-        }
-
-        result |= 0x10000;
-      }
-    } else if (BOXES_MEET(x, y, s->hitboxes[0], p->x >> 8, p->y >> 8, *(struct Box *)&body[0])) {
-      if ((p->x >> 8) <= middleX) {
-        if (p->speedAirX > 0) {
-          p->speedAirX = 0;
-          p->x = (x + s->hitboxes[0].left - body[2]) << 8;
-        }
-      } else {
-        if (p->speedAirX < 0) {
-          p->speedAirX = 0;
-          p->x = ((x + s->hitboxes[0].right - body[0]) + 1) << 8;
+          if (p->speedAirX < 0) {
+            p->speedAirX = 0;
+            p->x = ((x + s->hitboxes[0].right - body[0]) + 1) << 8;
+          }
         }
       }
     }
