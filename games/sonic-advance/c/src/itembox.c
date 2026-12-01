@@ -182,9 +182,10 @@ void Task_ItemBoxMain(void) {
 
   if (gGameMode == GAME_MODE_MULTI_PLAYER || gGameMode == GAME_MODE_TEAM_PLAY) {
     u8 i;
+    struct Task **tasks = gMultiplayerPlayerTasks;
     for (i = 0; i < 4 && gMultiplayerPlayerTasks[i] != NULL; i++) {
       if (i != SIO_ID) {
-        struct MultiplayerPlayerState *mpp = TASK_DATA(gMultiplayerPlayerTasks[i]);
+        struct MultiplayerPlayerState *mpp = TASK_DATA(tasks[i]);
         if (mpp->unk5C & 4) {
           otherBusy = TRUE;
         }
@@ -200,8 +201,7 @@ void Task_ItemBoxMain(void) {
     if (((gStagePlayer.moveState & 8) && gStagePlayer.unk28 == (u32)s)
         || gStagePlayer.bodySprite->s.hitboxes[1].index == -1) {
       // a player who stands on it, or has no body to hit with, can only knock it from below
-      res = sub_80096B0(s, worldX, worldY + itembox->offsetY, &gStagePlayer);
-      if (res & 0x10000) {
+      if (sub_80096B0(s, worldX, worldY + itembox->offsetY, &gStagePlayer) & 0x10000) {
         itembox->speedY = -0x100;
         itembox->falling = 0xFF;
       }
@@ -240,7 +240,7 @@ void Task_ItemBoxMain(void) {
 
   // off the screen: its fall counts for the top edge and not for the bottom one
   if (IS_OUT_OF_DISPLAY_RANGE(worldX, worldY)
-      && ((u16)(s->x + 128) > 240 + 256 || s->y + (itembox->offsetY + 128) < 0 || s->y > 160 + 128)) {
+      && ((u16)(s->x + 128) > 240 + 256 || s->y + itembox->offsetY + 128 < 0 || s->y > 160 + 128)) {
     SET_MAP_ENTITY_NOT_INITIALIZED(me, itembox->base.meX);
     TaskDestroy(gCurTask);
     return;
