@@ -88,11 +88,11 @@ export function createAchievementsPanel(sheet, store, tile, { beaten: beatenHint
       const s = STATUSES[b.dataset.status], wanted = s.needs(all), got = wanted.filter(a => a.earned).length, done = got === wanted.length;
       b.toggleAttribute('data-done', done);
       b.setAttribute('aria-pressed', String(status === b.dataset.status));
-      b.innerHTML = `<span class="status-top"><span>${s.name}</span><span>${done ? 'Reached' : `${got}/${wanted.length}`}</span></span>
-        <span class="meter" aria-hidden="true"><i style="width: ${(got / wanted.length) * 100}%"></i></span><small>${hints[b.dataset.status]}</small>`;
+      b.innerHTML = `<span class="status-top"><span>${escape(s.name)}</span><span>${done ? 'Reached' : `${got}/${wanted.length}`}</span></span>
+        <span class="meter" aria-hidden="true"><i style="width: ${(got / wanted.length) * 100}%"></i></span><small>${escape(hints[b.dataset.status])}</small>`;
     }
     const latest = earned.reduce((a, b) => (!a || b.earned > a.earned ? b : a), null);
-    $('.latest').innerHTML = latest ? `Latest<b>${escape(latest.title)}</b>${day.format(latest.earned)}` : '';
+    $('.latest').innerHTML = latest ? `Latest<b>${escape(latest.title)}</b>${escape(day.format(latest.earned))}` : '';
     const pool = status ? STATUSES[status].needs(all) : all;
     for (const b of el.querySelectorAll('[data-show]')) {
       b.setAttribute('aria-pressed', String(shown === b.dataset.show));

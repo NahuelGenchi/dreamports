@@ -44,7 +44,7 @@ export function createAssetsView(host, { back, brand, rom, parts }) {
   host.innerHTML = `
     <div class="assets-page">
       <div class="setup-bar">
-        <button type="button" class="setup-back" aria-label="${back.label}" title="${back.label}">${BACK}</button>
+        <button type="button" class="setup-back" aria-label="${escape(back.label)}" title="${escape(back.label)}">${BACK}</button>
       </div>
       <div class="setup-scroll">
         <div class="setup-page">

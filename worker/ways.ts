@@ -38,7 +38,14 @@ export function b64url(bytes: ArrayBuffer | Uint8Array) {
 }
 
 function fromB64url(text: string) {
-  return Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+  if (!text || !/^[A-Za-z0-9_-]+$/.test(text)) throw new WayError('malformed base64url');
+  const base = text.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = base + '='.repeat((4 - (base.length % 4)) % 4);
+  try {
+    return Uint8Array.from(atob(padded), (c) => c.charCodeAt(0));
+  } catch {
+    throw new WayError('malformed base64url');
+  }
 }
 
 const STEAM = 'https://steamcommunity.com/openid/login';
@@ -128,7 +135,16 @@ export async function accountOf(env: WayEnv, flight: Flight, url: URL, back: str
     const token = await post('https://oauth2.googleapis.com/token', form);
     // the ID token came straight from Google over HTTPS, so its signature needn't be checked
     // (OpenID Connect Core 3.1.3.7), only that it names this app
-    const claims = JSON.parse(new TextDecoder().decode(fromB64url(String(token.id_token ?? '').split('.')[1] ?? ''))) as Record<string, unknown>;
+    const parts = typeof token.id_token === 'string' ? token.id_token.split('.') : [];
+    if (parts.length !== 3) throw new WayError('malformed ID token');
+    let claims: Record<string, unknown>;
+    try {
+      const parsed: unknown = JSON.parse(new TextDecoder().decode(fromB64url(parts[1])));
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error();
+      claims = parsed as Record<string, unknown>;
+    } catch {
+      throw new WayError('malformed ID token');
+    }
     const fresh = typeof claims.exp === 'number' && claims.exp * 1000 > Date.now();
     if (!['https://accounts.google.com', 'accounts.google.com'].includes(String(claims.iss)) || claims.aud !== id || !fresh) {
       throw new WayError('the ID token is for another app');
@@ -155,7 +171,7 @@ async function steamAccount(answer: URLSearchParams, back: string, state: string
   }
   const field = (name: string) => fields.get(`openid.${name}`);
   if (field('mode') === 'cancel') throw new Cancelled();
-  if (field('mode') !== 'id_res' || field('op_endpoint') !== STEAM || field('return_to') !== `${back}?state=${state}`) {
+  if (field('ns') !== OPENID || field('mode') !== 'id_res' || field('op_endpoint') !== STEAM || field('return_to') !== `${back}?state=${state}`) {
     throw new WayError('the Steam answer is for another sign-in');
   }
   const claimed = /^https:\/\/steamcommunity\.com\/openid\/id\/(\d{17})$/.exec(field('claimed_id') ?? '');

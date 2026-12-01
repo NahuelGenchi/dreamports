@@ -228,7 +228,7 @@ async function standIn({ head, stale = 'old', buildsThatFail = 0 }) {
       if (pathname === '/repos/x/y/issues' && request.method === 'GET') return send(state.issues.filter(issue => issue.state === 'open'));
       if (pathname === '/repos/x/y/issues') {
         assert.equal(request.headers.authorization, 'Bearer made-up');
-        const issue = { number: state.issues.length + 1, state: 'open', ...JSON.parse(text) };
+        const issue = { number: state.issues.length + 1, state: 'open', user: { login: 'github-actions[bot]' }, ...JSON.parse(text) };
         state.issues.push(issue);
         return send(issue);
       }
@@ -290,7 +290,7 @@ test('a site built from a later commit of main\'s is up to date, and closes the 
   // a run looks at a merge, and a bot's commit, which starts no run, lands after it and goes live first (#1530)
   const stand = await standIn({ head: 'merge', stale: 'bot-commit', buildsThatFail: 99 });
   stand.state.main = ['older', 'merge', 'bot-commit'];
-  stand.state.issues.push({ number: 1, state: 'open', title: TITLE, labels: ['bug'] });
+  stand.state.issues.push({ number: 1, state: 'open', title: TITLE, labels: ['bug'], user: { login: 'github-actions[bot]' } });
   try {
     assert.equal(await run(options(stand, 'merge', { last: true })), true);
     assert.equal(stand.state.hooks, 0);
@@ -390,6 +390,26 @@ test('without a Deploy Hook it says so, and doesn\'t stop', async () => {
     assert.ok(said.some(line => /no CLOUDFLARE_DEPLOY_HOOK secret/.test(line)));
     assert.equal(stand.state.hooks, 0);
     assert.equal(stand.state.behind, 1);
+  } finally {
+    stand.close();
+  }
+});
+
+test('an outage issue opened by someone other than the bot is ignored, and malformed build commits are rejected', async () => {
+  const stand = await standIn({ head: 'new-commit', stale: '../../evil', buildsThatFail: 99 });
+  stand.state.issues.push({ number: 1, state: 'open', title: TITLE, labels: ['bug'], user: { login: 'attacker' } });
+  try {
+    // non-bot spoofed issue does not suppress opening the real bot alert, and invalid commit is rejected
+    assert.equal(await run(options(stand, 'new-commit', { last: true })), false);
+    assert.equal(stand.state.issues.length, 2);
+    assert.equal(stand.state.issues[0].state, 'open');
+    assert.equal(stand.state.issues[1].user.login, 'github-actions[bot]');
+    assert.match(stand.state.issues[1].body, /commit it doesn't name/);
+    // when site recovers, only the bot's own issue is closed
+    stand.state.commit = 'new-commit';
+    assert.equal(await run(options(stand, 'new-commit', { last: true })), true);
+    assert.equal(stand.state.issues[0].state, 'open');
+    assert.equal(stand.state.issues[1].state, 'closed');
   } finally {
     stand.close();
   }

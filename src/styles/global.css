@@ -1967,6 +1967,10 @@ dialog.card[open] {
   margin-top: 26px;
 }
 
+.pf-way-form {
+  display: contents;
+}
+
 /* an account to sign in with: its mark, then its name, all lined up down the column */
 .btn.pf-way {
   justify-content: flex-start;

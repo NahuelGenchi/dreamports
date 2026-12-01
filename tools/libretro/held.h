@@ -34,6 +34,8 @@
 #include <direct.h>
 #define heldMkdir(path) _mkdir(path)
 #else
+#include <fcntl.h>
+#include <unistd.h>
 #define heldMkdir(path) mkdir(path, 0755)
 #endif
 
@@ -150,16 +152,45 @@ static void heldFolder(struct heldBytes* b, const char* folder, const char* path
 	free(names);
 }
 
-// a folder and those it's in, as `mkdir -p` makes them: Windows names a folder with either stroke
-static void heldFolders(char* path) {
-	for (char* c = path + 1; *c; c++) {
+// a folder and those it's in, strictly under `baseLen`, refusing symlinks on POSIX
+static void heldFoldersUnder(char* path, size_t baseLen) {
+	for (char* c = path + baseLen; *c; c++) {
 		char stroke = *c;
 		if (stroke != '/' && stroke != '\\') continue;
+		if (c == path + baseLen) continue;
 		*c = 0;
+#ifndef _WIN32
+		struct stat st;
+		if (lstat(path, &st) == 0 && !S_ISDIR(st.st_mode)) heldCant("DP_SAVE_START names a folder that isn't one");
+#endif
 		heldMkdir(path);
 		*c = stroke;
 	}
+#ifndef _WIN32
+	struct stat st;
+	if (lstat(path, &st) == 0 && !S_ISDIR(st.st_mode)) heldCant("DP_SAVE_START names a folder that isn't one");
+#endif
 	heldMkdir(path);
+}
+
+// validates one relative card path after "mc0/" or "mc1/": non-empty, no leading/trailing/empty segments,
+// no "." or "..", and no control characters or NUL bytes
+static int heldValidCardPath(const uint8_t* bytes, uint16_t length) {
+	if (length <= 4) return 0;
+	if (memcmp(bytes, "mc", 2) || (bytes[2] != '0' && bytes[2] != '1') || bytes[3] != '/') return 0;
+	size_t segStart = 4;
+	for (size_t i = 4; i <= length; i++) {
+		if (i == length || bytes[i] == '/') {
+			size_t segLen = i - segStart;
+			if (segLen == 0) return 0;
+			if ((segLen == 1 && bytes[segStart] == '.') || (segLen == 2 && bytes[segStart] == '.' && bytes[segStart + 1] == '.')) return 0;
+			segStart = i + 1;
+		} else {
+			uint8_t c = bytes[i];
+			if (c < 0x20 || c == 0x7F) return 0;
+		}
+	}
+	return 1;
 }
 
 /** Before the game loads: the cards it starts from, for DP_SAVE_START, with the core's `card`. */
@@ -172,36 +203,62 @@ static void heldStart(const char* (*card)(uint32_t, uint32_t*)) {
 	if (!bytes) heldCant("DP_SAVE_START names no file");
 	uint32_t changes;
 	char folders[2][4096];
-	for (uint32_t port = 0; port < 2; port++) snprintf(folders[port], sizeof folders[port], "%s", card(port, &changes));
-	for (size_t at = 0; at + 3 <= size;) {
+	for (uint32_t port = 0; port < 2; port++) {
+		const char* dir = card(port, &changes);
+		if (!dir) heldCant("The core didn't name its memory card folder");
+		int n = snprintf(folders[port], sizeof folders[port], "%s", dir);
+		if (n <= 0 || (size_t) n >= sizeof folders[port]) heldCant("The core's memory card folder name is too long");
+	}
+	for (size_t at = 0; at < size;) {
+		if (size - at < 3) heldCant("DP_SAVE_START's cards aren't written as kit/ps2/card.js writes them");
 		uint8_t kind = bytes[at];
 		uint16_t length = (uint16_t) (bytes[at + 1] | bytes[at + 2] << 8);
 		at += 3;
-		if (at + length > size || length < 4 || memcmp(bytes + at, "mc", 2) || (bytes[at + 2] != '0' && bytes[at + 2] != '1') || bytes[at + 3] != '/') heldCant("DP_SAVE_START's cards aren't written as kit/ps2/card.js writes them");
+		if ((size_t) length > size - at || !heldValidCardPath(bytes + at, length)) {
+			heldCant("DP_SAVE_START's cards aren't written as kit/ps2/card.js writes them");
+		}
 		// where it goes on the computer, a character a name there can't hold written as %XX, as the core writes it
 		char path[8192];
-		size_t out = (size_t) snprintf(path, sizeof path, "%s", folders[bytes[at + 2] - '0']);
-		for (uint16_t i = 3; i < length && out < sizeof path - 4; i++) {
+		int base = snprintf(path, sizeof path, "%s", folders[bytes[at + 2] - '0']);
+		if (base <= 0 || (size_t) base >= sizeof path) heldCant("DP_SAVE_START's path is too long");
+		size_t baseLen = (size_t) base;
+		size_t out = baseLen;
+		for (uint16_t i = 3; i < length; i++) {
 			uint8_t c = bytes[at + i];
-			if (c == ':' || c == '\\') out += (size_t) snprintf(path + out, sizeof path - out, "%%%02X", c);
-			else path[out++] = (char) c;
+			if (c == ':' || c == '\\') {
+				if (sizeof path - out <= 3) heldCant("DP_SAVE_START's path is too long");
+				out += (size_t) snprintf(path + out, sizeof path - out, "%%%02X", c);
+			} else {
+				if (sizeof path - out <= 1) heldCant("DP_SAVE_START's path is too long");
+				path[out++] = (char) c;
+			}
 		}
 		path[out] = 0;
 		at += length;
 		if (kind == 'D') {
-			heldFolders(path);
+			heldFoldersUnder(path, baseLen);
 			continue;
 		}
-		if (kind != 'F' || at + 4 > size) heldCant("DP_SAVE_START's cards aren't written as kit/ps2/card.js writes them");
-		uint32_t fileSize = bytes[at] | bytes[at + 1] << 8 | bytes[at + 2] << 16 | (uint32_t) bytes[at + 3] << 24;
+		if (kind != 'F' || size - at < 4) heldCant("DP_SAVE_START's cards aren't written as kit/ps2/card.js writes them");
+		uint32_t fileSize = (uint32_t) bytes[at] | ((uint32_t) bytes[at + 1] << 8) | ((uint32_t) bytes[at + 2] << 16) | ((uint32_t) bytes[at + 3] << 24);
 		at += 4;
-		if (at + fileSize > size) heldCant("DP_SAVE_START's cards aren't written as kit/ps2/card.js writes them");
-		char* slash = strrchr(path, '/');
+		if ((size_t) fileSize > size - at) heldCant("DP_SAVE_START's cards aren't written as kit/ps2/card.js writes them");
+		char* slash = strrchr(path + baseLen, '/');
+		if (!slash) heldCant("DP_SAVE_START's cards aren't written as kit/ps2/card.js writes them");
 		*slash = 0;
-		heldFolders(path);
+		heldFoldersUnder(path, baseLen);
 		*slash = '/';
+#ifdef _WIN32
 		FILE* file = fopen(path, "wb");
-		if (!file || fwrite(bytes + at, 1, fileSize, file) != fileSize) heldCant("Can't write the cards DP_SAVE_START gives");
+#else
+		int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0644);
+		FILE* file = fd >= 0 ? fdopen(fd, "wb") : NULL;
+		if (!file && fd >= 0) close(fd);
+#endif
+		if (!file || (fileSize > 0 && fwrite(bytes + at, 1, fileSize, file) != fileSize)) {
+			if (file) fclose(file);
+			heldCant("Can't write the cards DP_SAVE_START gives");
+		}
 		fclose(file);
 		at += fileSize;
 	}

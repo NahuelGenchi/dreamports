@@ -92,20 +92,31 @@ const HINTS = [
 const under = (host, domain) => host === domain || host.endsWith(`.${domain}`);
 const decode = path => { try { return decodeURIComponent(path); } catch { return path; } };
 
-// undoes the usual disguises: full-width letters, invisible characters, "[.]", "(dot)", "[at]" and hxxp://
+const NAMED_ENTITIES = { period: '.', sol: '/', colon: ':', commat: '@', amp: '&', lpar: '(', rpar: ')', num: '#' };
+const decodeEntities = text => text
+  .replace(/&#(\d{1,7});/g, (whole, dec) => { const cp = Number(dec); return cp >= 0x20 && cp <= 0x10FFFF ? String.fromCodePoint(cp) : whole; })
+  .replace(/&#x([0-9a-f]{1,6});/gi, (whole, hex) => { const cp = parseInt(hex, 16); return cp >= 0x20 && cp <= 0x10FFFF ? String.fromCodePoint(cp) : whole; })
+  .replace(/&([a-z]+);/gi, (whole, name) => NAMED_ENTITIES[name.toLowerCase()] ?? whole);
+
+// undoes the usual disguises: full-width letters, all invisible Unicode format characters (\p{Cf}),
+// HTML character references, "[.]", "(dot)", "[at]" and hxxp://
 export function normalize(text) {
-  return String(text ?? '').normalize('NFKC')
-    .replace(/[​-‍⁠﻿­]/g, '')
+  return decodeEntities(String(text ?? '').normalize('NFKC'))
+    .replace(/\p{Cf}/gu, '')
     .replace(/\s*[[({]\s*(?:\.|dot)\s*[\])}]\s*/gi, '.')
     .replace(/\s*[[({]\s*(?:@|at)\s*[\])}]\s*/gi, '@')
     .replace(/(?<=[a-z0-9])\s+dot\s+(?=[a-z]{2,}\b)/gi, '.')
     .replace(/\bhxxp(s?):\/\//gi, 'http$1://');
 }
 
-// every web address in a post, with its site and its path
+// CommonMark unescapes ASCII punctuation preceded by backslash inside link destinations
+const unescapeMarkdownDest = dest => dest.replace(/\\([!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~])/g, '$1');
+
+// every web address in a post, with its site, its path, and whether it carries userinfo (@)
 export function linksIn(text) {
   const links = [];
-  for (const [raw] of text.matchAll(ADDRESS)) {
+  const seen = new Set();
+  const add = raw => {
     let href = raw;
     for (let end = null; end !== href;) {
       end = href;
@@ -114,10 +125,24 @@ export function linksIn(text) {
     }
     try {
       const url = new URL(/^www\./i.test(href) ? `https://${href}` : href);
-      links.push({ host: url.hostname.toLowerCase().replace(/\.$/, ''), path: decode(url.pathname) });
+      if (url.protocol !== 'http:' && url.protocol !== 'https:') return;
+      const host = url.hostname.toLowerCase().replace(/\.$/, '');
+      const path = decode(url.pathname);
+      const userinfo = Boolean(url.username || url.password);
+      const key = `${host}\0${path}\0${userinfo ? 1 : 0}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        links.push({ host, path, userinfo });
+      }
     } catch {
       // not an address after all
     }
+  };
+  for (const [raw] of text.matchAll(ADDRESS)) add(raw);
+  // Markdown link destinations, including backslash-escaped punctuation that GFM renders as live links
+  for (const match of text.matchAll(/\]\(\s*(?:<([^>\n]+)>|([^\s)]+))/g)) {
+    const dest = unescapeMarkdownDest((match[1] ?? match[2] ?? '').trim());
+    if (/^(?:https?:\/\/|www\.)/i.test(dest)) add(dest);
   }
   return links;
 }
@@ -138,8 +163,8 @@ export function isGameFile(name) {
 const isAttachment = link => link.host === 'github.com' && /^\/(?:user-attachments\/files|[^/]+\/[^/]+\/files)\/\d+\//.test(link.path);
 const isMedia = link => (link.host === 'github.com' && link.path.startsWith('/user-attachments/assets/'))
   || /(?:^|\.)user-images\.githubusercontent\.com$/.test(link.host) || /\.(?:png|jpe?g|gif|webp|mp4|webm|mov)$/i.test(link.path);
-// a path about ROMs on a known site, such as a repository named gba-roms, except in a fork of Dreamports
-const isRomish = link => !/^\/[^/]+\/dreamports(?:\/|$)/i.test(link.path)
+// a path about ROMs on a known site, such as a repository named gba-roms, except in the upstream Dreamports repo
+const isRomish = link => !(link.host === 'github.com' && /^\/nahuelgenchi\/dreamports(?:\/|$)/i.test(link.path))
   && /(?:^|[^a-z])(?:roms?|romsets?|no-?intro|redump|isos)(?:[^a-z]|$)/i.test(link.path);
 
 const SITE_PATTERNS = new Map(ROM_SITES.map(site => [site, new RegExp(`(?<![a-z0-9-])${site.replace(/[.]/g, '\\.')}(?![a-z0-9-])`, 'i')]));
@@ -175,12 +200,15 @@ export function phonesIn(text) {
   return found;
 }
 
-// a key, token or password in a known format, but not a placeholder such as ghp_xxxx
+// a key, token or password in a known format, but not a placeholder such as ghp_xxxx; checks every match so a leading placeholder can't mask a real secret
 export function credentialIn(text) {
   for (const pattern of CREDENTIALS) {
-    const found = pattern.exec(text)?.[0];
-    if (found && !/x{6}|0{8}|\*{4}|\.{3}|your|example|redacted/i.test(found) && new Set(found).size >= 10
-      && (/\d/.test(found) || found.startsWith('-----'))) return true;
+    const all = new RegExp(pattern.source, pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`);
+    for (const match of text.matchAll(all)) {
+      const found = match[0];
+      if (found && !/x{6}|0{8}|\*{4}|\.{3}|your|example|redacted/i.test(found) && new Set(found).size >= 10
+        && (/\d/.test(found) || found.startsWith('-----'))) return true;
+    }
   }
   return false;
 }
@@ -198,7 +226,8 @@ export function checkRules(text, context = {}) {
   if (romSiteIn(plain, links)) return settled('rom-site', 'rom-site');
 
   const own = context.author ? `${context.author.toLowerCase()}.github.io` : null;
-  const unknown = [...new Set(links.filter(link => link.host !== own && !KNOWN_SITES.some(site => under(link.host, site))).map(link => link.host))];
+  const isOwnPreview = link => Boolean(own && link.host === own && /^\/dreamports(?:\/|$)/i.test(link.path) && !link.userinfo);
+  const unknown = [...new Set(links.filter(link => link.userinfo || (!isOwnPreview(link) && !KNOWN_SITES.some(site => under(link.host, site)))).map(link => link.host))];
   const phones = phonesIn(plain), emails = emailsIn(plain);
   const spam = SPAM.filter(pattern => pattern.test(plain)).length;
   if (context.spam !== false && (spam >= 2 || (spam && (phones.length || unknown.length)))) return settled('spam', 'spam');
@@ -206,7 +235,7 @@ export function checkRules(text, context = {}) {
   if (phones.length) return settled('personal-data', 'phone');
 
   const hints = unknown.slice(0, 5).map(host => `link:${host}`);
-  for (const link of links) if (!unknown.includes(link.host) && link.host !== own && isRomish(link)) hints.push(`rom-path:${link.host}`);
+  for (const link of links) if (!unknown.includes(link.host) && isRomish(link)) hints.push(`rom-path:${link.host}`);
   if (links.some(link => isAttachment(link))) hints.push('attachment');
   if (links.some(isMedia) && /\boriginal\b/i.test(plain) && (context.where === 'issue' || context.where === 'discussion')) hints.push('picture-and-original');
   if (spam) hints.push('spam-words');

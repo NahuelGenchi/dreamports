@@ -51,6 +51,7 @@ on:
       - 'tools/lib/paths.mjs'
       - 'tools/lib/proof-files.mjs'
       - 'tools/lib/proofs.mjs'
+      - 'tools/lib/read-copy.mjs'
       - 'tools/lib/taking.mjs'
       - 'tools/libretro/build.mjs'
       - 'tools/libretro/calls.h'
@@ -121,6 +122,7 @@ on:
       - 'tools/lib/paths.mjs'
       - 'tools/lib/proof-files.mjs'
       - 'tools/lib/proofs.mjs'
+      - 'tools/lib/read-copy.mjs'
       - 'tools/lib/taking.mjs'
       - 'tools/libretro/build.mjs'
       - 'tools/libretro/calls.h'
@@ -247,6 +249,6 @@ jobs:
         run: |
           if (Get-Command gcc -ErrorAction SilentlyContinue) { throw 'gcc is still on the PATH' }
           npm run test:nes-twin
-          if (-not (Test-Path "$env:ProgramData\dreamports-compiler\w64devkit\bin\gcc.exe")) { throw 'the tools kept no compiler' }
+          if (-not (Test-Path "$env:LOCALAPPDATA\dreamports\dreamports-compiler\w64devkit\bin\gcc.exe")) { throw 'the tools kept no compiler' }
       - run: npm run dp -- setup nes
       - run: npm run test:real-console

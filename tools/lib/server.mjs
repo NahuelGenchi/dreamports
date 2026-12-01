@@ -4,8 +4,8 @@
 
 import { createServer } from 'node:http';
 import { createReadStream } from 'node:fs';
-import { stat } from 'node:fs/promises';
-import { join, extname, normalize, sep } from 'node:path';
+import { realpath, stat } from 'node:fs/promises';
+import { join, extname, normalize, relative, sep } from 'node:path';
 import { REPO } from './paths.mjs';
 
 const TYPES = {
@@ -20,12 +20,27 @@ const TYPES = {
  * gives `answer`, which sees each request first, as (request, response, path), and resolves to true if it answered,
  * and `serve` holds bytes for the page to fetch, until it's given null for them.
  */
-export async function serveRepository({ answer } = {}) {
+export async function serveRepository({ answer, root = REPO } = {}) {
   const held = new Map();
+  const roots = await Promise.all([root, join(root, 'public')].map(async dir => ({ dir, real: await realpath(dir).catch(() => dir) })));
+  let listenPort = 0;
   const server = createServer(async (request, response) => {
-    const path = decodeURIComponent(new URL(request.url, 'http://localhost').pathname);
+    const host = (request.headers.host ?? '').toLowerCase();
+    if (host && host !== `127.0.0.1:${listenPort}` && host !== `localhost:${listenPort}`) {
+      response.writeHead(403, { 'content-type': 'text/plain', 'x-content-type-options': 'nosniff' });
+      response.end('Forbidden');
+      return;
+    }
+    let path;
+    try {
+      path = decodeURIComponent(new URL(request.url ?? '/', 'http://localhost').pathname);
+    } catch {
+      response.writeHead(400, { 'content-type': 'text/plain', 'x-content-type-options': 'nosniff' });
+      response.end('Bad request');
+      return;
+    }
     if (held.has(path)) {
-      response.writeHead(200, { 'content-type': 'application/octet-stream', 'cache-control': 'no-store' });
+      response.writeHead(200, { 'content-type': 'application/octet-stream', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'cross-origin-resource-policy': 'same-origin' });
       response.end(held.get(path));
       return;
     }
@@ -33,7 +48,7 @@ export async function serveRepository({ answer } = {}) {
     // nothing outside the repository, and none of its hidden folders, such as .git or .dreamports
     const parts = normalize(path).split(/[\\/]/).filter(Boolean);
     if (parts.some(p => p.startsWith('.'))) return notFound(response);
-    for (const root of [REPO, join(REPO, 'public')]) {
+    for (const { dir: root, real: realRoot } of roots) {
       let file = join(root, ...parts);
       if (!file.startsWith(root.endsWith(sep) ? root : root + sep) && file !== root) continue;
       try {
@@ -43,8 +58,17 @@ export async function serveRepository({ answer } = {}) {
           info = await stat(file);
         }
         if (!info.isFile()) continue;
-        response.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-store' });
-        createReadStream(file).pipe(response);
+        // verify resolved path stays inside root and doesn't reach a dotfile or hidden folder via symlink
+        const resolved = await realpath(file);
+        const rel = relative(realRoot, resolved);
+        if (!rel || rel.startsWith('..') || rel.split(/[\\/]/).some(p => p.startsWith('.'))) continue;
+        response.writeHead(200, {
+          'content-type': TYPES[extname(resolved)] ?? 'application/octet-stream',
+          'cache-control': 'no-store',
+          'x-content-type-options': 'nosniff',
+          'cross-origin-resource-policy': 'same-origin',
+        });
+        createReadStream(resolved).pipe(response);
         return;
       } catch {
         // not in this root
@@ -54,6 +78,7 @@ export async function serveRepository({ answer } = {}) {
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address();
+  listenPort = port;
   return {
     url: `http://127.0.0.1:${port}`,
     serve: (path, bytes) => { if (bytes) held.set(path, bytes); else held.delete(path); },

@@ -20,6 +20,7 @@ import { achievementsUrl, filterFor, gameUrl, pageTitle, type Game } from '../li
 import { dreamportView } from '../lib/dreamports';
 import { LANGUAGES, playHref, playOrder } from '../lib/languages.mjs';
 import { making } from '../lib/making';
+import { sanitizeProseHtml } from '../lib/sanitize.mjs';
 
 interface Props {
   game: Game;
@@ -48,7 +49,7 @@ const [howMany, another] = languages.length === 2 ? ['two languages', 'the other
 // of what the pages show reads up to its end (src/lib/cards.mjs), so nothing inside a block is a <div>.
 const versions = languages.map((language) => [dreamport, ...dreamport.versions].find((version) => version.language === language)!);
 // Every page holds every game's card, so each game's headings get ids of their own.
-const body = (game.rendered?.html ?? '').replace(/<h([2-6]) id="([^"]+)"/g, `<h$1 id="${id}-$2"`);
+const body = sanitizeProseHtml(game.rendered?.html ?? '').replace(/<h([2-6]) id="([^"]+)"/g, `<h$1 id="${id}-$2"`);
 ---
 
 <dialog

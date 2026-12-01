@@ -5,7 +5,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { open, readFile, stat } from 'node:fs/promises';
-import { basename, dirname, extname, join } from 'node:path';
+import { basename, dirname, extname, join, relative, resolve } from 'node:path';
 import { constants as zlibConstants, inflateRawSync, zstdDecompressSync } from 'node:zlib';
 import { CONSOLES } from '../consoles.mjs';
 import { readCopy } from '../gba/header.mjs';
@@ -110,6 +110,16 @@ const zstd = zstdDecompressSync && ((bytes, size) => {
   return new Uint8Array(out.buffer, out.byteOffset, out.length);
 });
 
+// resolves a track name named in a .cue strictly inside the .cue's own folder (no path traversal)
+function trackBeside(cuePath, name) {
+  if (!name || /[\0]/.test(name)) return null;
+  const folder = resolve(dirname(cuePath));
+  const candidate = resolve(folder, name);
+  const rel = relative(folder, candidate);
+  if (!rel || rel.startsWith('..') || rel.includes(`..${process.platform === 'win32' ? '\\' : '/'}`)) return null;
+  return candidate;
+}
+
 /**
  * The disc in the file at `path`, ISO, BIN, .cue, CHD, CSO or ZSO, read a few sectors at a time, or null when it isn't
  * one: kit/copy/disc.js's { format, kind, sectors, layerBreak, tracks, read(lba, count), data(lba, count), image(),
@@ -122,8 +132,8 @@ export async function openDisc(path) {
     const disc = await openDiscOf(sources[0], {
       zstd, inflate,
       open: async name => {
-        const beside = join(dirname(path), name);
-        if (!existsSync(beside)) return null;
+        const beside = trackBeside(path, name);
+        if (!beside || !existsSync(beside)) return null;
         const source = await fileSource(beside);
         sources.push(source);
         return source;
@@ -230,7 +240,7 @@ export async function copyFiles(path) {
 // the files a .cue names, in order, or the file itself
 async function cueFiles(path) {
   if (extname(path).toLowerCase() !== '.cue') return [path];
-  const listed = [...(await readFile(path, 'latin1')).matchAll(/^\s*FILE\s+"([^"]+)"/gim)].map(found => join(dirname(path), found[1]));
+  const listed = [...(await readFile(path, 'latin1')).matchAll(/^\s*FILE\s+"([^"]+)"/gim)].map(found => trackBeside(path, found[1])).filter(Boolean);
   return listed.length ? listed : [path];
 }
 

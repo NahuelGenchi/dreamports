@@ -31,7 +31,14 @@ export function filesIn(tar) {
   for (let at = 0; at + 512 <= tar.length && tar[at];) {
     const text = (from, length) => tar.toString('latin1', at + from, at + from + length).replace(/\0.*$/s, '');
     const size = parseInt(text(124, 12).trim() || '0', 8), kind = text(156, 1);
-    if (kind === '0' || kind === '') files.set([text(345, 155), text(0, 100)].filter(Boolean).join('/'), tar.subarray(at + 512, at + 512 + size));
+    if (!Number.isFinite(size) || size < 0 || at + 512 + size > tar.length) throw new Error('The archive has a truncated or invalid entry.');
+    if (kind === '0' || kind === '') {
+      const name = [text(345, 155), text(0, 100)].filter(Boolean).join('/').replace(/^\.\//, '');
+      if (!name || name.startsWith('/') || name.includes('\\') || name.split('/').some(part => !part || part === '.' || part === '..')) {
+        throw new Error(`The archive has an unsafe entry path: ${name}`);
+      }
+      files.set(name, tar.subarray(at + 512, at + 512 + size));
+    }
     at += 512 + Math.ceil(size / 512) * 512;
   }
   return files;

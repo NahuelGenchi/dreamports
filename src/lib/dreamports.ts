@@ -2,6 +2,7 @@
 // folder: its details, and its progress with its two numbers, code ported and gameplay proven, what proves them, and
 // what it's built with; and what its page in the Make row shows, for the people making it. games/README.md describes
 // the entry.
+import { parseAchievementsList } from './achievements-parse.mjs';
 import { hasCode as codeIn, isBeingMade, numbersText, proofOf, shortPercent } from './entries.mjs';
 import { LANGUAGES, OTHER_LANGUAGES, mainLanguage, playOrder, versionName } from './languages.mjs';
 import { SOURCE_URL, makeUrl, type Game } from './site';
@@ -26,7 +27,7 @@ const PROOF = import.meta.glob<unknown>('/games/*/proof/{original,code-map,progr
 const VERSIONS = import.meta.glob<unknown>('/games/*/*/proof/{progress,port-map,proofs}.json', { eager: true, import: 'default' });
 const RECORDINGS = import.meta.glob<unknown>('/games/*/proof/recordings/*.json', { eager: true, import: 'default' });
 const KITS = import.meta.glob<string>('/kit/*/README.md', { eager: true, query: '?raw', import: 'default' });
-const LISTS = import.meta.glob<readonly AchievementView[]>('/games/*/src/achievements/list.js', { import: 'ACHIEVEMENTS' });
+const LISTS = import.meta.glob<string>('/games/*/src/achievements/list.js', { eager: true, query: '?raw', import: 'default' });
 
 const proofFile = (game: string, name: string) => PROOF[`/games/${game}/proof/${name}.json`] as never;
 const versionFile = (version: string, name: string) => VERSIONS[`/games/${version}/proof/${name}.json`] as never;
@@ -93,9 +94,22 @@ function kitName(kit: string): string {
 // whether a game keeps achievements on players' profiles, which it does by having its list (src/lib/players.ts)
 export const keepsAchievements = (game: string) => Object.hasOwn(LISTS, `/games/${game}/src/achievements/list.js`);
 
-// the achievements the game keeps on players' profiles, which are none until it keeps some
-async function achievementsOf(game: string): Promise<readonly AchievementView[]> {
-  return keepsAchievements(game) ? LISTS[`/games/${game}/src/achievements/list.js`]() : [];
+/** Every game that publishes an achievements list. */
+export const achievementGames = (): string[] =>
+  Object.keys(LISTS).map((path) => path.slice('/games/'.length, -'/src/achievements/list.js'.length));
+
+const parsedLists = new Map<string, readonly AchievementView[]>();
+
+// the achievements the game keeps on players' profiles, parsed statically as data without executing game JS
+export function achievementsOf(game: string): readonly AchievementView[] {
+  if (!keepsAchievements(game)) return [];
+  let cached = parsedLists.get(game);
+  if (!cached) {
+    const path = `/games/${game}/src/achievements/list.js`;
+    cached = parseAchievementsList(LISTS[path], path);
+    parsedLists.set(game, cached);
+  }
+  return cached;
 }
 
 // An achievement, as the game's own list names it.

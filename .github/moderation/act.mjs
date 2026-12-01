@@ -175,7 +175,7 @@ async function act(result, item) {
   const plan = planFor(result.key, item, result.by);
   if (!plan.length) return;
   const entry = { item, key: result.key, by: result.by, model: result.model };
-  const flagged = isClaimsCommand(item) ? 'claims' : isTrusted(item, treatAsPublic) ? 'trusted' : null;
+  const flagged = isClaimsCommand(item) && result.key === 'spam' ? 'claims' : isTrusted(item, treatAsPublic) ? 'trusted' : null;
   if (flagged) {
     if (!await flaggedBefore(item, result.key)) await log(logLine({ ...entry, flagged }), markFor(item.node, result.key, 'flagged'));
     return;
