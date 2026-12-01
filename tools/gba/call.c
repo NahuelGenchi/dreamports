@@ -31,7 +31,9 @@
 //                       bytes long, with its first four arguments in the registers and the rest on the stack, and
 //                       lets it run up to `limit` instructions. Answers:
 //                         how it ended: 0 it came back, 1 it didn't within the limit, 2 it left what a twin can follow,
-//                           3 it came back, but a DMA the console's clock started wrote to the image on the way
+//                           3 it came back, but a DMA the console's clock started wrote to the image on the way,
+//                           4 it came back, but ran code or loaded a constant beside its code from bytes of the work
+//                           memory the check itself had changed, which no twin can follow (#2150)
 //                         what it gave back, in r0 or the register 'g' named, and how many instructions it ran
 //                         the first address of the hardware's registers it used, or 0
 //                         the address it left for, when it ended with 2
@@ -55,7 +57,9 @@
 //                       and values written to the work memory as a frame starts, in the order of their frames. Each
 //                       time the processor reaches a function of 'w', it counts, and at its 1st, 3rd, 9th time and so
 //                       on, by threes, it answers a memory of play: which function, the frame, how many times it
-//                       had started, what r0 to r7 and the stack held, and the image as it was just then. After the
+//                       had started, what r0 to r7 and the stack held, and the image as it was just then. In the
+//                       last frame it answers each function's first start too, whatever its count: a recording
+//                       ends where it got to, and a path play takes on one frame alone is there (#2150). After the
 //                       last frame it answers 0xFFFFFFFF and how many frames it played. The save memory is as the
 //                       plays before left it, so the check plays each recording in a program of its own.
 //
@@ -113,7 +117,7 @@
 // how far down a call's stack may go, more than any game's has room for
 #define STACK_ROOM 0x2000
 
-enum { CAME_BACK = 0, DID_NOT = 1, LEFT = 2, CLOCKED = 3 };
+enum { CAME_BACK = 0, DID_NOT = 1, LEFT = 2, CLOCKED = 3, CODE_CHANGED = 4 };
 
 static void quiet(struct mLogger* logger, int category, enum mLogLevel level, const char* format, va_list args) {
 	(void) logger; (void) category; (void) level; (void) format; (void) args;
@@ -149,6 +153,16 @@ static uint8_t wasRead[IMAGE];
 static uint8_t ranAsCode[IMAGE];
 static long codeMarks[CODE_MARKS];
 static size_t codeMarkCount;
+// each byte of the image the check has changed since the image was last given whole, and whether this call ran one
+// as code or loaded one as a constant beside its code. A call marks only what it ran itself, so a value one call
+// read as data, through a pointer, can be what another's code keeps beside itself: changed, the original takes it
+// and the twin, which has the code as C, can't (#2150)
+static uint8_t changedByCheck[IMAGE];
+static int codeChanged;
+// the bytes this call was the first to change, to take their marks off when the call is taken back
+#define CHANGE_MARKS 4096
+static long changeMarks[CHANGE_MARKS];
+static size_t changeMarkCount;
 static uint32_t reads[NOTED][2], numbers[NOTED], pairs[NOTED][2];
 static size_t readCount, numberCount, pairCount;
 // which of the called function's own instructions ran in this call, a place for every two bytes of it, and how each
@@ -405,6 +419,7 @@ static void touched(uint32_t address, int bytes, int write) {
 		// a constant the code keeps beside itself, in work memory, or code it ran there, is the code's and not a value
 		// to change
 		if (!write && !gba->performingDMA && (ranAsCode[at] || ranAsCode[at + bytes - 1] || besideTheCode(address))) {
+			for (int i = 0; i < bytes; i++) codeChanged |= changedByCheck[at + i];
 			number(bytes == 4 ? core->rawRead32(core, address, -1) : core->rawRead16(core, address, -1));
 			return;
 		}
@@ -595,8 +610,13 @@ static void call(void* state) {
 		}
 		long at = inImage(where);
 		if (at < 0 || bytes > 4 || inImage(where + bytes - 1) < 0) continue;
-		for (uint32_t i = 0; i < bytes; i++) before[at + i] = value >> 8 * i & 0xFF;
+		for (uint32_t i = 0; i < bytes; i++) {
+			before[at + i] = value >> 8 * i & 0xFF;
+			if (!changedByCheck[at + i] && changeMarkCount < CHANGE_MARKS) changeMarks[changeMarkCount++] = at + i;
+			changedByCheck[at + i] = 1;
+		}
 	}
+	codeChanged = 0;
 	uint32_t top = stackTop(state);
 	giveImage(before);
 	core->saveState(core, state);
@@ -650,6 +670,7 @@ static void call(void* state) {
 		long codeAt = inImage(pc);
 		if (codeAt >= 0 && !ranAsCode[codeAt]) {
 			memset(ranAsCode + codeAt, 1, inThumb ? WORD_SIZE_THUMB : WORD_SIZE_ARM);
+			for (int i = 0; i < (inThumb ? WORD_SIZE_THUMB : WORD_SIZE_ARM); i++) codeChanged |= changedByCheck[codeAt + i];
 			if (codeMarkCount < CODE_MARKS) codeMarks[codeMarkCount++] = codeAt;
 		}
 		if (inThumb) {
@@ -688,6 +709,10 @@ static void call(void* state) {
 	}
 	if (left) ended = LEFT;
 	else if (ended == CAME_BACK && clocked) ended = CLOCKED;
+	else if (ended == CAME_BACK && codeChanged) ended = CODE_CHANGED;
+	// a call taken back leaves the image as it was, without what was changed for it
+	for (size_t i = 0; ended != CAME_BACK && i < changeMarkCount; i++) changedByCheck[changeMarks[i]] = 0;
+	changeMarkCount = 0;
 	watching = 0;
 	uint32_t gave = cpu->gprs[givesIn];
 	for (size_t i = 0; i < readCount; i++) wasRead[inImage(reads[i][0])] = 0;
@@ -769,6 +794,7 @@ static struct { uint32_t base, size; uint32_t* starts; } places[] = {
 #define PLACES_SEEN (sizeof places / sizeof places[0])
 static uint32_t* started;
 static uint32_t* nextTime;
+static uint8_t* endSeen;   // whether each has started in the play's last frame yet
 
 static void watchFunctions(void) {
 	uint32_t count = in32();
@@ -780,9 +806,11 @@ static void watchFunctions(void) {
 	}
 	free(started);
 	free(nextTime);
+	free(endSeen);
 	started = calloc(count + 1, sizeof(uint32_t));
 	nextTime = calloc(count + 1, sizeof(uint32_t));
-	if (!started || !nextTime) exit(1);
+	endSeen = calloc(count + 1, sizeof(uint8_t));
+	if (!started || !nextTime || !endSeen) exit(1);
 	for (uint32_t which = 0; which < count; which++) {
 		uint32_t address = in32() & ~1u;
 		nextTime[which] = 1;
@@ -812,6 +840,7 @@ static void play(void) {
 	for (uint32_t which = 0; started && nextTime[which]; which++) {
 		started[which] = 0;
 		nextTime[which] = 1;
+		endSeen[which] = 0;
 	}
 	for (uint32_t frame = 0; frame < frames; frame++) {
 		core->setKeys(core, buttons[frame]);
@@ -831,8 +860,13 @@ static void play(void) {
 			for (size_t i = 0; started && i < PLACES_SEEN; i++) {
 				if (pc - places[i].base >= places[i].size) continue;
 				uint32_t which = places[i].starts[(pc - places[i].base) / 2];
-				if (which && ++started[which - 1] == nextTime[which - 1]) {
-					nextTime[which - 1] *= 3;
+				if (!which) break;
+				// its 1st, 3rd, 9th start and so on, and its first in the last frame, where the recording got to
+				int counted = ++started[which - 1] == nextTime[which - 1];
+				int ending = frame + 1 == frames && !endSeen[which - 1];
+				if (counted) nextTime[which - 1] *= 3;
+				if (ending) endSeen[which - 1] = 1;
+				if (counted || ending) {
 					out32(which - 1); out32(frame); out32(started[which - 1]);
 					for (int r = 0; r < 8; r++) out32((uint32_t) cpu->gprs[r]);
 					out32((uint32_t) cpu->gprs[ARM_SP]);
@@ -907,6 +941,7 @@ int main(int argc, char** argv) {
 		} else if (command == 's') {
 			if (fread(after, 1, IMAGE, stdin) != IMAGE) return 1;
 			giveImage(after);
+			memset(changedByCheck, 0, IMAGE);
 			out32(0);
 			answer();
 		} else if (command == 'u') {

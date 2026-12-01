@@ -15,6 +15,11 @@
 // from the recording's name and the start's count: the same recordings give the same memories whatever order they
 // were played in, which lets them be played several at once, and no two kept for a function are the same bytes.
 //
+// A recording ends where it got to, and one the route finder wrote ends on the frame its branch was taken (#2150):
+// an enemy's task on the frame the player beats it, which no count by threes lands on. So the program answers each
+// function's first start in a recording's last frame too, and a function keeps EACH of those besides, chosen the
+// same way. `--memories <recording>` takes them from that recording alone, where many end in the same function.
+//
 // They are the game's own memory, from the contributor's copy: they're kept only in .dreamports/twin/<version>/, on
 // this computer, packed, with a list of what each is, and never in a file the repository tracks.
 
@@ -27,7 +32,7 @@ import { IMAGE, inImage } from './twin-memory.mjs';
 
 // how many memories a function keeps, and how the files are laid out: another number here takes them again
 export const EACH = 4;
-const LAYOUT = 2;
+const LAYOUT = 3;
 // how many unpacked memories are held at once, 395 KB each
 const HELD = 24;
 // how many of the words a place held a call is aimed with, at most
@@ -37,6 +42,13 @@ const fnv = text => {
   let hash = 0x811C9DC5;
   for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193) >>> 0;
   return hash;
+};
+
+/** Whether a start's count is one the program answers by itself: 1, 3, 9 and so on. */
+const byThrees = time => {
+  let count = time;
+  while (count > 1 && count % 3 === 0) count /= 3;
+  return count === 1;
 };
 
 /** What a set of memories is taken from, as one word: the copy, the functions and each recording as it's played. */
@@ -56,8 +68,10 @@ export function memoriesKey({ sha1, addresses, plays }) {
 export async function takeMemories({ open, addresses, plays, folder, key, log = () => {} }) {
   // each function's few, by its place in `addresses`: { order, digest, packed, ...what it is }
   const kept = addresses.map(() => []);
-  const offer = (which, memory) => {
-    const list = kept[which], same = list.find(other => other.digest === memory.digest);
+  // and the few it keeps from recordings' last frames, besides those
+  const endings = addresses.map(() => []);
+  const offer = (list, memory) => {
+    const same = list.find(other => other.digest === memory.digest);
     if (same) {
       if (memory.order < same.order) Object.assign(same, memory);
     } else if (list.length < EACH) list.push(memory);
@@ -75,10 +89,14 @@ export async function takeMemories({ open, addresses, plays, folder, key, log = 
         taken++;
         // the smaller this is, the sooner it's kept: a number from what the memory is, and nothing else
         const order = fnv(`${play.name} ${time} ${addresses[which]}`) * 0x10000 + (time & 0xFFFF);
-        const list = kept[which];
-        if (list.length === EACH && list.every(other => other.order < order)) return;
+        // one from the last frame is an ending, unless the count by threes fell on it and the function has it anyway
+        const counted = byThrees(time);
+        const lists = [...(counted ? [kept[which]] : []), ...(frame === play.buttons.length - 1 ? [endings[which]] : [])];
+        const open = lists.filter(list => !(list.length === EACH && list.every(other => other.order < order)));
+        if (!open.length) return;
         const digest = createHash('sha1').update(image).update(Buffer.from(Uint32Array.from([...registers, stack]).buffer)).digest('hex');
-        offer(which, { order, digest, packed: deflateRawSync(image, { level: 1 }), recording: play.name, frame, time, registers, stack });
+        const packed = deflateRawSync(image, { level: 1 });
+        for (const list of open) offer(list, { order, digest, packed, recording: play.name, frame, time, registers, stack });
       });
       log(`  ${play.name}: ${play.buttons.length.toLocaleString('en-US')} frames, ${taken.toLocaleString('en-US')} starts looked at`);
     } finally {
@@ -93,7 +111,9 @@ export async function takeMemories({ open, addresses, plays, folder, key, log = 
   mkdirSync(folder, { recursive: true });
   const parts = [], list = [];
   let at = 0;
-  kept.forEach((memories, which) => {
+  kept.forEach((counted, which) => {
+    // an ending the count kept too is there once
+    const memories = [...counted, ...endings[which].filter(ending => !counted.some(other => other.digest === ending.digest))];
     for (const memory of memories.sort((a, b) => a.order - b.order)) {
       list.push([addresses[which], memory.recording, memory.frame, memory.time, ...memory.registers, memory.stack, at, memory.packed.length]);
       parts.push(memory.packed);
@@ -105,7 +125,7 @@ export async function takeMemories({ open, addresses, plays, folder, key, log = 
   writeFileSync(join(folder, 'memories.bin.part'), Buffer.concat(parts));
   renameSync(join(folder, 'memories.bin.part'), join(folder, 'memories.bin'));
   writeFileSync(join(folder, 'memories.json'), `${JSON.stringify({ key, recordings: plays.map(play => play.name), memories: list })}\n`);
-  return { memories: list.length, functions: kept.filter(memories => memories.length).length, bytes: at };
+  return { memories: list.length, functions: kept.filter((memories, which) => memories.length || endings[which].length).length, bytes: at };
 }
 
 /** Whether `folder` holds the memories taken from `key`. */
