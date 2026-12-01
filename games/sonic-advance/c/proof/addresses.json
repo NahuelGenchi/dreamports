@@ -420,6 +420,8 @@
     "CreateMagneticRing": "08024B00",
     "gPlayerCharacterIdleAnims": "084A6F04",
     "CreateEntity_ItemBox": "0801E5D8",
+    "Task_Itembox2": "0801EBF9",
+    "Task_Itembox3": "0801F015",
     "sCharStateAnimInfo": "084A6F0C",
     "CreateBrakingDustEffect": "0804046C",
     "TransformSprite": "080037D0",

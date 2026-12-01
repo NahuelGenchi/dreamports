@@ -293,6 +293,83 @@ u32 sub_80096B0(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p) {
   return result;
 }
 
+/** Coll_Player_Itembox, 0x0800ABEC: an item box's sprite at a place against a player who is alive. A player whose
+ *  attack box touches it opens it, 0x20, bouncing back up if they were falling. In the air, one who comes down on
+ *  it opens it too, 8, and bounces, though Tails flying stands on it instead; one who comes up under it stops
+ *  there and knocks it, 0x10000; and one who meets its side stops beside it. */
+u32 Coll_Player_Itembox(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p) {
+  s8 body[4] = { -(p->unkE + 5), 1 - p->unkF, p->unkE + 5, p->unkF - 1 };
+  s8 whole[4] = { -(p->unkE + 0), 0 - p->unkF, p->unkE + 0, p->unkF + 0 };
+  struct Box *wholeBox = (struct Box *)&whole[0];
+  u32 result;
+  s32 middleX;
+  s32 middleY;
+
+  result = 0;
+  if (s->hitboxes[0].index == -1) {
+    return result;
+  }
+
+  if (p->moveState & 0x80) {
+    return result;
+  }
+
+  if (p->bodySprite->s.hitboxes[1].index != -1) {
+    if (BOXES_MEET(x, y, s->hitboxes[0], p->x >> 8, p->y >> 8, p->bodySprite->s.hitboxes[1])) {
+      result |= 0x20;
+      if (p->moveState & 2) {
+        if (p->speedAirY > 0) {
+          p->speedAirY = -p->speedAirY;
+        }
+      }
+    }
+  }
+
+  if (p->moveState & 2) {
+    middleX = x + ((s->hitboxes[0].left + s->hitboxes[0].right) >> 1);
+    middleY = y + ((s->hitboxes[0].top + s->hitboxes[0].bottom) >> 1);
+
+    if (BOXES_MEET(x, y, s->hitboxes[0], p->x >> 8, p->y >> 8, *wholeBox)) {
+      if ((!(gStageFlags & 0x80) && (p->y >> 8) <= middleY) || ((gStageFlags & 0x80) && (p->y >> 8) >= middleY)) {
+        if (p->character == 1 && (s8)p->unk3D != 0) {
+          sub_80096B0(s, x, y, p);
+          return 0;
+        } else if (p->speedAirY >= 0) {
+          result |= 8;
+
+          if (p->speedAirY > 0) {
+            p->speedAirY = -p->speedAirY;
+          }
+        }
+      } else if (p->speedAirY < 0) {
+        p->speedAirY = 0;
+
+        if (!(gStageFlags & 0x80)) {
+          p->y = p->y + ((((y + s->hitboxes[0].bottom) - whole[1]) << 8) - (0xFFFFFF00 & p->y));
+        } else {
+          p->y = p->y - ((((y + s->hitboxes[0].bottom) - whole[1]) << 8) - (0xFFFFFF00 & p->y));
+        }
+
+        result |= 0x10000;
+      }
+    } else if (BOXES_MEET(x, y, s->hitboxes[0], p->x >> 8, p->y >> 8, *(struct Box *)&body[0])) {
+      if ((p->x >> 8) <= middleX) {
+        if (p->speedAirX > 0) {
+          p->speedAirX = 0;
+          p->x = (x + s->hitboxes[0].left - body[2]) << 8;
+        }
+      } else {
+        if (p->speedAirX < 0) {
+          p->speedAirX = 0;
+          p->x = ((x + s->hitboxes[0].right - body[0]) + 1) << 8;
+        }
+      }
+    }
+  }
+
+  return result;
+}
+
 /** Coll_Player_Gate, 0x0800AFDC: how the player meets a gate or a wall that breaks, its sprite at a place: nothing
  *  with no box or a dead player; with `hit` set, the gate hit, 8, when the player's attack box or body touches it,
  *  bouncing them back down if they were going down in the air; and otherwise pushed out of it as a solid object. */
