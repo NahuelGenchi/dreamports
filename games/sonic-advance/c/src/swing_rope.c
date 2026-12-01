@@ -53,8 +53,17 @@ struct SwingRope {
 #endif
 // their body's sprite, which the original does pick through a pointer
 #define RIDER_BODY(i) (*((i) != 0 ? &gStagePartner.bodySprite : &gStagePlayer.bodySprite))
+// The processor shifts by a register's lowest byte, and a shift of 32 or more leaves nothing, where C's is undefined:
+// the loop goes on for as many characters as the act says, past the rope's two when that number is bigger
+#ifdef MATCHING
+#define SHIFT_RIGHT(value, n) ((value) >> (n))
+#define ROPE_BIT(n) (1 << (n))
+#else
+#define SHIFT_RIGHT(value, n) (((n) & 0xFF) < 32 ? (value) >> ((n) & 0xFF) : 0)
+#define ROPE_BIT(n) (((n) & 0xFF) < 32 ? 1 << ((n) & 0xFF) : 0)
+#endif
 // whether the rope has a character, each a bit of its number
-#define ROPE_HAS(rope, i) (((rope)->unk3C >> (i)) & 1)
+#define ROPE_HAS(rope, i) (SHIFT_RIGHT((rope)->unk3C, (i)) & 1)
 
 s32 Div(s32 num, s32 denom);
 s32 Mod(s32 num, s32 denom);
@@ -185,7 +194,7 @@ void Task_SwingRope(void) {
           RIDER(i).speedGroundX = 0;
           RIDER(i).speedAirX = 0;
 
-          rope->unk3C &= ~(1 << i);
+          rope->unk3C &= ~ROPE_BIT(i);
 
           rope->unk50[i] = 0;
           rope->unk3D[i] = ROPE_WAIT_FRAMES;
@@ -220,7 +229,7 @@ void Task_SwingRope(void) {
             RIDER(i).moveState &= ~MOVESTATE_IN_AIR;
             RIDER(i).moveState &= ~MOVESTATE_100;
 
-            rope->unk3C |= 1 << i;
+            rope->unk3C |= ROPE_BIT(i);
             RIDER(i).unk40 = CHARSTATE_ON_ROPE;
 
             ROPE_SET_HEIGHT(&RIDER(i), 6, 14);
@@ -234,7 +243,7 @@ void Task_SwingRope(void) {
     } else {
       if (ROPE_HAS(rope, i)) {
         RIDER(i).moveState &= ~MOVESTATE_IA_OVERRIDE;
-        rope->unk3C &= ~(1 << i);
+        rope->unk3C &= ~ROPE_BIT(i);
       }
     }
   } while (++i < (s8)gUnknown_03005088);
