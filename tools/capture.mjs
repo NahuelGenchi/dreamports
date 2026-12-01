@@ -25,7 +25,7 @@ import { serveRepository } from './lib/server.mjs';
 import { go, openChrome, until } from './lib/chrome.mjs';
 import { UPSTREAM, api } from './lib/github.mjs';
 import { captureBranch as branchFor, mediaPath, sendCard } from './lib/send.mjs';
-import { FEW_COLOURS, WINDOW, forConsole, loopOf, measure, shortlist, stretches } from './lib/moments.mjs';
+import { FEW_COLOURS, WINDOW, forConsole, lastPlayed, loopOf, measure, shortlist, stretches } from './lib/moments.mjs';
 import { av1Configuration, av1Frame, mp4 } from './lib/mp4.mjs';
 import { namesOf, plainWebp, withCapture } from './lib/new-game.mjs';
 import { originalButtons, readRecording } from './lib/recording.mjs';
@@ -108,7 +108,8 @@ function playedFor({ game, copy }) {
   const playFile = join(keptIn(game), 'play.json');
   const play = {
     buttons: [], frames: [],
-    moments: [],            // { from, to, size, pictures }: the frames to choose among, the last of them not shown, and the size they show
+    moments: [],            // { from, to, size, pictures }: the frames to choose among, the last of them not shown, and the size they show,
+                            // with `last` on the last seconds played, which only a person takes (lib/moments.mjs, lastPlayed)
     finding: null,          // how far drawing the moments again has got, from 0 to 1, while it's being done
     chosen: null,           // which of them the person pressed, if they did
     // the presses as a list of changes, which is all that has to be kept to see the same frames again
@@ -116,7 +117,7 @@ function playedFor({ game, copy }) {
       const held = [];
       play.buttons.forEach((mask, frame) => { if (!frame || mask !== play.buttons[frame - 1]) held.push([frame, mask]); });
       mkdirSync(keptIn(game), { recursive: true });
-      writeFileSync(playFile, `${JSON.stringify({ sha1: copy.sha1, frames: play.buttons.length, held, moments: play.moments.map(({ from, to }) => ({ from, to })), chosen: play.chosen })}\n`);
+      writeFileSync(playFile, `${JSON.stringify({ sha1: copy.sha1, frames: play.buttons.length, held, moments: play.moments.map(({ from, to, last }) => ({ from, to, ...(last && { last }) })), chosen: play.chosen })}\n`);
     },
     // the moments' pictures, which the original draws again from the presses, and a check that they're what was played
     async picturesOf(wanted) {
@@ -136,18 +137,24 @@ function playedFor({ game, copy }) {
     },
     // a moment as it's kept, at the size it shows: a game that lists a larger size for another part keeps its pictures with
     // room for that one, and no band of black reaches its card
-    momentOf({ from, to }, pictures) {
-      return { from, to, size: (play.sizes && roomFor(play.sizes, from, to)) ?? machine.screen, pictures: Array.from({ length: to - from }, (_, i) => pictures.get(from + i)) };
+    momentOf({ from, to, last = false }, pictures) {
+      return { from, to, last, size: (play.sizes && roomFor(play.sizes, from, to)) ?? machine.screen, pictures: Array.from({ length: to - from }, (_, i) => pictures.get(from + i)) };
     },
-    async find() {
-      const starts = shortlist(play.frames, play.buttons);
+    // `forPerson` adds the last seconds played after the moments found, for a person to choose and nobody else
+    async find({ forPerson = false } = {}) {
+      const starts = shortlist(play.frames, play.buttons), tail = forPerson ? lastPlayed(play.buttons.length) : null;
       play.moments = [];
-      if (starts.length) {
-        const pictures = await play.picturesOf(starts.map(from => ({ from, to: from + WINDOW - 1 })));
+      if (starts.length || tail) {
+        const pictures = await play.picturesOf([...starts.map(from => ({ from, to: from + WINDOW - 1 })), ...(tail ? [{ from: tail.from, to: tail.to - 1 }] : [])]);
         play.moments = starts.map(start => play.momentOf(loopOf(frame => pictures.get(frame), start), pictures));
+        // not twice, when the last seconds are a moment found already
+        const within = ({ from, to }) => Math.min(to, tail.to) - Math.max(from, tail.from) > (tail.to - tail.from) / 2;
+        if (tail && !play.moments.some(within)) play.moments.push(play.momentOf({ ...tail, last: true }, pictures));
       }
       play.keep();
     },
+    /** Whether a moment was found that can be taken with nobody choosing: the last seconds played never are. */
+    ranked: () => play.moments.some(moment => !moment.last),
     /** Reads what was kept and draws its moments again, and says whether there's anything to choose from. */
     async read() {
       if (!existsSync(playFile)) return false;
@@ -317,7 +324,7 @@ async function pick(session) {
     return 0;
   }
   const play = playedFor(session);
-  if (!(await play.read())) {
+  if (!(await play.read()) || (play.chosen === null && !play.ranked())) {
     console.log(`Nobody played, or not enough to show, so there's nothing to pick from. Write presses that reach real play to ${relative(REPO, join(keptIn(game), 'presses.json'))}, as a recording has them, and run npm run dp -- capture ${game} --from that file.`);
     return 0;
   }
@@ -363,6 +370,7 @@ async function fromPresses(session, file) {
 // what the page asks of the tool
 function answerer({ original }, play, { live = null, choosing = false, touch = () => {}, idle = () => 0, choose = () => {}, stop = () => {} }) {
   let last = null;          // the frame before, to see what moved
+  const listed = moment => ({ frames: moment.pictures.length, size: moment.size, last: moment.last });
   const allButtons = Object.values(KEY).reduce((all, bit) => all | bit, 0);
   // the moments are found once at a time, however often the page asks
   let finding = null;
@@ -403,9 +411,9 @@ function answerer({ original }, play, { live = null, choosing = false, touch = (
       // the page is told what stopped it, in a sentence, and goes on: an error here once ended the tool, and left the
       // window on "Finding the best moments…" for good (#2133)
       try {
-        finding ??= play.find();
+        finding ??= play.find({ forPerson: true });
         await finding;
-        json(response, play.moments.map(m => ({ frames: m.pictures.length, size: m.size })));
+        json(response, play.moments.map(listed));
       } catch (error) {
         response.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' });
         response.end(error.message);
@@ -414,7 +422,7 @@ function answerer({ original }, play, { live = null, choosing = false, touch = (
         touch();
       }
     } else if (step === 'moments') {
-      json(response, play.moments.map(m => ({ frames: m.pictures.length, size: m.size })));
+      json(response, play.moments.map(listed));
     } else if (step.startsWith('moment/')) {
       const moment = play.moments[Number(step.slice('moment/'.length))];
       response.writeHead(200, { 'content-type': 'application/octet-stream', 'cache-control': 'no-store' });
@@ -444,7 +452,9 @@ async function inWindow(session, again) {
   });
   let page;
   try {
-    page = await openChrome({ profile: join(LOCAL, 'chrome', 'capture'), headless: false, controllers: true });
+    // a test of the tools drives this window where nobody sees it: one that opened on a person's screen and played by
+    // itself was once taken for a capture gone wrong (#2143)
+    page = await openChrome({ profile: join(LOCAL, 'chrome', 'capture'), headless: process.env.DP_CAPTURE_UNSEEN === '1', controllers: true });
     await go(page, `${server.url}/tools/capture/index.html`);
     mkdirSync(keptIn(game), { recursive: true });
     writeFileSync(windowFile(game), `${JSON.stringify({ url: server.url })}\n`);
@@ -456,9 +466,9 @@ async function inWindow(session, again) {
       if (!again && play.buttons.length) {
         // what was played is kept whatever comes of its moments
         play.keep();
-        await play.find();
+        await play.find({ forPerson: true });
         console.log(play.moments.length ? `The window closed before you chose. npm run dp -- capture ${game} --choose shows the same moments again.`
-          : `The window closed with no moments to choose from yet. Move around more next time, for at least ${Math.ceil(WINDOW / 60)} seconds of play.`);
+          : `The window closed with nothing to choose from yet: play a few seconds first.`);
       } else console.log('The window closed before you chose, so nothing changed.');
       return 0;
     }

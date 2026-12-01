@@ -214,16 +214,17 @@ async function showMoments(found) {
   $('moments').replaceChildren();
   moments = [];
   if (!found.length) {
-    playOn('Nothing to choose from yet. Play longer, moving around, then finish again.');
+    playOn('Nothing to choose from yet. Play a few seconds, then finish again.');
     return;
   }
   show('wait', 'Getting them ready…');
   for (let i = 0; i < found.length; i++) {
-    const { frames: length, size: [width, height] } = found[i];
+    const { frames: length, size: [width, height], last: lastPlayed } = found[i];
     const button = document.createElement('button'), canvas = document.createElement('canvas');
-    button.className = 'moment';
+    // the last seconds played, whatever they show, which is how a game's menu gets on its card
+    button.className = lastPlayed ? 'moment last' : 'moment';
     button.type = 'button';
-    button.setAttribute('aria-label', `Moment ${i + 1}, ${(length * FRAME_MS / 1000).toFixed(1)} seconds`);
+    button.setAttribute('aria-label', `${lastPlayed ? 'The last seconds you played' : `Moment ${i + 1}`}, ${(length * FRAME_MS / 1000).toFixed(1)} seconds`);
     canvas.width = width;
     canvas.height = height;
     button.append(canvas);
