@@ -21,8 +21,9 @@ export const AIMED = { Unlock: 0x080006C0 };
 export const KEPT = { Stash: 0x08000780 };
 // the BIOS's division, as a game calls it: a stub of its own in the cartridge, swi 6 and back
 export const BIOS = { Div: 0x08000510 };
-// and the function that calls it, in a file of its own (bios.c)
-export const DIVIDES = { Share: 0x08000540 };
+// and the functions that call it, in a file of their own (bios.c): one keeps the answer itself, and one adds it to a
+// number its caller keeps
+export const DIVIDES = { Share: 0x08000540, ShareTo: 0x08000D40 };
 // a function that reads a register of the hardware and writes it changed, one that waits for a DMA the V-blank
 // starts, one that reads a register through its twin's own register file, one whose DMA copies from the BIOS, and
 // one that reads the display's control through the kit's display registers, in a file of their own (register.c)

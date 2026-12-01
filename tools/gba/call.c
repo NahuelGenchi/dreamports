@@ -396,10 +396,12 @@ static void asked(uint32_t address, uint32_t value, int bytes) {
 // every read and write the processor, the BIOS and DMA make comes through here
 static void touched(uint32_t address, int bytes, int write) {
 	if (!watching) return;
-	// a swi took the call into the BIOS, which reads its own code and keeps a stack of its own
+	// a swi took the call into the BIOS, which reads its own code and keeps a stack of its own, in its own mode. For
+	// its work it goes to the game's mode, where what it pushes is on the game's stack, under the call's, and what it
+	// reads and writes is the game's memory: an answer a caller keeps on the stack over the call is among it (#2151)
 	if (inBios) {
 		if (!write && address + bytes <= BIOS_BYTES) return;
-		if (address < biosTop && address >= biosTop - STACK_ROOM) {
+		if (cpu->privilegeMode == MODE_SUPERVISOR && address < biosTop && address >= biosTop - STACK_ROOM) {
 			if (address < biosLow) biosLow = address;
 			return;
 		}

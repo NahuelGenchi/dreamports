@@ -311,6 +311,15 @@ try {
   const halved = await checking(join(shared, 'bios.c'));
   check(halved.by.Share?.kind === 'differs' && /at 0x0300002[0-3], in the work memory/.test(halved.by.Share.line), `and a wrong twin of it is found: ${halved.by.Share?.line ?? halved.error}`);
 
+  // an answer its caller keeps on the stack, 24 bytes over where the call starts: the BIOS does its work on the game's
+  // stack, under the call's, so what the function writes over it is the function's, not the BIOS's to put back (#2151)
+  await original.set(start);
+  const answerAt = stack + 24, answerWas = start.readUInt32LE(inImage(answerAt));
+  const added = await original.call({ address: DIVIDES.ShareTo | 1, args: [90, 1, answerAt], changes: [], limit: 100000 });
+  const answered = Buffer.from(start);
+  for (const run of added.runs) run.bytes.copy(answered, run.at);
+  check(added.ended === 0 && answered.readUInt32LE(inImage(answerAt)) === (answerWas + 45) >>> 0, `and what a function that divides writes to an answer its caller keeps on the stack is seen: ${added.ended === 0 ? `0x${answered.readUInt32LE(inImage(answerAt)).toString(16)} there, from 0x${answerWas.toString(16)}` : `the call ended with ${added.ended}`}`);
+
   console.log('A twin that gives back nothing:');
   // which of the cartridge's functions give back what a caller uses, read from the callers' instructions
   const givesBack = givesBackUsed(readFileSync(copy), [...lengths].map(([address, size]) => ({ address, size })));
