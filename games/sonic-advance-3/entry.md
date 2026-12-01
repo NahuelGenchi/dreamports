@@ -2,6 +2,9 @@
 # Sonic Advance 3 Dreamport's entry. games/README.md explains every field, and its two numbers come from proof/.
 title: "Sonic Advance 3 Dreamport"
 platform: Game Boy Advance
+year: 2004
+developer: Dimps, Sonic Team
+publisher: Sega
 added: 2026-11-04
 summary: Plays in your browser. No emulator, nothing to install.
 needs: "A Sonic Advance 3 (USA) ROM (.gba)"
@@ -30,7 +33,3 @@ screen:
   pixelated: true
 share: /media/sonic-advance-3-dreamport-share.png
 ---
-
-## Credits
-
-Made by NahuelGenchi.

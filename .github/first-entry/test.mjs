@@ -357,7 +357,7 @@ test('a card brings nothing else along', () => {
   assert.equal(card(edit(file('entry.md'), text => text.replace('still: /media/made-up', 'still: /media/sonic-advance'))).why, 'entry');
   assert.equal(card(edit(file('entry.md'), text => `${text}\nMore words here.\n`)).why, 'entry');
   // the entry main has is the one it's compared with, whatever was merged into it since the game's first files
-  const grown = text => text.replace('## Credits', 'It has a story mode.\n\n## Credits');
+  const grown = text => `${text}\nIt has a story mode.\n`;
   assert.equal(card(s => { s.onMain.entry = grown(s.onMain.entry); s.bytes.set(file('entry.md'), Buffer.from(withCapture(s.onMain.entry, GAME))); }).why, undefined);
 });
 

@@ -1,13 +1,14 @@
 // What each Dreamport's page in the Make row reads from GitHub as the site is built (#143, docs/MAKE.md): its
 // steps, the pull requests merged in its milestone or with its label, newest first, and how many of its pieces are
 // free to take, the open issues under its game's issue, however deep, that nobody has claimed and that wait on nothing, or only on
-// pull requests in review (src/lib/pieces.mjs). GitHub answers anyone 60 times an
+// pull requests in review (src/lib/pieces.mjs). A game's page reads its contributors from the same answers, for its credits
+// (#2157): the accounts whose pull requests merged into it, whoever merged the most first. GitHub answers anyone 60 times an
 // hour, and 5,000 with a read-only token in GITHUB_TOKEN, which Cloudflare can keep for the site's builds. When GitHub
 // doesn't answer, the build takes what dreamports.net last read, from /make/github.json. With neither, a build on
 // Cloudflare stops, so dreamports.net keeps the pages it has, and a build on a contributor's computer goes on without
 // steps or pieces.
 import { SOURCE_URL, getGames } from './site';
-import { beingMade, mainLanguageOf, partsFile } from './dreamports';
+import { mainLanguageOf, partsFile } from './dreamports';
 import { inReview, piecesUnder, whatCanStart } from './pieces.mjs';
 
 export interface Step {
@@ -21,6 +22,9 @@ export interface Step {
 export interface Making {
   steps: Step[];
   free: number;
+  // the GitHub accounts whose pull requests merged into it, whoever merged the most first; what dreamports.net read
+  // before #2157 has none
+  contributors?: string[];
 }
 
 // what was read, by each game's folder
@@ -42,6 +46,7 @@ interface Item {
   body?: string | null;
   repository_url?: string;
   pull_request?: { merged_at: string | null };
+  user?: { login: string; type: string } | null;
 }
 
 async function list<T>(path: string): Promise<T[]> {
@@ -84,10 +89,15 @@ async function fromGitHub(games: { game: string; title: string; issue: number }[
       ...(await list<Item>(`/issues?state=closed&labels=${encodeURIComponent(game)}`)),
     ];
     const steps = new Map<number, Step>();
+    const authors = new Map<number, string>();
     for (const item of closed) {
       const merged = item.pull_request?.merged_at;
-      if (merged) steps.set(item.number, { number: item.number, title: stepTitle(item.title), merged, url: item.html_url });
+      if (!merged) continue;
+      steps.set(item.number, { number: item.number, title: stepTitle(item.title), merged, url: item.html_url });
+      if (item.user?.type === 'User') authors.set(item.number, item.user.login);
     }
+    const merges = new Map<string, number>();
+    for (const login of authors.values()) merges.set(login, (merges.get(login) ?? 0) + 1);
     // the pieces under the game's issue, and those under each issue there that holds tasks: a version's, for its tasks
     // in another language (#905), and under it a stretch of its code's, for its tasks of functions (#1473)
     const under = async ({ number }: { number: number }) =>
@@ -96,17 +106,15 @@ async function fromGitHub(games: { game: string; title: string; issue: number }[
     data[game] = {
       steps: [...steps.values()].sort((a, b) => b.merged.localeCompare(a.merged)),
       free: whatCanStart(pieces, partsFile(game), new Set(), { main: mainLanguageOf(game), reviewing }).free.length,
+      contributors: [...merges].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([login]) => login),
     };
   }
   return data;
 }
 
 async function load(): Promise<MakingData | null> {
-  const games = (await getGames()).flatMap((game) =>
-    beingMade(game.data)
-      ? [{ game: game.data.game, title: game.data.title, issue: game.data.issue }]
-      : [],
-  );
+  // every Dreamport, as a finished one's page still credits its contributors
+  const games = (await getGames()).map((game) => ({ game: game.data.game, title: game.data.title, issue: game.data.issue }));
   try {
     return await fromGitHub(games);
   } catch (error) {

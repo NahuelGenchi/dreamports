@@ -3,6 +3,8 @@
 title: Sonic Battle Dreamport
 platform: Game Boy Advance
 year: 2003
+developer: Sonic Team
+publisher: Sega
 added: 2026-10-31
 summary: Plays in your browser. No emulator, nothing to install.
 needs: A Sonic Battle (USA) ROM (.gba)
@@ -39,7 +41,3 @@ screen:
   pixelated: true
 share: /media/sonic-battle-dreamport-share.png
 ---
-
-## Credits
-
-Made by the Dreamports team.

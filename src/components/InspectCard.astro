@@ -1,13 +1,14 @@
 ---
 // A game's own page, in the menu's place: its recording with the box to tick and the button
 // to play, then its name, its extras, a Dreamport's achievements, its details, a Dreamport's progress with the two
-// numbers of the version Play opens and what it's built with folded away, and its text.
+// numbers of the version Play opens and what it's built with folded away, its credits, and its text, if it has any.
 // A game with versions in more than one language ends its details with a box of its own, Advanced, whose one row
 // picks the language Play opens.
 // The play and download links stay locked until the visitor confirms they're using their own
 // legal copy of the game. Without JavaScript the browser itself refuses to follow a link until
 // the box is ticked. Play links open in the same tab; download links open in a new one.
 import Achievements from './Achievements.astro';
+import Credits from './Credits.astro';
 import Facts from './Facts.astro';
 import GameTitle from './GameTitle.astro';
 import Meter from './Meter.astro';
@@ -18,6 +19,7 @@ import ViewBar from './ViewBar.astro';
 import { achievementsUrl, filterFor, gameUrl, pageTitle, type Game } from '../lib/site';
 import { dreamportView } from '../lib/dreamports';
 import { LANGUAGES, playHref, playOrder } from '../lib/languages.mjs';
+import { making } from '../lib/making';
 
 interface Props {
   game: Game;
@@ -30,6 +32,8 @@ const { title, kind, glow, ownCopy, extras, screen } = game.data;
 // its details come from its entry and its proof/ folder (src/lib/dreamports.ts)
 const dreamport = await dreamportView(game.data);
 const facts = dreamport.game;
+// who merged pull requests into it, read from GitHub once for the whole build
+const contributors = (await making())?.[game.data.game]?.contributors;
 const { confirm, links } = ownCopy;
 const id = game.id;
 const Title = open ? 'h1' : 'h2';
@@ -188,7 +192,8 @@ const body = (game.rendered?.html ?? '').replace(/<h([2-6]) id="([^"]+)"/g, `<h$
           </section>
         )
       }
-      <div class="prose" set:html={body} />
+      <Credits data={game.data} contributors={contributors} id={`credits-${id}`} />
+      {body.trim() && <div class="prose" set:html={body} />}
     </div>
   </div>
   <ViewBar href={filterFor(kind).path} />

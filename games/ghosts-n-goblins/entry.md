@@ -2,6 +2,9 @@
 # Ghosts'n Goblins Dreamport's entry. games/README.md explains every field, and its two numbers come from proof/.
 title: "Ghosts'n Goblins Dreamport"
 platform: NES
+year: 1986
+developer: Capcom, Micronics
+publisher: Capcom
 added: 2026-11-07
 summary: "Plays in your browser. No emulator, nothing to install."
 needs: "A Ghosts'n Goblins (USA) copy (.nes)"
@@ -21,7 +24,3 @@ screen:
   pixelated: true
 share: /media/ghosts-n-goblins-dreamport-share.png
 ---
-
-## Credits
-
-Made by klaudito70.
