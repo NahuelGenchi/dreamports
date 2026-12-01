@@ -938,7 +938,7 @@ export async function compareCalls({ original, twins, start, functions, options,
   await original.set(mirror);
   // the addresses of the functions the module has twins of, for a value that is a pointer to code
   const code = functions.map(f => f.address);
-  for (const f of functions) Object.assign(f, { compared: 0, tried: 0, aside: { never: 0, left: 0, clocked: 0, unbuilt: 0, mismatch: 0, impossible: 0 }, fields: new Map(), good: [], result: null, ran: new Map(), aimedCalls: 0, madeUp: 0, aim: { branches: [], witnesses: new Map(), tries: new Map() }, tables: { witnesses: new Map(), compared: 0, tried: 0, inside: 0 } });
+  for (const f of functions) Object.assign(f, { compared: 0, tried: 0, aside: { never: 0, left: 0, clocked: 0, code: 0, unbuilt: 0, mismatch: 0, impossible: 0 }, fields: new Map(), good: [], result: null, ran: new Map(), aimedCalls: 0, madeUp: 0, aim: { branches: [], witnesses: new Map(), tries: new Map() }, tables: { witnesses: new Map(), compared: 0, tried: 0, inside: 0 } });
   let since = 0, lost = 0;
   // with memories of play: whose memory the calls are going on from and which it was, the memory this call starts
   // from, if it starts from one, and the stack the original's calls start on, 0 for the game's own
@@ -1155,6 +1155,7 @@ export async function compareCalls({ original, twins, start, functions, options,
       // the original didn't come back, or left what a twin can follow: nothing to compare, and it's taken back
       if (theirs.ended === 1) f.aside.never++;
       else if (theirs.ended === 3) f.aside.clocked++;
+      else if (theirs.ended === 4) f.aside.code++;
       else {
         f.aside.left++;
         f.leftFor ??= theirs.leftFor;
@@ -1386,6 +1387,7 @@ export function outcome(f, { calls, seconds }) {
     left: `the original left for ${at(f.leftFor ?? 0)}, where a twin can't follow`,
     never: 'the original itself didn\'t come back',
     clocked: 'a DMA the console\'s clock started wrote memory in the middle of the original\'s call, which a twin has no clock for',
+    code: 'the original ran code in the work memory that the check had changed a value of, which a twin, having that code as C, can\'t follow',
     mismatch: 'a call through a pointer met a function that takes or gives something else, which WebAssembly stops',
     impossible: 'the original went a way the game never takes, as its unreachable.json says, from what the game never has',
   }).filter(([key]) => f.aside[key]).sort(([a], [b]) => f.aside[b] - f.aside[a]).map(([key, text]) => `${text} (${count(f.aside[key])} calls)`).join(', and ');
