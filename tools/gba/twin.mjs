@@ -61,6 +61,7 @@ import { addressFinder, compilerAt, readCompiler, runIn, throughOf, twinsIn } fr
 import { addressAt, CARTRIDGE, IMAGE, inImage } from './twin-memory.mjs';
 import { hasMemories, memoriesKey, openMemories, takeMemories } from './twin-memories.mjs';
 import { shapesOf, typesOfFile } from './twin-shapes.mjs';
+import { byteStores, STORE8_C } from './twin-bytes.mjs';
 
 const WORKER = fileURLToPath(new URL('./twin-worker.mjs', import.meta.url));
 // the names the check adds to a module: what calls a twin, what finds the twin of an address, and what's called for an
@@ -510,9 +511,11 @@ const GBA_LAYOUT = { base: OWN_BASE, memory: null, code: address => address | 1 
  *   stacked: for a version built with the console's stack, the copy of each file its build takes, with the stack's
  *     calls in (../lib/c.mjs stackedCopies), built in the file's place, so a twin keeps its locals and its pushes where
  *     the console does, or null
+ *   bytes: whether a byte the C writes through a pointer it followed lands in the palette, the video memory and the
+ *     sprites' list as the console lands it there (twin-bytes.mjs), as on the Game Boy Advance unless said
  * Answers { unit(file), link({ file, only, addressOf }), stacked }.
  */
-export function openBuild({ root, includes = [root], files = [], console: id = 'gba', shifts = [], givenOf = () => null, layout = GBA_LAYOUT, signature: signatureFor = signatureOf, wrap = null, placed: placedAt = twin => twin.address, kitNames = [], more = '', stacked = null }) {
+export function openBuild({ root, includes = [root], files = [], console: id = 'gba', shifts = [], givenOf = () => null, layout = GBA_LAYOUT, signature: signatureFor = signatureOf, wrap = null, placed: placedAt = twin => twin.address, kitNames = [], more = '', stacked = null, bytes = id === 'gba' }) {
   const inRoot = path => relative(root, path).split(sep).join('/') || '.';
   const inside = folder => !inRoot(folder).startsWith('..') && !isAbsolute(inRoot(folder));
   const source = treeOf(root), elsewhere = {}, placed = new Map();
@@ -556,7 +559,7 @@ export function openBuild({ root, includes = [root], files = [], console: id = '
         const cases = [];
         for (const { name, address } of twins) if (address !== null && !cases.some(([other]) => other === address)) cases.push([address, name]);
         const name = `__twin_unit${n}.c`;
-        const build = () => {
+        const build = async () => {
           const lines = [`#include "${placeOf(stacked?.get(file) ?? file)}"`];
           // each named for its file too, as two files can each have a function of their own with one name
           for (const each of calls) {
@@ -578,8 +581,14 @@ export function openBuild({ root, includes = [root], files = [], console: id = '
           // left as it's written: made faster, it becomes a list of the functions kept as data, which would be filled in
           // with the original's addresses like any other
           lines.push(`__attribute__((optnone, noinline)) void *${CODE}_${n}(unsigned address) {`, '  switch (address) {', ...cases.map(([address, twin]) => `  case 0x${hex(address)}u: return (void *)${twin};`), '  }', '  return 0;', '}');
-          return compile([...kit.flags, ...given.flatMap(folder => ['-I', folder]), ...kit.includes, '-c', name],
-            { ...source, [name]: Buffer.from(`${lines.join('\n')}\n`), [KIT]: kit.tree, [ELSEWHERE]: elsewhere }, `__twin_unit${n}.o`);
+          const ask = [...kit.flags, ...given.flatMap(folder => ['-I', folder]), ...kit.includes], made = `__twin_unit${n}.o`;
+          const tree = { ...source, [name]: Buffer.from(`${lines.join('\n')}\n`), [KIT]: kit.tree, [ELSEWHERE]: elsewhere };
+          if (!bytes) return compile([...ask, '-c', name], tree, made);
+          // to LLVM's IR, its bytes written through a pointer made calls, and from there to the object, with nothing
+          // made faster again, as the IR already is
+          const ir = `__twin_unit${n}.ll`, written = await compile([...ask, '-S', '-emit-llvm', name], tree, ir);
+          if (written.error) return written;
+          return compile([...WASM_FLAGS, '-O2', '-Xclang', '-disable-llvm-passes', '-w', '-c', ir], { [ir]: Buffer.from(byteStores(Buffer.from(written.made).toString('utf8')).ir) }, made);
         };
         let built = await build();
         // A twin that takes or gives something whole words can't be made into, a struct as it is, can't be called from
@@ -647,7 +656,7 @@ export function openBuild({ root, includes = [root], files = [], console: id = '
       `  return ${NO_CODE}(address);`,
       '}',
       // for C that names a twin by its address itself, with the build's twins.h, when the file with its table isn't here
-      `__attribute__((weak)) void *kit_twin(unsigned address) { return ${CODE}(address); }`, more, '',
+      `__attribute__((weak)) void *kit_twin(unsigned address) { return ${CODE}(address); }`, more, bytes ? STORE8_C : '', '',
     ].join('\n');
     const calls = first.calls.filter(call => matchesOnly(only, call.address));
     const objects = Object.fromEntries(linked.map(each => [`__twin_unit${each.n}.o`, each.object]));
