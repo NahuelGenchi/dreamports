@@ -28,6 +28,13 @@ test('a proof that isn\'t main\'s shows in a clip, whatever the record says', ()
   assert.equal(framesOf(JSON.stringify({ recordings: { a: { frames: 3, saves: { original: 1, dreamport: 1, same: 1 } } } })), JSON.stringify({ recordings: { a: { frames: 3 } } }));
 });
 
+test('ways ruled out, which lower only the total there is to play, change no frame, and what was played still does', () => {
+  const progress = (total, played) => JSON.stringify({ played: { total, played, percent: Math.round(played / total * 10000) / 100 }, recordings: { a: { frames: 3 } } });
+  assert.equal(framesOf(progress(317186, 36508)), framesOf(progress(317180, 36508)), 'six ways ruled out');
+  assert.notEqual(framesOf(progress(317186, 36508)), framesOf(progress(317186, 36510)), 'two ways more played in matching frames');
+  assert.equal(framesOf(progress(10, 5)), JSON.stringify({ played: { played: 5 }, recordings: { a: { frames: 3 } } }));
+});
+
 test('a record of other files, another proof or fewer recordings doesn\'t stand, and neither does none', () => {
   assert.match(recordProblems(record({ trees: { game: 'g0', kit: 'k1' } }), V, state())[0], /aren't as they were when a-game\/c was last proven whole/);
   assert.match(recordProblems(record({ trees: { game: 'g1', kit: 'k0' } }), V, state())[0], /console's kit/);
