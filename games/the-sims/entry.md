@@ -2,6 +2,9 @@
 # The Sims Dreamport's entry. games/README.md explains every field, and its two numbers come from proof/.
 title: "The Sims Dreamport"
 platform: PlayStation 2
+year: 2003
+developer: Maxis, Edge of Reality
+publisher: EA Games
 added: 2026-11-23
 summary: "Plays in your browser. No emulator, nothing to install."
 needs: "A The Sims (USA) copy (.iso, .chd, .cso, .zso, .bin, .cue, .elf)"
@@ -21,7 +24,3 @@ screen:
   pixelated: true
 share: /media/the-sims-dreamport-share.png
 ---
-
-## Credits
-
-Made by SofiaGenchi.

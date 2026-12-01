@@ -88,6 +88,9 @@ const dreamport = z.object({
   // who leads it and who works on it with them, by their GitHub accounts
   lead: githubName,
   team: z.array(githubName).default([]),
+  // who made the original and who published it, as names in plain text, for its credits
+  developer: z.string().optional(),
+  publisher: z.string().optional(),
   // the console's kit it's built on, a folder in kit/
   kit: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'a kit’s folder in kit/, such as gba'),
   // every source of its code: what it is, its license, and whether code came in or it was only read

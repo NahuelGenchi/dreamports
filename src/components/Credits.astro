@@ -1,0 +1,72 @@
+---
+// A game's credits, the last box on its page (#2157): who made the original and who published it, from its entry; who
+// made the Dreamport, its lead; and its contributors, everyone else whose pull requests merged into it, which the build
+// reads from GitHub (src/lib/making.ts). Each account is its GitHub picture, which links to it, and a contributor's
+// shows its name on hover and on keyboard focus. The pictures load only once the page is open.
+import { SOURCE_URL } from '../lib/site';
+import type { Dreamport } from '../lib/dreamports';
+
+interface Props {
+  data: Dreamport;
+  // nothing when GitHub couldn't be read for this build
+  contributors?: string[];
+  id: string;
+}
+
+// how many contributors show before the rest are a number
+const SHOWN = 12;
+const { data, contributors = [], id } = Astro.props;
+const others = contributors.filter((login) => login.toLowerCase() !== data.lead.toLowerCase());
+const account = (login: string) => `https://github.com/${login}`;
+const picture = (login: string) => `${account(login)}.png?size=48`;
+const lines = [
+  { label: 'Original by', value: data.developer },
+  { label: 'Publisher', value: data.publisher && [data.publisher, data.year].filter(Boolean).join(', ') },
+].filter((line) => line.value);
+---
+
+<section class="facts credits" aria-labelledby={id}>
+  <h3 id={id}>Credits</h3>
+  <dl>
+    {
+      lines.map((line) => (
+        <div>
+          <dt>{line.label}</dt>
+          <dd>{line.value}</dd>
+        </div>
+      ))
+    }
+    <div>
+      <dt>Made by</dt>
+      <dd>
+        <a class="who-lead" href={account(data.lead)}>
+          <img class="who-pic" src={picture(data.lead)} alt="" width="24" height="24" loading="lazy" decoding="async" />
+          {data.lead}
+        </a>
+      </dd>
+    </div>
+    {
+      others.length > 0 && (
+        <div>
+          <dt>Contributors</dt>
+          <dd>
+            <ul class="whos">
+              {others.slice(0, SHOWN).map((login) => (
+                <li>
+                  <a class="who" href={account(login)} aria-label={login} data-name={login}>
+                    <img class="who-pic" src={picture(login)} alt="" width="24" height="24" loading="lazy" decoding="async" />
+                  </a>
+                </li>
+              ))}
+              {others.length > SHOWN && (
+                <li>
+                  <a href={`${SOURCE_URL}/commits/main/games/${data.game}`}>+{others.length - SHOWN} more</a>
+                </li>
+              )}
+            </ul>
+          </dd>
+        </div>
+      )
+    }
+  </dl>
+</section>

@@ -3,6 +3,8 @@
 title: Sonic Advance Dreamport
 platform: Game Boy Advance
 year: 2001
+developer: Dimps, Sonic Team
+publisher: Sega
 added: 2026-10-27
 summary: Plays in your browser. No emulator, nothing to install.
 needs: A Sonic Advance (USA) ROM (.gba)
@@ -65,7 +67,3 @@ screen:
 share: /media/sonic-advance-dreamport-share.png
 glow: '#8fd1ff'
 ---
-
-## Credits
-
-Made by [Nahuel Genchi](https://nahuelgenchi.com/).

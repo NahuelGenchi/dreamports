@@ -141,9 +141,5 @@ ownCopy:
       href: https://dreamports.net/play/${game}/
       icon: play
 ---
-
-## Credits
-
-Made by ${lead}.
 `;
 }

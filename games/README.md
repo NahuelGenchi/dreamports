@@ -30,13 +30,14 @@ Every Dreamport has one entry, `entry.md` in its folder, which says everything a
 
 A game's [capture](../docs/STANDARD.md#a-games-capture) gives it a place in the Make row, and only there at first, as what `npm run dp -- new` writes has no code of the original's yet. With no `screen`, or once it's taken down, it has none, and its files still build. Its place in the Dreamports row and its own page, for players, come with its first reviewed step that names code of the original, when its code ported rises above 0.
 
-`npm run dp -- new <game>` writes a new game's entry, with its first code ([Starting a game](../tools/README.md#starting-a-game)). An entry is a Markdown file. Its fields go at its top, between two `---` lines, and the text below them, such as the credits, shows at the end of the game's page. Write them as normal sentences and labels, with a capital at the start. `npm run check` and `npm run build` stop and say what's wrong when a field is missing or wrong.
+`npm run dp -- new <game>` writes a new game's entry, with its first code ([Starting a game](../tools/README.md#starting-a-game)). An entry is a Markdown file. Its fields go at its top, between two `---` lines, and any text below them shows at the end of the game's page, after its credits. Write them as normal sentences and labels, with a capital at the start. `npm run check` and `npm run build` stop and say what's wrong when a field is missing or wrong.
 
 | Field | What to write |
 | :--- | :--- |
 | `title` | The Dreamport's name, such as `Sonic Advance Dreamport` |
 | `platform` | The console, such as `Game Boy Advance`, shown under the name in the menu |
 | `year` | Optional: the year the original came out |
+| `developer`, `publisher` | Optional: who made the original and who published it, as plain names such as `Dimps, Sonic Team` and `Sega`, shown in the page's credits with the year |
 | `added` | The day the Dreamport was added, written as `2026-10-27` |
 | `summary` | A few words on what it is, up to 80 characters and without the game's name, shown under that name when its page is shared |
 | `needs` | The exact copy players need, such as `A Sonic Advance (USA) ROM (.gba)`. It names the same copy as `proof/original.json` |
@@ -57,6 +58,7 @@ The rest of the game's page comes from its folder, not from the entry:
 - **Each function's proof**, in a game made a function at a time, comes from its version's `proof/proofs.json`, which only `npm run dp -- match` and `npm run dp -- twin` write, and its tasks are then groups of functions from its code map ([A function's proof](../tools/README.md#a-functions-proof-and-a-game-made-a-function-at-a-time)). A game without that file is made a part at a time.
 - `npm run check` and the build check that both numbers add up with the code map, the port map, the parts and what `prove` found, so neither can be typed by hand. They also stop when a Dreamport has no code map, since the whole game is mapped before anything else.
 - **The achievements** come from the game's list, if it keeps them on players' profiles ([Profiles and achievements](../docs/ACCOUNTS.md#for-a-game-dreamportsjs)): how many the visitor has earned, and a row of trophies that opens the game's Achievements page, with every one. Until it keeps some, the page says none yet.
+- **The credits** are a box at the end of the page: who made and published the original, from the entry, the game's `lead` as who made the Dreamport, and its contributors, the GitHub accounts whose pull requests merged into the game, which the build reads from GitHub with [the Make pages' steps](../docs/MAKE.md).
 - **The source code** is the folder itself, on GitHub.
 
 The game's tasks are the sub-issues of its game's issue, each also with the game's label, which is its folder's name. One person works on a task at a time, and a comment saying `/claim` takes a free one, as [Claims and teams](../docs/TEAMS.md) explains. `npm run dp -- find <game>` lists who has which, what's free to start, and what the others wait on.
