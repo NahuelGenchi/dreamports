@@ -521,7 +521,9 @@ const taking = async name => {
 };
 const kept = await taking('memories');
 const own = kept.memories.of(PLAYED.Shine);
-check(kept.taken.functions === 3 && own.length >= 2 && own.length <= 4 && kept.memories.of(PLAYED.Glow).length >= 2, `the play gives Shine ${own.length} memories of its own, Glow and Spare some too, and the functions it never ran none`);
+check(kept.taken.functions === 3 && own.length >= 2 && own.length <= 5 && kept.memories.of(PLAYED.Glow).length >= 2, `the play gives Shine ${own.length} memories of its own, Glow and Spare some too, and the functions it never ran none`);
+// the play's last frame is where it got to, so each function it ran then has a memory of it besides (#2150)
+check([PLAYED.Shine, PLAYED.Glow].every(address => kept.memories.of(address).filter(memory => memory.frame === plays[0].buttons.length - 1).length === 1), 'Shine and Glow each have one memory of the play\'s last frame, which no count by threes fell on');
 check(own.every(memory => memory.frame >= 20 && memory.image().readUInt32LE(0x40060) === 0x02000400 && [1, 7].includes(memory.arg(0))), 'each from a frame after the stage was made, with the stage in it and what Shine was given');
 
 // how long Shine is in the cartridge, as a game's code map says it, so the check can say which of its paths ran
