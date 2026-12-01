@@ -7,7 +7,8 @@ import { deflateRawSync } from 'node:zlib';
 import { randomBytes } from 'node:crypto';
 import { FEWEST_FRAMES, MOST_PACKED, MOST_SAVE_BYTES, MOST_SAVES_PACKED, packHeld, packSave, packSaves, readReport, savesUnpack, unpackHeld, unpackSave } from '../../kit/gba/report.js';
 import { createSession } from '../../kit/gba/session.js';
-import { partingLine, recordingOf } from '../reports.mjs';
+import { partingLine, recordingOf, safeSiteUrl } from '../reports.mjs';
+import { validCardBytes, validCardPath } from '../../kit/ps2/card.js';
 
 const CHANGES = [[0, []], [50, ['A']], [65, []], [104, ['A', 'START']], [400, ['LEFT']]];
 const report = (over = {}) => ({ game: 'sonic-advance/c', reason: 'looked', frames: 600, ...packHeld(CHANGES), ...over });
@@ -36,6 +37,9 @@ test('what isn\'t presses is refused', () => {
   refused({ game: '../etc' });
   refused({ game: 'Sonic Advance' });
   refused({ reason: 'because' });
+  refused({ reason: 'toString' });
+  refused({ reason: 'constructor' });
+  refused({ reason: '__proto__' });
   refused({ frames: FEWEST_FRAMES - 1 });
   refused({ frames: 1e9 });
   refused({ start: 'a b' });
@@ -189,4 +193,28 @@ test('playing a report says where the Dreamport and the original part ways', () 
   assert.equal(parted, 'report-a: the Dreamport and the original part ways at frame 1838 of 3000, 31 seconds in, in what they show: .dreamports/results/made-up/report-a/first-difference.png.');
   assert.match(partingLine('report-a', { result: { frames: 3000, matched: 90, differs: [[90, 90]], soundDiffers: [[90, 90]] } }), /at frame 90 of 3000, 2 seconds in, in their sound\.$/);
   assert.equal(partingLine('report-a', { error: 'report-a: The game didn\'t start.' }), 'report-a: couldn\'t be played. The game didn\'t start.');
+});
+
+test('reports URL validation and PS2 card path/byte validation block exfiltration and path traversal', () => {
+  assert.equal(safeSiteUrl('https://dreamports.net/'), true);
+  assert.equal(safeSiteUrl('http://127.0.0.1:8787'), true);
+  assert.equal(safeSiteUrl('http://evil.example'), false);
+  assert.equal(safeSiteUrl('https://user:pass@dreamports.net'), false);
+  assert.equal(safeSiteUrl('file:///etc/passwd'), false);
+
+  // PS2 card paths: allow valid mc0/ or mc1/ saves (including colons which held.h encodes), reject traversal/control bytes
+  assert.equal(validCardPath('mc0/BASLUS-20002/slot0.sav'), true);
+  assert.equal(validCardPath('mc1/DATA/A:1'), true);
+  for (const bad of ['', 'BASLUS-20002/slot0.sav', 'mc0/../pwn', 'mc0/a/../../pwn', '/etc/passwd', 'mc0/a/./b', 'mc0/a/\0b', 'mc0/a//b']) {
+    assert.equal(validCardPath(bad), false, bad);
+  }
+  // Craft a malicious PS2 card blob with a path traversal entry and confirm validCardBytes rejects it
+  const evilPath = Buffer.from('mc0/../../../../tmp/pwn');
+  const evilBlob = Buffer.concat([
+    Buffer.from(['F'.charCodeAt(0), evilPath.length & 0xff, (evilPath.length >> 8) & 0xff]),
+    evilPath,
+    Buffer.from([2, 0, 0, 0]),
+    Buffer.from('hi'),
+  ]);
+  assert.equal(validCardBytes(evilBlob), false);
 });

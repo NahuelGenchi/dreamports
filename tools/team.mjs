@@ -35,10 +35,24 @@ import { NOTE_PATH, canBeNote, noteProblems, parseNote } from '../.github/modera
 
 const USAGE = `Usage:
   npm run dp -- team <game> start [--fork <owner/name>]
-  npm run dp -- team <game> join <branch> [--team <owner/name>]
+  npm run dp -- team <game> join <branch> [--team <owner/name>] [--all]
   npm run dp -- team <game> send [--title "<what it is>"] [--task <number>] [--as <preview>] [--fork <owner/name>] [--team <owner/name>] [--draft] [--yes]
   npm run dp -- team <game> add <pull request> [--fork <owner/name>] [--all] [--yes]`;
 const NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const REPO_NAME = /^[\w.-]+\/[\w.-]+$/;
+
+// symlinks (120000) or submodules (160000) introduced or kept in a diff range, which are never allowed
+function unsafeModesIn(range) {
+  const raw = git(['diff', '--raw', '-z', '--no-renames', range], { quiet: true });
+  if (!raw) return [];
+  const entries = raw.split('\0').filter(Boolean);
+  const bad = [];
+  for (let i = 0; i + 1 < entries.length; i += 2) {
+    const newMode = entries[i].split(' ')[1];
+    if (newMode === '120000' || newMode === '160000') bad.push(entries[i + 1]);
+  }
+  return bad;
+}
 
 export async function run(args) {
   const { rest: [game, step, ...rest], ...opts } = options(args);
@@ -54,7 +68,9 @@ function options(args) {
     const arg = args[i];
     if (['--fork', '--team', '--title', '--task', '--as'].includes(arg)) {
       if (args[i + 1] === undefined) throw new Error(`${arg} needs a value.\n${USAGE}`);
-      found[arg.slice(2)] = args[++i];
+      const value = args[++i];
+      if ((arg === '--fork' || arg === '--team') && !REPO_NAME.test(value)) throw new Error(`${arg} names a repository as owner/name.\n${USAGE}`);
+      found[arg.slice(2)] = value;
     } else if (arg === '--yes' || arg === '--all' || arg === '--draft') found[arg.slice(2)] = true;
     else if (arg.startsWith('--')) throw new Error(`team has no ${arg}.\n${USAGE}`);
     else found.rest.push(arg);
@@ -150,7 +166,7 @@ async function start(game, rest, { fork: wanted }) {
 }
 
 // a member's branch, from the lead's team build
-async function join(game, rest, { team }) {
+async function join(game, rest, { team, all = false }) {
   const [branch] = rest;
   if (!branch || rest.length > 1 || git(['check-ref-format', '--branch', branch], { quiet: true }) === null) throw new Error(`team ${game} join needs a name for your branch, such as ${game}-knuckles.\n${USAGE}`);
   if (git(['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], { quiet: true })) throw new Error(`You already have a branch called ${branch}: pick another name.`);
@@ -161,6 +177,17 @@ async function join(game, rest, { team }) {
   if (!build) throw new Error(`@${lead} hasn't made ${title}'s team build yet. Until then, a piece can start from main.`);
   git(['fetch', '--quiet', '--no-tags', `https://github.com/${build.repository}.git`, `refs/heads/${build.branch}`]);
   const commit = git(['rev-parse', 'FETCH_HEAD']);
+  const upstreamRef = ['refs/remotes/upstream/main', 'refs/remotes/origin/main'].find(ref => git(['rev-parse', '--verify', '--quiet', ref], { quiet: true }));
+  if (upstreamRef) {
+    const links = unsafeModesIn(`${upstreamRef}...${commit}`);
+    if (links.length) throw new Error(`${build.url} contains symlinks or submodules, which aren't allowed:\n${links.slice(0, 12).map(p => `  ${p}`).join('\n')}`);
+    const changed = git(['diff', '--name-only', `${upstreamRef}...${commit}`]).split('\n').filter(Boolean);
+    const outside = changed.filter(p => !p.startsWith(`games/${game}/`) && p !== STATUS && p !== mapOf(game));
+    if (outside.length && !all) {
+      throw new Error(`${build.url} changes files outside games/${game}/:\n${outside.slice(0, 12).map(p => `  ${p}`).join('\n')}${outside.length > 12 ? `\n  and ${outside.length - 12} more` : ''}\n`
+        + 'Review those changes first (tools, kits and configs run on your computer). If they belong in the team build, run join again with --all.');
+    }
+  }
   git(['switch', '--quiet', '-c', branch, commit]);
   console.log(`You're on ${branch}, made from @${lead}'s team build of ${title} as it is now, commit ${commit.slice(0, 7)}: ${build.url}`);
   console.log(`\nWhen your piece is done and npm run dp -- prove ${game} shows it, npm run dp -- team ${game} send sends it to @${lead}.`);
@@ -252,10 +279,14 @@ async function add(game, rest, { fork: wanted, all = false, yes = false }) {
   const piece = git(['rev-parse', 'FETCH_HEAD']);
   const changed = git(['diff', '--name-only', `HEAD...${piece}`]).split('\n').filter(Boolean);
   if (!changed.length) throw new Error(`${pull.html_url} changes nothing the team build doesn't have already.`);
-  const outside = changed.filter(p => !p.startsWith(`games/${game}/`) && !p.startsWith('kit/') && p !== STATUS && p !== mapOf(game));
+  const links = unsafeModesIn(`HEAD...${piece}`);
+  if (links.length) throw new Error(`${pull.html_url} contains symlinks or submodules, which aren't allowed:\n${links.slice(0, 12).map(p => `  ${p}`).join('\n')}`);
+  // kit/ files are imported by Node worker threads (kit/consoles.js) and compiled into native cores (kit/ps2/c/spu2.c),
+  // so only the game's own folder, STATUS and its progress map come in without explicit review (--all)
+  const outside = changed.filter(p => !p.startsWith(`games/${game}/`) && p !== STATUS && p !== mapOf(game));
   if (outside.length && !all) {
-    throw new Error(`${pull.html_url} also changes files outside games/${game}/ and the kits:\n${outside.slice(0, 12).map(p => `  ${p}`).join('\n')}${outside.length > 12 ? `\n  and ${outside.length - 12} more` : ''}\n`
-      + 'add runs the tools on your computer, so read those changes first. If they belong in the piece, run it again with --all.');
+    throw new Error(`${pull.html_url} also changes files outside games/${game}/:\n${outside.slice(0, 12).map(p => `  ${p}`).join('\n')}${outside.length > 12 ? `\n  and ${outside.length - 12} more` : ''}\n`
+      + 'add runs the tools and kits on your computer, so read those changes first. If they belong in the piece, run it again with --all.');
   }
   // its notes, which the team's agents read as soon as it's in, and which the Dreamports bot only sees once the team
   // build reaches a pull request here (docs/NOTES.md). Nothing about a note that breaks the rules is printed but why.

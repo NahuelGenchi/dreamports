@@ -101,3 +101,17 @@ test('a check that fails, never finishes, or never starts merges nothing', async
   await assert.rejects(go(none), /GitHub started no Check run on commit, so nothing was merged/);
   assert.ok(!none.calls.some(call => call.path.endsWith('/merge')));
 });
+
+test('approve ignores runs from forks or unexpected workflows', async () => {
+  const stand = github({
+    runs: () => [
+      { id: 1, name: 'Check', conclusion: 'action_required', head_repository: { full_name: 'o/dreamports', owner: { login: 'o' } } },
+      { id: 2, name: 'Clips', conclusion: 'action_required', head_repository: { full_name: 'o/dreamports', owner: { login: 'o' } } },
+      { id: 10, name: 'Check', conclusion: 'action_required', head_repository: { full_name: 'evil/dreamports', owner: { login: 'evil' } } },
+      { id: 11, name: 'GameCube', conclusion: 'action_required', head_repository: { full_name: 'o/dreamports', owner: { login: 'o' } } },
+    ],
+  });
+  assert.equal(await publish({ api: stand.api, changed: [{ path: 'docs/STATUS.md', text: 'new' }], head: 'head', owner: 'o', repository: 'o/dreamports', sleep: async () => {} }), 9);
+  const approved = stand.calls.filter(call => call.path.endsWith('/approve')).map(call => call.path);
+  assert.deepEqual(approved, ['/actions/runs/1/approve', '/actions/runs/2/approve']);
+});

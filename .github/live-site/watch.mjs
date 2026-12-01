@@ -40,6 +40,7 @@ export async function watch({ problems, ask, committed, last = false, now = Date
 }
 
 const short = commit => (commit ? commit.slice(0, 7) : null);
+const VALID_COMMIT = /^[A-Za-z0-9-]{1,64}$/;
 
 /**
  * What's wrong with the live site, from its address: nothing to say when it's up to date with `head`, or when it was
@@ -59,7 +60,8 @@ export async function liveProblems(site, head, list, newer = async () => false) 
   const built = await read('/build.json');
   let from = null;
   try {
-    from = JSON.parse(built ?? '{}').commit ?? null;
+    const raw = JSON.parse(built ?? '{}').commit;
+    from = typeof raw === 'string' && VALID_COMMIT.test(raw) ? raw : null;
   } catch { /* a page that isn't the build's says nothing about it */ }
   if (from !== head) {
     if (from && await newer(from)) return [];
@@ -80,12 +82,14 @@ function alerts({ repository = process.env.GITHUB_REPOSITORY, api = process.env.
     if (!response.ok) throw new Error(`GitHub API ${method} ${path}: HTTP ${response.status}`);
     return response.json();
   };
-  const open = async () => (await github('/issues?state=open&labels=bug&per_page=100')).find(issue => issue.title === TITLE);
+  const open = async () => (await github('/issues?state=open&labels=bug&per_page=100'))
+    .find(issue => issue.title === TITLE && issue.user?.login === 'github-actions[bot]');
   return {
     // whether `later` is a commit that comes after `head` on main; a commit GitHub can't compare isn't
     newer: async (head, later) => {
+      if (!VALID_COMMIT.test(String(head)) || !VALID_COMMIT.test(String(later))) return false;
       try {
-        return (await github(`/compare/${head}...${later}`)).status === 'ahead';
+        return (await github(`/compare/${encodeURIComponent(head)}...${encodeURIComponent(later)}`)).status === 'ahead';
       } catch {
         return false;
       }

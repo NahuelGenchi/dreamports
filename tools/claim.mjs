@@ -24,7 +24,7 @@ export async function run(args) {
     } else if (/^#?\d+$/.test(arg) && number === null) number = Number(arg.replace('#', ''));
     else throw new Error(USAGE);
   }
-  if (number === null || (about !== null && !/^(issue|\d+)$/.test(about))) throw new Error(USAGE);
+  if (number === null || !/^[\w.-]+\/[\w.-]+$/.test(repository) || (about !== null && !/^(issue|\d+)$/.test(about))) throw new Error(USAGE);
 
   const started = Date.now();
   const found = await claim({ repository, number, about }, { api, sleep: ms => new Promise(resolve => setTimeout(resolve, ms)) });

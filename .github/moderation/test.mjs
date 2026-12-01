@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { DEEPSEEK, deepSeekAsker } from './deepseek.mjs';
 import { itemFrom } from './github.mjs';
+import { piecesOf } from './judge.mjs';
 import { messageFor } from './model.mjs';
 import { MOST_NOTE, NOTE_NAME, NOTE_PATH, canBeNote, nameProblems, noteProblems, parseNote, rulesFor } from './notes.mjs';
 import { checkRules, credentialIn, emailsIn, isGameFile, normalize, phonesIn } from './rules.mjs';
@@ -459,4 +460,31 @@ test('DeepSeek gets a limited number of checks and a limited time in a run', asy
   const late = deepSeek('allow');
   assert.equal(await deepSeekAsker('made-up', { ...late, budget: -1 }).ask(item('issue')), null);
   assert.equal(late.asked.length, 0);
+});
+
+test('moderation bypass defenses: claims scoping, entity/format/markdown obfuscation, userinfo, credentials, and long post chunking', () => {
+  // /claim bypass attempts must NOT qualify as claims commands
+  assert.ok(!isClaimsCommand({ ...item('issue-comment', 'pull-request'), text: '/claim' }));
+  assert.ok(!isClaimsCommand({ ...item('issue-comment'), text: '/claim https://vimm.net/vault/123' }));
+  assert.ok(!isClaimsCommand({ ...item('issue-comment'), text: '/claim\nGet ROMs at vimm.net' }));
+
+  // HTML entities, bidi/format chars, backslash escapes, and @ userinfo spoofing
+  assert.equal(rules('https://vimm&#46;net/vault/1').key, 'rom-site');
+  assert.equal(rules('https://vimm\u202E.net/vault/1').key, 'rom-site');
+  assert.equal(rules('[click](https://vimm\\.net/vault/1)').key, 'rom-site');
+  assert.ok(rules('https://github.com@evil.example/payload').hints.some(h => h.startsWith('link:')));
+  assert.equal(rules('https://someone.github.io/other-site/page').hints.length > 0, true, 'non-/dreamports/ path on author github.io is not exempted');
+  assert.equal(rules('https://someone.github.io/dreamports/sonic.gba').key, 'game-files', 'ROM file on author github.io is still caught');
+
+  // second credential after placeholder match is still caught
+  const fake = `ghp_${'x'.repeat(36)}`;
+  const real = ['gh', 'p_', 'aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3zA5'].join('');
+  assert.ok(credentialIn(`${fake} and ${real}`));
+
+  // long post is chunked with overlap so content hidden in the middle past 16k is still inspected
+  const mid = 'HIDDEN_MIDDLE_PAYLOAD';
+  const huge = `${'a'.repeat(12000)}\n${mid}\n${'b'.repeat(12000)}`;
+  const pieces = piecesOf({ ...item('issue'), text: huge });
+  assert.ok(pieces.length >= 2);
+  assert.ok(pieces.some(p => p.includes(mid)), 'middle of a 24k post is covered by chunking');
 });

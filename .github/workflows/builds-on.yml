@@ -57,8 +57,8 @@ jobs:
             if (other.number >= pull.number) continue;
             if ((await list(`/pulls/${other.number}/commits`)).some(commit => own.has(commit.sha))) bases.set(other.number, other);
           }
-          for (const [, number] of String(pull.body ?? '').matchAll(/^\s*builds on #(\d+)\b/gim)) {
-            const named = Number(number);
+          const namedNumbers = [...new Set([...String(pull.body ?? '').matchAll(/^\s*builds on #(\d+)\b/gim)].map(([, number]) => Number(number)))].slice(0, 20);
+          for (const named of namedNumbers) {
             if (named !== pull.number && !bases.has(named)) {
               const other = await api(`/pulls/${named}`);
               if (other) bases.set(named, other);

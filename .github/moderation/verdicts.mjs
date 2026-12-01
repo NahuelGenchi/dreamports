@@ -17,8 +17,10 @@ const MODEL = /^[a-z0-9][\w.-]{0,80}(?:\/[\w.-]{1,80}){1,2}$/;
 const TRUSTED = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
 export const accounts = setting => new Set(String(setting ?? '').toLowerCase().split(/[\s,]+/).filter(Boolean));
 export const isTrusted = (item, treatAsPublic) => TRUSTED.has(item.association) && !treatAsPublic.has(item.author.toLowerCase());
-// a comment for the claims workflow (docs/TEAMS.md), which the bot leaves to it
-export const isClaimsCommand = item => !['issue', 'pull-request', 'discussion'].includes(item.kind) && /^\s*\/(?:claim|release)\b/i.test(item.text ?? '');
+// a standalone comment for the claims workflow (docs/TEAMS.md), which runs only on issues, never PRs/discussions,
+// and never carries links, extra lines or payloads that could hide policy violations behind a /claim prefix
+export const isClaimsCommand = item => item.kind === 'issue-comment' && item.where === 'issue'
+  && /^\s*\/(?:claim|release)(?:[ \t]+[a-z0-9 .,!?'-]{1,40})?\s*$/i.test(item.text ?? '');
 
 // The model's answer: one key alone on its last line, which may be wrapped in quotes, backticks or bold, or follow
 // "Answer:". Anything else isn't an answer.

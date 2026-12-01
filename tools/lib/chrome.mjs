@@ -78,7 +78,9 @@ const QUIET = ['--js-flags=--optimize-for-size', '--disable-extensions', '--disa
 // would save 18 MB, and end the browser wherever they can't start, such as on GitHub's machines or with a dead DISPLAY
 // Several pages can play at once (prove), and the browser slows the timers of every page but the one in front, which
 // would hold back a game that waits on one, so no page is treated as being behind
+// Block all outbound network resolution in headless proof runs so untrusted game JS cannot exfiltrate local ROMs or files
 const UNSEEN = ['--headless=new', '--hide-scrollbars', '--mute-audio', '--disable-gpu', '--window-size=320,240',
+  '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
   '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', ...QUIET];
 
 /**

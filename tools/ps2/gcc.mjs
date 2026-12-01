@@ -69,7 +69,12 @@ export function zipFiles(zip) {
     const method = zip.readUInt16LE(at + 10), packed = zip.readUInt32LE(at + 20), nameLength = zip.readUInt16LE(at + 28);
     const name = zip.toString('latin1', at + 46, at + 46 + nameLength), local = zip.readUInt32LE(at + 42);
     const data = local + 30 + zip.readUInt16LE(local + 26) + zip.readUInt16LE(local + 28), bytes = zip.subarray(data, data + packed);
-    if (!name.endsWith('/')) files.set(name, method === 8 ? inflateRawSync(bytes) : bytes);
+    if (!name.endsWith('/')) {
+      if (!name || name.startsWith('/') || name.includes('\\') || name.includes('\0') || name.split('/').some(part => !part || part === '.' || part === '..')) {
+        throw new Error(`The .zip file has an unsafe entry path: ${name}`);
+      }
+      files.set(name, method === 8 ? inflateRawSync(bytes) : bytes);
+    }
     at += 46 + nameLength + zip.readUInt16LE(at + 30) + zip.readUInt16LE(at + 32);
   }
   return files;

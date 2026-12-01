@@ -13,6 +13,14 @@
 
 const ENCODED = name => name.replace(/[:\\]/g, c => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
 const latin1 = text => Uint8Array.from(text, c => c.charCodeAt(0) & 0xFF);
+const CONTROL = /[\x00-\x1f\x7f]/;
+
+/** Whether `path` is a safe relative memory card entry path under mc0/ or mc1/, with no traversal or control bytes. */
+export function validCardPath(path) {
+  if (typeof path !== 'string' || !path || CONTROL.test(path)) return false;
+  const parts = path.split('/');
+  return /^mc[01]$/.test(parts[0]) && parts.length >= 2 && parts.every(part => part && part !== '.' && part !== '..');
+}
 
 /**
  * The cards as bytes, from their entries: each { path, bytes }, `path` as "mc0/BASLUS-00000/DATA", `bytes` a file's
@@ -21,8 +29,8 @@ const latin1 = text => Uint8Array.from(text, c => c.charCodeAt(0) & 0xFF);
 export function cardBytes(entries) {
   const tree = { folders: new Map() };
   for (const { path, bytes } of entries) {
+    if (!validCardPath(path)) throw new Error(`A memory card's entry is "mc0/..." or "mc1/...", and "${path}" isn't one.`);
     const parts = path.split('/');
-    if (!/^mc[01]$/.test(parts[0]) || parts.length < 2 || parts.some(part => !part)) throw new Error(`A memory card's entry is "mc0/..." or "mc1/...", and "${path}" isn't one.`);
     let at = tree;
     for (const [i, part] of parts.entries()) {
       if (!at.folders.has(part)) at.folders.set(part, { folders: new Map() });
@@ -56,15 +64,30 @@ export function cardBytes(entries) {
 export function cardEntries(bytes) {
   const entries = [];
   for (let at = 0; at < bytes.length;) {
-    if (at + 3 > bytes.length) throw new Error('The memory cards\' bytes end partway through an entry.');
+    if (bytes.length - at < 3) throw new Error('The memory cards\' bytes end partway through an entry.');
     const kind = String.fromCharCode(bytes[at]), length = bytes[at + 1] | bytes[at + 2] << 8;
-    const path = String.fromCharCode(...bytes.subarray(at + 3, at + 3 + length));
-    at += 3 + length;
+    at += 3;
+    if (length > bytes.length - at) throw new Error('The memory cards\' bytes end partway through an entry name.');
+    const path = String.fromCharCode(...bytes.subarray(at, at + length));
+    if (!validCardPath(path)) throw new Error(`The memory cards' bytes have an entry path they can't: ${path}.`);
+    at += length;
     if (kind === 'D') { entries.push({ path, folder: true, bytes: null }); continue; }
-    if (kind !== 'F' || at + 4 > bytes.length) throw new Error(`The memory cards' bytes have an entry of a kind they can't: ${kind} for ${path}.`);
+    if (kind !== 'F' || bytes.length - at < 4) throw new Error(`The memory cards' bytes have an entry of a kind they can't: ${kind} for ${path}.`);
     const size = (bytes[at] | bytes[at + 1] << 8 | bytes[at + 2] << 16 | bytes[at + 3] << 24) >>> 0;
-    entries.push({ path, folder: false, bytes: bytes.subarray(at + 4, at + 4 + size) });
-    at += 4 + size;
+    at += 4;
+    if (size > bytes.length - at) throw new Error(`The memory cards' bytes end partway through ${path}.`);
+    entries.push({ path, folder: false, bytes: bytes.subarray(at, at + size) });
+    at += size;
   }
   return entries;
+}
+
+/** Whether `bytes` is a valid memory card archive with safe paths and intact entry bounds. */
+export function validCardBytes(bytes) {
+  try {
+    cardEntries(bytes);
+    return true;
+  } catch {
+    return false;
+  }
 }
