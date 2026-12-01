@@ -81,12 +81,18 @@ function playedAt(version, commit) {
 
 /**
  * A progress.json's text without what each recording's saves came to, which no frame shows: a step that only changes
- * how a game saves changes no frame, and its proof still stands in for a clip.
+ * how a game saves changes no frame, and its proof still stands in for a clip. Nor do the instructions and branch ways
+ * there are to play, `played.total`, and what share of them was, which the ways the game's unreachable.json rules out
+ * take out of: what was played in matching frames, `played.played`, stays, as a frame that changes changes it (#2160).
  */
 export function framesOf(text) {
   try {
     const progress = JSON.parse(text);
     for (const row of Object.values(progress.recordings ?? {})) delete row.saves;
+    if (progress.played && typeof progress.played === 'object') {
+      delete progress.played.total;
+      delete progress.played.percent;
+    }
     return JSON.stringify(progress);
   } catch {
     return text;
