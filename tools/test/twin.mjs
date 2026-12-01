@@ -3,7 +3,9 @@
 // function at the address its comment names, and the reference emulator runs that as the original. The same C is the
 // twins, built on the console's kit as a game's are. Then the check has to say every twin leaves the same memory, and
 // has to find each twin the test spoils: a `>` turned to `>=`, found only because what the function reads is changed;
-// a byte written to the kit's video memory as if it were plain memory, where the kit does what the hardware would; a
+// a byte written to the kit's video memory as if it were plain memory, where the kit does what the hardware would,
+// though a byte written through a pointer that leads into the palette, video memory or the sprites' list, as the
+// check can make one, lands as the console lands it; a
 // function reached only through a pointer; a function that divides through the BIOS, followed there and back; a twin
 // that never comes back, stopped and not hung; a function whose ways two runs take between them, and neither alone,
 // proven over both, of which a run that differs is no part; the call a twin differs at, kept with the memory it
@@ -34,7 +36,7 @@ import { withBuildTools } from '../gba/build.mjs';
 import { buildCompilers, isCompilerBuilt } from '../gba/agbcc.mjs';
 import { twinsHeader } from '../lib/c.mjs';
 import { addressFinder, matchFile, runIn, throughOf, twinsIn } from '../gba/match.mjs';
-import { armIn, checkFile, ensureCaller, givesBackUsed, openCaller, openOriginal, sourceFor } from '../gba/twin.mjs';
+import { armIn, checkFile, ensureCaller, givesBackUsed, openBuild, openCaller, openOriginal, sourceFor } from '../gba/twin.mjs';
 import { typesOfFile } from '../gba/twin-shapes.mjs';
 import { IMAGE, inImage } from '../gba/twin-memory.mjs';
 import { callsFolder, keepCall, readCall } from '../lib/twin-calls.mjs';
@@ -229,6 +231,22 @@ try {
   const sprite = await checking(program(['VIDEO8(SPRITE_TILES + at, colour);', 'gba_vram[SPRITE_TILES - TILES + at] = colour;']));
   check(sprite.by.Paint?.kind === 'differs' && /at 0x060100[0-9A-F]{2}, in the video memory/.test(sprite.by.Paint.line), `and one that writes a sprite's tile differs, as the console drops it: ${sprite.by.Paint?.line}`);
   check(sameBut(plain, ['Paint']) && sameBut(sprite, ['Paint']), 'and every other twin is still the same');
+
+  console.log('A byte written through a pointer into the palette, video memory or the sprites\' list:');
+  // the pointer the program keeps, led into each memory, and the frame, whose lowest byte is written there
+  const pointed = address => {
+    const image = Buffer.from(start);
+    image.writeUInt32LE(address, inImage(NAMED.get('gMark')));
+    image.writeUInt32LE(0x5A, inImage(NAMED.get('gFrame')));
+    return image;
+  };
+  const MARKS = [[0x05000011, 'the palette, which writes it to both bytes of its halfword'], [0x06000021, 'a background tile, which does the same'], [0x06010031, 'a sprite tile, which drops it'], [0x07000041, 'the sprites\' list, which drops it too']];
+  for (const [address, what] of MARKS) {
+    const marked = await checking(join(HERE, 'video.c'), { changes: false }, { start: pointed(address), only: VIDEO.Mark });
+    check(marked.by.Mark?.kind === 'same' && marked.by.Mark.compared === CALLS, `a twin that writes it as plain memory leaves what the console leaves at 0x0${address.toString(16).toUpperCase()}, in ${what}${marked.by.Mark?.kind === 'same' ? '' : `: ${marked.by.Mark?.line ?? marked.error}`}`);
+  }
+  const asWritten = await checking(join(HERE, 'video.c'), { changes: false }, { start: pointed(0x06000021), only: VIDEO.Mark, build: openBuild({ root: HERE, bytes: false }) });
+  check(asWritten.by.Mark?.kind === 'differs' && /at 0x0600002[01], in the video memory/.test(asWritten.by.Mark.line), `which a twin built to write it as written doesn't: ${asWritten.by.Mark?.line ?? asWritten.error}`);
 
   console.log('A register of the hardware, changed:');
   const shifted = await checking(join(HERE, 'register.c'));
