@@ -5,12 +5,12 @@
 
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { LOCAL, REPO } from '../lib/paths.mjs';
 import { buildJobs } from '../lib/jobs.mjs';
-import { WINDOWS_BUILD, windowsTools } from '../gba/windows.mjs';
+import { WINDOWS_BUILD, windowsBaseDir, windowsTools } from '../gba/windows.mjs';
 
 const FOLDER = join(LOCAL, 'libretro');
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -69,14 +69,14 @@ export function ensureOpenGl(core, log) {
   log(`Getting Mesa ${MESA.version}, which draws a console's 3D on the processor, about 66 MB, once…`);
   // fetched and unpacked by the curl and the tar that come with Windows, in a folder with a plain name, as a build's
   // tools are (../gba/windows.mjs), and of its own, as a build clears that one
-  const work = join(process.env.ProgramData ?? 'C:\\ProgramData', `dreamports-mesa-${process.pid}`), making = `${OPENGL}.making-${process.pid}`;
+  const base = windowsBaseDir();
+  mkdirSync(base, { recursive: true });
+  const work = mkdtempSync(join(base, 'dreamports-mesa-')), making = `${OPENGL}.making-${process.pid}`;
   const fromWindows = program => join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', program);
   const step = (what, program, args) => {
     const result = spawnSync(program, args, { cwd: work, stdio: ['ignore', 'ignore', 'pipe'], encoding: 'utf8' });
     if (result.status !== 0) throw new Error(`${what} failed: ${(result.stderr || result.error?.message || '').trim().split('\n').slice(-3).join(' ')}`);
   };
-  rmSync(work, { recursive: true, force: true });
-  mkdirSync(work, { recursive: true });
   try {
     step('Getting Mesa', fromWindows('curl.exe'), ['--fail', '--silent', '--show-error', '--location', '--retry', '3', '--output', 'mesa.7z', MESA.url]);
     // a wrong file is never unpacked

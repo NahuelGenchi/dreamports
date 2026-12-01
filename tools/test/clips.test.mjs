@@ -10,7 +10,7 @@ import { test } from 'node:test';
 import { CLIP_FRAMES, baseWithMerge, changedText, clipLinks, clipProblems, clipsToShow, clipWindow, firstChanged, gameAt, gamesChanged, gamesShownIn, newFramesIn, recordingHash, stepClips } from '../lib/clips.mjs';
 import { pathsOf } from '../../.github/first-entry/rules.mjs';
 import { readRecording } from '../lib/recording.mjs';
-import { checkClips } from '../clips-check.mjs';
+import { checkClips, safeFetchUrl } from '../clips-check.mjs';
 
 const RECORDING = '{"about": "A, then nothing.", "frames": 2000, "held": [[0, []]]}\n';
 const FILE = 'games/a-game/proof/recordings/a-test.json';
@@ -323,4 +323,19 @@ test('ready says when no clip of what the step changed keeps the rules, before a
   // a report of a recording that changed since, or that's gone, says nothing
   assert.deepEqual(stepClips([named('still', { same: 295 })], () => '{}').changed, 0);
   assert.deepEqual(stepClips([named('still', { same: 295 })], () => null).changed, 0);
+});
+
+test('clips-check refuses non-HTTPS, loopback, metadata, private IP, and userinfo URLs', () => {
+  assert.ok(safeFetchUrl('https://github.com/user-attachments/assets/abc'));
+  for (const bad of [
+    'http://example.com/clip.mp4',
+    'https://127.0.0.1/clip.mp4',
+    'https://localhost/clip.mp4',
+    'https://169.254.169.254/latest/meta-data/',
+    'https://10.0.0.1/internal',
+    'https://192.168.1.1/router',
+    'https://172.16.0.1/internal',
+    'https://[::1]/loopback',
+    'https://user:pass@example.com/clip.mp4',
+  ]) assert.equal(safeFetchUrl(bad), null, bad);
 });

@@ -109,6 +109,9 @@ export async function ensureSnGcc(version, log = console.log) {
     for (const [name, bytes] of files) {
       const path = name.replace(/^\.\//, '');
       if (!KEPT.test(path)) continue;
+      if (path.startsWith('/') || path.includes('\\') || path.split('/').some(part => !part || part === '.' || part === '..')) {
+        throw new Error(`SN Systems' GCC archive has an unsafe entry path: ${path}`);
+      }
       mkdirSync(dirname(join(making, path)), { recursive: true });
       writeFileSync(join(making, path), bytes);
     }

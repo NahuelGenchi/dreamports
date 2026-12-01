@@ -16,7 +16,8 @@ const headers = () => ({
 
 // a REST call: its answer, true for an empty one, and null for a GET of something that isn't there
 export async function api(path, method = 'GET', body) {
-  const response = await fetch(path.startsWith('https:') ? path : root + path, {
+  const target = path.startsWith('https://api.github.com/') ? path : path.startsWith('/') ? root + path : (() => { throw new Error(`Refused unexpected API URL: ${path}`); })();
+  const response = await fetch(target, {
     method, headers: headers(), signal: AbortSignal.timeout(30000),
     ...(body === undefined ? {} : { body: JSON.stringify(body) })
   });

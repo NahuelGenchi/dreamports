@@ -22,6 +22,60 @@ import { recordingsAt, showsProofs, standProblems, stepProofs } from './lib/prov
 import { REPO } from './lib/paths.mjs';
 
 const MOST = { mp4: 2_200_000, json: 64_000 };
+const MAX_LINKS = 30;
+const MAX_REDIRECTS = 3;
+
+/** Whether `raw` is an HTTPS URL pointing to a public hostname (not loopback, private, or link-local). */
+export function safeFetchUrl(raw) {
+  let url;
+  try {
+    url = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'https:' || url.username || url.password) return null;
+  const host = url.hostname.toLowerCase().replace(/\.$/, '');
+  if (!host || host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) return null;
+  // IPv6 literals or private/loopback/link-local IPv4 addresses
+  if (host.startsWith('[') || host.includes(':')) return null;
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (v4) {
+    const [a, b] = [Number(v4[1]), Number(v4[2])];
+    if (a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || a >= 224) return null;
+  }
+  if (/^\d+$/.test(host) || /^0x[0-9a-f]+$/i.test(host)) return null;
+  return url;
+}
+
+async function readLimited(response, most) {
+  const declared = Number(response.headers.get('content-length'));
+  if (Number.isFinite(declared) && declared > most) {
+    await response.body?.cancel?.().catch(() => {});
+    return null;
+  }
+  if (!response.body) {
+    const bytes = Buffer.from(await response.arrayBuffer());
+    return bytes.length > most ? null : bytes;
+  }
+  const reader = response.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > most) {
+        await reader.cancel().catch(() => {});
+        return null;
+      }
+      chunks.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength));
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks, total);
+}
 
 /** Every problem with the clips a text links, as sentences, with `fetched(url, most)` for their bytes or null, and in
  * `games` the games whose code or recordings the pull request changes, which main has already. `stepOf(game)` says
@@ -34,6 +88,9 @@ export async function checkClips(text, { fetched = download, read = path => read
   const videos = links.filter(link => link.endsWith('.mp4'));
   const records = [...new Set(recordLinks(text))];
   const problems = [];
+  if (videos.length + records.length > MAX_LINKS) {
+    return [`It links ${videos.length + records.length} clips and proof records, and a pull request may link at most ${MAX_LINKS}.`];
+  }
   for (const game of games) {
     if (videos.some(link => link.includes(`/clips/${game}/`))) continue;
     // with no clip, the record of its proof stands in, for every version whose code it changes, when it changes no frame
@@ -108,11 +165,30 @@ function readRecording(path) {
 async function download(url, most) {
   for (let tries = 0; tries < 3; tries++) {
     try {
-      const response = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(20_000) });
-      if (response.status === 404) return null;
-      if (!response.ok) throw new Error(String(response.status));
-      const bytes = Buffer.from(await response.arrayBuffer());
-      return bytes.length > most ? null : bytes;
+      let current = safeFetchUrl(url);
+      if (!current) return null;
+      let response;
+      for (let hops = 0; ; hops++) {
+        response = await fetch(current.href, { redirect: 'manual', signal: AbortSignal.timeout(20_000) });
+        if (response.status >= 300 && response.status < 400) {
+          const location = response.headers.get('location');
+          await response.body?.cancel?.().catch(() => {});
+          if (!location || hops >= MAX_REDIRECTS) return null;
+          current = safeFetchUrl(new URL(location, current).href);
+          if (!current) return null;
+          continue;
+        }
+        break;
+      }
+      if (response.status === 404) {
+        await response.body?.cancel?.().catch(() => {});
+        return null;
+      }
+      if (!response.ok) {
+        await response.body?.cancel?.().catch(() => {});
+        throw new Error(String(response.status));
+      }
+      return await readLimited(response, most);
     } catch {
       await new Promise(done => setTimeout(done, 3000 * (tries + 1)));
     }

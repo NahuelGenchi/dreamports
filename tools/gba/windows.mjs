@@ -10,9 +10,18 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 
+// Prefer a per-user ASCII path (%LOCALAPPDATA%\dreamports) over shared C:\ProgramData to avoid local-user hijacking;
+// fall back to ProgramData only when the user's own profile path holds non-ASCII characters or spaces MinGW/Make can't read.
+export function windowsBaseDir(env = process.env) {
+  const local = env.LOCALAPPDATA;
+  if (local && /^[A-Za-z0-9._:\\-]+$/.test(local)) return join(local, 'dreamports');
+  return env.ProgramData ?? 'C:\\ProgramData';
+}
+
+const BASE = windowsBaseDir();
 // DP_WINDOWS_BUILD names another, for someone who builds two things at once, as each build empties this folder first
-export const WINDOWS_BUILD = process.env.DP_WINDOWS_BUILD || join(process.env.ProgramData ?? 'C:\\ProgramData', 'dreamports-build');
-export const WINDOWS_COMPILER = join(process.env.ProgramData ?? 'C:\\ProgramData', 'dreamports-compiler');
+export const WINDOWS_BUILD = process.env.DP_WINDOWS_BUILD || join(BASE, 'dreamports-build');
+export const WINDOWS_COMPILER = join(BASE, 'dreamports-compiler');
 
 const COMPILER = {
   name: 'w64devkit 2.10.1',

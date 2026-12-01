@@ -239,3 +239,13 @@ test('a folder that can\'t be a kit\'s, or a label that\'s something else\'s, is
   assert.match(site.issues[1].comments[0].body, /`kit-one` is already one of the repository's labels, for something else/);
   assert.equal(site.issues.length, 2, 'no kit\'s issue was opened for either');
 });
+
+test('a non-bot user cannot spoof a kit holder issue or inject markdown into console names', async () => {
+  const spoofed = { number: 1, state: 'open', title: 'Kit: Mega Drive', body: '### Kit folder\n\nmd\n', user: { login: 'attacker' } };
+  assert.equal(holdsKitTasks(spoofed), false);
+  assert.equal(kitsIn([spoofed]).get('md').home, null);
+  const botHome = { ...spoofed, user: { login: BOT } };
+  assert.equal(holdsKitTasks(botHome), true);
+  assert.equal(kitsIn([botHome]).get('md').home.number, 1);
+  assert.equal(consoleOf({ body: '### Console\n\n[Mega](https://evil.example) @everyone `md`\nsecond line\n' }), 'Mega(https://evil.example) everyone md'.replace(/https?:\/\/\S*/g, '').replace(/\s+/g, ' ').trim());
+});

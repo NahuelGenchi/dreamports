@@ -374,6 +374,14 @@ function answerer({ original }, play, { live = null, choosing = false, touch = (
   const allButtons = Object.values(KEY).reduce((all, bit) => all | bit, 0);
   // the moments are found once at a time, however often the page asks
   let finding = null;
+  const mutatingAllowed = request => {
+    if (request.method !== 'POST') return false;
+    const site = request.headers['sec-fetch-site'];
+    if (site && site !== 'same-origin') return false;
+    const origin = request.headers.origin;
+    if (origin && request.headers.host && origin !== `http://${request.headers.host}`) return false;
+    return true;
+  };
   return async (request, response, path) => {
     if (!path.startsWith('/capture/')) return false;
     const step = path.slice('/capture/'.length);
@@ -384,6 +392,7 @@ function answerer({ original }, play, { live = null, choosing = false, touch = (
     } else if (step === 'state') {
       json(response, { idle: idle(), finding: play.finding });
     } else if (step === 'stop') {
+      if (!mutatingAllowed(request)) { response.writeHead(403); response.end('Forbidden'); return true; }
       json(response, true);
       stop();
     } else if (step === 'frame') {
@@ -407,6 +416,7 @@ function answerer({ original }, play, { live = null, choosing = false, touch = (
         }
       }
     } else if (step === 'finish') {
+      if (!mutatingAllowed(request)) { response.writeHead(403); response.end('Forbidden'); return true; }
       touch();
       // the page is told what stopped it, in a sentence, and goes on: an error here once ended the tool, and left the
       // window on "Finding the best moments…" for good (#2133)
@@ -424,13 +434,18 @@ function answerer({ original }, play, { live = null, choosing = false, touch = (
     } else if (step === 'moments') {
       json(response, play.moments.map(listed));
     } else if (step.startsWith('moment/')) {
-      const moment = play.moments[Number(step.slice('moment/'.length))];
+      const index = Number(step.slice('moment/'.length));
+      if (!Number.isInteger(index) || index < 0 || index >= play.moments.length) { response.writeHead(404); response.end('Not found'); return true; }
+      const moment = play.moments[index];
       response.writeHead(200, { 'content-type': 'application/octet-stream', 'cache-control': 'no-store' });
       for (const picture of moment.pictures) response.write(Buffer.from(picture.buffer, picture.byteOffset, picture.byteLength));
       response.end();
     } else if (step.startsWith('choose/')) {
+      if (!mutatingAllowed(request)) { response.writeHead(403); response.end('Forbidden'); return true; }
+      const index = Number(step.slice('choose/'.length));
+      if (!Number.isInteger(index) || index < 0 || index >= play.moments.length) { response.writeHead(400); response.end('Bad request'); return true; }
       json(response, true);
-      choose(Number(step.slice('choose/'.length)));
+      choose(index);
     } else {
       return false;
     }
@@ -498,7 +513,7 @@ function options(args) {
     else if (arg.startsWith('--') || found.game) throw new Error(USAGE);
     else found.game = arg;
   }
-  if (!found.game || !found.repository || (found.mode === 'from' && !found.file)) throw new Error(USAGE);
+  if (!found.game || !found.repository || !/^[\w.-]+\/[\w.-]+$/.test(found.repository) || (found.mode === 'from' && !found.file)) throw new Error(USAGE);
   return found;
 }
 

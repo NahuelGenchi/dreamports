@@ -23,6 +23,12 @@ for (const root of [document, ...[...document.querySelectorAll('template')].map(
 
 const controlOf = (e: Event) => (e.target as Element).closest?.<HTMLElement>('a[data-href]');
 
+const openBlank = (href: string) => {
+  const opened = window.open(href, '_blank', 'noopener');
+  if (opened) opened.opener = null;
+  return opened;
+};
+
 // What a link does by itself when it's pressed, unless the launcher has already taken care of the press. These listen
 // on the window, so they hear it last. In the Home Screen app on an iPhone or iPad, one of the site's files opens apart
 // from the app, as a link with a modifier does, since it has no way back of its own (steps.js), or as a step in the
@@ -31,14 +37,14 @@ addEventListener('click', (e) => {
   const a = controlOf(e);
   if (!a || e.defaultPrevented) return;
   const href = a.dataset.href!;
-  if (e.ctrlKey || e.metaKey || e.shiftKey) window.open(href, '_blank');
+  if (e.ctrlKey || e.metaKey || e.shiftKey) openBlank(href);
   else if (!addsSteps && ownFile(href)) {
-    if (!window.open(href, '_blank')) goTo(href);
+    if (!openBlank(href)) goTo(href);
   } else goTo(href);
 });
 addEventListener('auxclick', (e) => {
   const a = controlOf(e);
-  if (a && e.button === 1 && !e.defaultPrevented) window.open(a.dataset.href, '_blank');
+  if (a && e.button === 1 && !e.defaultPrevented && a.dataset.href) openBlank(a.dataset.href);
 });
 addEventListener('keydown', (e) => {
   const a = controlOf(e);

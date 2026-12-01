@@ -160,7 +160,7 @@ export function readReport(sent) {
   if (!sent || typeof sent !== 'object') return 'It isn’t a report.';
   const { game, reason, start = '', keptSave = false, saves = [], frames, buttons, held } = /** @type {Record<string, unknown>} */ (sent);
   if (typeof game !== 'string' || game.length > 80 || !VERSION.test(game)) return 'It names no game.';
-  if (typeof reason !== 'string' || !(reason in REASONS)) return 'It gives no reason.';
+  if (typeof reason !== 'string' || !Object.hasOwn(REASONS, reason)) return 'It gives no reason.';
   if (typeof start !== 'string' || !START.test(start)) return 'Its start point isn’t one.';
   if (typeof keptSave !== 'boolean') return 'It isn’t a report.';
   if (typeof frames !== 'number' || !Number.isInteger(frames) || frames < FEWEST_FRAMES) return 'It’s too short to show anything: play a little longer first.';

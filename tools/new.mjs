@@ -46,7 +46,7 @@ export async function run(args) {
   const at = args.indexOf('--repo');
   const repository = at >= 0 ? args[at + 1] : UPSTREAM;
   const game = args.find((a, i) => !a.startsWith('--') && (at < 0 || i !== at + 1));
-  if (!game || !repository) throw new Error(USAGE);
+  if (!game || !repository || !/^[\w.-]+\/[\w.-]+$/.test(repository)) throw new Error(USAGE);
   const { game: base, language } = versionOf(game);
   // a version has no original of its own until its page is there, which this writes
   const original = readOriginal(base);

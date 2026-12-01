@@ -21,6 +21,8 @@ import { builtOn, finishMerge, holding, isHolding, keepMainsTable, merging, newG
 // a new process each, as the merge may have just changed the tools themselves
 const tool = (...args) => spawnSync(process.execPath, [join(REPO, 'tools', 'dp.mjs'), ...args], { cwd: REPO, stdio: 'inherit' }).status === 0;
 
+const PRIVILEGED = /^(?:tools\/|kit\/|\.github\/|src\/|worker\/|package(?:-lock)?\.json$|astro\.config\.|wrangler\.)/;
+
 /** The game and the branch to merge, from the command's words. */
 export function optionsOf(args) {
   const at = args.indexOf('--base');
@@ -30,7 +32,8 @@ export function optionsOf(args) {
 
 export async function run(args) {
   const { game, base } = optionsOf(args);
-  if (!game || !base) throw new Error('Usage: npm run dp -- update <game> [--base <branch>]');
+  const allowTools = args.includes('--allow-tools');
+  if (!game || !base) throw new Error('Usage: npm run dp -- update <game> [--base <branch>] [--allow-tools]');
 
   const names = remotes().map(remote => remote.name);
   const remote = names.includes('upstream') ? 'upstream' : 'origin';
@@ -40,7 +43,25 @@ export async function run(args) {
   const git = args => spawnSync('git', args, { cwd: REPO, encoding: 'utf8' });
 
   // Brings one commit in, as the start of this file says: nothing when the branch has it, or how it stopped.
-  const bring = (target, name, message = `Merge ${name}`) => {
+  const bring = (target, name, message = `Merge ${name}`, { unreviewed = false } = {}) => {
+    if (unreviewed) {
+      const raw = git(['diff', '--raw', '-z', '--no-renames', `HEAD...${target}`]).stdout ?? '';
+      const entries = raw.split('\0').filter(Boolean);
+      const links = [], privileged = [];
+      for (let i = 0; i + 1 < entries.length; i += 2) {
+        const mode = entries[i].split(' ')[1], file = entries[i + 1];
+        if (mode === '120000' || mode === '160000') links.push(file);
+        if (PRIVILEGED.test(file)) privileged.push(file);
+      }
+      if (links.length) {
+        console.log(`Stopped before merging ${name}: it contains symlinks or submodules (${links.slice(0, 8).join(', ')}).`);
+        return 1;
+      }
+      if (privileged.length && !allowTools) {
+        console.log(`Stopped before merging unreviewed PR ${name}: it changes files that run on your computer (${privileged.slice(0, 8).join(', ')}). Review it first, then run update again with --allow-tools if you trust it.`);
+        return 1;
+      }
+    }
     const { upToDate, conflicts } = startMerge(REPO, target);
     if (upToDate) return null;
     if (conflicts.length) {
@@ -91,7 +112,7 @@ export async function run(args) {
   }
   const numbers = pulls => pulls.map(pull => `#${pull.number}`).join(' and ');
   // a pull request under the branch, as bring takes it: its merge is named so that builtOn knows it again
-  const under = pull => [pull.head, `#${pull.number}`, `Merge #${pull.number}, which this branch is built on`];
+  const under = pull => [pull.head, `#${pull.number}`, `Merge #${pull.number}, which this branch is built on`, { unreviewed: !pull.inMain }];
   let merged = false;
   // each in turn, stopping at the first that can't be finished: null when all of them are in
   const all = targets => {

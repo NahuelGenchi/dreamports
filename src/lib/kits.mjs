@@ -11,6 +11,21 @@ export const KIT_TEXT = 'What a console\'s games share, in kit/, which one perso
 
 const NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const LABEL = /^kit-([a-z0-9]+(?:-[a-z0-9]+)*)$/;
+const TRUSTED_HOLDER_ROLES = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
+
+// Keep untrusted form strings to a single safe plain-text line (no markdown links, mentions, tags, or URLs).
+function cleanName(text) {
+  const line = String(text ?? '').split(/\r?\n/)[0]
+    .replace(/https?:\/\/\S*/gi, '')
+    .replace(/:\/\//g, '')
+    .replace(/[`<>@[\]#*_\\\x00-\x1f\x7f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 60);
+  return line || null;
+}
+
+const isTrustedHolder = issue => issue?.user?.login === 'github-actions[bot]' || TRUSTED_HOLDER_ROLES.has(issue?.author_association);
 
 // a field of an issue form: the text under its "### <label>" heading, or null when it's empty
 function fieldOf(body, label) {
@@ -48,11 +63,11 @@ export function kitOf(issue) {
 
 /** The console an issue's form names, such as Mega Drive, or the one its kit's label says, or null. */
 export function consoleOf(issue) {
-  const named = fieldOf(issue?.body, 'Console');
-  if (named) return named.split('\n')[0].trim();
+  const named = cleanName(fieldOf(issue?.body, 'Console'));
+  if (named) return named;
   for (const label of issue?.labels ?? []) {
     const found = /^The (.+?)(?:'s|') kit, in kit\//.exec(label.description ?? '');
-    if (found && LABEL.test(label.name ?? '')) return found[1];
+    if (found && LABEL.test(label.name ?? '')) return cleanName(found[1]);
   }
   return null;
 }
@@ -67,7 +82,7 @@ export const kitIssueText = (kit, console, repository) => [
 ].join('\n');
 
 /** Whether an issue is a kit's own, which holds its tasks and can't be claimed. */
-export const holdsKitTasks = issue => kitOf(issue) !== null && /^Kit:\s/i.test(issue?.title ?? '') && fieldOf(issue?.body, 'Done when') === null;
+export const holdsKitTasks = issue => isTrustedHolder(issue) && kitOf(issue) !== null && /^Kit:\s/i.test(issue?.title ?? '') && fieldOf(issue?.body, 'Done when') === null;
 
 /** A kit task's title and its text, as the Kit task form writes it, which the claims workflow reads by its headings. */
 export const kitTaskTitle = what => `Kit task: ${String(what).replace(/^Kit task:\s*/i, '').trim()}`;

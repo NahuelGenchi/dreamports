@@ -52,9 +52,6 @@ jobs:
         && (startsWith(github.event.comment.body, '/claim') || startsWith(github.event.comment.body, '/release')))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    env:
-      # the Deploy Hook that builds dreamports.net, kept in the repository's secrets
-      DEPLOY_HOOK: ${{ secrets.CLOUDFLARE_DEPLOY_HOOK }}
     steps:
       - name: Take find's rules from the default branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -106,6 +103,19 @@ jobs:
           }
 
           const BOT = 'github-actions[bot]';
+          const TRUSTED_HOLDER_ROLES = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
+          const isTrustedHolder = i => i.user?.login === BOT || TRUSTED_HOLDER_ROLES.has(i.author_association);
+          const inlineCode = text => String(text ?? '').replace(/[\r\n\t]+/g, ' ').replace(/[`\x00-\x1f\x7f]/g, '').trim().slice(0, 60) || '(empty)';
+          const cleanName = (text, fallback) => {
+            const line = String(text ?? '').split(/\r?\n/)[0]
+              .replace(/https?:\/\/\S*/gi, '')
+              .replace(/:\/\//g, '')
+              .replace(/[`<>@[\]#*_\\\x00-\x1f\x7f]/g, '')
+              .replace(/\s+/g, ' ')
+              .trim()
+              .slice(0, 60);
+            return line || fallback;
+          };
           // each answer ends with what it answers (a comment's id, the issue itself, or a quiet claim) and what it did
           const MARK = /<!-- dreamports-claims: answers=(\S+)(?: (granted|released)=(\S+))? -->/;
           const NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -143,7 +153,7 @@ jobs:
             return folders;
           }
           async function leadIssues() {
-            leads ??= (await list('/issues?state=open&sort=created&direction=asc')).filter(i => !i.pull_request && isNewDreamport(i));
+            leads ??= (await list('/issues?state=open&sort=created&direction=asc')).filter(i => !i.pull_request && isNewDreamport(i) && NAME.test(folderIn(i)));
             return leads;
           }
           // the issue that claims the game for its lead: the first open New Dreamport issue for it
@@ -176,8 +186,8 @@ jobs:
           function versionHomeOf(game, home, language) {
             const key = `${game}:${language}`;
             if (!versionHomes.has(key)) versionHomes.set(key, (async () => {
-              const found = (await under(home.number)).find(i => rules.languageOfIssue(i) === language)
-                ?? (await list(`/issues?state=open&labels=${encodeURIComponent(game)}`)).find(i => !i.pull_request && rules.languageOfIssue(i) === language && folderIn(i) === game);
+              const found = (await under(home.number)).find(i => isTrustedHolder(i) && rules.languageOfIssue(i) === language)
+                ?? (await list(`/issues?state=open&labels=${encodeURIComponent(game)}`)).find(i => !i.pull_request && isTrustedHolder(i) && rules.languageOfIssue(i) === language && folderIn(i) === game);
               const issue = found ?? await api('/issues', 'POST', {
                 title: rules.languageIssueTitle(await titleOf(game), language),
                 body: rules.languageIssueText(game, language),
@@ -209,6 +219,7 @@ jobs:
           async function stretchHomeOf(game, versionHome, language, address) {
             const stretch = rules.stretchOf(address);
             const its = i => {
+              if (!isTrustedHolder(i)) return false;
               const found = rules.stretchOfIssue(i);
               return found?.language === language && found.from === stretch.from && folderIn(i) === game;
             };
@@ -228,20 +239,21 @@ jobs:
           }
           // the game an issue is for: its form's folder, a game's label, or the game's issue it's under
           async function gameOf(issue) {
-            const named = folderIn(issue);
-            if (named !== null) return NAME.test(named) ? named : null;
             const games = await gameFolders(), claimed = (await leadIssues()).map(folderIn);
+            const known = name => NAME.test(name) && (games.has(name) || claimed.includes(name));
+            const named = folderIn(issue);
+            if (named !== null) return known(named) ? named : null;
             const labelled = issue.labels.map(l => l.name).find(l => games.has(l) || claimed.includes(l));
             if (labelled) return labelled;
             const parent = issue.parent_issue_url?.toLowerCase().startsWith(`${root}/issues/`.toLowerCase()) && await api(issue.parent_issue_url.slice(root.length));
             const game = parent && isNewDreamport(parent) ? folderIn(parent) : null;
-            return game && NAME.test(game) ? game : null;
+            return game && known(game) ? game : null;
           }
           async function titleOf(game) {
             const entry = await entryOf(game);
             if (entry?.title) return entry.title;
-            const named = field((await leadIssueOf(game))?.body, 'Game');
-            return named ? `${named.replace(/\s+Dreamport$/i, '')} Dreamport` : game;
+            const named = cleanName(field((await leadIssueOf(game))?.body, 'Game')?.replace(/\s+Dreamport$/i, ''), null);
+            return named ? `${named} Dreamport` : game;
           }
 
           async function ensureLabel(label, color, description) {
@@ -392,7 +404,7 @@ jobs:
           async function openKitTask(issue) {
             const user = issue.user.login, kit = kits.kitOf(issue);
             if (!kit) {
-              await answer(issue, 'issue', `@${user}, \`${kits.kitFolderIn(issue)}\` can't be a kit's folder: it's lowercase letters, numbers and single dashes, such as \`md\`. [The Kit task form](${form('kit-task.yml')}) starts it again.`);
+              await answer(issue, 'issue', `@${user}, \`${inlineCode(kits.kitFolderIn(issue))}\` can't be a kit's folder: it's lowercase letters, numbers and single dashes, such as \`md\`. [The Kit task form](${form('kit-task.yml')}) starts it again.`);
               return close(issue, 'not_planned');
             }
             const label = await api(`/labels/${encodeURIComponent(kits.kitLabel(kit))}`);
@@ -479,9 +491,9 @@ jobs:
           // a New Dreamport issue claims its game, unless something else already does
           async function openGame(issue) {
             const user = issue.user.login, game = folderIn(issue);
-            const named = field(issue.body, 'Game')?.replace(/\s+Dreamport$/i, '') ?? game;
+            const named = cleanName(field(issue.body, 'Game')?.replace(/\s+Dreamport$/i, ''), game);
             if (!NAME.test(game)) {
-              await answer(issue, 'issue', `@${user}, \`${game}\` can't be a game's folder: it's lowercase letters, numbers and single dashes, such as \`sonic-battle\`. [The New Dreamport form](${form('new-dreamport.yml')}) starts it again.`);
+              await answer(issue, 'issue', `@${user}, \`${inlineCode(game)}\` can't be a game's folder: it's lowercase letters, numbers and single dashes, such as \`sonic-battle\`. [The New Dreamport form](${form('new-dreamport.yml')}) starts it again.`);
               return close(issue, 'not_planned');
             }
             const label = await api(`/labels/${encodeURIComponent(game)}`);
@@ -552,7 +564,7 @@ jobs:
             const user = issue.user.login, game = folderIn(issue);
             const known = NAME.test(game) && ((await gameFolders()).has(game) || await leadIssueOf(game));
             if (!known) {
-              await answer(issue, 'issue', `@${user}, nobody is making a Dreamport of \`${game}\` yet, so it has no tasks. [The New Dreamport form](${form('new-dreamport.yml')}) starts one, and \`npm run dp -- find\` lists the games being made.`);
+              await answer(issue, 'issue', `@${user}, nobody is making a Dreamport of \`${inlineCode(game)}\` yet, so it has no tasks. [The New Dreamport form](${form('new-dreamport.yml')}) starts one, and \`npm run dp -- find\` lists the games being made.`);
               return close(issue, 'not_planned');
             }
             const title = await titleOf(game);
@@ -570,7 +582,7 @@ jobs:
             if (issue.state === 'open' && !answered.has('issue')) {
               if (isNewDreamport(issue)) await openGame(issue);
               else if (isTask(issue) && (ticked(issue) || !(await prepared(issue)))) await openTask(issue);
-              else if (folderIn(issue) === null && kits.kitFolderIn(issue) !== null && !kits.holdsKitTasks(issue)
+              else if (folderIn(issue) === null && kits.kitFolderIn(issue) !== null && field(issue.body, 'Done when') !== null && !kits.holdsKitTasks(issue)
                 && !(kits.kitOf(issue) && kitPrepared(issue, kits.kitOf(issue)))) await openKitTask(issue);
             }
             for (const comment of comments) {
@@ -590,7 +602,7 @@ jobs:
                 await answer(issue, about, `@${user}, this issue holds a kit's tasks, each under it, and isn't a task itself, so it can't be claimed: \`/claim\` on one of them takes it.`);
                 continue;
               }
-              if (kit) {
+              if (kit && issue.labels.some(l => l.name === kits.kitLabel(kit))) {
                 const name = await kitNameOf(kit, issue);
                 if (verb === 'claim') {
                   // any issue with the kit's label is one of its tasks, and gets the label of every kit's too
@@ -673,8 +685,12 @@ jobs:
           NODE
 
       - name: Build dreamports.net again, for its Make pages
-        if: steps.claims.outputs.changed == 'true' && env.DEPLOY_HOOK != ''
+        if: steps.claims.outputs.changed == 'true'
+        env:
+          # the Deploy Hook that builds dreamports.net, kept in the repository's secrets
+          DEPLOY_HOOK: ${{ secrets.CLOUDFLARE_DEPLOY_HOOK }}
         run: |
+          if [ -z "$DEPLOY_HOOK" ]; then exit 0; fi
           if curl --fail --silent --show-error --max-time 30 --output /dev/null --request POST "$DEPLOY_HOOK"; then
             echo 'Cloudflare is building dreamports.net again.' >> "$GITHUB_STEP_SUMMARY"
           else

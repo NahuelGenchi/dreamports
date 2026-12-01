@@ -6,12 +6,13 @@
 // names (kit/c/README.md). A game that started in C, with no JavaScript version, has no page of its own, so its address,
 // /play/<game>/, gets one that sends players on to its version's, /play/<game>/c/. The build stops and names every problem if a folder breaks one of the rules in
 // games/README.md, if a note breaks the rules for notes, or if the site grows past what Cloudflare's free plan takes.
-import { copyFile, lstat, mkdir, readdir, writeFile } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ENTRY } from '../lib/entries.mjs';
 import { LANGUAGES, OTHER_LANGUAGES, TRIALS } from '../lib/languages.mjs';
 import { checkNotes } from '../lib/notes.mjs';
+import { unsafeMarkdownIn } from '../lib/sanitize.mjs';
 
 // a game's folder name is its address: lowercase letters and numbers, with single dashes between them
 const NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -117,6 +118,10 @@ async function problemsWith(kind, folder, name, site) {
   const elsewhere = kind.page && OTHER_LANGUAGES.some((language) => paths.has(join(LANGUAGES[language].folder, 'index.html')));
   if (kind.page && !paths.has('index.html') && !elsewhere) problems.push(`${at}: It needs an index.html, the page the game starts from, or its version in C's, c/index.html.`);
   if (kind.page && !paths.has(ENTRY)) problems.push(`${at}: It needs its entry, ${ENTRY}, which says everything about it and makes its page on the site.`);
+  else if (kind.page && paths.has(ENTRY)) {
+    const entryText = await readFile(join(folder, name, ENTRY), 'utf8');
+    for (const problem of unsafeMarkdownIn(entryText)) problems.push(`${at}${ENTRY}: ${problem}`);
+  }
   // a version in another language is a page of its own, in the folder named after its language
   for (const language of kind.page ? OTHER_LANGUAGES : []) {
     const own = LANGUAGES[language].folder;
@@ -147,7 +152,7 @@ const sendOn = (to) => `<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>Dreamports</title>
-<script>location.replace(${JSON.stringify(to)} + location.search + location.hash)</script>
+<script src="/send-on.js" data-to="${to}"></script>
 <noscript><meta http-equiv="refresh" content="0; url=${to}"></noscript>
 <style>html { background: #000; }</style>
 </head>

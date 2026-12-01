@@ -15,11 +15,12 @@ const BODY = 'Written by the Readme workflow from the proof files on `main`, wit
 const TRIES = 5;
 /** The checks main requires, as the ruleset main checks names them, each the name of its workflow and of its job. */
 export const CHECKS = ['Check', 'Clips'];
+const APPROVED_WORKFLOWS = new Set([...CHECKS, 'Builds on']);
 // Check takes five to seven minutes, so it's asked every 20 seconds for up to 20 minutes
 const WAIT = { every: 20_000, polls: 60 };
 
 /** `api(path, method, body)` is GitHub's, `changed` the files as [{ path, text }], with text null for a file that's gone. Gives the pull request's number, or null with nothing to do. */
-export async function publish({ api, changed, head, owner, sleep = ms => new Promise(done => setTimeout(done, ms)) }) {
+export async function publish({ api, changed, head, owner, repository = null, sleep = ms => new Promise(done => setTimeout(done, ms)) }) {
   if (!changed.length) return null;
   const { object: { sha: main } } = await api('/git/ref/heads/main');
   // main moved since this was written, so a later run has the newer numbers
@@ -33,7 +34,7 @@ export async function publish({ api, changed, head, owner, sleep = ms => new Pro
   else await api('/git/refs', 'POST', { ref: `refs/heads/${BRANCH}`, sha: commit });
   const [open] = await api(`/pulls?state=open&head=${owner}:${BRANCH}`);
   const { number } = open ?? await api('/pulls', 'POST', { title: TITLE, head: BRANCH, base: 'main', body: BODY });
-  await approve({ api, commit, sleep });
+  await approve({ api, commit, owner, repository, sleep });
   await checked({ api, commit, sleep });
   // GitHub needs a moment before a new pull request can merge
   for (let tries = 1; ; tries++) {
@@ -49,10 +50,16 @@ export async function publish({ api, changed, head, owner, sleep = ms => new Pro
 
 /** Approves the runs GitHub holds on this workflow's own pull request at `commit`, once those of the checks main requires
  * are there, and throws when they never come. Each runs main's own workflow on a commit with only the table and maps. */
-export async function approve({ api, commit, sleep, wait = WAIT }) {
+export async function approve({ api, commit, owner = null, repository = null, sleep, wait = WAIT }) {
+  const fromThisRepo = run => {
+    const repo = run.head_repository?.full_name;
+    if (!repo) return true;
+    if (repository) return repo.toLowerCase() === repository.toLowerCase();
+    return !owner || run.head_repository?.owner?.login?.toLowerCase() === owner.toLowerCase();
+  };
   for (let poll = 1; ; poll++) {
     const { workflow_runs: runs = [] } = await api(`/actions/runs?head_sha=${commit}&event=pull_request&per_page=50`);
-    const ours = runs.filter(run => run.head_sha === commit && run.head_branch === BRANCH);
+    const ours = runs.filter(run => run.head_sha === commit && run.head_branch === BRANCH && APPROVED_WORKFLOWS.has(run.name) && fromThisRepo(run));
     for (const run of ours.filter(r => r.conclusion === 'action_required')) await api(`/actions/runs/${run.id}/approve`, 'POST');
     if (CHECKS.every(name => ours.some(run => run.name === name))) return;
     if (poll >= wait.polls) throw new Error(`GitHub started no ${CHECKS.filter(name => !ours.some(run => run.name === name)).join(' or ')} run on ${commit}, so nothing was merged.`);
@@ -98,6 +105,6 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   };
   const folder = process.cwd();
   const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: folder, encoding: 'utf8' }).trim();
-  const number = await publish({ api, changed: changedFiles(folder), head, owner: repository.split('/')[0] });
+  const number = await publish({ api, changed: changedFiles(folder), head, owner: repository.split('/')[0], repository });
   console.log(number ? `Merged #${number}.` : 'Nothing to put on main.');
 }

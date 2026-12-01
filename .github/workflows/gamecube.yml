@@ -54,6 +54,7 @@ on:
       - 'tools/lib/no-windows.mjs'
       - 'tools/lib/paths.mjs'
       - 'tools/lib/proof-files.mjs'
+      - 'tools/lib/read-copy.mjs'
       - 'tools/lib/run-reference.mjs'
       - 'tools/lib/taking.mjs'
       - 'tools/libretro/build.mjs'
@@ -126,6 +127,7 @@ on:
       - 'tools/lib/no-windows.mjs'
       - 'tools/lib/paths.mjs'
       - 'tools/lib/proof-files.mjs'
+      - 'tools/lib/read-copy.mjs'
       - 'tools/lib/run-reference.mjs'
       - 'tools/lib/taking.mjs'
       - 'tools/libretro/build.mjs'
@@ -242,7 +244,7 @@ jobs:
       - name: Dolphin, built from its makers' source
         run: npm run dp -- setup gamecube
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: steps.kept.outputs.cache-hit != 'true'
+        if: steps.kept.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
         with:
           path: .dreamports/libretro/dolphin_libretro-*
           key: dolphin-${{ runner.os }}-${{ runner.arch }}-${{ steps.core.outputs.name }}

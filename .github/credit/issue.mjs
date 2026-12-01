@@ -15,22 +15,23 @@ import { creditProblems } from './credit.mjs';
 export const MARK = '<!-- credit-check -->';
 
 /**
- * Each line of an issue that credits a coding agent, as sentences. `issue` is { title, body, pullRequest }, and
- * `comments` are { author, body, own }, all of them. The check's own comment, `own`, quotes the lines it found, so it's
- * left out: by who wrote it, never by its mark, which anyone can type.
+ * Each line of an issue that credits a coding agent, as location-only pointers (never quoting raw user text, so
+ * the bot can't be tricked into reposting links, abuse or credentials). `issue` is { title, body, pullRequest }, and
+ * `comments` are { author, body, own, minimized }, all of them. Minimized (hidden) comments and the check's own
+ * comment are left out.
  */
 export function issueCredits(issue, comments = []) {
   const texts = issue.pullRequest ? [] : [{ where: 'The title', text: issue.title }, { where: 'The description', text: issue.body }];
   for (const comment of comments) {
-    if (!comment.own) texts.push({ where: `A comment by ${comment.author}`, text: comment.body });
+    if (!comment.own && !comment.minimized) texts.push({ where: `A comment by \`${String(comment.author ?? 'someone').replace(/[`\r\n]/g, '')}\``, text: comment.body });
   }
-  return creditProblems(texts);
+  return creditProblems(texts, { quote: false });
 }
 
 /** The check's comment for these lines. */
 export function noteFor(problems) {
   return `${MARK}\nNothing public here credits a coding agent: anyone may use one, and what they post is theirs alone. `
-    + `Please edit ${problems.length === 1 ? 'this line' : 'these lines'} out:\n\n${problems.map(problem => `> ${problem}`).join('\n')}\n\n`
+    + `Please edit ${problems.length === 1 ? 'this line' : 'these lines'} out:\n\n${problems.map(problem => `- ${problem}`).join('\n')}\n\n`
     + 'This comment goes away by itself once they are gone.';
 }
 
@@ -54,6 +55,35 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     return response.status === 204 ? null : response.json();
   };
   const number = event.issue.number;
+  const [owner, repo] = process.env.GITHUB_REPOSITORY.split('/');
+  // Query comments through GraphQL too so minimized (moderated/hidden) comments are never resurfaced
+  const minimizedIds = new Set();
+  try {
+    let cursor = null;
+    for (;;) {
+      const gql = await fetch('https://api.github.com/graphql', {
+        method: 'POST', signal: AbortSignal.timeout(30_000),
+        headers: { Authorization: `Bearer ${process.env.GH_TOKEN}`, Accept: 'application/vnd.github+json', 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          query: `query($owner: String!, $repo: String!, $number: Int!, $after: String) {
+            repository(owner: $owner, name: $repo) {
+              issueOrPullRequest(number: $number) {
+                ... on Issue { comments(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { databaseId isMinimized } } }
+                ... on PullRequest { comments(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { databaseId isMinimized } } }
+              }
+            }
+          }`,
+          variables: { owner, repo, number, after: cursor },
+        }),
+      });
+      if (!gql.ok) break;
+      const page = (await gql.json())?.data?.repository?.issueOrPullRequest?.comments;
+      if (!page) break;
+      for (const node of page.nodes ?? []) if (node?.isMinimized && node.databaseId) minimizedIds.add(node.databaseId);
+      if (!page.pageInfo?.hasNextPage) break;
+      cursor = page.pageInfo.endCursor;
+    }
+  } catch { /* fall back to REST list if GraphQL unavailable */ }
   // the issue as it is now, as the event may be older than its last edit
   const issue = await api(`/issues/${number}`);
   const comments = [];
@@ -63,7 +93,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     if (batch.length < 100) break;
   }
   const kept = comments.find(comment => comment.body?.includes(MARK) && comment.user?.type === 'Bot') ?? null;
-  const problems = issueCredits({ title: issue.title, body: issue.body, pullRequest: Boolean(issue.pull_request) }, comments.map(comment => ({ author: comment.user?.login ?? 'someone', body: comment.body, own: comment.id === kept?.id })));
+  const problems = issueCredits({ title: issue.title, body: issue.body, pullRequest: Boolean(issue.pull_request) }, comments.map(comment => ({
+    author: comment.user?.login ?? 'someone',
+    body: comment.body,
+    own: comment.id === kept?.id,
+    minimized: minimizedIds.has(comment.id),
+  })));
   const doing = whatToDo(problems, kept);
   if (doing === 'post') await api(`/issues/${number}/comments`, 'POST', { body: noteFor(problems) });
   if (doing === 'update') await api(`/issues/comments/${kept.id}`, 'PATCH', { body: noteFor(problems) });

@@ -44,10 +44,12 @@ for (const game of await getGames()) {
         <div class="pf-ways">
           {
             ways.map(([way, name], i) => (
-              <a class="btn btn--alt pf-way" href={`/api/oauth/${way}/start`} data-way={way} autofocus={i === 0}>
-                <WayIcon way={way} />
-                <span>Continue with {name}</span>
-              </a>
+              <form class="pf-way-form" method="POST" action={`/api/oauth/${way}/start`}>
+                <button type="submit" class="btn btn--alt pf-way" data-way={way} autofocus={i === 0}>
+                  <WayIcon way={way} />
+                  <span>Continue with {name}</span>
+                </button>
+              </form>
             ))
           }
         </div>
@@ -111,9 +113,11 @@ for (const game of await getGames()) {
                   </span>
                   <span class="set-desc" data-desc />
                 </div>
-                <a class="btn btn--alt" href={`/api/oauth/${way}/start?link`} data-link>
-                  Link
-                </a>
+                <form class="pf-way-form" method="POST" action={`/api/oauth/${way}/start?link`}>
+                  <button type="submit" class="btn btn--alt" data-link>
+                    Link
+                  </button>
+                </form>
                 <button type="button" class="btn btn--alt" data-unlink hidden>
                   Unlink
                 </button>

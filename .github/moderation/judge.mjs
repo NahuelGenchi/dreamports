@@ -17,8 +17,8 @@ import { deepSeekAsker } from './deepseek.mjs';
 import { LIMIT, openCodeAsker } from './model.mjs';
 
 const MINUTE = 60000, HOUR = 60 * MINUTE;
-const folder = join(process.env.RUNNER_TEMP, 'moderation');
-const posts = join(folder, 'posts.json');
+const folder = process.env.RUNNER_TEMP ? join(process.env.RUNNER_TEMP, 'moderation') : '';
+const posts = folder ? join(folder, 'posts.json') : '';
 const sweep = ['schedule', 'workflow_dispatch'].includes(process.env.GITHUB_EVENT_NAME);
 const read = file => JSON.parse(readFileSync(file, 'utf8'));
 
@@ -91,9 +91,24 @@ async function savePosts(wanted, { since = null, pushed = false } = {}) {
   console.log(`Read ${checked.length} of ${wanted.length} posts${since ? `, with the comments on code and reviews since ${since}` : ''}.`);
 }
 
-// a post's text and its notes, each after its file's path, as many at a time as a model reads whole
-function piecesOf(item) {
-  const pieces = [item.text];
+// a post's text (split into overlapping <= LIMIT pieces so long posts have no middle blind spot) and its notes,
+// each after its file's path, as many at a time as a model reads whole
+const OVERLAP = 500, MAX_TEXT_PIECES = 6;
+export function piecesOf(item) {
+  const raw = String(item.text ?? '');
+  const pieces = [];
+  if (raw.length <= LIMIT) {
+    pieces.push(raw);
+  } else {
+    const step = LIMIT - OVERLAP;
+    for (let at = 0; at < raw.length && pieces.length < MAX_TEXT_PIECES; at += step) {
+      pieces.push(raw.slice(at, at + LIMIT));
+      if (at + LIMIT >= raw.length) break;
+    }
+    if (pieces.length === MAX_TEXT_PIECES && raw.length > (MAX_TEXT_PIECES - 1) * step + LIMIT) {
+      pieces.push(raw.slice(-LIMIT));
+    }
+  }
   for (const note of item.notes ?? []) {
     const text = `${note.path}\n${note.text}`;
     if (pieces.at(-1).length + text.length > LIMIT) pieces.push(text);
@@ -184,5 +199,7 @@ async function askDeepSeek() {
 }
 
 const steps = { fetch: readPosts, 'fetch-waiting': readWaiting, judge: () => judgePosts(openCodeAsker(process.env.MODERATION_MODELS)), ask: askDeepSeek };
-if (!steps[process.argv[2]]) throw new Error(`judge.mjs runs one step: ${Object.keys(steps).join(', ')}.`);
-await steps[process.argv[2]]();
+if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replaceAll('\\', '/'))) {
+  if (!steps[process.argv[2]]) throw new Error(`judge.mjs runs one step: ${Object.keys(steps).join(', ')}.`);
+  await steps[process.argv[2]]();
+}
