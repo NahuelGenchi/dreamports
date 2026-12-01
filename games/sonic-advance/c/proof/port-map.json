@@ -152,7 +152,7 @@
     ["0801E56C","src/stage_rings_scatter.c:314"],
     ["0801E5D8","src/itembox.c:73"],
     ["0801E798","src/itembox.c:140"],
-    ["0801F134","src/itembox.c:274"],
+    ["0801F134","src/itembox.c:291"],
     ["0801FEA0","src/enemy_defeat.c:144"],
     ["0801FF94","src/spikes.c:36"],
     ["08020160","src/spikes.c:72"],

@@ -181,16 +181,33 @@ void Task_ItemBoxMain(void) {
   s->y = worldY - gStageCamera.y + itembox->offsetY;
 
   if (gGameMode == GAME_MODE_MULTI_PLAYER || gGameMode == GAME_MODE_TEAM_PLAY) {
-    u8 i;
-    struct Task **tasks = gMultiplayerPlayerTasks;
-    for (i = 0; i < 4 && gMultiplayerPlayerTasks[i] != NULL; i++) {
+#ifdef MATCHING
+    // the same loop as below, with its jump back written out: the console's compiler keeps the table of players in
+    // one register only when it isn't told this is a loop
+    u8 i = 0;
+    if (gMultiplayerPlayerTasks[0] != NULL) {
+      struct Task **tasks = gMultiplayerPlayerTasks;
+    next:
       if (i != SIO_ID) {
         struct MultiplayerPlayerState *mpp = TASK_DATA(tasks[i]);
         if (mpp->unk5C & 4) {
           otherBusy = TRUE;
         }
       }
+      i++;
+      if (i < 4 && tasks[i] != NULL) goto next;
     }
+#else
+    u8 i;
+    for (i = 0; i < 4 && gMultiplayerPlayerTasks[i] != NULL; i++) {
+      if (i != SIO_ID) {
+        struct MultiplayerPlayerState *mpp = TASK_DATA(gMultiplayerPlayerTasks[i]);
+        if (mpp->unk5C & 4) {
+          otherBusy = TRUE;
+        }
+      }
+    }
+#endif
   }
 
   if (!(gStagePlayer.moveState & 0x400000) || otherBusy) {
@@ -240,7 +257,7 @@ void Task_ItemBoxMain(void) {
 
   // off the screen: its fall counts for the top edge and not for the bottom one
   if (IS_OUT_OF_DISPLAY_RANGE(worldX, worldY)
-      && ((u16)(s->x + 128) > 240 + 256 || s->y + itembox->offsetY + 128 < 0 || s->y > 160 + 128)) {
+      && ((u16)(s->x + 128) > 240 + 256 || s->y + 128 + itembox->offsetY < 0 || s->y > 160 + 128)) {
     SET_MAP_ENTITY_NOT_INITIALIZED(me, itembox->base.meX);
     TaskDestroy(gCurTask);
     return;
