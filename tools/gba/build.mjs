@@ -14,6 +14,9 @@ import { windowsTools, WINDOWS_BUILD } from './windows.mjs';
 
 /** mGBA's version, the same on every computer so the original plays the same everywhere. */
 export const MGBA_VERSION = '0.10.5';
+/** The commit that version's tag names in mGBA's repository. A tag can be moved to other code and a commit can't,
+ *  so the setup asks for this commit and builds nothing else. */
+export const MGBA_COMMIT = '26b7884bc25a5933960f3cdcd98bac1ae14d42e2';
 const MGBA_REPOSITORY = 'https://github.com/mgba-emu/mgba.git';
 
 const FOLDER = join(LOCAL, 'gba');
@@ -123,7 +126,25 @@ function buildHere(log, windows) {
     if (!existsSync(join(SOURCE, 'CMakeLists.txt'))) {
       if (process.env.MGBA_SOURCE) throw new Error(`MGBA_SOURCE names ${SOURCE}, which has no copy of mGBA's source.`);
       log(`Getting mGBA ${MGBA_VERSION} from its repository…`);
-      run('git', ['clone', '--quiet', '--depth', '1', '--branch', MGBA_VERSION, MGBA_REPOSITORY, SOURCE], 'Getting mGBA');
+      // the commit by its own name, not the tag's: git gives that commit or nothing
+      mkdirSync(SOURCE, { recursive: true });
+      try {
+        run('git', ['-C', SOURCE, 'init', '--quiet'], 'Getting mGBA');
+        run('git', ['-C', SOURCE, 'fetch', '--quiet', '--depth', '1', MGBA_REPOSITORY, MGBA_COMMIT], 'Getting mGBA');
+        run('git', ['-C', SOURCE, '-c', 'advice.detachedHead=false', 'checkout', '--quiet', 'FETCH_HEAD'], 'Getting mGBA');
+      } catch (error) {
+        // half a copy would pass for a whole one the next time
+        rmSync(SOURCE, { recursive: true, force: true });
+        throw error;
+      }
+    }
+    // A copy git made, this one or $MGBA_SOURCE, has to be at that commit. One with no git folder, such as an
+    // unpacked archive, is the person's own to answer for, and only its version is checked.
+    if (existsSync(join(SOURCE, '.git'))) {
+      const head = spawnSync('git', ['-C', SOURCE, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout?.trim();
+      if (head !== MGBA_COMMIT) {
+        throw new Error(`The proof tools build mGBA ${MGBA_VERSION} at commit ${MGBA_COMMIT}, and ${SOURCE} is at ${head || 'no commit git can name'}.`);
+      }
     }
     const version = readFileSync(join(SOURCE, 'version.cmake'), 'utf8').match(/LIB_VERSION_MAJOR (\d+)\)[^]*LIB_VERSION_MINOR (\d+)\)[^]*LIB_VERSION_PATCH (\d+)\)/);
     if (version?.slice(1).join('.') !== MGBA_VERSION) {

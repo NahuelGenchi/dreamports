@@ -2,7 +2,7 @@
 // included; this runs only for the addresses wrangler.jsonc sends it: the accounts API under /api/ and
 // players' public profiles under /players/. docs/ACCOUNTS.md describes it.
 
-import { ACHIEVEMENT_PATTERN, GAME_PATTERN, MINIMUM_AGE, NAME_PATTERN, achievementsListOf, isWay, type Way } from '../src/lib/players';
+import { ACHIEVEMENT_PATTERN, GAME_PATTERN, MINIMUM_AGE, NAME_PATTERN, achievementsDataOf, isWay, type Way } from '../src/lib/players';
 import { Cancelled, WayError, accountOf, b64url, signInPage, type Flight, type WayEnv } from './ways';
 import { KEPT_DAYS, MOST_PACKED, MOST_SAVES_PACKED, readReport, savesUnpack } from '../kit/gba/report.js';
 
@@ -70,14 +70,61 @@ function json(data: unknown, status = 200, cookies: string[] = []) {
   return new Response(JSON.stringify(data), { status, headers });
 }
 
+async function readTextLimited(request: Request, maxBytes: number, tooBig: string): Promise<string> {
+  const declared = request.headers.get('Content-Length');
+  if (declared !== null) {
+    const length = Number(declared);
+    if (Number.isFinite(length) && length > maxBytes) throw new Problem(413, tooBig);
+  }
+  if (!request.body) return '';
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new Problem(413, tooBig);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
+}
+
 async function readBody(request: Request): Promise<Record<string, unknown>> {
-  const text = await request.text();
-  if (text.length > 32_768) throw new Problem(413, 'That’s too much at once.');
+  const text = await readTextLimited(request, 32_768, 'That’s too much at once.');
   try {
     const body = text ? JSON.parse(text) : {};
     if (body && typeof body === 'object' && !Array.isArray(body)) return body;
   } catch {}
   throw new Problem(400, 'The request wasn’t readable.');
+}
+
+async function timingSafeEqualText(a: string, b: string): Promise<boolean> {
+  const encoder = new TextEncoder();
+  const [da, db] = await Promise.all([
+    crypto.subtle.digest('SHA-256', encoder.encode(a)),
+    crypto.subtle.digest('SHA-256', encoder.encode(b)),
+  ]);
+  const subtle = crypto.subtle as SubtleCrypto & { timingSafeEqual?: (x: BufferSource, y: BufferSource) => boolean };
+  if (typeof subtle.timingSafeEqual === 'function') return subtle.timingSafeEqual(da, db);
+  const va = new Uint8Array(da);
+  const vb = new Uint8Array(db);
+  let diff = 0;
+  for (let i = 0; i < va.length; i++) diff |= va[i] ^ vb[i];
+  return diff === 0;
 }
 
 const cookie = (name: string, value: string, ms: number) =>
@@ -229,8 +276,11 @@ async function earnedBy(db: D1Database, player: string) {
     .prepare('SELECT game, id, earned FROM achievements WHERE player = ? ORDER BY earned')
     .bind(player)
     .all<{ game: string; id: string; earned: number }>();
-  const earned: Record<string, Record<string, number>> = {};
-  for (const row of results) (earned[row.game] ??= {})[row.id] = row.earned;
+  const earned: Record<string, Record<string, number>> = Object.create(null);
+  for (const row of results) {
+    if (!Object.hasOwn(earned, row.game)) earned[row.game] = Object.create(null);
+    earned[row.game][row.id] = row.earned;
+  }
   return earned;
 }
 
@@ -248,40 +298,82 @@ async function profile(db: D1Database, player: Player) {
 
 // ---------- Signing in with an account ----------
 
-// /api/oauth/<way>/start sends the player to the service's own page, and the service sends them back
-// to /api/oauth/<way>/callback. Either way the player ends up on /profile/, whose address says how it
-// went: ?signed-in, ?new (a name to pick), ?linked, or ?trouble=<what>.
+// /api/oauth/<way>/start (POST, same-origin) sends the player to the service's own page, and the
+// service sends them back to /api/oauth/<way>/callback (GET). Either way the player ends up on
+// /profile/, whose address says how it went: ?signed-in, ?new (a name to pick), ?linked, or ?trouble=<what>.
 async function oauth(request: Request, env: Env, url: URL): Promise<Response> {
   const match = /^\/api\/oauth\/([a-z]+)\/(start|callback)$/.exec(url.pathname);
-  if (!match || !isWay(match[1]) || request.method !== 'GET') return json({ error: 'Nothing here.' }, 404);
+  if (!match || !isWay(match[1])) return json({ error: 'Nothing here.' }, 404);
   const way = match[1];
+  const step = match[2];
+  if (step === 'start' && request.method !== 'POST') {
+    return new Response(JSON.stringify({ error: 'Method not allowed.' }), {
+      status: 405,
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        Allow: 'POST',
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+      },
+    });
+  }
+  if (step === 'callback' && request.method !== 'GET') return json({ error: 'Nothing here.' }, 404);
+
   const back = `${url.origin}/api/oauth/${way}/callback`;
-  const home = (how: string, cookies: string[] = []) => {
-    const headers = new Headers({ Location: `${url.origin}/profile/?${how}&way=${way}`, 'Cache-Control': 'no-store' });
+  const home = (how: string, cookies: string[] = [], status = 302) => {
+    const headers = new Headers({
+      Location: `${url.origin}/profile/?${how}&way=${way}`,
+      'Cache-Control': 'no-store',
+      'Referrer-Policy': 'no-referrer',
+      'X-Content-Type-Options': 'nosniff',
+    });
     for (const c of [ended(FLIGHT), ...cookies]) headers.append('Set-Cookie', c);
-    return new Response(null, { status: 302, headers });
+    return new Response(null, { status, headers });
   };
   const db = env.DB;
-  if (!db) return home('trouble=failed');
+  if (!db) return home('trouble=failed', [], step === 'start' ? 303 : 302);
 
-  if (match[2] === 'start') {
-    const flight: Flight = { way, state: random(24), verifier: random(32), link: url.searchParams.has('link') };
+  if (step === 'start') {
+    const secFetchSite = request.headers.get('Sec-Fetch-Site');
+    if (request.headers.get('Origin') !== url.origin || (secFetchSite && secFetchSite !== 'same-origin')) {
+      return json({ error: 'That came from another site.' }, 403);
+    }
+    const link = url.searchParams.has('link');
+    let linkPlayer: string | null = null;
+    if (link) {
+      await ready(db);
+      const current = await signedIn(db, request);
+      if (!current) return home('trouble=expired', [], 303);
+      linkPlayer = current.id;
+    }
+    const flight: Flight = { way, state: random(24), verifier: random(32), link };
     let page: URL;
     try {
       page = await signInPage(env, flight, back, url.origin);
     } catch (error) {
       console.warn(`${way} sign-in can't start:`, String(error));
-      return home('trouble=failed');
+      return home('trouble=failed', [], 303);
     }
-    const value = [way, flight.state, flight.verifier, flight.link ? 1 : 0].join('.');
-    const headers = new Headers({ Location: page.href, 'Cache-Control': 'no-store' });
+    const value = link
+      ? [way, flight.state, flight.verifier, '1', linkPlayer!].join('.')
+      : [way, flight.state, flight.verifier, '0'].join('.');
+    const headers = new Headers({
+      Location: page.href,
+      'Cache-Control': 'no-store',
+      'Referrer-Policy': 'no-referrer',
+      'X-Content-Type-Options': 'nosniff',
+    });
     headers.append('Set-Cookie', cookie(FLIGHT, value, FLIGHT_MS));
-    return new Response(null, { status: 302, headers });
+    return new Response(null, { status: 303, headers });
   }
 
   // back from the service: the sign-in this browser started, with the state the service handed back
-  const kept = cookieValue(request, FLIGHT, /^[a-z]+\.[A-Za-z0-9_-]{32}\.[A-Za-z0-9_-]{43}\.[01]$/)?.split('.');
-  if (!kept || kept[0] !== way || kept[1] !== url.searchParams.get('state')) return home('trouble=expired');
+  const kept = cookieValue(request, FLIGHT, /^[a-z]+\.[A-Za-z0-9_-]{32}\.[A-Za-z0-9_-]{43}\.(?:0|1\.[A-Za-z0-9_-]{16,43})$/)?.split('.');
+  const returnedState = url.searchParams.get('state') ?? '';
+  if (!kept || kept[0] !== way || !returnedState || !(await timingSafeEqualText(kept[1], returnedState))) {
+    return home('trouble=expired');
+  }
+  const linkPlayer = kept[3] === '1' ? kept[4] : null;
   const flight: Flight = { way, state: kept[1], verifier: kept[2], link: kept[3] === '1' };
   let account: string;
   try {
@@ -296,9 +388,10 @@ async function oauth(request: Request, env: Env, url: URL): Promise<Response> {
     await ready(db);
     const now = Date.now();
     const owner = await db.prepare('SELECT player FROM ways WHERE way = ? AND account = ?').bind(way, account).first<string>('player');
-    const player = flight.link ? await signedIn(db, request) : null;
-    // linking the account to the signed-in player
-    if (player) {
+    // linking the account to the signed-in player who started the link flow: fail closed if the session ended or changed
+    if (flight.link) {
+      const player = await signedIn(db, request);
+      if (!player || player.id !== linkPlayer) return home('trouble=expired');
       if (owner && owner !== player.id) return home('trouble=taken');
       if (!owner) {
         await db.batch([
@@ -334,7 +427,7 @@ async function api(request: Request, env: Env, url: URL): Promise<Response> {
   if (!db) return json({ error: 'Profiles aren’t available on this copy of the site.' }, 503);
   // only the site's own pages can change anything; the cookies' SameSite=Lax already keeps other
   // sites' forms out
-  if (request.method !== 'GET' && request.method !== 'HEAD' && request.headers.get('Origin') !== url.origin && !ownerAsks(request, env)) {
+  if (request.method !== 'GET' && request.method !== 'HEAD' && request.headers.get('Origin') !== url.origin) {
     return json({ error: 'That came from another site.' }, 403);
   }
   try {
@@ -397,6 +490,8 @@ async function api(request: Request, env: Env, url: URL): Promise<Response> {
             'Content-Type': 'application/json; charset=utf-8',
             'Content-Disposition': `attachment; filename="dreamports-${player.name}.json"`,
             'Cache-Control': 'no-store',
+            'X-Content-Type-Options': 'nosniff',
+            'Referrer-Policy': 'no-referrer',
           },
         });
       }
@@ -445,17 +540,19 @@ async function api(request: Request, env: Env, url: URL): Promise<Response> {
       // shows those earned on other devices too.
       case 'POST /api/achievements': {
         const body = await readBody(request);
-        const game = body.game;
-        // a game keeps them by publishing its list, so a new one needs no line here
-        const list = typeof game === 'string' && GAME_PATTERN.test(game) && (await env.ASSETS.fetch(new URL(achievementsListOf(game), url), { method: 'HEAD' }));
-        if (!list || !list.ok) throw new Problem(400, 'That game doesn’t keep achievements here.');
+        const game = typeof body.game === 'string' ? body.game : '';
+        // a game keeps them by publishing its static achievements JSON, so unknown games and unknown ids are rejected
+        const known = GAME_PATTERN.test(game) ? await knownAchievementsOf(env, url, game) : null;
+        if (!known) throw new Problem(400, 'That game doesn’t keep achievements here.');
         const player = await mustSignIn();
         const given = body.earned;
         if (!given || typeof given !== 'object' || Array.isArray(given)) throw new Problem(400, 'No achievements were sent.');
+        const entries = Object.entries(given);
+        if (entries.length > MOST_PER_GAME) throw new Problem(400, 'That’s more achievements than the game has.');
         const now = Date.now();
-        const earned: Record<string, number> = {};
-        for (const [id, at] of Object.entries(given)) {
-          if (!ACHIEVEMENT_PATTERN.test(id)) continue;
+        const earned: Record<string, number> = Object.create(null);
+        for (const [id, at] of entries) {
+          if (!ACHIEVEMENT_PATTERN.test(id) || !known.has(id)) continue;
           earned[id] = typeof at === 'number' && at >= FIRST_DAY && at <= now ? Math.floor(at) : now;
         }
         const onProfile = async () => (await earnedBy(db, player.id))[game] ?? {};
@@ -521,25 +618,61 @@ async function api(request: Request, env: Env, url: URL): Promise<Response> {
   }
 }
 
-// ---------- Reports ----------
+// ---------- Known achievements ----------
 
-// the owner's tools, which read the reports and say which they have (tools/reports.mjs), by the key only they hold
-function ownerAsks(request: Request, env: Env) {
-  const given = request.headers.get('Authorization') ?? '';
-  return !!env.REPORTS_KEY && env.REPORTS_KEY.length >= 32 && given === `Bearer ${env.REPORTS_KEY}`;
+const knownAchievements = new Map<string, Set<string>>();
+
+async function knownAchievementsOf(env: Env, url: URL, game: string): Promise<Set<string> | null> {
+  const cached = knownAchievements.get(game);
+  if (cached) return cached;
+  const response = await env.ASSETS.fetch(new URL(achievementsDataOf(game), url));
+  if (!response.ok) return null;
+  let list: unknown;
+  try {
+    list = await response.json();
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(list)) return null;
+  const ids = new Set<string>();
+  for (const item of list) {
+    const id = item && typeof item === 'object' ? (item as { id?: unknown }).id : null;
+    if (typeof id === 'string' && ACHIEVEMENT_PATTERN.test(id)) ids.add(id);
+  }
+  if (!ids.size) return null;
+  knownAchievements.set(game, ids);
+  return ids;
 }
 
-// whether Turnstile says a person sent this: its token is checked with Cloudflare, once. With no secret, a copy of
-// the site takes no report, but one run on a computer with REPORTS_UNCHECKED set in its .dev.vars, for trying it
-async function passes(env: Env, token: unknown, address: string) {
+// ---------- Reports ----------
+
+const TURNSTILE_TEST_SECRET = '1x0000000000000000000000000000000AA';
+
+// the owner's tools, which read the reports and say which they have (tools/reports.mjs), by the key only they hold
+async function ownerAsks(request: Request, env: Env) {
+  const key = env.REPORTS_KEY;
+  const given = request.headers.get('Authorization') ?? '';
+  if (!key || key.length < 32 || !given.startsWith('Bearer ')) return false;
+  return timingSafeEqualText(given.slice('Bearer '.length), key);
+}
+
+// whether Turnstile says a person sent this: its token is checked with Cloudflare, once, and bound to this site's host.
+// With no secret, a copy of the site takes no report, except one run locally with REPORTS_UNCHECKED set in .dev.vars.
+async function passes(env: Env, token: unknown, address: string, hostname: string) {
   if (!env.TURNSTILE_SECRET) return env.REPORTS_UNCHECKED === 'on this computer';
   if (typeof token !== 'string' || !token || token.length > 2048) return false;
+  const payload: Record<string, string> = { secret: env.TURNSTILE_SECRET, response: token };
+  if (address) payload.remoteip = address;
   const answer = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ secret: env.TURNSTILE_SECRET, response: token, remoteip: address }),
+    body: JSON.stringify(payload),
   });
-  return answer.ok && (await answer.json<{ success?: boolean }>()).success === true;
+  if (!answer.ok) return false;
+  const result = await answer.json<{ success?: boolean; hostname?: string }>().catch(() => null);
+  if (result?.success !== true) return false;
+  if (env.TURNSTILE_SECRET === TURNSTILE_TEST_SECRET) return true;
+  return typeof result.hostname === 'string' && result.hostname.toLowerCase() === hostname.toLowerCase();
 }
 
 async function reports(request: Request, env: Env, db: D1Database, url: URL): Promise<Response> {
@@ -552,24 +685,31 @@ async function reports(request: Request, env: Env, db: D1Database, url: URL): Pr
       return json({ sitekey: env.TURNSTILE_SITEKEY ?? null, open: (today ?? 0) < REPORTS_A_DAY_IN_ALL });
     }
     case 'POST /api/reports': {
-      const text = await request.text();
-      if (text.length > MOST_PACKED + MOST_SAVES_PACKED + 4096) throw new Problem(413, 'That’s too long to send.');
+      const text = await readTextLimited(request, MOST_PACKED + MOST_SAVES_PACKED + 4096, 'That’s too long to send.');
       let sent: Record<string, unknown>;
-      try { sent = JSON.parse(text); } catch { throw new Problem(400, 'The request wasn’t readable.'); }
-      const report = readReport(sent?.report);
+      try {
+        const parsed: unknown = JSON.parse(text);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error();
+        sent = parsed as Record<string, unknown>;
+      } catch {
+        throw new Problem(400, 'The request wasn’t readable.');
+      }
+      const report = readReport(sent.report);
       if (typeof report === 'string') throw new Problem(400, report);
-      if (!(await savesUnpack(report))) throw new Problem(400, 'Its save isn’t a save.');
       const address = request.headers.get('CF-Connecting-IP') ?? '';
-      if (!(await passes(env, sent.token, address))) throw new Problem(403, 'That couldn’t be checked. Try again.');
+      // check Turnstile before inflating gzip saves so unauthenticated traffic cannot spend decompression CPU/memory
+      if (!(await passes(env, sent.token, address, url.hostname))) throw new Problem(403, 'That couldn’t be checked. Try again.');
+      if (!(await savesUnpack(report))) throw new Problem(400, 'Its save isn’t a save.');
       // who sent it, for a day: never the address itself
       const sender = await hashOf(`${address} ${Math.floor(now / DAY)} ${env.TURNSTILE_SECRET ?? ''}`);
       const hash = await hashOf(JSON.stringify(report));
+      const cutoff = now - KEPT_DAYS * DAY;
       const counts = await db.batch<{ n: number }>([
         db.prepare('SELECT COUNT(*) AS n FROM reports WHERE hash = ?').bind(hash),
         db.prepare('SELECT COUNT(*) AS n FROM reports WHERE sender = ? AND created > ?').bind(sender, now - HOUR),
         db.prepare('SELECT COUNT(*) AS n FROM reports WHERE sender = ? AND created > ?').bind(sender, now - DAY),
         db.prepare('SELECT COUNT(*) AS n FROM reports WHERE created > ?').bind(now - DAY),
-        db.prepare('SELECT COALESCE(SUM(bytes), 0) AS n FROM reports'),
+        db.prepare('SELECT COALESCE(SUM(bytes), 0) AS n FROM reports WHERE created >= ?').bind(cutoff),
       ]);
       const [same, hour, day, all, bytes] = counts.map((result) => result.results[0]?.n ?? 0);
       // the same report again is the one already kept
@@ -579,7 +719,7 @@ async function reports(request: Request, env: Env, db: D1Database, url: URL): Pr
       const id = random(12);
       const size = report.held.length + report.saves.reduce((sum, save) => sum + save.packed.length, 0);
       await db.batch([
-        db.prepare('DELETE FROM reports WHERE created < ?').bind(now - KEPT_DAYS * DAY),
+        db.prepare('DELETE FROM reports WHERE created < ?').bind(cutoff),
         db.prepare('DELETE FROM report_saves WHERE report NOT IN (SELECT id FROM reports)'),
         db.prepare('INSERT OR IGNORE INTO reports (id, created, sender, hash, game, reason, start, kept_save, frames, buttons, held, bytes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
           .bind(id, now, sender, hash, report.game, report.reason, report.start, report.keptSave ? 1 : 0, report.frames, report.buttons.join(' '), report.held, size),
@@ -590,7 +730,7 @@ async function reports(request: Request, env: Env, db: D1Database, url: URL): Pr
     }
     // the owner's tools: the reports since one, oldest first, a few at a time, with nothing of who sent them
     case 'GET /api/reports': {
-      if (!ownerAsks(request, env)) throw new Problem(404, 'Nothing here.');
+      if (!(await ownerAsks(request, env))) throw new Problem(404, 'Nothing here.');
       const after = Number(url.searchParams.get('after') ?? 0);
       const rows = await db.prepare('SELECT id, created, game, reason, start, kept_save, frames, buttons, held FROM reports WHERE created > ? ORDER BY created LIMIT 50')
         .bind(Number.isFinite(after) ? after : 0).all<Record<string, unknown>>();

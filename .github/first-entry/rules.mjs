@@ -5,6 +5,7 @@
 // and no code of anyone's can come along. First files hold no picture, so nothing in them needs a person, and they merge
 // by themselves; a card waits for someone to look at it. It reads the files as data and runs none of them.
 import { CONSOLES } from '../../kit/consoles.js';
+import { identityCreditsAgent } from '../credit/credit.mjs';
 import { checkRules } from '../moderation/rules.mjs';
 import { firstFiles, firstFilesMessage, namesOf, startingEntry, withCapture } from '../../tools/lib/new-game.mjs';
 import { sizesIn } from '../../tools/lib/screens.mjs';
@@ -215,7 +216,14 @@ export function plainHistory({ commits, original, issue }) {
   if (commits.length !== 1 || commits[0].parents.length !== 1) return false;
   const [{ commit }] = commits;
   if (commit.message.replace(/\n+$/, '') !== firstFilesMessage(namesOf(original).name, issue)) return false;
-  return [commit.author?.name, commit.committer?.name].every(person => typeof person === 'string' && PERSON.test(person) && !checkRules(person, { spam: false }).rule);
+  const safePerson = who => {
+    if (!who || typeof who.name !== 'string' || !PERSON.test(who.name) || checkRules(who.name, { spam: false }).rule || identityCreditsAgent(who.name)) return false;
+    if (who.email !== undefined) {
+      if (typeof who.email !== 'string' || !/^[^\s<>@]{1,64}@[^\s<>@]{1,255}$/.test(who.email) || identityCreditsAgent(who.email)) return false;
+    }
+    return true;
+  };
+  return safePerson(commit.author) && safePerson(commit.committer);
 }
 
 /**
@@ -239,7 +247,8 @@ export function checkFirstFiles({ game, files, modes, read, claim, author, onSit
   const from = original && readCodeMap(text(`games/${game}/proof/code-map.json`), original.sha1, original.console);
   if (!from) return { why: 'proof' };
   const { name } = namesOf(original);
-  if (checkRules(`${original.name}\n${from}`, { spam: false }).rule) return { why: 'words' };
+  const checked = checkRules(`${original.name}\n${from}`);
+  if (checked.rule || checked.hints.length || /:\/\//i.test(from) || /\bwww\./i.test(from)) return { why: 'words' };
   if (!near(claim.game, name)) return { why: 'claim' };
 
   const entry = text(`games/${game}/entry.md`);

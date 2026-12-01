@@ -116,7 +116,7 @@ const FROM_GITHUB = {
   },
   login: () => signedInAs(),
   addRemote(name, url) {
-    execFileSync('git', ['remote', 'add', name, url], { cwd: fileURLToPath(new URL('../../', import.meta.url)), stdio: ['ignore', 'pipe', 'pipe'] });
+    execFileSync('git', ['remote', 'add', '--', name, url], { cwd: fileURLToPath(new URL('../../', import.meta.url)), stdio: ['ignore', 'pipe', 'pipe'] });
   },
 };
 

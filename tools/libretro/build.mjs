@@ -5,12 +5,12 @@
 
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { LOCAL, REPO } from '../lib/paths.mjs';
 import { buildJobs } from '../lib/jobs.mjs';
-import { WINDOWS_BUILD, windowsTools } from '../gba/windows.mjs';
+import { WINDOWS_BUILD, windowsBaseDir, windowsTools } from '../gba/windows.mjs';
 
 const FOLDER = join(LOCAL, 'libretro');
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -69,14 +69,14 @@ export function ensureOpenGl(core, log) {
   log(`Getting Mesa ${MESA.version}, which draws a console's 3D on the processor, about 66 MB, once…`);
   // fetched and unpacked by the curl and the tar that come with Windows, in a folder with a plain name, as a build's
   // tools are (../gba/windows.mjs), and of its own, as a build clears that one
-  const work = join(process.env.ProgramData ?? 'C:\\ProgramData', `dreamports-mesa-${process.pid}`), making = `${OPENGL}.making-${process.pid}`;
+  const base = windowsBaseDir();
+  mkdirSync(base, { recursive: true });
+  const work = mkdtempSync(join(base, 'dreamports-mesa-')), making = `${OPENGL}.making-${process.pid}`;
   const fromWindows = program => join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', program);
   const step = (what, program, args) => {
     const result = spawnSync(program, args, { cwd: work, stdio: ['ignore', 'ignore', 'pipe'], encoding: 'utf8' });
     if (result.status !== 0) throw new Error(`${what} failed: ${(result.stderr || result.error?.message || '').trim().split('\n').slice(-3).join(' ')}`);
   };
-  rmSync(work, { recursive: true, force: true });
-  mkdirSync(work, { recursive: true });
   try {
     step('Getting Mesa', fromWindows('curl.exe'), ['--fail', '--silent', '--show-error', '--location', '--retry', '3', '--output', 'mesa.7z', MESA.url]);
     // a wrong file is never unpacked
@@ -144,24 +144,27 @@ function compile(what, source, target, args, tools, also) {
  *  NES's function check needs its processor (../nes/twin.mjs). */
 export function fetchSource({ core, name }) {
   const source = join(WINDOWS ? WINDOWS_BUILD : FOLDER, `${core.built}-source`), what = `Getting ${name}'s emulator`;
+  // Windows stops a path at 260 characters unless git is told not to, and an emulator's submodules hold longer ones
+  // under the person's own folder, where this is built. The setting reaches the git that gets each submodule too.
+  const env = WINDOWS ? { ...process.env, GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.longpaths', GIT_CONFIG_VALUE_0: 'true' } : undefined;
   if (!existsSync(join(source, '.git'))) {
     mkdirSync(source, { recursive: true });
-    run(what, 'git', ['init', '-q'], source);
-    run(what, 'git', ['remote', 'add', 'origin', core.source], source);
+    run(what, 'git', ['init', '-q'], source, env);
+    run(what, 'git', ['remote', 'add', 'origin', core.source], source, env);
   }
-  run(what, 'git', ['fetch', '-q', '--depth', '1', 'origin', core.commit], source);
-  run(what, 'git', ['checkout', '-q', '--force', 'FETCH_HEAD'], source);
+  run(what, 'git', ['fetch', '-q', '--depth', '1', 'origin', core.commit], source, env);
+  run(what, 'git', ['checkout', '-q', '--force', 'FETCH_HEAD'], source, env);
   // the libraries its source keeps as git's submodules, but for those only a program with a window needs, or its makers'
   // own tests, which can be a gigabyte
-  for (const left of core.withoutSubmodules ?? []) run(what, 'git', ['config', `submodule.${left}.update`, 'none'], source);
+  for (const left of core.withoutSubmodules ?? []) run(what, 'git', ['config', `submodule.${left}.update`, 'none'], source, env);
   // all of them, or the ones a list names, where an emulator's source has many it isn't built from
-  if (core.submodules) run(what, 'git', ['submodule', 'update', '-q', '--init', '--recursive', '--depth', '1', '--force', ...(Array.isArray(core.submodules) ? ['--', ...core.submodules] : [])], source);
+  if (core.submodules) run(what, 'git', ['submodule', 'update', '-q', '--init', '--recursive', '--depth', '1', '--force', ...(Array.isArray(core.submodules) ? ['--', ...core.submodules] : [])], source, env);
   if (core.patch) {
     // a file the patch adds is still there from the last time it was applied, as the checkout only puts back the
     // emulator's own files, and the patch won't write over it
     for (const [, added] of readFileSync(join(REPO, core.patch), 'utf8').matchAll(/^diff --git a\/(\S+) b\/\S+\nnew file mode/gm)) rmSync(join(source, added), { force: true });
     // many of an emulator's files end their lines as Windows does, and the patch, like every text file here, as Linux does
-    run(`Patching ${name}'s emulator`, 'git', ['apply', '--ignore-whitespace', join(REPO, core.patch)], source);
+    run(`Patching ${name}'s emulator`, 'git', ['apply', '--ignore-whitespace', join(REPO, core.patch)], source, env);
   }
   // the project's own files that are built into the emulator, beside what the patch adds
   for (const [from, to] of copiesOf(core)) {

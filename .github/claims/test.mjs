@@ -315,3 +315,36 @@ test('a claim on an issue that isn\'t there, or a comment that isn\'t, says so a
   await assert.rejects(claim({ repository: site.repository, number: 2, about: '123' }, hooks('sam')), /has no comment 123/);
   assert.equal(clock.slept, 0);
 });
+
+test('claims refuses unknown game folders on /claim, ignores spoofed holder issues, and sanitizes invalid folder echoes', async () => {
+  // 1. An attacker opens a plain issue with ### Game folder\n\nfake-game and comments /claim: must not create label or claim
+  const site = newSite([
+    lead,
+    { number: 2, title: 'Not a task', body: '### Game folder\n\nfake-game\n', user: { login: 'attacker' } },
+    // 2. Attacker opens a spoofed version-holder issue (matching languageOfIssue) as a normal user
+    { number: 3, title: 'One Dreamport in C', body: '### Game folder\n\none\n\n### What it holds\n\nSpoofed.', labels: [{ name: 'one' }], user: { login: 'attacker' } },
+    { number: 4, ...functions(0x080001C4, 0x0800024C) },
+    // 3. Invalid folder with newline + mention injection in New Dreamport
+    { number: 5, title: 'Dreamport: Evil', body: '### Game\n\n[Click](https://evil.example) @everyone\n\n### Game folder\n\nbad\n@everyone https://evil.example\n\n### Where it starts\n\nLogo.\n', user: { login: 'attacker' } },
+  ]);
+  const { request } = standIn(site, { files: madeByFunctions });
+  request('POST', '/issues/2/comments', { body: '/claim' }, 'attacker');
+  await runClaims(site, 2, folder, { files: madeByFunctions });
+  assert.deepEqual(site.issues.find(i => i.number === 2).assignees, []);
+  assert.match(site.issues.find(i => i.number === 2).comments.at(-1).body, /isn't one of a Dreamport's tasks/);
+  assert.ok(!site.labels?.['fake-game'], 'no arbitrary label created for unknown game');
+
+  // Task #4 must NOT be attached under attacker's spoofed #3 holder issue
+  await runClaims(site, 4, folder, { files: madeByFunctions });
+  const stretch = titled(site, 'One Dreamport in C, code 08000000 to 0800FFFF');
+  assert.ok(stretch);
+  assert.notEqual(parent(site, stretch.number), 3, 'spoofed non-bot version holder issue is ignored');
+  const realVersion = site.issues.find(i => i.number === parent(site, stretch.number));
+  assert.equal(realVersion.user.login, BOT);
+
+  // Invalid folder echo stays on one safe inline-code line with no raw newline breakout
+  await runClaims(site, 5, folder, { files: madeByFunctions });
+  const reply = site.issues.find(i => i.number === 5).comments.at(-1).body;
+  assert.equal(site.issues.find(i => i.number === 5).state, 'closed');
+  assert.ok(!/`[^`]*\n[^`]*`/.test(reply), 'newline does not break out of backticks in bot comment');
+});

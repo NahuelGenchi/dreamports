@@ -11,15 +11,38 @@
 // npm run dp -- reports --replay [name…] fetches nothing and plays the reports kept here again, all of them or those
 // named, as after a fix. Playing one needs your copy of its game (npm run dp -- rom).
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join, relative } from 'node:path';
 import { LOCAL, REPO, resultFolder } from './lib/paths.mjs';
 import { writeRecording } from './lib/recording.mjs';
-import { proofVersions } from './lib/proof-files.mjs';
+import { proofVersions, readOriginal } from './lib/proof-files.mjs';
 import { REASONS, readReport, unpackHeld, unpackSave } from '../kit/gba/report.js';
+import { validCardBytes } from '../kit/ps2/card.js';
+import { CONSOLES } from './consoles.mjs';
 
 const SITE = 'https://dreamports.net';
 const FOLDER = join(LOCAL, 'reports'), KEY = join(LOCAL, 'reports.key'), SEEN = join(FOLDER, 'seen.json');
+
+/** Whether `site` is a safe endpoint to send REPORTS_KEY to: HTTPS, or HTTP on loopback only. */
+export function safeSiteUrl(site) {
+  try {
+    const parsed = new URL(site);
+    if (parsed.username || parsed.password) return false;
+    if (parsed.protocol === 'https:') return true;
+    return parsed.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
+function usesCardSaves(version) {
+  try {
+    const game = version.split('/')[0];
+    return Boolean(CONSOLES[readOriginal(game)?.console]?.holds);
+  } catch {
+    return false;
+  }
+}
 
 /**
  * A report as the site gives it, as the recording it is: { name, version, recording, saves }, or null when it isn't
@@ -27,8 +50,11 @@ const FOLDER = join(LOCAL, 'reports'), KEY = join(LOCAL, 'reports.key'), SEEN = 
  */
 export function recordingOf(row) {
   const report = readReport({ game: row.game, reason: row.reason, start: row.start, keptSave: row.kept_save === 1, saves: row.saves ?? [], frames: row.frames, buttons: String(row.buttons ?? '').split(' ').filter(Boolean), held: row.held });
-  if (typeof report === 'string' || !/^[A-Za-z0-9_-]{8,32}$/.test(String(row.id))) return null;
-  const day = new Date(Number(row.created)).toISOString().slice(0, 10);
+  const created = Number(row.created);
+  if (typeof report === 'string' || !Object.hasOwn(REASONS, report.reason) || !Number.isFinite(created) || !/^[A-Za-z0-9_-]{8,32}$/.test(String(row.id))) return null;
+  const date = new Date(created);
+  if (Number.isNaN(date.getTime())) return null;
+  const day = date.toISOString().slice(0, 10);
   return {
     name: `report-${day}-${String(row.id).toLowerCase().replace(/[^a-z0-9]/g, '')}`,
     version: report.game,
@@ -107,14 +133,17 @@ export async function run(args) {
     return 0;
   }
   const site = (args.includes('--site') ? args[args.indexOf('--site') + 1] : SITE)?.replace(/\/$/, '');
-  if (!site || !/^https?:\/\//.test(site)) throw new Error(usage);
+  if (!site || !safeSiteUrl(site)) throw new Error(`${usage}\n--site must use https:// (or http:// only on localhost/127.0.0.1).`);
   if (!existsSync(KEY)) throw new Error('.dreamports/reports.key isn\'t there: it holds the key the site keeps as REPORTS_KEY, and only the site\'s owner has it.');
+  if (process.platform !== 'win32' && (statSync(KEY).mode & 0o077) !== 0) {
+    console.warn('Warning: .dreamports/reports.key is readable by other users on this machine; run `chmod 600 .dreamports/reports.key`.');
+  }
   const key = readFileSync(KEY, 'utf8').trim();
   const seen = existsSync(SEEN) ? JSON.parse(readFileSync(SEEN, 'utf8')) : {};
   let after = Number(seen[site] ?? 0), found = 0;
   const kept = [], written = [];
   for (;;) {
-    const answer = await fetch(`${site}/api/reports?after=${after}`, { headers: { Authorization: `Bearer ${key}` } });
+    const answer = await fetch(`${site}/api/reports?after=${after}`, { headers: { Authorization: `Bearer ${key}` }, redirect: 'error', signal: AbortSignal.timeout(30_000) });
     if (!answer.ok) throw new Error(`${site} didn't give its reports (${answer.status}): the key in .dreamports/reports.key has to be the site's REPORTS_KEY.`);
     const { reports } = await answer.json();
     if (!Array.isArray(reports) || !reports.length) break;
@@ -128,9 +157,11 @@ export async function run(args) {
       mkdirSync(folder, { recursive: true });
       // the saves it began from, beside it, and named in it for prove to start from: what isn't a save is left out
       const saves = {};
+      const cardFormat = usesCardSaves(read.version);
       for (const { key: saveKey, packed } of read.saves) {
         const bytes = await unpackSave(packed);
         if (!bytes) continue;
+        if (cardFormat && !validCardBytes(bytes)) continue;
         saves[saveKey] = `${read.name}.${saveKey}.sav`;
         writeFileSync(join(folder, saves[saveKey]), bytes);
       }

@@ -44,15 +44,15 @@ export function createControlsView(sheet, { controls, tokens = { keys: {}, pad: 
           <button type="button" class="chip" data-mode="keys" aria-pressed="true">Keyboard</button>
           <button type="button" class="chip" data-mode="pad" aria-pressed="false">Controller</button>
         </div>
-        <ul class="navs">${controls.map((c, i) => `<li><button type="button" class="nav" data-part="${i}" aria-current="false">${c.name}${CHEVRON}</button></li>`).join('')}</ul>
-        <p class="side-note">${note}</p>
+        <ul class="navs">${controls.map((c, i) => `<li><button type="button" class="nav" data-part="${i}" aria-current="false">${escape(c.name)}${CHEVRON}</button></li>`).join('')}</ul>
+        <p class="side-note">${escape(note)}</p>
       </aside>
       <section class="main">
         <div class="controls-part">
           <h3></h3>
           <ul class="ctl-list sheet-rise"></ul>
         </div>
-        <p class="main-note">${note}</p>
+        <p class="main-note">${escape(note)}</p>
       </section>
     </div>`;
   const main = el.querySelector('.main'), list = el.querySelector('.ctl-list');
@@ -70,10 +70,10 @@ export function createControlsView(sheet, { controls, tokens = { keys: {}, pad: 
     el.querySelector('.controls-part h3').textContent = part.name;
     // each row can be picked with the arrows or a controller, so a long list scrolls to it
     list.innerHTML = part.rows.map(r => {
-      if (r.group) return `<li class="ctl-group">${r.group}</li>`;
+      if (r.group) return `<li class="ctl-group">${escape(r.group)}</li>`;
       const keys = how === 'pad' && r.pad !== undefined ? r.pad : r.keys;
       const shown = keys === null ? '<span class="ctl-none">In the settings</span>' : keysHtml(expand(keys));
-      const what = escape(r.what).replace(/\{(\w+)\}/g, (_, t) => tokens[how][t].map(k => keyHtml(k, how === 'pad')).join(''));
+      const what = escape(r.what).replace(/\{(\w+)\}/g, (m, t) => (Object.hasOwn(tokens[how] ?? {}, t) ? tokens[how][t].map(k => keyHtml(k, how === 'pad')).join('') : m));
       return `<li class="ctl" data-nav tabindex="-1"><span class="ctl-keys">${shown}</span><span class="ctl-what">${what}</span></li>`;
     }).join('');
   }

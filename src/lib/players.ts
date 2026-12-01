@@ -5,8 +5,10 @@
 export const GAME_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
 // A game keeps achievements on players' profiles by having this file, its own list of them, an ES module exporting
-// ACHIEVEMENTS: [{ id, title, description }]. Nothing else has to name the game: the site and the Worker look for it.
+// ACHIEVEMENTS: [{ id, title, description }]. At build time, the site parses it as static data and publishes
+// pure JSON at /achievements/<game>.json so profiles and the Worker never execute game JavaScript.
 export const achievementsListOf = (game: string) => `/play/${game}/src/achievements/list.js`;
+export const achievementsDataOf = (game: string) => `/achievements/${game}.json`;
 
 // Where a game keeps, in localStorage, what this device earned before anyone signed in: an id → time map. The kit's
 // achievements/store.js and public/dreamports.js say the same. Sonic Advance Dreamport's came first, and players have

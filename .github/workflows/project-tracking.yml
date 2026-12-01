@@ -124,17 +124,23 @@ jobs:
               const closing = references(/^(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#([1-9]\d*)[.!]?\s*$/gim);
               // With no closing line, as on a draft or a game's capture, its standalone Refs lines count the same way.
               const numbers = closing.length ? closing : references(/^refs\s+#([1-9]\d*)[.!]?\s*$/gim);
+              const MAX_REFS = 20;
               const linked = [];
-              for (const number of numbers) {
+              const tooMany = numbers.length > MAX_REFS;
+              for (const number of numbers.slice(0, MAX_REFS)) {
                 let issue = byNumber.get(number);
-                if (!issue) {
+                if (issue === undefined) {
                   try { issue = await api(`/issues/${number}`); }
-                  catch (error) { if (error.status === 404) continue; throw error; }
+                  catch (error) {
+                    if (error.status === 404) { byNumber.set(number, null); continue; }
+                    throw error;
+                  }
+                  byNumber.set(number, issue);
                 }
-                if (!issue.pull_request) linked.push(issue);
+                if (issue && !issue.pull_request) linked.push(issue);
               }
               if (!item.milestone && linked[0]?.milestone) desired = linked[0].milestone;
-              incomplete = !desired || linked.length === 0 || linked.length !== numbers.length
+              incomplete = tooMany || !desired || linked.length === 0 || linked.length !== numbers.length
                 || linked.some(issue => issue.milestone?.number !== desired.number);
               if (incomplete) needsTracking.push(item.number);
             }

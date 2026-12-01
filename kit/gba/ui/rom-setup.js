@@ -65,8 +65,8 @@ export function createRomSetup(host, { brand, home, roms, heading, intro, slots,
         <div class="setup-page">
           <header class="setup-head">
             <p class="setup-brand">${brandTag(escape(brand))}</p>
-            <h1>${heading}</h1>
-            <p class="setup-intro">${intro}</p>
+            <h1>${escape(heading)}</h1>
+            <p class="setup-intro">${escape(intro)}</p>
           </header>
           <ul class="roms" aria-label="Your ROMs">${slots.map(row).join('')}</ul>
           <div class="setup-play">
@@ -83,27 +83,29 @@ export function createRomSetup(host, { brand, home, roms, heading, intro, slots,
     </div>`;
 
   function row(s) {
-    const id = `rom-${s.key}`;
+    const key = escape(s.key);
+    const title = escape(s.title);
+    const id = `rom-${key}`;
     return `
-      <li class="rom" data-slot="${s.key}" data-state="empty">
+      <li class="rom" data-slot="${key}" data-state="empty">
         <div class="rom-main">
           <span class="rom-mark">${ICONS.reading}${ICONS.ready}</span>
           <div class="rom-text">
-            <h2 id="${id}-title">${s.title}</h2>
+            <h2 id="${id}-title">${title}</h2>
             <p class="rom-detail" id="${id}-detail"></p>
           </div>
           <button type="button" class="rom-add${s.required ? ' needed' : ''}" data-file aria-describedby="${id}-title ${id}-detail">${ICONS.add}<span>Add</span></button>
           <div class="rom-actions">
             <button type="button" class="rom-change" data-file aria-describedby="${id}-title">Change</button>
-            <button type="button" class="rom-remove" aria-label="Remove ${s.title}" title="Remove">×</button>
+            <button type="button" class="rom-remove" aria-label="Remove ${title}" title="Remove">×</button>
           </div>
-          <span class="rom-bar" role="progressbar" aria-label="Reading ${s.title}"><span></span></span>
+          <span class="rom-bar" role="progressbar" aria-label="Reading ${title}"><span></span></span>
         </div>
         <p class="rom-status" role="status" aria-live="polite"></p>
         ${s.extras.length ? `<ul class="rom-extras">${s.extras.map((e, i) => `
           <li><label class="switch">
-            <span class="switch-text"><span class="switch-label">${e.label}</span><span class="switch-hint">${e.hint}${e.keys ? `<span class="switch-keys">, ${e.keys}</span>` : ''}</span></span>
-            <kbd title="${e.key} switches it in the game">${e.key}</kbd>
+            <span class="switch-text"><span class="switch-label">${escape(e.label)}</span><span class="switch-hint">${escape(e.hint)}${e.keys ? `<span class="switch-keys">, ${escape(e.keys)}</span>` : ''}</span></span>
+            <kbd title="${escape(e.key)} switches it in the game">${escape(e.key)}</kbd>
             <input type="checkbox" role="switch" data-extra="${i}">
             <span class="switch-track" aria-hidden="true"><span></span></span>
           </label></li>`).join('')}</ul>` : ''}
@@ -117,7 +119,7 @@ export function createRomSetup(host, { brand, home, roms, heading, intro, slots,
   let lent = null;   // where the rows are lent: { list, foot, note, drop } in the settings, or null
   const remember = $('.remember input'), forget = $('.forget');
   const rows = Object.fromEntries(slots.map(s => {
-    const el = host.querySelector(`.rom[data-slot="${s.key}"]`);
+    const el = host.querySelector(`.rom[data-slot="${CSS.escape(s.key)}"]`);
     const q = sel => el.querySelector(sel);
     acceptRoms(q('input[type=file]'), s.accept);
     return [s.key, {

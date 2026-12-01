@@ -2,7 +2,7 @@
 // player's own profile, and other players' public ones. The launcher (launcher.ts) opens and closes their views and tells each one when it
 // opens, with a `view-open` event; this fills them from the site's API (worker/index.ts).
 
-import { NAME_PATTERN, WAYS, achievementsListOf, deviceKeyOf, isWay, type Way } from '../lib/players';
+import { NAME_PATTERN, WAYS, achievementsDataOf, deviceKeyOf, isWay, type Way } from '../lib/players';
 import { showTitle } from '../lib/title';
 import { control } from './controls';
 
@@ -102,14 +102,26 @@ addEventListener('pageshow', (e) => {
 
 // ---------- Achievements ----------
 
-// each game's own list of achievements, from the game itself, loaded once. Without it (the game
-// isn't there, as on a computer with no internet) achievements show by their ids.
+// each game's own list of achievements, as static JSON generated at build time, loaded once. Without
+// it (the game isn't there, as on a computer with no internet) achievements show by their ids.
 const lists = new Map<string, Promise<Achievement[]>>();
 function listOf(game: string) {
   let list = lists.get(game);
   if (!list) {
-    list = import(/* @vite-ignore */ achievementsListOf(game))
-      .then((module: { ACHIEVEMENTS?: Achievement[] }) => (Array.isArray(module.ACHIEVEMENTS) ? module.ACHIEVEMENTS : []))
+    list = fetch(achievementsDataOf(game))
+      .then((response) => (response.ok ? response.json() : []))
+      .then((items: unknown) =>
+        Array.isArray(items)
+          ? items.filter(
+              (item): item is Achievement =>
+                !!item &&
+                typeof item === 'object' &&
+                typeof (item as Achievement).id === 'string' &&
+                typeof (item as Achievement).title === 'string' &&
+                typeof (item as Achievement).description === 'string',
+            )
+          : [],
+      )
       .catch(() => []);
     lists.set(game, list);
   }
@@ -544,7 +556,7 @@ function startProfile(card: HTMLDialogElement) {
     // a word from the last visit gives way
     say('');
     const trouble = back?.get('trouble');
-    if (trouble) say((TROUBLE[trouble] ?? TROUBLE.failed)(wayName(back?.get('way'))));
+    if (trouble) say((Object.hasOwn(TROUBLE, trouble) ? TROUBLE[trouble] : TROUBLE.failed)(wayName(back?.get('way'))));
     if (!me) {
       const name = playerNoted();
       if (name || back?.has('signed-in') || back?.has('new') || back?.has('linked')) wait(name);

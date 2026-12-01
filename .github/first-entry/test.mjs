@@ -402,4 +402,7 @@ test('first files keep their commit only when it is the one the tools make', () 
   assert.equal(history([commit('b1', ['a0'], 'feat: buy my thing (#7)')]), false, 'words of their own');
   assert.equal(history([commit('b1', ['a0'], firstFilesMessage('Made Up', 8))]), false, 'another game\'s issue');
   assert.equal(history([commit('b1', ['a0'], firstFilesMessage('Made Up', issue), { name: 'Buy Bitcoin now https://example.com' })]), false, 'words in a name');
+  assert.equal(history([commit('b1', ['a0'], firstFilesMessage('Made Up', issue), { name: 'Someone', email: 'noreply@anthropic.com' })]), false, 'agent email in commit author');
+  assert.equal(entry(edit(file('proof/code-map.json'), () => `{"original":"${SHA1}","from":"Make money online fast, buy followers now","functions":[["08000000",4]]}\n`)).why, 'words', 'spam in code-map from');
+  assert.equal(entry(edit(file('proof/code-map.json'), () => `{"original":"${SHA1}","from":"See www.unknown-site.xyz/page","functions":[["08000000",4]]}\n`)).why, 'words', 'URL in code-map from');
 });

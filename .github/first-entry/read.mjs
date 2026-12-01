@@ -72,11 +72,16 @@ function writtenAgain(game, language, bytes) {
   };
 }
 
-// what the moderation bot and, with `all`, the checks main asks for say of a commit: every one passed
+// what the moderation bot and, with `all`, the checks main asks for say of a commit: every one passed,
+// and moderation left no unresolved policy-violation reply on this pull request
+const MODERATION_REPLY = /<!-- dreamports-moderation: about=/;
 async function checksDone(pr, sha, all) {
   const { check_runs: runs } = await api(`/commits/${sha}/check-runs?per_page=100`);
   const latest = wanted => runs.filter(run => run.name === wanted).sort((a, b) => String(b.started_at).localeCompare(String(a.started_at)))[0];
-  return ['Judge', 'Act', ...(all ? ['Check', 'Clips'] : [])].every(name => latest(name)?.conclusion === 'success') && !pr.labels.some(label => label.name === 'moderation-waiting');
+  if (!['Judge', 'Act', ...(all ? ['Check', 'Clips'] : [])].every(name => latest(name)?.conclusion === 'success')) return false;
+  if (pr.labels.some(label => label.name === 'moderation-waiting')) return false;
+  const latestComments = await list(`/issues/${pr.number}/comments`);
+  return !latestComments.some(comment => comment.user?.login === BOT && MODERATION_REPLY.test(comment.body ?? ''));
 }
 const moderationDone = (pr, sha) => checksDone(pr, sha, false);
 
@@ -114,8 +119,8 @@ const files = pr?.state === 'open' && !pr.draft && pr.head.repo && pr.base.ref =
 const game = files && files.length <= 100 ? gameOf(files) : null;
 const card = files && !game ? cardOf(files) : null;
 const sha = pr?.head.sha, head = pr?.head.repo?.full_name;
-// the game's open New Dreamport issue, which names its lead
-const claimOf = (name, issue = readClaims(repository).leads.get(name)) => (issue ? { issue, number: issue.number, lead: issue.assignees?.[0]?.login ?? issue.user.login, game: field(issue.body, 'Game') ?? '' } : null);
+// the game's open New Dreamport issue, which names its active assigned lead (unassigned/released issues never qualify)
+const claimOf = (name, issue = readClaims(repository).leads.get(name)) => (issue && issue.assignees?.length ? { issue, number: issue.number, lead: issue.assignees[0].login, game: field(issue.body, 'Game') ?? '' } : null);
 
 if (game) {
   // a new game's first files
