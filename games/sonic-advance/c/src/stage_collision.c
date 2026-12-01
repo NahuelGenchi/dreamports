@@ -66,11 +66,231 @@ struct Box {
   s8 left, top, right, bottom;
 };
 
-/** sub_800CBBC, 0x0800CBBC: the player pushed out of a solid object's box, which Neo Green Hill act 1's part has and
- *  no twin here yet. */
+s32 PlayerSensorCast(s32 pos, s32 other, s32 layer, s32 step, u8 *outRotation,
+                     s32 (*func)(s32 pos, s32 other, u32 layer, u8 *outRotation));
+s32 GetTileWidthAndRotation(s32 x, s32 y, u32 layerAndFlags, u8 *outRotation);
+void PlayerSetHeight(struct StagePlayer *p, s32 height);
+void PlayerLand(struct StagePlayer *p);
+
+// what a solid object says of a player: standing on it, pushing it, under it, and against its left or right side
+#define SOLID_ON_TOP 0x8
+#define SOLID_PUSHED 0x20
+#define SOLID_UNDER 0x10000
+#define SOLID_AT_LEFT 0x20000
+#define SOLID_AT_RIGHT 0x40000
+
+/** sub_800C934, 0x0800C934: a player whose box meets a solid object's put on top of it or under it, by which half
+ *  of it they're in, and the other way up with the stage upside down. On top and not rising, they stand on it: the
+ *  fall ended, the object kept as what they stand on, and unless they stood on it already, landed. Under it, they
+ *  stop rising. It says whether the object holds them. A place past the stage's top or bottom is put back there. */
+bool32 sub_800C934(struct Sprite *s, s32 x, s32 y, struct Box *player, u32 stoodOn, struct StagePlayer *p,
+                   u32 *result) {
+  u16 inverted = gStageFlags & 0x80;
+  s32 middleY = y + ((s->hitboxes[0].top + s->hitboxes[0].bottom) >> 1);
+  bool32 above;
+
+  if (!BOXES_MEET(x, y, s->hitboxes[0], p->x >> 8, p->y >> 8, *player)) {
+    return FALSE;
+  }
+
+  if (!inverted) {
+    above = (p->y >> 8) <= middleY;
+    if (!above) p->y = (p->y & 0xFF) + ((s->hitboxes[0].bottom + y - player->top) << 8);
+  } else {
+    above = (p->y >> 8) >= middleY;
+    if (!above) p->y = (p->y & 0xFF) + ((s->hitboxes[0].top + y + player->top) << 8);
+  }
+
+  if (above) {
+    if (!inverted) {
+      p->y = (p->y & 0xFF) + ((s->hitboxes[0].top + y - player->bottom) << 8);
+    } else {
+      p->y = (p->y & 0xFF) + ((s->hitboxes[0].bottom + y + player->bottom) << 8);
+    }
+
+    if (p->y < gStageCamera.minY << 8) {
+      p->y = gStageCamera.minY << 8;
+      return FALSE;
+    }
+    if (p->y >= gStageCamera.maxY << 8) {
+      p->y = gStageCamera.maxY << 8;
+      return FALSE;
+    }
+
+    if (p->speedAirY < 0) {
+      return FALSE;
+    }
+
+    player->top = -p->unkF;
+    player->bottom = p->unkF;
+    p->speedAirY = 0;
+
+    if (!(p->moveState & 2) && ((p->unk14 + 0x20) & 0x40)) {
+      p->speedGroundX = 0;
+    }
+
+    p->moveState |= SOLID_ON_TOP;
+    *result |= SOLID_ON_TOP;
+
+    // Knuckles gliding or climbing, and Amy in her hammer jump, stay in the air
+    if (p->character == 2 && ((s8)p->unk3D == 1 || (s8)p->unk3D == 3)) {
+    } else if (p->character != 3 || !(p->moveState & 0x04000000) || (s8)p->unk3E == 0) {
+      p->moveState &= ~2;
+    }
+
+    p->unk28 = (u32)s;
+
+    if (stoodOn == 0) {
+      if (p->character != 2 || ((s8)p->unk3D != 1 && (s8)p->unk3D != 3)) {
+        PlayerLand(p);
+        p->speedGroundX = p->speedAirX;
+      }
+      p->unk14 = 0;
+    }
+    return TRUE;
+  }
+
+  if (p->y < gStageCamera.minY << 8) {
+    p->y = gStageCamera.minY << 8;
+    return FALSE;
+  }
+  if (p->y >= gStageCamera.maxY << 8) {
+    p->y = gStageCamera.maxY << 8;
+    return FALSE;
+  }
+
+  *result |= SOLID_UNDER;
+
+  if (p->speedAirY <= 0) {
+    p->speedAirY = 0;
+    if (!(p->moveState & 2) && ((p->unk14 + 0x20) & 0x40)) {
+      p->speedGroundX = 0;
+    }
+    return TRUE;
+  }
+
+  return FALSE;
+}
+
+/** sub_800CBBC, 0x0800CBBC: a player whose box meets a solid object's put beside it, on the side of its middle
+ *  they're on, or on the other side when a wall of the stage is in the way. Moving into it they stop, and on the
+ *  ground, walking into it, they push it: stopped, facing it, as tall as when they stand. It says whether the
+ *  object holds them. Nothing happens to a player on a wall. */
 bool32 sub_800CBBC(struct Sprite *s, s32 x, s32 y, struct Box *player, u32 unused, struct StagePlayer *p,
-                   u32 *result) { // dp:stop 0x0800CBBC
-  return 0;
+                   u32 *result) {
+  s32 left = s->hitboxes[0].left;
+  s32 right = s->hitboxes[0].right;
+  s32 middleX = x + ((left + right) >> 1);
+  s32 at;
+
+  if ((((p->unk14 + 0x20) & 0xC0) >> 6) & 1) {
+    return FALSE;
+  }
+
+  if (!BOXES_MEET(x, y, s->hitboxes[0], p->x >> 8, p->y >> 8, *player)) {
+    return FALSE;
+  }
+
+  if ((p->x >> 8) <= middleX) {
+    at = x + s->hitboxes[0].left - player->right;
+    if (PlayerSensorCast(at, p->y >> 8, p->unk27, -8, NULL, CODE(GetTileWidthAndRotation)) >= 0) {
+      p->x = at << 8;
+    } else {
+      p->x = (x + s->hitboxes[0].right - player->left + 1) << 8;
+    }
+
+    if (p->speedAirX < 0) {
+      return FALSE;
+    }
+
+    *result |= SOLID_AT_LEFT;
+
+    if (!(p->moveState & 2) && (s8)p->unk3E == 0) {
+      if (p->speedAirX > 0) {
+        p->moveState |= SOLID_PUSHED;
+        *result |= SOLID_PUSHED;
+        p->moveState &= ~4;
+        *result &= ~4;
+        p->moveState &= ~1;
+        *result &= ~1;
+        p->speedGroundX = 0;
+        p->speedAirX = 0;
+        PlayerSetHeight(p, 14);
+        p->unkE = 6;
+        p->unkF = 14;
+      }
+    } else {
+      p->speedAirX = 0;
+    }
+    return TRUE;
+  }
+
+  at = x + s->hitboxes[0].right - player->left + 1;
+  if (PlayerSensorCast(at, p->y >> 8, p->unk27, 8, NULL, CODE(GetTileWidthAndRotation)) >= 0) {
+    p->x = at << 8;
+  } else {
+    p->x = (x + s->hitboxes[0].left - player->right) << 8;
+  }
+
+  if (p->speedAirX > 0) {
+    return FALSE;
+  }
+
+  *result |= SOLID_AT_RIGHT;
+
+  if (!(p->moveState & 2) && (s8)p->unk3E == 0) {
+    if (p->speedAirX < 0) {
+      p->moveState |= SOLID_PUSHED;
+      *result |= SOLID_PUSHED;
+      p->moveState &= ~4;
+      *result &= ~4;
+      p->moveState |= 1;
+      *result |= 1;
+      p->speedGroundX = 0;
+      p->speedAirX = 0;
+      PlayerSetHeight(p, 14);
+      p->unkE = 6;
+      p->unkF = 14;
+    }
+  } else {
+    p->speedAirX = 0;
+  }
+  return TRUE;
+}
+
+/** sub_80096B0, 0x080096B0: a solid object's sprite at a place against a player who is alive: stood on, when they
+ *  come down on it, or else pushed out of its side, or else held under or over it. One who stood on it and no
+ *  longer does is in the air again. It answers what the object says of the player. */
+u32 sub_80096B0(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p) {
+  s8 body[4] = { -(p->unkE + 5), 1 - p->unkF, p->unkE + 5, p->unkF - 1 };
+  s8 whole[4] = { -p->unkE, -p->unkF, +p->unkE, +p->unkF };
+  u32 result = 0;
+  bool32 inAir;
+  bool32 stoodOn = FALSE;
+
+  if (s->hitboxes[0].index == -1 || (p->moveState & 0x80)) {
+    return result;
+  }
+
+  inAir = p->moveState & 2;
+  if ((p->moveState & SOLID_ON_TOP) && p->unk28 == (u32)s) {
+    p->moveState &= ~SOLID_ON_TOP;
+    inAir |= 2;
+    stoodOn = TRUE;
+  }
+
+  if (!inAir || !sub_800C934(s, x, y, (struct Box *)whole, stoodOn, p, &result)) {
+    if (!sub_800CBBC(s, x, y, (struct Box *)body, stoodOn, p, &result)) {
+      if (!sub_800C934(s, x, y, (struct Box *)whole, stoodOn, p, &result)) {
+        if (stoodOn && !(p->moveState & SOLID_ON_TOP)) {
+          p->moveState &= ~SOLID_PUSHED;
+          p->moveState |= 2;
+        }
+      }
+    }
+  }
+
+  return result;
 }
 
 /** Coll_Player_Gate, 0x0800AFDC: how the player meets a gate or a wall that breaks, its sprite at a place: nothing
