@@ -55,7 +55,10 @@ export function libretroReference(machine) {
     const home = { XDG_CONFIG_HOME: saves, XDG_DATA_HOME: saves, XDG_CACHE_HOME: saves, ...(process.platform === 'darwin' && { CFFIXED_USER_HOME: saves }) };
     // and on Windows, where one that draws with OpenGL finds Mesa's, which draws on the processor (build.mjs)
     const openGl = core.graphics && process.platform === 'win32' && { DP_OPENGL: OPENGL };
-    const env = { DP_SYSTEM: system, DP_SAVE_FOLDER: saves, ...home, ...openGl, ...(machine.touch !== undefined && { DP_TOUCH: '1' }), ...(core.gameChoosesRate && { DP_SOUND_RATE: String(machine.sound) }), ...(core.leaves && { DP_LEAVE: '1' }) };
+    // an emulator with a quick way that isn't the console's to the last bit never takes it from the environment a tool
+    // was started in: only a capture asks for it (capture.mjs, DP_QUICK)
+    const exact = core.quick && { DP_QUICK: '0' };
+    const env = { ...exact, DP_SYSTEM: system, DP_SAVE_FOLDER: saves, ...home, ...openGl, ...(machine.touch !== undefined && { DP_TOUCH: '1' }), ...(core.gameChoosesRate && { DP_SOUND_RATE: String(machine.sound) }), ...(core.leaves && { DP_LEAVE: '1' }) };
     return { env, path: named.path, done: () => { named.done(); rmSync(saves, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); } };
   };
   return {
@@ -109,7 +112,7 @@ export function libretroReference(machine) {
       const named = forRun(copy);
       return { program: HOST, args: [coreFile(core), named.path === copy ? copy : join(FROM, named.path), 'route', spec, ...options], env: named.env, buttonBytes: 4, done: named.done };
     },
-    // `env` adds to the emulator's environment, as it does for a run: a capture's DP_ANY_GRAPHICS (capture.mjs)
+    // `env` adds to the emulator's environment, as it does for a run: a capture's DP_ANY_GRAPHICS and DP_QUICK (capture.mjs)
     playOriginal(copy, { env = {} } = {}) {
       const named = forRun(copy);
       const live = playReference({ program: HOST, cwd: FROM, env: { ...named.env, ...env }, width, height, buttonBytes: 4, sized: true, args: [coreFile(core), named.path, 'live', String(width), String(height), ...options] });

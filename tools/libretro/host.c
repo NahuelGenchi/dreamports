@@ -1099,6 +1099,15 @@ static int run(int argc, char** argv) {
 	retro_set_input_state(inputState);
 	retro_init();
 
+	// A capture asks an emulator the tools made exact to play its own quick way instead, which isn't the console's to the
+	// last bit (tools/capture.mjs, play.patch): the environment's DP_QUICK, told before the game loads. Nothing that proves
+	// anything sets it
+	const char* quick = getenv("DP_QUICK");
+	if (quick && !strcmp(quick, "1")) {
+		void (*playQuick)(void) = dlsym(library, "dreamports_quick");
+		if (playQuick) playQuick();
+	}
+
 	// what ran, from a core that tells of every instruction, only when something of it is asked for, told before the game
 	// loads, as the PlayStation 2's core starts the console as it does
 	if (!live && !route && !calls) {

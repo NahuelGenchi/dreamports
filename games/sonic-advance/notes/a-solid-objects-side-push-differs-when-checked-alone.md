@@ -1,6 +1,6 @@
 # The solid object's side push, 0x0800CBBC, differs in the function check when called alone, and not through its caller.
 
-About: sub_800CBBC; sub_800C934; sub_80096B0; twin; spikes; Neo Green Hill Zone act 1
+About: sub_800CBBC; sub_800C934; sub_80096B0; Neo Green Hill Zone act 1
 
 Proof: #1902; sonic-neo-green-hill; time-attack-death
 

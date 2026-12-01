@@ -441,6 +441,12 @@
     "Task_PipeExit": "080960A9",
     "Task_SwingingHook": "08087641",
     "Task_SwingRope": "0808852D",
-    "Task_SenbonInit": "080707D5"
+    "Task_SenbonInit": "080707D5",
+    "Task_DustCloud": "0801FF41",
+    "Task_DefeatScore": "08012791",
+    "TaskDestructor_DefeatScore": "08012861",
+    "Task_AnimalHopping": "080546C5",
+    "Task_AnimalFlying": "0805450D",
+    "Task_AnimalJumping": "08054859"
   }
 }

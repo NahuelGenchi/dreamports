@@ -281,6 +281,11 @@ u32 Coll_Player_Entity_RectIntersection(struct Sprite *s, s16 sx, s16 sy, struct
 u32 Coll_DamagePlayer(struct StagePlayer *p);
 void InitScatteringRings(s32 x, s32 y, s32 rings);
 void TaskDestructor_EntityShared(struct Task *t);
+void CreateDefeatScore(s16 x, s16 y);
+struct AnimalInit;
+void CreateAnimalHopping(struct AnimalInit *init);
+void CreateAnimalFlying(struct AnimalInit *init);
+void CreateAnimalJumping(struct AnimalInit *init);
 u32 Coll_Player_Projectile(struct Sprite *s, s16 x, s16 y);
 void sub_808B230(struct Task *t);
 void sub_8096104(struct Task *t);
