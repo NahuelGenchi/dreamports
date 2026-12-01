@@ -164,6 +164,22 @@ async function main() {
   }
   check(parts > 0, `with a computer's own rounding, not the console's, a corner is on another sixteenth of a pixel by frame ${parts}`);
 
+  // The quick way, which a game's capture alone asks for (tools/capture.mjs, DP_QUICK): the computer's own sums, no draw
+  // list kept, and a picture that is the program's all the same. Nothing else gets it, whatever the environment says
+  console.log('The quick way, for a capture alone');
+  const quick = await reference.runOriginal({ copy: solid, frames: FRAMES, buttons: new Array(FRAMES).fill(0), pictures: LOOKED_AT, draws: true, env: { DP_QUICK: '1' } });
+  check(quick.draws.hashes.every(hash => hash === 0x811C9DC5) && quick.draws.counts.every((count, frame) => count === first.draws.counts[frame]), 'asked for, it keeps no draw list, only how many things each frame gave');
+  const off = LOOKED_AT.map(frame => ({ frame, ...apart(first.pictures.get(frame), quick.pictures.get(frame)) })).sort((a, b) => b.pixels - a.pixels)[0];
+  check(off.pixels < WIDTH * HEIGHT / 100, `and its pictures are the program's: at most ${off.pixels} of ${WIDTH * HEIGHT} pixels differ, in frame ${off.frame}`);
+  process.env.DP_QUICK = '1';
+  let unasked;
+  try {
+    unasked = await run(solid);
+  } finally {
+    delete process.env.DP_QUICK;
+  }
+  check(unasked.draws.hashes.every((hash, frame) => hash === first.draws.hashes[frame]), 'a run that doesn\'t ask stays exact with DP_QUICK in its environment: the same draw list, every frame');
+
   console.log('The same draw list, drawn by this computer\'s graphics card');
   let other = null;
   try {
