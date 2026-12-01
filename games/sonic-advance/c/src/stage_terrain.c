@@ -128,6 +128,47 @@ s32 PlayerSensorCast(s32 pos, s32 other, s32 layer, s32 step, u8 *outRotation, S
   }
 }
 
+/** EntitySensorCast, 0x08040164: the same from one tile only, as an enemy that walks the ground asks: how far the
+ *  ground is from a place along one direction, and which way it turns where it is found. */
+s32 EntitySensorCast(s32 pos, s32 other, s32 layer, s32 step, u8 *outRotation, SensorFunc func) {
+  u8 local[4];
+  u8 *found;
+  s32 result;
+  s32 height;
+
+  if (outRotation == NULL) {
+    outRotation = local;
+  }
+  found = &local[0];
+  found++;
+
+  height = CALL(func)(pos, other, layer, found);
+  if (height == 0) {
+    if (step > 0) {
+      result = 8 - (pos % 8u);
+    } else {
+      result = (pos % 8u) + 1;
+    }
+  } else if (height == 8) {
+    *outRotation = *found;
+    if (step > 0) {
+      result = ~(pos % 8u);
+    } else {
+      result = -8 | pos;
+    }
+  } else {
+    *outRotation = *found;
+    if (height > 0) {
+      height--;
+      result = height - (pos % 8u);
+    } else {
+      result = height + (pos % 8u);
+    }
+  }
+
+  return result;
+}
+
 /** GetMetatileId, 0x08040080: the tile of the level's collision at a place, in one of its two layers, through the
  *  metatile that holds it, keeping the last column and row worked out. */
 u32 GetMetatileId(s32 x, s32 y, u32 layer) {

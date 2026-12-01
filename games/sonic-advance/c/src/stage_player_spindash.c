@@ -1,6 +1,7 @@
 // The spin dash, its dust and what the camera does in the air, in C.
 #include "stage_init.h"
 #include "sprite.h"
+#include "malloc.h"
 
 struct MP2KPlayerState;
 void m4aMPlayImmInit(struct MP2KPlayerState *mplayInfo);
@@ -33,6 +34,7 @@ void PlayerUpdateAirInput(struct StagePlayer *p);
 void PlayerUpdateAirTimer(struct StagePlayer *p);
 struct Task *PlayerCreateSpindashDust(void);
 void Task_SpindashDust(void);
+void Task_SpindashDustRevved(void);
 void TaskDestructor_SpindashDust(struct Task *t);
 
 /** PlayerCreateSpindashDust, 0x08040614: the dust a spin dash kicks up, a sprite task of its own. */
@@ -51,6 +53,101 @@ struct Task *PlayerCreateSpindashDust(void) {
   s->palId = 0;
   s->frameFlags = 0x2000;
   return t;
+}
+
+/** Task_SpindashDust, 0x08040698: a frame of the spin dash's dust at the player's feet, gone once the dash is let go or the player is: the
+ *  bigger dust, and its own task, once the dash is revved past two. */
+void Task_SpindashDust(void) {
+  struct StagePlayer *p = &gStagePlayer;
+  struct Sprite *s;
+  struct StageCamera *cam;
+  s32 offsetY;
+  u32 dashing;
+
+  if (p->spriteTask == NULL || (dashing = p->moveState & 0x480) != 0x400) {
+    TaskDestroy(gCurTask);
+    return;
+  }
+
+  s = TASK_DATA(gCurTask);
+  if ((s16)p->unk16 > 0x200) {
+    s->graphics.anim = 747;
+    s->variant = 0;
+    s->prevVariant = 0xFF;
+    gCurTask->main = CODE(Task_SpindashDustRevved);
+  }
+
+  cam = &gStageCamera;
+  offsetY = p->unkF;
+  if (gStageFlags & 0x80) offsetY = -offsetY;
+  s->x = (p->x >> 8) - cam->x;
+  s->y = (p->y >> 8) + offsetY - cam->y;
+
+  if (!(p->moveState & 1)) {
+    s->frameFlags |= 0x400;
+  } else {
+    s->frameFlags &= ~0x400;
+  }
+
+  if (gStageFlags & 0x80) {
+    s->frameFlags |= 0x800;
+  } else {
+    s->frameFlags &= ~0x800;
+  }
+
+  UpdateSpriteAnimation(s);
+  DisplaySprite(s);
+}
+
+/** Task_SpindashDustRevved, 0x08040788: the same for the bigger dust of a dash revved past two, back to the small one when the rev
+ *  has fallen away. */
+void Task_SpindashDustRevved(void) {
+  struct StagePlayer *p = &gStagePlayer;
+  struct Sprite *s;
+  struct StageCamera *cam;
+  s32 offsetY;
+  u32 dashing;
+
+  if (p->spriteTask == NULL || (dashing = p->moveState & 0x480) != 0x400) {
+    TaskDestroy(gCurTask);
+    return;
+  }
+
+  s = TASK_DATA(gCurTask);
+  if ((s16)p->unk16 <= 0x200) {
+    s->graphics.anim = 746;
+    s->variant = 0;
+    s->prevVariant = 0xFF;
+    gCurTask->main = CODE(Task_SpindashDust);
+  }
+
+  cam = &gStageCamera;
+  offsetY = p->unkF;
+  if (gStageFlags & 0x80) offsetY = -offsetY;
+  s->x = (p->x >> 8) - cam->x;
+  s->y = (p->y >> 8) + offsetY - cam->y;
+
+  if (!(p->moveState & 1)) {
+    s->frameFlags |= 0x400;
+  } else {
+    s->frameFlags &= ~0x400;
+  }
+
+  if (gStageFlags & 0x80) {
+    s->frameFlags |= 0x800;
+  } else {
+    s->frameFlags &= ~0x800;
+  }
+
+  UpdateSpriteAnimation(s);
+  DisplaySprite(s);
+}
+
+/** TaskDestructor_SpindashDust, 0x08040878: the dust gone, its tiles given back. */
+void TaskDestructor_SpindashDust(struct Task *t) {
+  struct Sprite *s = TASK_DATA(t);
+
+  VramFree(s->graphics.dest);
 }
 
 /** PlayerCheckJump, 0x08044070: the spin dash: crouched, the jump button starts it; while down is held each press revs it
