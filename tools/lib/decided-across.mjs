@@ -27,9 +27,11 @@ const SPLIT = 16;
 // how many of the last splits a way keeps apart from the others: the last, as a second read at the same index follows
 // it; older ones are joined
 const KEPT_SPLITS = 1;
-// how often a place is reached with something new before its ranges are widened, and the bounds they widen to, the
-// edges of the console's memories
-const WIDEN_AFTER = 48;
+// how often a place a loop comes round to is reached with something new before its ranges are widened: where a turn
+// comes round with the key the one before it left with, and whatever the key, as the turns of a loop nothing bounds can
+// come round with two keys in turn, and would grow a range by one for ever (#2178). The second is high, as a loop that
+// ends by itself is read best with nothing widened. And the bounds they widen to, the edges of the console's memories
+const WIDEN_AFTER = 48, WIDEN_ANYWAY = 2048;
 const BOUNDS = [-2147483648, -0x100000, -0x10000, 0, 0x10000, 0x100000, 0x02000000, 0x03000000, 0x04000000, 0x05000000, 0x06000000, 0x07000000, 0x08000000, 0x0E000000, 0x80000000, TWO32 - 1];
 // the work memory a stack can be in, with its copies
 const STACKS = { from: 0x03000000, to: 0x04000000 };
@@ -681,7 +683,8 @@ export function decidedAcross(bytes, address, rom, targets, { aside = new Map(),
   // read hold different single numbers, as a loop's counter does, up to VARIANTS of them, and then no longer by the
   // register that holds the most, as an outer loop's counter does, so an inner loop that counts a few times is still
   // read a time at a time. A value that goes on growing is widened only where a loop comes round to the place with the
-  // same key it left with, a loop with nothing that keeps its turns apart: one whose counter does ends by itself.
+  // same key it left with, a loop with nothing that keeps its turns apart: one whose counter does ends by itself. Past
+  // WIDEN_ANYWAY it's widened whatever the key, as one whose turns come round with two keys in turn never ends.
   const { live, heads } = loopsAndLiveness(u16, size, new Set(instructions));
   const states = new Map(), groups = new Map(), visits = new Map(), work = [];
   const reads = new Set();
@@ -723,7 +726,7 @@ export function decidedAcross(bytes, address, rom, targets, { aside = new Map(),
     }
     const count = (visits.get(key) ?? 0) + 1;
     visits.set(key, count);
-    const merged = joinStates(old.state, s, count > WIDEN_AFTER && heads.has(at) && s.passed.get(at) === key);
+    const merged = joinStates(old.state, s, heads.has(at) && (count > WIDEN_ANYWAY || (count > WIDEN_AFTER && s.passed.get(at) === key)));
     if (sameState(merged, old.state)) return;
     old.state = merged;
     work.push(key);
