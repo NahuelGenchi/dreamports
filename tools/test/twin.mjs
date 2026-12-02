@@ -36,7 +36,7 @@ import { withBuildTools } from '../gba/build.mjs';
 import { buildCompilers, isCompilerBuilt } from '../gba/agbcc.mjs';
 import { twinsHeader } from '../lib/c.mjs';
 import { addressFinder, matchFile, runIn, throughOf, twinsIn } from '../gba/match.mjs';
-import { armIn, checkFile, ensureCaller, givesBackUsed, openBuild, openCaller, openOriginal, sourceFor } from '../gba/twin.mjs';
+import { armIn, checkFile, detoursFrom, detoursOf, ensureCaller, givesBackUsed, openBuild, openCaller, openOriginal, sourceFor } from '../gba/twin.mjs';
 import { typesOfFile } from '../gba/twin-shapes.mjs';
 import { IMAGE, inImage } from '../gba/twin-memory.mjs';
 import { callsFolder, keepCall, readCall } from '../lib/twin-calls.mjs';
@@ -419,6 +419,34 @@ try {
   // a flag of a word, read and masked: aimed at, only its bit changes too
   const wide = sourceFor(0x00000001, 4, 0, [[5, 0x10000], [3, 15]], value => value > 1, 1);
   check(wide === 0x00010001, `a word's flag aimed at changes only its own bit: 0x${wide?.toString(16)}`);
+  // and only its bit, though the game kept a word there in play that sets it too, as that word can clear another flag
+  // the call's way goes by, as the right hook rail's player being dead (#2170)
+  const kept = sourceFor(0x80, 4, 0, [[5, 8]], value => value !== 0, 0, [0x08]);
+  check(kept === 0x88, `a word's flag aimed at keeps its other flags over a word the game kept there: 0x${kept?.toString(16)}`);
+  // a word compared in whole pixels after a shift, as a position kept in 256ths is, is aimed at through the shift
+  const pixels = sourceFor(0x1000, 4, 0x10, [[1, 16], [4, 8]], value => (value | 0) > 480, 480);
+  check(pixels === 0x1E0F0 && (pixels + 16) >> 8 === 481, `a word compared after a shift is aimed at through it: 0x${pixels?.toString(16)}`);
+  // three tests, as the right hook rail makes them: a flag, what holds a thing against what it should, and the flag
+  // again, each with its branch, in made-up code: cmp r0, #0 / beq, cmp r0, r1 / bne, cmp r0, #0 / beq
+  const code = Buffer.alloc(12);
+  [0x2800, 0xD000, 0x4288, 0xD100, 0x2800, 0xD000].forEach((op, i) => code.writeUInt16LE(op, 2 * i));
+  const bytesOf = () => code, flagAt = { kind: 1, bytes: 4, where: 0x03000010, steps: [[5, 8]] }, hold = { kind: 1, bytes: 4, where: 0x03000014, steps: [] };
+  const tests = [{ pc: 0x08000000, when: 1, from: [flagAt, { kind: 0 }] }, { pc: 0x08000004, when: 4, from: [hold, { kind: 0 }] }, { pc: 0x08000008, when: 9, from: [flagAt, { kind: 0 }] }];
+  const lastWay = { where: 0x0800000A, cond: 0, taken: false };
+  // a witness no value takes the last way: the test between the flag's two, which it went one way, is aimed at next
+  const fromWitness = { address: 0x08000000, span: code.length, aim: { detours: [] } };
+  detoursFrom(fromWitness, lastWay, { compare: tests[2], compares: tests, ran: [[0x08000002, 4], [0x08000006, 4], [0x0800000A, 2]], madeAt: tests.map(test => test.pc) }, bytesOf);
+  const [between] = fromWitness.aim.detours;
+  check(fromWitness.aim.detours.length === 1 && between.branch.where === 0x08000006 && between.branch.taken === true && between.target === lastWay,
+    `a witness no value takes the way it's aimed at is aimed first at the test between the two of the same place: ${fromWitness.aim.detours.map(detour => `0x${detour.branch.where.toString(16)}`).join(', ') || 'none'}`);
+  // an aimed call that made the last test again and still went the old way: the test it made that its witness never
+  // did is aimed at next, and one that took the way is aimed at no more
+  const fromCall = { address: 0x08000000, span: code.length, aim: { detours: [] } };
+  const aimedAtLast = { branch: lastWay, compare: tests[2], madeAt: [0x08000000, 0x08000008], depth: 0, onto: false };
+  detoursOf(fromCall, aimedAtLast, { ran: [[0x08000002, 4], [0x08000006, 4], [0x0800000A, 2]], compares: tests, stores: [] }, {}, bytesOf);
+  detoursOf(fromCall, aimedAtLast, { ran: [[0x08000002, 4], [0x08000006, 2], [0x0800000A, 4]], compares: tests, stores: [] }, {}, bytesOf);
+  check(fromCall.aim.detours.length === 1 && fromCall.aim.detours[0].branch.where === 0x08000006 && fromCall.aim.detours[0].depth === 1,
+    `an aimed call that still went the old way is aimed next at the test its witness never made: ${fromCall.aim.detours.map(detour => `0x${detour.branch.where.toString(16)}`).join(', ') || 'none'}`);
 
   console.log('A list of pointers to structs, empty in the memory it\'s called from:');
   // the file's types as the console's compiler lays them out, from its debugging records
