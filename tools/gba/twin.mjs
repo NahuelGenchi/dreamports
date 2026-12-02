@@ -805,7 +805,7 @@ function branchesLeft(f, bytesOf) {
   return branches;
 }
 
-// A value through the steps call.c saw it take since it was read: numbers added, shifts and masks.
+// A value through the steps call.c saw it take since it was read: numbers added, shifts, masks, and bits set or turned round.
 export function throughSteps(value, steps) {
   let v = value >>> 0;
   for (const [kind, by] of steps) {
@@ -815,6 +815,8 @@ export function throughSteps(value, steps) {
     else if (kind === 4) v = ((v | 0) >> Math.min(by, 31)) >>> 0;
     else if (kind === 5) v = (v & by) >>> 0;
     else if (kind === 6) v = (0 - v) >>> 0;
+    else if (kind === 7) v = (v | by) >>> 0;
+    else if (kind === 8) v = (v ^ by) >>> 0;
   }
   return v;
 }
@@ -841,7 +843,7 @@ export function sourceFor(held, bytes, now, steps, wanted, other, seen = [], ano
   if (bytes < 4) return sourceRead(read, held, bits, mask, steps, wanted, another);
   // through a mask, a flag among others, as in a byte or a halfword: one bit changed, first, as a word the game kept
   // there in play changes the other flags too, as the one that sent the call that way (#2170)
-  if (steps.some(([kind]) => kind === 5)) {
+  if (steps.some(([kind]) => kind === 5 || kind === 7)) {
     for (let bit = 0; bit < 32; bit++) if (wanted(throughSteps(read((held ^ 2 ** bit) >>> 0), steps))) return (held ^ 2 ** bit) >>> 0;
   }
   // a word the game itself kept there in a memory of play, as a pointer to one of its own things, which no number
@@ -859,6 +861,9 @@ export function sourceFor(held, bytes, now, steps, wanted, other, seen = [], ano
       else if (kind === 2) value = by >= 32 ? held : value >>> by;
       else if (kind === 3 || kind === 4) value = by >= 32 ? held : (value << by) >>> 0;
       else if (kind === 5) value = ((value & by) | (held & ~by)) >>> 0;
+      // bits set are there whatever the value held, so it keeps its own, and bits turned round are turned back (#2183)
+      else if (kind === 7) value = ((value & ~by) | (held & by)) >>> 0;
+      else if (kind === 8) value = (value ^ by) >>> 0;
     }
     if (wanted(throughSteps(read(value), steps))) return value >>> 0;
   }
@@ -875,7 +880,7 @@ function sourceRead(read, held, bits, mask, steps, wanted, another) {
     return all.length ? all[another(all.length)] >>> 0 : null;
   }
   // through a mask, a flag among others: one bit changed first, as the nearest number can change many (#1570)
-  if (steps.some(([kind]) => kind === 5)) {
+  if (steps.some(([kind]) => kind === 5 || kind === 7)) {
     for (let bit = 0; bit < bits; bit++) if (wanted(throughSteps(read((held ^ 1 << bit) & mask), steps))) return ((held ^ 1 << bit) & mask) >>> 0;
   }
   for (let d = 1; d <= mask; d++) {

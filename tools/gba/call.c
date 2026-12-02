@@ -189,7 +189,7 @@ static size_t ranCount;
 // step. At
 // each comparison of the function's own, the two values and where each came from are kept.
 enum { CAME_FROM_NOWHERE = 0, CAME_FROM_MEMORY = 1, CAME_FROM_ARGUMENT = 2 };
-enum { STEP_ADD = 1, STEP_LSL = 2, STEP_LSR = 3, STEP_ASR = 4, STEP_AND = 5, STEP_NEG = 6 };
+enum { STEP_ADD = 1, STEP_LSL = 2, STEP_LSR = 3, STEP_ASR = 4, STEP_AND = 5, STEP_NEG = 6, STEP_ORR = 7, STEP_EOR = 8 };
 #define STEPS 10
 struct origin { uint32_t kind, bytes, where, steps, step[STEPS], by[STEPS]; };
 // a step more for where a register's value came from: two numbers added in a row are one
@@ -427,15 +427,34 @@ static void carry(uint32_t op, const uint32_t* was, uint32_t pc, int mine) {
 		stepped(&from[rd], STEP_ADD, (op & 0x800) ? (uint32_t) -n : (uint32_t) n);
 		stepped(&also[rd], STEP_ADD, (op & 0x800) ? (uint32_t) -n : (uint32_t) n);
 		handled = rd;
-	} else if ((op & 0xFFC0) == 0x4000) {
-		// an and of a value that came from somewhere with one that didn't, a mask
-		int rd = op & 7, rs = op >> 3 & 7;
-		if (from[rd].kind && !from[rs].kind) { stepped(&from[rd], STEP_AND, was[rs]); stepped(&also[rd], STEP_AND, was[rs]); }
-		else if (!from[rd].kind && from[rs].kind) {
-			uint32_t mask = was[rd];
-			from[rd] = from[rs]; also[rd] = also[rs];
-			stepped(&from[rd], STEP_AND, mask); stepped(&also[rd], STEP_AND, mask);
-		} else from[rd] = also[rd] = (struct origin) { 0 };
+	} else if ((op & 0xFFC0) == 0x4000 || (op & 0xFFC0) == 0x4300 || (op & 0xFFC0) == 0x4040 || (op & 0xFFC0) == 0x4380) {
+		// an and, an orr, an eor or a bic of two registers: a value that came from somewhere with the other as the number
+		// it holds, a mask or bits set, and where both did, as a sum of two keeps both, so a value with bits set in it
+		// can still be aimed at (#2183). A bic is an and with the other's bits turned round
+		int rd = op & 7, rs = op >> 3 & 7, bic = (op & 0xFFC0) == 0x4380;
+		const uint32_t kind = (op & 0xFFC0) == 0x4300 ? STEP_ORR : (op & 0xFFC0) == 0x4040 ? STEP_EOR : STEP_AND;
+		struct origin o = { 0 }, o2 = { 0 };
+		if (from[rd].kind) {
+			o = from[rd];
+			stepped(&o, kind, bic ? ~was[rs] : was[rs]);
+			if (also[rd].kind) { o2 = also[rd]; stepped(&o2, kind, bic ? ~was[rs] : was[rs]); }
+			else if (from[rs].kind) {
+				o2 = from[rs];
+				if (bic) stepped(&o2, STEP_EOR, 0xFFFFFFFFu);
+				stepped(&o2, kind, was[rd]);
+			}
+		} else if (from[rs].kind) {
+			o = from[rs];
+			if (bic) stepped(&o, STEP_EOR, 0xFFFFFFFFu);
+			stepped(&o, kind, was[rd]);
+			if (also[rs].kind) {
+				o2 = also[rs];
+				if (bic) stepped(&o2, STEP_EOR, 0xFFFFFFFFu);
+				stepped(&o2, kind, was[rd]);
+			}
+		}
+		from[rd] = o;
+		also[rd] = o2;
 		handled = rd;
 	} else if ((op & 0xFF00) == 0x4600) {
 		int rd = (op & 7) | (op >> 4 & 8), rs = op >> 3 & 15;
