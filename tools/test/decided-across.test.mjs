@@ -112,6 +112,15 @@ test('an inner loop read a turn at a time inside an outer one of many turns keep
   assert.deepEqual(decided(made, 0x34), [], 'one of them 0: either way');
 });
 
+test('a loop whose counter has no bound ends, though its turns come round with two keys in turn', () => {
+  // mov r4, #0; counted: cmp r4, #4   beq out   add r4, #1   cmp r4, #3   bcc counted   mov r5, #0   mov r3, #0
+  // mov r2, #1; unbounded: eor r3, r2   add r5, #1   ldr r0, [r1]   cmp r5, r0   blt unbounded; out: bx lr. The second
+  // loop counts up to a number nothing says, and r3 is 0 and 1 in turn, so no turn comes round as the one before it
+  // left: the reading still has to end, for the first loop's count, 0 to 2, never to be 4
+  const made = cartridge([0x2400, 0x2C04, 0xD00A, 0x3401, 0x2C03, 0xD3FA, 0x2500, 0x2300, 0x2201, 0x4053, 0x3501, 0x6808, 0x4285, 0xDBFA, 0x4770]);
+  assert.deepEqual(decided(made, 0x1E, new Map(), { budget: 200000 }), [[0x04, 'taken']]);
+});
+
 test('a word into a function\'s middle is set aside only when nothing in the cartridge refers to it', () => {
   const made = cartridge([0x2000, 0x2800, 0xD000, 0x4770, 0x4770], 0x200);
   const functions = [{ address: BASE, size: 0x0A }];
