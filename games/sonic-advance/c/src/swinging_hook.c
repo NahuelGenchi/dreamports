@@ -202,26 +202,41 @@ void CreateEntity_SwingingHook(struct MapEntity *me, u16 regionX, u16 regionY, u
  *  across if the pad is held, and it waits 20 frames before it can catch them again; a character who dies lets go. Far
  *  off the screen it goes, dropping whoever it holds. */
 void Task_SwingingHook(void) {
+  // in the order the console's compiler gives them their places on the stack, so the function takes the room the original
+  // takes and saves what it saves at the same addresses, which a function it calls or its own data can be over
+  struct HookTransform *tf;
+  s16 worldX, x, worldY, y;
+  s32 sinVal;
+  s32 armX, armY;
+  struct MapEntity *me;
   struct SwingingHook *hook = TASK_DATA(gCurTask);
   struct Sprite *s1 = &hook->s1;
-  struct HookTransform *tf = &hook->transform;
-  struct Sprite *s2 = &hook->s2;
-  struct Sprite *s3 = &hook->s3;
-  struct MapEntity *me = hook->base.me;
-  s32 armX = 0, armY = 0;
-  s16 worldX, worldY;
-  u32 phase, angle;
-  u8 sway;
-  s32 sinVal, cosVal;
   s32 i;
+  u16 phase;
+  u8 sway;
+  struct Sprite *s3;
+  s32 cosVal;
+  struct Sprite *s2;
+  s32 angle;
+
+  tf = &hook->transform;
+  s2 = &hook->s2;
+  s3 = &hook->s3;
+  me = hook->base.me;
+  armY = 0;
+  armX = 0;
 
   worldX = TO_WORLD_POS(hook->base.meX, hook->base.regionX);
   worldY = TO_WORLD_POS(me->y, hook->base.regionY);
+  // the same place once more, which its test of the camera's range and what's drawn go by
+  x = worldX;
+  y = worldY;
 
   // where it is in its swing, a turn every 192 frames, and how far it sways across at that point
   phase = Mod(Div(gUnknown_03005120 * 8, 3) + hook->unkB2, 0x200);
   if (phase > 0x100) {
-    phase = 0x200 - phase;
+    phase -= 0x100;
+    phase = 0x100 - phase;
     sway = (u16)gSineTable[phase * 2] >> 8;
   } else {
     sway = -(gSineTable[phase * 2] >> 8);
@@ -244,7 +259,7 @@ void Task_SwingingHook(void) {
   s3->x = worldX - gStageCamera.x;
   s3->y = worldY - gStageCamera.y - 8;
 
-  if (IS_OUT_OF_DISPLAY_RANGE(worldX, worldY) && IS_OUT_OF_CAM_RANGE(s1->x, s1->y)) {
+  if (IS_OUT_OF_DISPLAY_RANGE(x, y) && IS_OUT_OF_CAM_RANGE(s1->x, s1->y)) {
     i = 0;
     do {
       if ((PLAYER_AT(i).moveState & MOVESTATE_STOOD_ON_OBJ) && PLAYER_AT(i).unk28 == (u32)s1) {
@@ -282,7 +297,7 @@ void Task_SwingingHook(void) {
       armX += Div(sinVal * 90, 100);
       armY += Div(cosVal * 90, 100);
 
-      s2->x = worldX - gStageCamera.x + (armX >> 10);
+      s2->x = x - gStageCamera.x + (armX >> 10);
       s2->y = worldY - gStageCamera.y + (armY >> 10);
 
       if (piece == 4) {
@@ -302,7 +317,7 @@ void Task_SwingingHook(void) {
   do {
     if (!(PLAYER_AT(i).moveState & MOVESTATE_DEAD)) {
       if (HOOK_HAS(hook, i)) {
-        PLAYER_AT(i).x = (worldX + Div(armX, 780) - 4) << 8;
+        PLAYER_AT(i).x = (x + Div(armX, 780) - 4) << 8;
         if (PLAYER_AT(i).moveState & MOVESTATE_FACING_LEFT) {
           PLAYER_AT(i).x += 10 << 8;
         }
@@ -350,8 +365,8 @@ void Task_SwingingHook(void) {
         }
       } else if (hook->unkB0[i] != 0) {
         hook->unkB0[i]--;
-      } else if (worldX + Div(armX, 950) - HOOK_REACH <= (PLAYER_AT(i).x >> 8)
-                 && worldX + Div(armX, 950) + HOOK_REACH >= (PLAYER_AT(i).x >> 8)
+      } else if (x + Div(armX, 950) - HOOK_REACH <= (PLAYER_AT(i).x >> 8)
+                 && x + Div(armX, 950) + HOOK_REACH >= (PLAYER_AT(i).x >> 8)
                  && worldY + Div(armY, 950) - HOOK_REACH <= (PLAYER_AT(i).y >> 8)
                  && worldY + Div(armY, 950) + HOOK_REACH >= (PLAYER_AT(i).y >> 8)) {
         hook->unkB4 |= HOOK_BIT(i);
@@ -376,7 +391,7 @@ void Task_SwingingHook(void) {
   tf->rotation = 0x3FF & ~angle;
   tf->qScaleX = 0x100;
   tf->qScaleY = 0x100;
-  tf->x = worldX - gStageCamera.x + (armX >> 10);
+  tf->x = x - gStageCamera.x + (armX >> 10);
   tf->y = worldY - gStageCamera.y + (armY >> 10);
 
   if ((s8)me->d[0] != 0) {
