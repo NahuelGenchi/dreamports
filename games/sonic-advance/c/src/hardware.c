@@ -4,6 +4,7 @@
 #include "console.h"
 #include "core.h"
 #include "clock.h"
+#include "console_registers.h"
 #include "stack.h"
 
 // Where the console has an address, in a Dreamport: the work memory and the cartridge are at their own addresses, and
@@ -36,15 +37,16 @@ static uint32_t console_address(uint32_t pointer) {
 
 // ---------------------------------------------------------------------------------------------------------------
 // The registers. The display's are the kit's, gba_io, written through gba_write so the kit draws with them. The rest,
-// the interrupts', the DMA channels', the timers', the sound's, the link cable's and the buttons', are kept here, as
-// the console keeps them, by how far each is from 0x04000000.
+// the interrupts', the DMA channels', the timers', the sound's, the link cable's and the buttons', are kept beside them,
+// as the console keeps them, by how far each is from 0x04000000.
 enum {
   IO_DISPSTAT = 0x004, IO_VCOUNT = 0x006, IO_SOUNDBIAS = 0x088, IO_KEYINPUT = 0x130, IO_RCNT = 0x134, IO_IE = 0x200,
   IO_IF = 0x202, IO_IME = 0x208,
   STAT_VBLANK = 0x0001, STAT_HBLANK = 0x0002, STAT_VCOUNT = 0x0004, STAT_VBLANK_IRQ = 0x0008, STAT_HBLANK_IRQ = 0x0010,
   STAT_VCOUNT_IRQ = 0x0020, IRQ_VBLANK = 0x0001, IRQ_HBLANK = 0x0002, IRQ_VCOUNT = 0x0004, LINES = 228,
 };
-u16 console_io[0x210];
+// where they are, which the function check asks for before it gives a twin the original's (twin-worker.mjs)
+const u32 console_registers_at = 0x04000000;
 // the buttons held this frame, a bit each as KEYINPUT has them when they're down; the line being drawn; whether the
 // V-blank is on, as the main loop's wait for its end reads it
 static u16 console_keys;
@@ -110,9 +112,10 @@ void console_write16(u32 at, u16 value) {
   if ((at >= 0x80 && at < 0x88) || (at >= 0xB0 && at < 0xE0) || (at >= 0x100 && at < 0x110) || at == 0x204 || at == IO_DISPSTAT
       || at == IO_IE || at == IO_IF || at == IO_IME)
     gba_clock_written(0x04000000u + at, value);
-  // the display's status is the kit's, and the clock's copy keeps what the game wrote, without the bits it reads
-  if (at == IO_DISPSTAT) console_io[IO_DISPSTAT >> 1] = value & ~7;
-  if (at < sizeof gba_io) gba_write(at, value);
+  // the display's status is the kit's, which the clock reads too
+  // and its three lowest bits, which the console sets itself, stay as they are
+  if (at == IO_DISPSTAT) gba_write(at, (value & ~7) | (gba_io[IO_DISPSTAT >> 1] & 7));
+  else if (at < sizeof gba_io) gba_write(at, value);
   else if (at == IO_IF) console_io[IO_IF >> 1] &= ~value;   // a 1 says an interrupt was seen to
   else if (at < sizeof console_io) console_io[at >> 1] = value;
 }

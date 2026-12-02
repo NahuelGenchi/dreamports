@@ -13,8 +13,8 @@
 uint8_t gba_vram[0x18000];
 uint16_t gba_pal[512];
 uint16_t gba_oam[512];
-#endif
 uint16_t gba_io[GBA_IO_HALFWORDS];
+#endif
 const uint32_t *gba_underlay;
 
 // what each register keeps of a write
@@ -651,7 +651,13 @@ void gba_draw_frame(uint32_t *out) {
     if (hblank_fn) hblank_fn(y);
   }
   lines_drawn = 0;
-  for (int i = 0; i < GBA_IO_HALFWORDS; i++) gba_io[i] = before[i];
+  for (int i = 0; i < GBA_IO_HALFWORDS; i++) {
+#ifdef GBA_CONSOLE_ADDRESSES
+    // the line count there is the game's, which goes on with the lines
+    if (i == 0x006 >> 1) continue;
+#endif
+    gba_io[i] = before[i];
+  }
   for (int k = 0; k < 2; k++) { ref[k][0] = before_ref[k][0]; ref[k][1] = before_ref[k][1]; }
   // the V-blank starts the rotating layers from their reference points again
   for (int k = 0; k < 2; k++) { cur[k][0] = ref[k][0]; cur[k][1] = ref[k][1]; }
