@@ -41,7 +41,7 @@ import { typesOfFile } from '../gba/twin-shapes.mjs';
 import { IMAGE, inImage } from '../gba/twin-memory.mjs';
 import { callsFolder, keepCall, readCall } from '../lib/twin-calls.mjs';
 import { memoriesKey, openMemories, takeMemories } from '../gba/twin-memories.mjs';
-import { AIMED, BIOS, cartridge, compiler, DIVIDES, FUNCTIONS, GIVES, INSIDE, KEPT, LINKED, LINKED_LENGTH, NAMED, PEEK, PEEK_LENGTH, PLAYED, REGISTER, SPILL_LENGTH, TABLE, THROUGH, TURN, TURN_LENGTH, TWICE, TWICE_PIECES, VIA, VIDEO, withAimed, withDivision, withGives, withInside, withKept, withLinked, withPeek, withPlay, withRegister, withTable, withThrough, withTurn, withTwice, withVideo } from './twin/cartridge.mjs';
+import { AIMED, BIOS, cartridge, compiler, DIVIDES, FUNCTIONS, GIVES, INSIDE, KEPT, LINKED, LINKED_LENGTH, NAMED, PEEK, PEEK_LENGTH, PLAYED, REGISTER, SETTLED, SPILL_LENGTH, TABLE, THROUGH, TURN, TURN_LENGTH, TWICE, TWICE_PIECES, VIA, VIDEO, withAimed, withDivision, withGives, withInside, withKept, withLinked, withPeek, withPlay, withRegister, withSettled, withTable, withThrough, withTurn, withTwice, withVideo } from './twin/cartridge.mjs';
 
 const HERE = fileURLToPath(new URL('./twin/', import.meta.url));
 const work = join(LOCAL, 'tmp', 'twin-test');
@@ -105,6 +105,12 @@ const stashing = await matchFile({
   sizeOf: () => null, original: (address, bytes) => ({ bytes: Buffer.alloc(bytes) }),
 });
 check(!stashing.error && stashing.functions.find(f => f.name === 'Stash')?.length <= 0x80, `the function that keeps a value on its stack builds with ${compiler.name} and fits its place${stashing.error ? `: ${stashing.error}` : ''}`);
+// and a function that tests the same place twice with a store through a pointer between, from a file of its own
+const settling = await matchFile({
+  file: join(HERE, 'settled.c'), compiler, work: join(work, 'built', 'settled'), addressOf: name => addressOf(name) ?? null,
+  sizeOf: () => null, original: (address, bytes) => ({ bytes: Buffer.alloc(bytes) }),
+});
+check(!settling.error, `the function that tests the same place twice builds with ${compiler.name}${settling.error ? `: ${settling.error}` : ''}`);
 // and a function that goes through a list of pointers to structs, from a file of its own
 const listed = await matchFile({
   file: join(HERE, 'through.c'), compiler, work: join(work, 'built', 'through'), addressOf: name => addressOf(name) ?? null,
@@ -124,7 +130,7 @@ const spilled = await matchFile({
 });
 check(!spilled.error && spilled.functions.find(f => f.name === 'Pour')?.length <= 0x1000 - (INSIDE.Pour - 0x08000000), `the function that writes through a pointer in its struct builds with ${compiler.name} and fits the cartridge${spilled.error ? `: ${spilled.error}` : ''}`);
 const copy = join(work, 'cartridge.gba');
-writeFileSync(copy, withKept(withLinked(withInside(withTable(withThrough(withPeek(withTwice(withTurn(withAimed(withRegister(withVideo(withGives(withDivision(cartridge(assembly), readFileSync(join(work, 'built', 'bios.s'), 'utf8')), readFileSync(join(work, 'built', 'gives.s'), 'utf8')), readFileSync(join(work, 'built', 'video.s'), 'utf8')), readFileSync(join(work, 'built', 'register.s'), 'utf8')), readFileSync(join(work, 'built', 'aim.s'), 'utf8'))))), readFileSync(join(work, 'built', 'through.s'), 'utf8')), readFileSync(join(work, 'built', 'table.s'), 'utf8')), readFileSync(join(work, 'built', 'inside.s'), 'utf8'))), readFileSync(join(work, 'built', 'kept.s'), 'utf8')));
+writeFileSync(copy, withSettled(withKept(withLinked(withInside(withTable(withThrough(withPeek(withTwice(withTurn(withAimed(withRegister(withVideo(withGives(withDivision(cartridge(assembly), readFileSync(join(work, 'built', 'bios.s'), 'utf8')), readFileSync(join(work, 'built', 'gives.s'), 'utf8')), readFileSync(join(work, 'built', 'video.s'), 'utf8')), readFileSync(join(work, 'built', 'register.s'), 'utf8')), readFileSync(join(work, 'built', 'aim.s'), 'utf8'))))), readFileSync(join(work, 'built', 'through.s'), 'utf8')), readFileSync(join(work, 'built', 'table.s'), 'utf8')), readFileSync(join(work, 'built', 'inside.s'), 'utf8'))), readFileSync(join(work, 'built', 'kept.s'), 'utf8')), readFileSync(join(work, 'built', 'settled.s'), 'utf8')));
 
 // what git says has changed in the repository, to see that nothing the check keeps is among it
 const changed = () => execFileSync('git', ['status', '--porcelain', '--untracked-files=all'], { cwd: REPO, encoding: 'utf8' });
@@ -147,7 +153,7 @@ const program = (...replaced) => {
   return join(folder, 'program.c');
 };
 // how long the cartridge's functions are, as a game's code map says it
-const lengths = new Map([...stashing.functions.filter(f => KEPT[f.name]).map(f => [KEPT[f.name], f.length]), ...spilled.functions.filter(f => INSIDE[f.name]).map(f => [INSIDE[f.name], f.length]), ...listed.functions.filter(f => THROUGH[f.name]).map(f => [THROUGH[f.name], f.length]), ...tabled.functions.filter(f => TABLE[f.name]).map(f => [TABLE[f.name], f.length]), ...rare.functions.filter(f => AIMED[f.name]).map(f => [AIMED[f.name], f.length]), ...first.functions.map(f => [FUNCTIONS[f.name], f.length]), ...divides.functions.filter(f => DIVIDES[f.name]).map(f => [DIVIDES[f.name], f.length]), ...gives.functions.filter(f => GIVES[f.name]).map(f => [GIVES[f.name], f.length]), ...looks.functions.filter(f => VIDEO[f.name]).map(f => [VIDEO[f.name], f.length]), ...shifts.functions.filter(f => REGISTER[f.name]).map(f => [REGISTER[f.name], f.length])]);
+const lengths = new Map([...settling.functions.filter(f => SETTLED[f.name]).map(f => [SETTLED[f.name], f.length]), ...stashing.functions.filter(f => KEPT[f.name]).map(f => [KEPT[f.name], f.length]), ...spilled.functions.filter(f => INSIDE[f.name]).map(f => [INSIDE[f.name], f.length]), ...listed.functions.filter(f => THROUGH[f.name]).map(f => [THROUGH[f.name], f.length]), ...tabled.functions.filter(f => TABLE[f.name]).map(f => [TABLE[f.name], f.length]), ...rare.functions.filter(f => AIMED[f.name]).map(f => [AIMED[f.name], f.length]), ...first.functions.map(f => [FUNCTIONS[f.name], f.length]), ...divides.functions.filter(f => DIVIDES[f.name]).map(f => [DIVIDES[f.name], f.length]), ...gives.functions.filter(f => GIVES[f.name]).map(f => [GIVES[f.name], f.length]), ...looks.functions.filter(f => VIDEO[f.name]).map(f => [VIDEO[f.name], f.length]), ...shifts.functions.filter(f => REGISTER[f.name]).map(f => [REGISTER[f.name], f.length])]);
 const sizeOf = address => lengths.get(address) ?? null;
 const checking = async (file, options = {}, more = {}) => {
   const result = await checkFile({
@@ -384,6 +390,20 @@ try {
   check(unfound.by.Stash?.kind === 'same', `a twin wrong on that branch alone isn't found without aiming: ${unfound.by.Stash?.line ?? unfound.error}`);
   const refound = await checking(join(offStack, 'kept.c'));
   check(refound.by.Stash?.kind === 'differs' && /at 0x0300010[67], in the work memory/.test(refound.by.Stash.line), `and is found by a call aimed through the stack: ${refound.by.Stash?.line ?? refound.error}`);
+  // Settle tests what holds a thing twice, and lets go of it the first time, so its inner way the second time needs
+  // the store between, through a pointer it reads, to move the thing under the hold: the check moves the store onto
+  // the hold, and then aims what it stores there through the store (#2170)
+  const unsettled = await checking(join(HERE, 'settled.c'), { aim: false });
+  check(unsettled.by.Settle?.kind === 'same' && unsettled.by.Settle.whole === false && /left out/.test(unsettled.by.Settle.line), `without aiming, the second test's inner way is left out: ${unsettled.by.Settle?.line ?? unsettled.error}`);
+  const settled = await checking(join(HERE, 'settled.c'));
+  check(settled.by.Settle?.kind === 'same' && settled.by.Settle.whole === true && /aimed at a branch way/.test(settled.by.Settle.line), `aimed through a store of the call's own, its calls take every path, and it's proven: ${settled.by.Settle?.line ?? settled.error}`);
+  const offHold = join(work, `changed-${++variants}`);
+  cpSync(HERE, offHold, { recursive: true });
+  writeFileSync(join(offHold, 'settled.c'), readFileSync(join(HERE, 'settled.c'), 'utf8').replace('gBall.hits = 77;', 'gBall.hits = 76;'));
+  const unheld = await checking(join(offHold, 'settled.c'), { aim: false });
+  check(unheld.by.Settle?.kind === 'same', `a twin wrong on that way alone isn't found without aiming: ${unheld.by.Settle?.line ?? unheld.error}`);
+  const reheld = await checking(join(offHold, 'settled.c'));
+  check(reheld.by.Settle?.kind === 'differs' && /at 0x0300010[67], in the work memory/.test(reheld.by.Settle.line), `and is found by a call aimed through the store: ${reheld.by.Settle?.line ?? reheld.error}`);
   // the count as the comparison reads it: one more than a halfword, as a halfword, made signed. The nearest value that
   // isn't above none gives none, and another gives one below it
   const ofCount = [[1, 1], [2, 16], [3, 16], [2, 16], [4, 16]], noneOrLess = value => (value | 0) <= 0;
