@@ -57,14 +57,21 @@ if (own && REGIONS.some(({ address, bytes }) => address + bytes > own.from)) thr
 // A version that keeps the console's registers itself, as a same-memory version does in its console_io, is given the
 // original's as each call starts, as the original's own are as they were before each call (#1527), and so are the
 // display's, 0x04000000 to 0x04000057, which it keeps in the kit's gba_io, so a call that reads them, as a DMA from the
-// registers does, reads on both sides what the console has there (#1773).
-const registers = exports.console_io && workerData.registers ? new Uint8Array(workerData.registers) : null;
-const DISPLAY = 0x58;
-const display = registers && exports.gba_io ? registers.subarray(0, DISPLAY) : null;
+// registers does, reads on both sides what the console has there (#1773). The kit's are where the console has them, and
+// a version whose console_registers_at says its own are too has them all given there, so a pointer to one means what it
+// means on the console (#2188). For any other, nothing past the display's is there in its Dreamport either, so nothing
+// is given. What a call leaves there is put back before the next, as the module's own values are.
+const IO = 0x04000000, IO_BYTES = 0x420, DISPLAY = 0x58;
+const shown = Boolean(exports.console_registers_at) && view.getUint32(exports.console_registers_at.value, true) === IO;
+const registers = (exports.console_io || shown) && workerData.registers ? new Uint8Array(workerData.registers) : null;
+const registersAt = shown ? IO : exports.console_io?.value;
+const display = registers && !shown ? registers.subarray(0, DISPLAY) : null;
+const ioBefore = memory.slice(IO, IO + IO_BYTES);
 function putBack() {
   if (own) memory.set(before, own.from);
-  if (registers) memory.set(registers, exports.console_io.value);
-  if (display) memory.set(display, exports.gba_io.value);
+  memory.set(ioBefore, IO);
+  if (registers) memory.set(registers, registersAt);
+  if (display) memory.set(display, IO);
 }
 
 // A version built with the console's stack keeps its twins' locals and pushes there (kit/gba/c/stack.c): each call
@@ -94,8 +101,8 @@ parentPort.on('message', message => {
     // a hardware register, as the display's status a call starts outside the V-blank with, goes where the version
     // keeps the console's registers, the display's in the kit's too, or nowhere for one that doesn't
     if (where >= 0x04000000 && where < 0x05000000) {
-      if (registers && where - 0x04000000 + 2 <= registers.length) view.setUint16(exports.console_io.value + where - 0x04000000, value, true);
-      if (display && where - 0x04000000 + 2 <= DISPLAY) view.setUint16(exports.gba_io.value + where - 0x04000000, value, true);
+      if (registers && where - IO + 2 <= registers.length) view.setUint16(registersAt + where - IO, value, true);
+      if (display && where - IO + 2 <= DISPLAY) view.setUint16(where, value, true);
       continue;
     }
     if (bytes === 1) view.setUint8(where, value);

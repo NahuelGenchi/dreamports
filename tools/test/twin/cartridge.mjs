@@ -74,6 +74,8 @@ NAMED.set('gSlot', 0x030000E4).set('gHold', 0x030000E8).set('gNear', 0x030000F0)
 // and the place and the view, in a file of their own (wrapped.c)
 export const WRAPPED = { Wrap: 0x08001180 };
 NAMED.set('gSpot', 0x030000F4).set('gView', 0x030000F6);
+// a function that reads a register of the hardware through a pointer, in a file of its own (shown.c)
+export const SHOWN = { Peer: 0x08001380 };
 
 // The made-up cartridge, from the assembly the compiler wrote: a header and a loop that does nothing, each function's
 // bytes where FUNCTIONS says, with each place the assembler left filled in, and the few bytes the program doesn't define.
@@ -188,6 +190,13 @@ export function withWrapped(rom, assembly) {
   const wrapped = Buffer.from(rom);
   place(wrapped, assembly, WRAPPED);
   return wrapped;
+}
+
+// The same cartridge with the function of twin/shown.c, which reads a register through a pointer.
+export function withShown(rom, assembly) {
+  const shown = Buffer.from(rom);
+  place(shown, assembly, SHOWN);
+  return shown;
 }
 
 // The same cartridge with the function of twin/kept.c, whose last branch goes by a value it keeps on its stack.

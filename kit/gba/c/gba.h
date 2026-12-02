@@ -40,19 +40,21 @@ enum {
 // by halfword (gba_io[REG_BLDCNT >> 1]). Write a register with gba_write, which keeps only what the register keeps
 // and restarts a rotating layer from a new reference point; the arrays can be written as they are. A build that keeps
 // the console's memory at the console's addresses, as a game of twins and the function check do, defines
-// GBA_CONSOLE_ADDRESSES: the first three are then where the console has them, at GBA_VRAM, GBA_PALETTE and GBA_OAM, so
+// GBA_CONSOLE_ADDRESSES: all four are then where the console has them, at GBA_VRAM, GBA_PALETTE, GBA_OAM and GBA_IO, so
 // a pointer to one that a game keeps or makes up means what it means on the console, and the game calls
-// gba_console_memory() before anything reads them.
+// gba_console_memory() before anything reads them. A register the console's processor can't read, as a background's
+// place, gives what was written to it there, where the console gives what its bus last held (#2188).
 #ifdef GBA_CONSOLE_ADDRESSES
 #define gba_vram (*(uint8_t (*)[0x18000])GBA_VRAM)
 #define gba_pal (*(uint16_t (*)[512])GBA_PALETTE)
 #define gba_oam (*(uint16_t (*)[512])GBA_OAM)
+#define gba_io (*(uint16_t (*)[GBA_IO_HALFWORDS])GBA_IO)
 #else
 extern uint8_t gba_vram[0x18000];
 extern uint16_t gba_pal[512];
 extern uint16_t gba_oam[512];
-#endif
 extern uint16_t gba_io[GBA_IO_HALFWORDS];
+#endif
 
 /** Writes a 16-bit display register, as the CPU or a DMA does. */
 void gba_write(unsigned reg, uint16_t value);
@@ -110,13 +112,16 @@ int gba_arctan2(int x, int y);
 #define GBA_EWRAM_BYTES 0x40000u
 #define GBA_IWRAM 0x03000000u
 #define GBA_IWRAM_BYTES 0x8000u
+#define GBA_IO 0x04000000u
+// the registers, and a few more the console shows again further on, which a game keeps past them
+#define GBA_IO_BYTES 0x420u
 #define GBA_PALETTE 0x05000000u
 #define GBA_VRAM 0x06000000u
 #define GBA_OAM 0x07000000u
 #define GBA_CARTRIDGE 0x08000000u
 /** Makes the console's work memory real at its addresses, zeroed: 256 KB from 0x02000000 and 32 KB from 0x03000000,
- *  and, built with GBA_CONSOLE_ADDRESSES, the colours, video memory and sprites' list from 0x05000000, 0x06000000
- *  and 0x07000000. With `cartridge`, the player's copy is at 0x08000000 too, and gba_rom is that address from then on.
+ *  and, built with GBA_CONSOLE_ADDRESSES, the registers, the colours, video memory and sprites' list from 0x04000000,
+ *  0x05000000, 0x06000000 and 0x07000000. With `cartridge`, the player's copy is at 0x08000000 too, and gba_rom is that address from then on.
  *  Call it first thing in game_start, before anything asks for memory. Only as WebAssembly. */
 void gba_console_memory(int cartridge);
 /** Writes one byte to video memory at byte `at`, as the console does: video memory takes 16 bits at a time, so the byte

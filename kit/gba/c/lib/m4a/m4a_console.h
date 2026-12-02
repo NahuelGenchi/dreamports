@@ -133,7 +133,16 @@ void console_wrote(const volatile void *where, u32 bytes);
 #define M4A_REG_ADDR(offset) (0x04000000 + (offset))
 #define REG_ADDR_VCOUNT M4A_REG_ADDR(0x006)
 #else
+// a version that keeps the registers where the console has them says so in a console_registers.h of its own, where
+// console_io is (#2188)
+#if defined(__has_include)
+#if __has_include("console_registers.h")
+#include "console_registers.h"
+#endif
+#endif
+#ifndef console_io
 extern u16 console_io[];
+#endif
 u32 console_vcount_at(void);
 #define M4A_REG(bits, offset) (*(vu##bits *)((u8 *)console_io + (offset)))
 #define M4A_REG_ADDR(offset) ((u32)console_io + (offset))
