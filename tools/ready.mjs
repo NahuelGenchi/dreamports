@@ -37,6 +37,21 @@ function reportsOf(game) {
   }).filter(Boolean);
 }
 
+// the branch ways a game's unreachable.json lists now, and as a commit has them, as text to compare: empty for none
+const listedWays = text => {
+  try {
+    return JSON.stringify(JSON.parse(text).ways ?? []);
+  } catch {
+    return '[]';
+  }
+};
+const listOf = game => join('games', game.split('/')[0], 'proof', 'unreachable.json');
+const waysOf = game => {
+  const text = existsSync(join(REPO, listOf(game))) ? listedWays(readFileSync(join(REPO, listOf(game)), 'utf8')) : '[]';
+  return text === '[]' ? null : text;
+};
+const waysAt = (commit, game) => listedWays(spawnSync('git', ['show', `${commit}:${listOf(game).replaceAll('\\', '/')}`], { cwd: REPO, encoding: 'utf8' }).stdout ?? '');
+
 export async function run(args) {
   const at = args.indexOf('--task'), task = at < 0 ? null : args[at + 1];
   const [game] = args.filter((arg, i) => !arg.startsWith('--') && (at < 0 || i !== at + 1));
@@ -50,7 +65,10 @@ export async function run(args) {
     const { status, stdout, stderr } = spawnSync(program, list, { cwd: REPO, encoding: 'utf8', maxBuffer: 2 ** 28, ...options });
     const log = join(folder, `${name.replaceAll(' ', '-')}.log`);
     writeFileSync(log, `${stdout}\n${stderr}`);
-    if (status === 0) return console.log(`${name}: passed.`);
+    if (status === 0) {
+      console.log(`${name}: passed.`);
+      return stdout;
+    }
     failed.push(name);
     const lines = `${stdout}\n${stderr}`.trimEnd().split('\n');
     console.log(`${name}: failed. Its last ${Math.min(lines.length, KEPT_LINES)} lines, of ${lines.length} kept in .dreamports/ready/:\n${lines.slice(-KEPT_LINES).join('\n')}`);
@@ -66,6 +84,14 @@ export async function run(args) {
     console.log('Nothing was played: fix what failed above and run it again.');
     console.log(`Not ready: ${failed.join(', ')}.`);
     return 1;
+  }
+  // a step that changes the branch ways the game's unreachable.json rules out has them worked out again from the copy
+  // (untouched.mjs --check, #2189), as nobody can check one in the tools' words by reading it: those in other words are
+  // named, for a person to read in the pull request
+  const ways = waysOf(game), main = mainBase();
+  if (ways && main && ways !== waysAt(main, game)) {
+    const said = step('ways ruled out', tool('untouched', game, '--decided', '--check'));
+    for (const line of (said ?? '').split('\n').filter(line => /in other words/.test(line))) console.log(`  ${line}`);
   }
   // what the recordings found is the point, so it shows as prove says it: in full where there's news, and summed up
   // where a recording came out as when last proven. Frames that differ fail the step

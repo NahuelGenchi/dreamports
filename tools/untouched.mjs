@@ -8,7 +8,9 @@
 // from one recording to another, something that was the same everywhere, and numbers the code set on the way there, with the
 // values most branches wait on. `npm run dp -- untouched <version> --decided` lists the branches the code itself
 // decides, worked out from the cartridge alone (lib/decided.mjs), one way of which can't happen, and with --write
-// puts them in the game's unreachable.json, for a person to read before they go in. `npm run dp -- untouched <version>
+// puts them in the game's unreachable.json, or with `--write <address>...` only those. With --check it works them out
+// again and fails when the list has one in its words that it doesn't find the same, word for word, and names those in
+// other words, which a person reads before they go in (lib/decided-list.mjs). `npm run dp -- untouched <version>
 // --never-written <address>` says whether the branch there never goes one way in this game because nothing in it ever
 // writes another value where it reads (lib/never-written.mjs), or why the check can't say, and with --write puts a
 // way it decides in the same list. `npm run dp -- untouched <version> --why <address> [--in <recording>]` says what the branch at an address went
@@ -30,6 +32,7 @@ import { NOT_TAKEN, TAKEN, followsContent, ranBy, ranIn, readPlayed, untouchedOf
 import os from 'node:os';
 import { decidedBranches } from './lib/decided.mjs';
 import { decidedAcrossBranches } from './lib/decided-across.mjs';
+import { checkWays, namedWays } from './lib/decided-list.mjs';
 import { asideWhy, wordEvidence } from './lib/words-into.mjs';
 import { decidedMipsBranches, decidedMipsWhy } from './ps2/decided.mjs';
 import { loadedCopy } from './ps2/ledger.mjs';
@@ -45,7 +48,7 @@ const count = n => n.toLocaleString('en');
 
 export async function run(args) {
   const flagged = flag => (args.includes(flag) ? args[args.indexOf(flag) + 1] ?? '' : null);
-  const all = args.includes('--all'), [game] = args.filter((a, i) => !a.startsWith('--') && !['--why', '--in', '--at-once', '--never-written', '--allocators'].includes(args[i - 1]));
+  const all = args.includes('--all'), [game, ...named] = args.filter((a, i) => !a.startsWith('--') && !['--why', '--in', '--at-once', '--never-written', '--allocators'].includes(args[i - 1]));
   if (!game || flagged('--why') === '' || flagged('--in') === '' || flagged('--never-written') === '') throw new Error('Usage: npm run dp -- untouched <version> [--all]\n       npm run dp -- untouched <version> --why <address> [--in <recording>]\n       npm run dp -- untouched <version> --sort [--all] [--at-once <how many>]\n       npm run dp -- untouched <version> --decided [--write]\n       npm run dp -- untouched <version> --never-written <address> [--allocators <address>=<from>-<to>,...] [--write]');
   const original = readOriginal(game), codeMap = readCodeMap(game);
   if (!codeMap) throw new Error(`games/${game.split('/')[0]}/proof/ has no code map yet: npm run dp -- codemap ${game.split('/')[0]} makes one.`);
@@ -62,7 +65,11 @@ export async function run(args) {
   const copy = copyWith(original.sha1);
   if (!copy) throw new Error(`It reads ${original.name}, SHA-1 ${original.sha1}. Show the tools your copy first: npm run dp -- rom <file>.`);
   await prepareCopy(copy.path, original.console);
-  if (args.includes('--decided')) return decided(game, { original, codeMap, copy, write: args.includes('--write') });
+  if (args.includes('--decided')) {
+    const wrong = named.filter(address => !/^(0x)?[0-9A-Fa-f]{8}$/.test(address));
+    if (wrong.length) throw new Error(`--write takes the branches' addresses, as 08087A42, and ${wrong.join(' ')} isn't one.`);
+    return decided(game, { original, codeMap, copy, write: args.includes('--write'), check: args.includes('--check'), addresses: named.map(address => address.replace(/^0x/i, '').toUpperCase()) });
+  }
   if (args.includes('--sort')) return sort(game, { original, codeMap, copy, all, atOnce: Number(flagged('--at-once') ?? 0) });
   if (flagged('--why') !== null) return why(game, { original, codeMap, copy, address: flagged('--why'), asked: flagged('--in') });
   const untouched = untouchedOf(game, codeMap, cartridgeOf(copy.path, original.console)), { functions, content } = untouched;
@@ -361,7 +368,7 @@ export function decidedWhy({ address, way, from, by, through = null, across = fa
 }
 
 // the branches the code itself decides, worked out from the cartridge alone, and with `write` put in the game's list
-async function decided(game, { original, codeMap, copy, write }) {
+async function decided(game, { original, codeMap, copy, write, check = false, addresses = [] }) {
   const base = versionOf(game).game, ps2 = original.console === 'ps2';
   const rom = ps2 ? null : new Uint8Array(readFileSync(copy.path));
   const straight = ps2 ? decidedPs2(copy.path, codeMap) : decidedBranches(rom, codeMap.functions);
@@ -376,21 +383,30 @@ async function decided(game, { original, codeMap, copy, write }) {
   const versions = proofVersions().filter(version => versionOf(version).game === base && readCodeMap(version));
   const played = found.filter(d => versions.some(version => ranIn(version, readCodeMap(version), d.address).some(each => (d.way === 'taken' ? each.taken : each.notTaken))));
   if (played.length) throw new Error(`The tools worked out that ${played.map(d => `${hex(d.address)} is never ${d.way}`).join(', ')}, and a recording has played it so: that's the tools' fault, so nothing was written. Say so in an issue, with this line.`);
+  const file = join(sharedProofFolder(game), 'unreachable.json');
+  const ways = found.map(d => [hex(d.address), d.way, whyOfIt(d)]);
+  if (check) {
+    const { checked, wrong, others } = checkWays(existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')).ways ?? [] : [], ways);
+    console.log(`${count(checked.length)} ways of games/${base}/proof/unreachable.json are the tools' own, worked out again from ${what} word for word.`);
+    if (others.length) console.log(`${count(others.length)} ${others.length === 1 ? 'is' : 'are'} in other words, which a person reads before ${others.length === 1 ? 'it goes' : 'they go'} in: ${others.map(([address]) => address).join(', ')}.`);
+    for (const [address, way] of wrong) console.log(`${address} is listed as never ${way} in the tools' words, and they don't find it so: take it out, or write it again with --write ${address}.`);
+    return wrong.length ? 1 : 0;
+  }
   console.log(`${count(found.length)} conditional branches of ${base} are decided by the code itself, worked out from ${what} alone, and none has gone its other way in any recording of ${versions.join(', ')}:`);
   for (const d of found) {
     if (d.across) console.log(`  ${hex(d.address)} is never ${d.way}: worked out across the function from ${hex(d.from)}${d.read.length ? `, reading the cartridge at ${d.read.map(([lo, hi]) => `${hex(lo)}-${hex(hi)}`).join(', ')}` : ''}${d.aside.length ? `, with ${d.aside.map(w => `the word at ${hex(w.at)}`).join(' and ')} set aside: ${d.aside.map(w => w.why).join('; ')}` : ''}.`);
     else console.log(`  ${hex(d.address)} is never ${d.way}: ${ps2 ? 'what it compares is set' : `the flags come from ${hex(d.by)},`} in the run from ${hex(d.from)}${d.through ? `, entered only by the branch at ${hex(d.through)}` : ''}.`);
   }
   if (!write) {
-    console.log(`--write puts them in games/${base}/proof/unreachable.json, where a person reads each before it goes in.`);
+    console.log(`--write puts them in games/${base}/proof/unreachable.json, and --write <address>... only those, where ready works them out again.`);
     return 0;
   }
-  const file = join(sharedProofFolder(game), 'unreachable.json');
   const listed = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : { about: `What of ${original.name}'s cartridge nothing can reach, each with why (docs/STANDARD.md#done)` };
-  const others = (listed.ways ?? []).filter(([address]) => !found.some(d => hex(d.address) === address));
+  const wanted = namedWays(ways, addresses);
+  const others = (listed.ways ?? []).filter(([address]) => !wanted.some(([at]) => at === address));
   listed.code ??= [];
   listed.content ??= [];
-  listed.ways = [...others, ...found.map(d => [hex(d.address), d.way, whyOfIt(d)])].sort((a, b) => a[0].localeCompare(b[0]));
+  listed.ways = [...others, ...wanted].sort((a, b) => a[0].localeCompare(b[0]));
   writeFileSync(file, `${JSON.stringify(listed, null, 2)}\n`);
   console.log(`Written: games/${base}/proof/unreachable.json, ${listed.ways.length} ways. npm run dp -- prove <version> counts them out of gameplay proven.`);
   return 0;
