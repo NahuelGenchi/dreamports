@@ -1,0 +1,242 @@
+name: Warm CI caches
+
+# Warms and saves Linux and OS-independent binary/WASM caches only on push to main, so Check jobs on pull requests
+# only restore caches and never write to the repository's cache quota.
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/cache.yml'
+      - '.node-version'
+      - '.npmrc'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'kit/c/**'
+      - 'kit/*/c/**'
+      - 'games/*/c/**'
+      - 'tools/consoles.mjs'
+      - 'tools/gba/**'
+      - 'tools/lib/binaryen.mjs'
+      - 'tools/lib/c.mjs'
+      - 'tools/lib/explore.h'
+      - 'tools/libretro/build.mjs'
+      - 'tools/libretro/fceumm.patch'
+      - 'tools/libretro/pcsx.patch'
+      - 'tools/libretro/play.patch'
+      - 'tools/n64/ido.mjs'
+      - 'tools/ps1/call.c'
+      - 'tools/ps1/gcc.mjs'
+      - 'tools/ps1/original.mjs'
+      - 'tools/ps2/call.cpp'
+      - 'tools/ps2/gcc.mjs'
+      - 'tools/ps2/original.mjs'
+      - 'tools/ps2/sn.mjs'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: warm-cache-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  warm:
+    name: Warm Check caches on Linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+          check-latest: true
+          cache: npm
+      - run: npm ci
+
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: binaryen
+        with:
+          path: .dreamports/binaryen/
+          key: binaryen-${{ hashFiles('tools/lib/binaryen.mjs') }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: c_modules
+        with:
+          path: .dreamports/c/modules/
+          key: c-modules-${{ hashFiles('kit/c/**', 'kit/*/c/**', 'games/*/c/**', 'tools/lib/c.mjs', 'tools/lib/binaryen.mjs', 'package-lock.json') }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: gba_mgba
+        with:
+          path: |
+            .dreamports/gba/original
+            .dreamports/gba/original.exe
+            .dreamports/gba/read
+            .dreamports/gba/read.exe
+            .dreamports/gba/linked
+            .dreamports/gba/linked.exe
+            .dreamports/gba/call
+            .dreamports/gba/call.exe
+            .dreamports/gba/clock-check
+            .dreamports/gba/clock-check.exe
+            .dreamports/gba/built.json
+            .dreamports/gba/built-call.json
+            .dreamports/gba/built-clock.json
+          key: gba-mgba-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/gba/build.mjs', 'tools/gba/original.c', 'tools/gba/read.c', 'tools/gba/linked.c', 'tools/gba/call.c', 'tools/gba/clock-check.c', 'tools/gba/on-windows.h', 'tools/gba/ran.h', 'tools/gba/used.h', 'tools/lib/explore.h', 'kit/gba/c/clock.c', 'kit/gba/c/clock.h', 'tools/gba/windows.mjs') }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: fceumm
+        with:
+          path: .dreamports/libretro/fceumm_libretro-*
+          key: fceumm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/consoles.mjs', 'tools/libretro/fceumm.patch', 'tools/libretro/build.mjs', 'tools/gba/windows.mjs') }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: pcsx
+        with:
+          path: |
+            .dreamports/libretro/pcsx_rearmed_libretro-*
+            .dreamports/twin/ps1-caller/
+          key: pcsx-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/consoles.mjs', 'tools/libretro/pcsx.patch', 'tools/libretro/build.mjs', 'tools/ps1/call.c', 'tools/ps1/original.mjs', 'tools/gba/windows.mjs') }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: ps1_gcc
+        with:
+          path: .dreamports/ps1/gcc/*/cc1-*.wasm
+          key: ps1-gcc-${{ hashFiles('tools/ps1/gcc.mjs', 'tools/lib/binaryen.mjs') }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: n64_ido
+        with:
+          path: .dreamports/ido/*/source/build/*/out/
+          key: n64-ido-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/n64/ido.mjs') }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: ps2_ee_gcc
+        with:
+          path: .dreamports/ps2/ee-gcc/
+          key: ps2-ee-gcc-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/ps2/gcc.mjs') }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: ps2_sn_gcc
+        with:
+          path: .dreamports/ps2/sn-gcc/
+          key: ps2-sn-gcc-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/ps2/sn.mjs') }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: ps2_caller
+        with:
+          path: |
+            .dreamports/twin/ps2-caller/*/call
+            .dreamports/twin/ps2-caller/*/call.exe
+            .dreamports/twin/ps2-caller/*/call.source
+            .dreamports/twin/ps2-caller/*/call.exe.source
+          key: ps2-caller-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/consoles.mjs', 'tools/libretro/play.patch', 'tools/ps2/call.cpp', 'tools/ps2/original.mjs', 'tools/gba/windows.mjs') }}
+
+      - name: Warm Binaryen and GBA emulator
+        if: steps.binaryen.outputs.cache-hit != 'true' || steps.gba_mgba.outputs.cache-hit != 'true'
+        run: npm run dp -- setup
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.binaryen.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          path: .dreamports/binaryen/
+          key: binaryen-${{ hashFiles('tools/lib/binaryen.mjs') }}
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.gba_mgba.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          path: |
+            .dreamports/gba/original
+            .dreamports/gba/original.exe
+            .dreamports/gba/read
+            .dreamports/gba/read.exe
+            .dreamports/gba/linked
+            .dreamports/gba/linked.exe
+            .dreamports/gba/call
+            .dreamports/gba/call.exe
+            .dreamports/gba/clock-check
+            .dreamports/gba/clock-check.exe
+            .dreamports/gba/built.json
+            .dreamports/gba/built-call.json
+            .dreamports/gba/built-clock.json
+          key: gba-mgba-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/gba/build.mjs', 'tools/gba/original.c', 'tools/gba/read.c', 'tools/gba/linked.c', 'tools/gba/call.c', 'tools/gba/clock-check.c', 'tools/gba/on-windows.h', 'tools/gba/ran.h', 'tools/gba/used.h', 'tools/lib/explore.h', 'kit/gba/c/clock.c', 'kit/gba/c/clock.h', 'tools/gba/windows.mjs') }}
+
+      - name: Warm C to WebAssembly modules
+        id: warm_c
+        if: steps.c_modules.outputs.cache-hit != 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          rm -rf .dreamports/c/modules
+          npm run build
+          if [ -d .dreamports/c/modules ] && [ -n "$(ls -A .dreamports/c/modules)" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.c_modules.outputs.cache-hit != 'true' && steps.warm_c.outputs.ready == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          path: .dreamports/c/modules/
+          key: c-modules-${{ hashFiles('kit/c/**', 'kit/*/c/**', 'games/*/c/**', 'tools/lib/c.mjs', 'tools/lib/binaryen.mjs', 'package-lock.json') }}
+
+      - name: Warm FCEUmm
+        if: steps.fceumm.outputs.cache-hit != 'true'
+        run: npm run dp -- setup nes
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.fceumm.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          path: .dreamports/libretro/fceumm_libretro-*
+          key: fceumm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/consoles.mjs', 'tools/libretro/fceumm.patch', 'tools/libretro/build.mjs', 'tools/gba/windows.mjs') }}
+
+      - name: Warm PCSX ReARMed and PlayStation caller
+        if: steps.pcsx.outputs.cache-hit != 'true'
+        run: |
+          npm run dp -- setup ps1
+          node -e "import('./tools/ps1/original.mjs').then(m => m.buildCaller())"
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.pcsx.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          path: |
+            .dreamports/libretro/pcsx_rearmed_libretro-*
+            .dreamports/twin/ps1-caller/
+          key: pcsx-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/consoles.mjs', 'tools/libretro/pcsx.patch', 'tools/libretro/build.mjs', 'tools/ps1/call.c', 'tools/ps1/original.mjs', 'tools/gba/windows.mjs') }}
+
+      - name: Warm PlayStation GCC WebAssembly compilers
+        if: steps.ps1_gcc.outputs.cache-hit != 'true'
+        run: node -e "import('./tools/ps1/gcc.mjs').then(async m => { for (const v of Object.keys(m.GCC)) await m.ensureGcc(v); })"
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.ps1_gcc.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          path: .dreamports/ps1/gcc/*/cc1-*.wasm
+          key: ps1-gcc-${{ hashFiles('tools/ps1/gcc.mjs', 'tools/lib/binaryen.mjs') }}
+
+      - name: Warm Nintendo 64 IDO compilers
+        if: steps.n64_ido.outputs.cache-hit != 'true'
+        run: node -e "import('./tools/n64/ido.mjs').then(m => { for (const v of m.IDO_VERSIONS) m.buildIdo(v); })"
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.n64_ido.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          path: .dreamports/ido/*/source/build/*/out/
+          key: n64-ido-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/n64/ido.mjs') }}
+
+      - name: Warm PlayStation 2 EE-GCC
+        if: steps.ps2_ee_gcc.outputs.cache-hit != 'true'
+        run: node -e "import('./tools/ps2/gcc.mjs').then(m => m.ensureEeGcc())"
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.ps2_ee_gcc.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          path: .dreamports/ps2/ee-gcc/
+          key: ps2-ee-gcc-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/ps2/gcc.mjs') }}
+
+      - name: Warm PlayStation 2 SN Systems compilers
+        if: steps.ps2_sn_gcc.outputs.cache-hit != 'true'
+        run: node -e "import('./tools/ps2/sn.mjs').then(async m => { for (const v of Object.keys(m.SN_GCC)) await m.ensureSnGcc(v); })"
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.ps2_sn_gcc.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          path: .dreamports/ps2/sn-gcc/
+          key: ps2-sn-gcc-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/ps2/sn.mjs') }}
+
+      - name: Warm PlayStation 2 caller
+        if: steps.ps2_caller.outputs.cache-hit != 'true'
+        run: node -e "import('./tools/ps2/original.mjs').then(m => m.buildCaller())"
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.ps2_caller.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          path: |
+            .dreamports/twin/ps2-caller/*/call
+            .dreamports/twin/ps2-caller/*/call.exe
+            .dreamports/twin/ps2-caller/*/call.source
+            .dreamports/twin/ps2-caller/*/call.exe.source
+          key: ps2-caller-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/consoles.mjs', 'tools/libretro/play.patch', 'tools/ps2/call.cpp', 'tools/ps2/original.mjs', 'tools/gba/windows.mjs') }}

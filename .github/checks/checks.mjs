@@ -380,6 +380,8 @@ export function consolesOfGame(game, repo) {
  * @returns {boolean}
  */
 export function starts(file, target, repo) {
+  // unit tests and their runner run in npm run check alone, never starting emulators or workflows
+  if (file.endsWith('.test.mjs') || /^\.github\/[^/]+\/test\.mjs$/.test(file) || file === 'tools/test/unit.mjs') return false;
   if (under(file, target.everything)) return true;
   if (file in OWN_TESTS) return false;
   const shares = ids => ids.some(id => target.of.includes(id));
@@ -390,11 +392,9 @@ export function starts(file, target, repo) {
 
   const game = /^games\/([^/]+)\//.exec(file)?.[1];
   if (game) {
-    // a game is on the site, and counts for its console's tests alone; the consoles' workflows read no game
-    if (target.site) return true;
-    if (!target.games) return false;
-    const ids = consolesOfGame(game, repo);
-    return ids ? shares(ids) : true;
+    // a game is on the site, and its own proof files are checked by npm run check and npm run build;
+    // the consoles' synthetic tests and workflows read no game
+    return Boolean(target.site);
   }
   if (file.startsWith('kit/')) {
     if (target.site) return true;

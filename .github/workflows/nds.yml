@@ -217,8 +217,34 @@ jobs:
           check-latest: true
           cache: npm
       - run: npm ci
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.event_name != 'schedule'
+        with:
+          path: .dreamports/binaryen/
+          key: binaryen-${{ hashFiles('tools/lib/binaryen.mjs') }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.event_name != 'schedule'
+        with:
+          path: .dreamports/c/modules/
+          key: c-modules-${{ hashFiles('kit/c/**', 'kit/*/c/**', 'games/*/c/**', 'tools/lib/c.mjs', 'tools/lib/binaryen.mjs', 'package-lock.json') }}
+          restore-keys: c-modules-
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: melonds
+        if: github.event_name != 'schedule'
+        with:
+          path: |
+            .dreamports/libretro/melonds_dreamports_libretro-*
+            .dreamports/twin/nds-caller/
+          key: melonds-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/consoles.mjs', 'tools/libretro/melonds.patch', 'tools/libretro/build.mjs', 'tools/nds/melonds/**', 'tools/nds/call.cpp', 'tools/nds/original.mjs', 'tools/gba/windows.mjs') }}
       - run: npm run test:real-nds
       - run: npm run test:nds-twin
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.melonds.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          path: |
+            .dreamports/libretro/melonds_dreamports_libretro-*
+            .dreamports/twin/nds-caller/
+          key: melonds-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/consoles.mjs', 'tools/libretro/melonds.patch', 'tools/libretro/build.mjs', 'tools/nds/melonds/**', 'tools/nds/call.cpp', 'tools/nds/original.mjs', 'tools/gba/windows.mjs') }}
       - run: npm run test:nds-flow
       - run: npm run test:nds-kit
 
@@ -247,8 +273,34 @@ jobs:
         run: |
           node --version
           npm ci
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.event_name != 'schedule'
+        with:
+          path: .dreamports/binaryen/
+          key: binaryen-${{ hashFiles('tools/lib/binaryen.mjs') }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.event_name != 'schedule'
+        with:
+          path: .dreamports/c/modules/
+          key: c-modules-${{ hashFiles('kit/c/**', 'kit/*/c/**', 'games/*/c/**', 'tools/lib/c.mjs', 'tools/lib/binaryen.mjs', 'package-lock.json') }}
+          restore-keys: c-modules-
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: melonds
+        if: github.event_name != 'schedule'
+        with:
+          path: |
+            .dreamports/libretro/melonds_dreamports_libretro-*
+            .dreamports/twin/nds-caller/
+          key: melonds-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/consoles.mjs', 'tools/libretro/melonds.patch', 'tools/libretro/build.mjs', 'tools/nds/melonds/**', 'tools/nds/call.cpp', 'tools/nds/original.mjs', 'tools/gba/windows.mjs') }}
       - run: npm run test:real-nds
       - run: npm run test:nds-twin
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.melonds.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          path: |
+            .dreamports/libretro/melonds_dreamports_libretro-*
+            .dreamports/twin/nds-caller/
+          key: melonds-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/consoles.mjs', 'tools/libretro/melonds.patch', 'tools/libretro/build.mjs', 'tools/nds/melonds/**', 'tools/nds/call.cpp', 'tools/nds/original.mjs', 'tools/gba/windows.mjs') }}
       - run: npm run test:nds-flow
       - run: npm run test:nds-kit
 
@@ -269,7 +321,33 @@ jobs:
           check-latest: true
           cache: npm
       - run: npm ci
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.event_name != 'schedule'
+        with:
+          path: .dreamports/binaryen/
+          key: binaryen-${{ hashFiles('tools/lib/binaryen.mjs') }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.event_name != 'schedule'
+        with:
+          path: .dreamports/c/modules/
+          key: c-modules-${{ hashFiles('kit/c/**', 'kit/*/c/**', 'games/*/c/**', 'tools/lib/c.mjs', 'tools/lib/binaryen.mjs', 'package-lock.json') }}
+          restore-keys: c-modules-
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: melonds
+        if: github.event_name != 'schedule'
+        with:
+          path: |
+            .dreamports/libretro/melonds_dreamports_libretro-*
+            .dreamports/twin/nds-caller/
+          key: melonds-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/consoles.mjs', 'tools/libretro/melonds.patch', 'tools/libretro/build.mjs', 'tools/nds/melonds/**', 'tools/nds/call.cpp', 'tools/nds/original.mjs', 'tools/gba/windows.mjs') }}
       - run: npm run test:real-nds
       - run: npm run test:nds-twin
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.melonds.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          path: |
+            .dreamports/libretro/melonds_dreamports_libretro-*
+            .dreamports/twin/nds-caller/
+          key: melonds-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/consoles.mjs', 'tools/libretro/melonds.patch', 'tools/libretro/build.mjs', 'tools/nds/melonds/**', 'tools/nds/call.cpp', 'tools/nds/original.mjs', 'tools/gba/windows.mjs') }}
       - run: npm run test:nds-flow
       - run: npm run test:nds-kit
