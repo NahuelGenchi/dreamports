@@ -17,6 +17,8 @@
 //   's' image           puts the image in the console's memory. Answers 0.
 //   'u'                 takes the last call back, with what was changed for it. Answers 0.
 //   'g' register        which register the calls after it give back, as a hand-written routine's twin says it
+//   'b' address nth     a comparison of the function's own the calls after it are asked about, the nth time it's made,
+//                       and 0 0 for none: their answers then have the comparisons made in the last call before it
 //                       gives what it gives (twin.mjs, #1710): r0 at first. Answers 0.
 //   'h' count [value]   what r4 and up hold as the calls after it start, as a hand-written routine's twin says it takes
 //                       them (twin.mjs, #1728), each an argument the check can change like the first four; with a count
@@ -44,7 +46,8 @@
 //                         how many of the function's own instructions ran, and each, its address and which ways it
 //                         went on: 2 somewhere else, as a branch taken does, 4 to the instruction after it, or both
 //                         how many comparisons of the function's own it made, and each: its address, 0 for a cmp or
-//                         1 for a tst, its two values, and where each came from, as from[] below keeps it: its kind,
+//                         1 for a tst, with 256 added where a value was worked out from what a called function gave
+//                         back, its two values, and where each came from, as from[] below keeps it: its kind,
 //                         bytes and how many steps since (in one word), where, and each of ten steps, a kind and a
 //                         number; how many instructions into the call it was made; and where each value's second
 //                         came from, as also[] below keeps it
@@ -53,6 +56,10 @@
 //                         its address came from, as a comparison's values (#2170)
 //                         how many places it read through an address that came from somewhere, in its own code or
 //                         a function it called, and each: where, how many bytes, and where its address came from
+//                         whether it made the comparison 'b' asked about (1) or not (0), and if it did: 0 for a cmp
+//                         or 1 for a tst, its two values, how many comparisons were made in the last call of the
+//                         function's own before it, the last of them, and each as those of its own above, and what
+//                         that call had in r0 to r3, each the number and where it came from (#2185)
 //                       The instructions, comparisons, stores and places read are said for a call that didn't come
 //                       back too.
 //                         whether it read what the link port received (1) or not (0)
@@ -205,6 +212,9 @@ static struct origin from[16];
 // when the first had no second of its own, so a call can be aimed through either, as the right hook rail's place on
 // the screen is worked out from a byte and a halfword of its own and a word it shares with its height (#2170)
 static struct origin also[16];
+// whether what a register holds was worked out from what a called function gave back (#2185): apart from where it came
+// from, so a sum of it and a value the call read keeps that one's place in from[] and also[]
+static uint8_t answered[16];
 // What the function keeps on its own stack: where each word it stored there came from, for the load that reads it
 // back, as a function with more values than registers keeps one there across its work (#2059), and each register a
 // push keeps there, for the pop that puts it back (#2170). A word that isn't the one stored any more, as after a copy ran
@@ -318,6 +328,14 @@ static void storedThrough(uint32_t pc, uint32_t at, uint32_t bytes, const struct
 // the called function's own
 static void carry(uint32_t op, const uint32_t* was, uint32_t pc, int mine) {
 	int handled = -1;
+	// the answer a move, a shift, a sum or a mask keeps
+	const int low = op >> 3 & 7, rd8 = op >> 8 & 7, high = (op & 7) | (op >> 4 & 8), rm = op >> 3 & 15;
+	uint8_t keeps = 0;
+	if ((op & 0xE000) == 0x0000) keeps = answered[low] | ((op & 0x1C00) == 0x1800 ? answered[op >> 6 & 7] : 0);
+	else if ((op & 0xF000) == 0x3000) keeps = answered[rd8];
+	else if ((op & 0xFC00) == 0x4000) keeps = answered[low] | answered[op & 7];
+	else if ((op & 0xFF00) == 0x4400) keeps = answered[high] | answered[rm];
+	else if ((op & 0xFF00) == 0x4600) keeps = answered[rm];
 	uint32_t restored = 0;
 	struct origin none = { 0 };
 	if ((op & 0xF800) == 0x9800) {
@@ -470,11 +488,13 @@ static void carry(uint32_t op, const uint32_t* was, uint32_t pc, int mine) {
 		if (n || (op & 0x1800)) { stepped(&from[rd], kind, by); stepped(&also[rd], kind, by); }
 		handled = rd;
 	}
-	for (int r = 0; r < 15; r++) if (r != handled && !(restored >> r & 1) && (uint32_t) cpu->gprs[r] != was[r]) from[r] = also[r] = none;
+	for (int r = 0; r < 15; r++) if (r != handled && !(restored >> r & 1) && (uint32_t) cpu->gprs[r] != was[r]) { from[r] = also[r] = none; answered[r] = 0; }
+	if (handled >= 0 && handled < 15) answered[handled] = keeps;
 }
 
-// a comparison of the function's own, kept for the check to aim with: a cmp or a tst, its two values and their origins
-static void compared(uint32_t pc, uint32_t op, const uint32_t* r) {
+// What an instruction compares: 0 for a cmp or 1 for a tst, the registers of its two values, the second -1 for a number,
+// and the second's value. False when it compares nothing.
+static int comparison(uint32_t op, const uint32_t* r, int* outKind, int* outA, int* outB, uint32_t* outValue) {
 	int kind, a, b;
 	uint32_t bValue;
 	if ((op & 0xF800) == 0x2800) { kind = 0; a = op >> 8 & 7; b = -1; bValue = op & 0xFF; }
@@ -486,19 +506,51 @@ static void compared(uint32_t pc, uint32_t op, const uint32_t* r) {
 	else if ((op & 0xFFC0) == 0x4000) { kind = 1; a = op & 7; b = op >> 3 & 7; bValue = r[b]; }
 	else if ((op & 0xF800) == 0x0800 && (op >> 6 & 31)) { kind = 1; a = op >> 3 & 7; b = -1; bValue = 0xFFFFFFFFu << (op >> 6 & 31); }
 	else if ((op & 0xF800) == 0x0000 && (op >> 6 & 31)) { kind = 1; a = op >> 3 & 7; b = -1; bValue = 0xFFFFFFFFu >> (op >> 6 & 31); }
-	else return;
+	else return 0;
+	*outKind = kind; *outA = a; *outB = b; *outValue = bValue;
+	return 1;
+}
+
+// the words of a comparison as the reply has it: what it compared, and where each value and its second came from
+static void compareWords(uint32_t* kept, uint32_t pc, int kind, int a, int b, uint32_t bValue, const uint32_t* r) {
 	struct origin none = { 0 }, oa = from[a], ob = b >= 0 ? from[b] : none, oa2 = also[a], ob2 = b >= 0 ? also[b] : none;
 	const struct origin* both[2] = { &oa, &ob };
-	for (size_t i = 0; i < aimCount; i++) {
-		if (aims[i][0] == pc && aims[i][5] == oa.where && aims[i][5 + 2 + 2 * STEPS] == ob.where && aims[i][4] == (oa.kind | oa.bytes << 8 | oa.steps << 16)) return;
-	}
-	if (aimCount >= AIMS) return;
-	uint32_t* kept = aims[aimCount++];
-	kept[0] = pc; kept[1] = (uint32_t) kind; kept[2] = r[a]; kept[3] = bValue;
+	kept[0] = pc; kept[1] = (uint32_t) kind | (uint32_t) (answered[a] | (b >= 0 ? answered[b] : 0)) << 8; kept[2] = r[a]; kept[3] = bValue;
 	for (int side = 0; side < 2; side++) originWords(kept + 4 + side * (2 + 2 * STEPS), both[side]);
 	kept[4 + 2 * (2 + 2 * STEPS)] = stepNow;
 	originWords(kept + 5 + 2 * (2 + 2 * STEPS), &oa2);
 	originWords(kept + 5 + 3 * (2 + 2 * STEPS), &ob2);
+}
+
+// What's asked of the code a function calls (#2185): the comparison of the function's own at `beneathPc`, the nth time it
+// makes it, and the comparisons made in the last call before it, the last BENEATH of them, kept in turn
+#define BENEATH 64
+static uint32_t beneathPc, beneathNth, beneathMade, beneathFound, beneathSaid[3];
+static uint32_t beneath[BENEATH][AIM_WORDS];
+static size_t beneathTotal;
+static int lastOwn;
+// and what that call was given in r0 to r3, each the number and where it came from, as a division through the BIOS
+// compares nothing the check can see
+#define GIVEN_WORDS (1 + 2 + 2 * STEPS)
+static uint32_t beneathGiven[4][GIVEN_WORDS];
+static void madeBeneath(uint32_t pc, uint32_t op, const uint32_t* r) {
+	int kind, a, b;
+	uint32_t bValue;
+	if (!comparison(op, r, &kind, &a, &b, &bValue)) return;
+	compareWords(beneath[beneathTotal++ % BENEATH], pc, kind, a, b, bValue, r);
+}
+
+// a comparison of the function's own, kept for the check to aim with: a cmp or a tst, its two values and their origins
+static void compared(uint32_t pc, uint32_t op, const uint32_t* r) {
+	int kind, a, b;
+	uint32_t bValue;
+	if (!comparison(op, r, &kind, &a, &b, &bValue)) return;
+	struct origin none = { 0 }, oa = from[a], ob = b >= 0 ? from[b] : none;
+	for (size_t i = 0; i < aimCount; i++) {
+		if (aims[i][0] == pc && aims[i][5] == oa.where && aims[i][5 + 2 + 2 * STEPS] == ob.where && aims[i][4] == (oa.kind | oa.bytes << 8 | oa.steps << 16)) return;
+	}
+	if (aimCount >= AIMS) return;
+	compareWords(aims[aimCount++], pc, kind, a, b, bValue, r);
 }
 
 // where an address is in the image, or -1
@@ -829,6 +881,11 @@ static void call(void* state) {
 	storedCount = 0; storedNext = 0; storeCount = 0; loadCount = 0;
 	for (uint32_t i = 0; i < 4 + highCount; i++) from[i] = (struct origin) { CAME_FROM_ARGUMENT, 4, i, 0, { 0 }, { 0 } };
 	aimCount = 0;
+	memset(answered, 0, sizeof answered);
+	lastOwn = 1;
+	beneathMade = beneathFound = 0;
+	memset(beneathGiven, 0, sizeof beneathGiven);
+	beneathTotal = 0;
 	lastReadKept = 0; lastWrote = 0;
 	watching = 1;
 	uint32_t steps = 0;
@@ -845,6 +902,10 @@ static void call(void* state) {
 		}
 		if (left) { ended = LEFT; break; }
 		uint32_t opcode = 0, was[16];
+		// back from a function it called, with that one's answer in r0
+		int inOwn = pc >= own && pc - own < span;
+		if (inOwn && !lastOwn) answered[0] = 1;
+		lastOwn = inOwn;
 		long codeAt = inImage(pc);
 		if (codeAt >= 0 && !ranAsCode[codeAt]) {
 			memset(ranAsCode + codeAt, 1, inThumb ? WORD_SIZE_THUMB : WORD_SIZE_ARM);
@@ -858,7 +919,24 @@ static void call(void* state) {
 			else if ((opcode & 0xFFC0) == 0x4280) pair(cpu->gprs[opcode & 7], cpu->gprs[opcode >> 3 & 7]);
 			else if ((opcode & 0xFF00) == 0x4500) pair(cpu->gprs[(opcode & 7) | (opcode >> 4 & 8)], cpu->gprs[opcode >> 3 & 15]);
 			stepNow = steps;
-			if (pc >= own && pc - own < span) compared(pc, opcode, (const uint32_t*) cpu->gprs);
+			if (pc >= own && pc - own < span) {
+				compared(pc, opcode, (const uint32_t*) cpu->gprs);
+				// the comparison asked about, and the last call before it, whose own comparisons start again at each
+				if (beneathPc && !beneathFound) {
+					int kind, a, b;
+					uint32_t bValue;
+					if (pc == beneathPc && comparison(opcode, (const uint32_t*) cpu->gprs, &kind, &a, &b, &bValue) && ++beneathMade == beneathNth) {
+						beneathFound = 1;
+						beneathSaid[0] = (uint32_t) kind; beneathSaid[1] = cpu->gprs[a]; beneathSaid[2] = bValue;
+					} else if ((opcode & 0xF800) == 0xF000) {
+						beneathTotal = 0;
+						for (int i = 0; i < 4; i++) {
+							beneathGiven[i][0] = cpu->gprs[i];
+							originWords(beneathGiven[i] + 1, &from[i]);
+						}
+					}
+				}
+			} else if (beneathPc && !beneathFound) madeBeneath(pc, opcode, (const uint32_t*) cpu->gprs);
 		} else {
 			// and in ARM code a cmp that always runs, with a number, turned as the instruction says, or with another
 			// register as it is: code written by hand, as a link's interrupt is, compares that way
@@ -953,6 +1031,14 @@ static void call(void* state) {
 	for (size_t i = 0; i < storeCount; i++) for (int w = 0; w < STORE_WORDS; w++) out32(stores[i][w]);
 	out32((uint32_t) loadCount);
 	for (size_t i = 0; i < loadCount; i++) for (int w = 0; w < LOAD_WORDS; w++) out32(loads[i][w]);
+	out32(beneathFound);
+	if (beneathFound) {
+		const size_t kept = beneathTotal < BENEATH ? beneathTotal : BENEATH;
+		for (int w = 0; w < 3; w++) out32(beneathSaid[w]);
+		out32((uint32_t) kept);
+		for (size_t i = 0; i < kept; i++) for (int w = 0; w < AIM_WORDS; w++) out32(beneath[(beneathTotal - kept + i) % BENEATH][w]);
+		for (int i = 0; i < 4; i++) for (int w = 0; w < GIVEN_WORDS; w++) out32(beneathGiven[i][w]);
+	}
 	out32(linkRead);
 	answer();
 }
@@ -1135,6 +1221,11 @@ int main(int argc, char** argv) {
 			answer();
 		} else if (command == 'a') {
 			followUnaligned = in32() != 0;
+			out32(0);
+			answer();
+		} else if (command == 'b') {
+			beneathPc = in32();
+			beneathNth = in32();
 			out32(0);
 			answer();
 		} else if (command == 'g') {

@@ -76,6 +76,9 @@ export const WRAPPED = { Wrap: 0x08001180 };
 NAMED.set('gSpot', 0x030000F4).set('gView', 0x030000F6);
 // a function that tests a word with bits set, turned round and cleared, in a file of its own (stamped.c)
 export const STAMPED = { Stamp: 0x08001200 };
+// a function that acts on what another gives back, which needs two values that fit each other, and that one, in a file
+// of their own (answered.c)
+export const ANSWERED = { Ask: 0x08001280, Judge: 0x08001300 };
 
 // The made-up cartridge, from the assembly the compiler wrote: a header and a loop that does nothing, each function's
 // bytes where FUNCTIONS says, with each place the assembler left filled in, and the few bytes the program doesn't define.
@@ -190,6 +193,13 @@ export function withWrapped(rom, assembly) {
   const wrapped = Buffer.from(rom);
   place(wrapped, assembly, WRAPPED);
   return wrapped;
+}
+
+// The same cartridge with the functions of twin/answered.c, one of which acts on what the other gives back.
+export function withAnswered(rom, assembly) {
+  const answered = Buffer.from(rom);
+  place(answered, assembly, ANSWERED);
+  return answered;
 }
 
 // The same cartridge with the function of twin/stamped.c, which tests a word with bits set in it.

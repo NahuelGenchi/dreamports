@@ -36,13 +36,13 @@ import { withBuildTools } from '../gba/build.mjs';
 import { buildCompilers, isCompilerBuilt } from '../gba/agbcc.mjs';
 import { twinsHeader } from '../lib/c.mjs';
 import { addressFinder, matchFile, runIn, throughOf, twinsIn } from '../gba/match.mjs';
-import { armIn, checkFile, detoursFrom, detoursOf, ensureCaller, givesBackUsed, joins, keeping, landing, noteAlongside, ontoPlace, openBuild, openCaller, openOriginal, sourceFor, throughSteps } from '../gba/twin.mjs';
+import { aimedBelow, armIn, checkFile, detoursFrom, detoursOf, ensureCaller, givesBackUsed, joins, keeping, landing, noteAlongside, ontoPlace, openBuild, openCaller, openOriginal, sourceFor, throughSteps } from '../gba/twin.mjs';
 import { asWritten as keptAsWritten } from '../gba/twin-bytes.mjs';
 import { typesOfFile } from '../gba/twin-shapes.mjs';
 import { IMAGE, inImage } from '../gba/twin-memory.mjs';
 import { callsFolder, keepCall, readCall } from '../lib/twin-calls.mjs';
 import { memoriesKey, openMemories, takeMemories } from '../gba/twin-memories.mjs';
-import { AIMED, BIOS, cartridge, compiler, DIVIDES, FUNCTIONS, GIVES, INSIDE, KEPT, LINKED, LINKED_LENGTH, NAMED, PEEK, PEEK_LENGTH, PLAYED, REGISTER, SETTLED, SPILL_LENGTH, TABLE, THROUGH, TURN, TURN_LENGTH, TWICE, TWICE_PIECES, VIA, VIDEO, withAimed, withDivision, withGives, withInside, withKept, withLinked, withPeek, withPlay, withRegister, withSettled, withTable, withThrough, withTurn, withTwice, withVideo, withWrapped, WRAPPED, withStamped, STAMPED } from './twin/cartridge.mjs';
+import { AIMED, BIOS, cartridge, compiler, DIVIDES, FUNCTIONS, GIVES, INSIDE, KEPT, LINKED, LINKED_LENGTH, NAMED, PEEK, PEEK_LENGTH, PLAYED, REGISTER, SETTLED, SPILL_LENGTH, TABLE, THROUGH, TURN, TURN_LENGTH, TWICE, TWICE_PIECES, VIA, VIDEO, withAimed, withDivision, withGives, withInside, withKept, withLinked, withPeek, withPlay, withRegister, withSettled, withTable, withThrough, withTurn, withTwice, withVideo, withWrapped, WRAPPED, withStamped, STAMPED, withAnswered, ANSWERED } from './twin/cartridge.mjs';
 
 const HERE = fileURLToPath(new URL('./twin/', import.meta.url));
 const work = join(LOCAL, 'tmp', 'twin-test');
@@ -124,6 +124,12 @@ const stamping = await matchFile({
   sizeOf: () => null, original: (address, bytes) => ({ bytes: Buffer.alloc(bytes) }),
 });
 check(!stamping.error && stamping.functions.find(f => f.name === 'Stamp')?.length <= 0x80, `the function that tests a word with bits set builds with ${compiler.name} and fits its place${stamping.error ? `: ${stamping.error}` : ''}`);
+// and two functions, one of which acts on what the other gives back, from a file of their own
+const answering = await matchFile({
+  file: join(HERE, 'answered.c'), compiler, work: join(work, 'built', 'answered'), addressOf: name => addressOf(name) ?? null,
+  sizeOf: () => null, original: (address, bytes) => ({ bytes: Buffer.alloc(bytes) }),
+});
+check(!answering.error && ['Ask', 'Judge'].every(name => answering.functions.find(f => f.name === name)?.length <= 0x80), `the function that acts on what another gives back builds with ${compiler.name} and fits its place${answering.error ? `: ${answering.error}` : ''}`);
 // and a function that goes through a list of pointers to structs, from a file of its own
 const listed = await matchFile({
   file: join(HERE, 'through.c'), compiler, work: join(work, 'built', 'through'), addressOf: name => addressOf(name) ?? null,
@@ -143,7 +149,7 @@ const spilled = await matchFile({
 });
 check(!spilled.error && spilled.functions.find(f => f.name === 'Pour')?.length <= 0x1000 - (INSIDE.Pour - 0x08000000), `the function that writes through a pointer in its struct builds with ${compiler.name} and fits the cartridge${spilled.error ? `: ${spilled.error}` : ''}`);
 const copy = join(work, 'cartridge.gba');
-writeFileSync(copy, withStamped(withWrapped(withSettled(withKept(withLinked(withInside(withTable(withThrough(withPeek(withTwice(withTurn(withAimed(withRegister(withVideo(withGives(withDivision(cartridge(assembly), readFileSync(join(work, 'built', 'bios.s'), 'utf8')), readFileSync(join(work, 'built', 'gives.s'), 'utf8')), readFileSync(join(work, 'built', 'video.s'), 'utf8')), readFileSync(join(work, 'built', 'register.s'), 'utf8')), readFileSync(join(work, 'built', 'aim.s'), 'utf8'))))), readFileSync(join(work, 'built', 'through.s'), 'utf8')), readFileSync(join(work, 'built', 'table.s'), 'utf8')), readFileSync(join(work, 'built', 'inside.s'), 'utf8'))), readFileSync(join(work, 'built', 'kept.s'), 'utf8')), readFileSync(join(work, 'built', 'settled.s'), 'utf8')), readFileSync(join(work, 'built', 'wrapped.s'), 'utf8')), readFileSync(join(work, 'built', 'stamped.s'), 'utf8')));
+writeFileSync(copy, withAnswered(withStamped(withWrapped(withSettled(withKept(withLinked(withInside(withTable(withThrough(withPeek(withTwice(withTurn(withAimed(withRegister(withVideo(withGives(withDivision(cartridge(assembly), readFileSync(join(work, 'built', 'bios.s'), 'utf8')), readFileSync(join(work, 'built', 'gives.s'), 'utf8')), readFileSync(join(work, 'built', 'video.s'), 'utf8')), readFileSync(join(work, 'built', 'register.s'), 'utf8')), readFileSync(join(work, 'built', 'aim.s'), 'utf8'))))), readFileSync(join(work, 'built', 'through.s'), 'utf8')), readFileSync(join(work, 'built', 'table.s'), 'utf8')), readFileSync(join(work, 'built', 'inside.s'), 'utf8'))), readFileSync(join(work, 'built', 'kept.s'), 'utf8')), readFileSync(join(work, 'built', 'settled.s'), 'utf8')), readFileSync(join(work, 'built', 'wrapped.s'), 'utf8')), readFileSync(join(work, 'built', 'stamped.s'), 'utf8')), readFileSync(join(work, 'built', 'answered.s'), 'utf8')));
 
 // what git says has changed in the repository, to see that nothing the check keeps is among it
 const changed = () => execFileSync('git', ['status', '--porcelain', '--untracked-files=all'], { cwd: REPO, encoding: 'utf8' });
@@ -166,7 +172,7 @@ const program = (...replaced) => {
   return join(folder, 'program.c');
 };
 // how long the cartridge's functions are, as a game's code map says it
-const lengths = new Map([...stamping.functions.filter(f => STAMPED[f.name]).map(f => [STAMPED[f.name], f.length]), ...wrapping.functions.filter(f => WRAPPED[f.name]).map(f => [WRAPPED[f.name], f.length]), ...settling.functions.filter(f => SETTLED[f.name]).map(f => [SETTLED[f.name], f.length]), ...stashing.functions.filter(f => KEPT[f.name]).map(f => [KEPT[f.name], f.length]), ...spilled.functions.filter(f => INSIDE[f.name]).map(f => [INSIDE[f.name], f.length]), ...listed.functions.filter(f => THROUGH[f.name]).map(f => [THROUGH[f.name], f.length]), ...tabled.functions.filter(f => TABLE[f.name]).map(f => [TABLE[f.name], f.length]), ...rare.functions.filter(f => AIMED[f.name]).map(f => [AIMED[f.name], f.length]), ...first.functions.map(f => [FUNCTIONS[f.name], f.length]), ...divides.functions.filter(f => DIVIDES[f.name]).map(f => [DIVIDES[f.name], f.length]), ...gives.functions.filter(f => GIVES[f.name]).map(f => [GIVES[f.name], f.length]), ...looks.functions.filter(f => VIDEO[f.name]).map(f => [VIDEO[f.name], f.length]), ...shifts.functions.filter(f => REGISTER[f.name]).map(f => [REGISTER[f.name], f.length])]);
+const lengths = new Map([...answering.functions.filter(f => ANSWERED[f.name]).map(f => [ANSWERED[f.name], f.length]), ...stamping.functions.filter(f => STAMPED[f.name]).map(f => [STAMPED[f.name], f.length]), ...wrapping.functions.filter(f => WRAPPED[f.name]).map(f => [WRAPPED[f.name], f.length]), ...settling.functions.filter(f => SETTLED[f.name]).map(f => [SETTLED[f.name], f.length]), ...stashing.functions.filter(f => KEPT[f.name]).map(f => [KEPT[f.name], f.length]), ...spilled.functions.filter(f => INSIDE[f.name]).map(f => [INSIDE[f.name], f.length]), ...listed.functions.filter(f => THROUGH[f.name]).map(f => [THROUGH[f.name], f.length]), ...tabled.functions.filter(f => TABLE[f.name]).map(f => [TABLE[f.name], f.length]), ...rare.functions.filter(f => AIMED[f.name]).map(f => [AIMED[f.name], f.length]), ...first.functions.map(f => [FUNCTIONS[f.name], f.length]), ...divides.functions.filter(f => DIVIDES[f.name]).map(f => [DIVIDES[f.name], f.length]), ...gives.functions.filter(f => GIVES[f.name]).map(f => [GIVES[f.name], f.length]), ...looks.functions.filter(f => VIDEO[f.name]).map(f => [VIDEO[f.name], f.length]), ...shifts.functions.filter(f => REGISTER[f.name]).map(f => [REGISTER[f.name], f.length])]);
 const sizeOf = address => lengths.get(address) ?? null;
 const checking = async (file, options = {}, more = {}) => {
   const result = await checkFile({
@@ -436,6 +442,22 @@ try {
   writeFileSync(join(offStamp, 'stamped.c'), readFileSync(join(HERE, 'stamped.c'), 'utf8').replace('gBall.hits = 47;', 'gBall.hits = 48;'));
   const rebitten = await checking(join(offStamp, 'stamped.c'));
   check(rebitten.by.Stamp?.kind === 'differs' && /at 0x0300010[67], in the work memory/.test(rebitten.by.Stamp.line), `and a twin wrong on that way alone is found: ${rebitten.by.Stamp?.line ?? rebitten.error}`);
+  // Ask goes by what Judge gives back, which only two values that fit each other give, so its inner way needs Judge's own
+  // comparisons aimed at from outside it, one after another (#2185)
+  const unasked = await checking(join(HERE, 'answered.c'), { calls: 2000, aim: false });
+  check(unasked.by.Ask?.kind === 'same' && unasked.by.Ask.whole === false && /left out/.test(unasked.by.Ask.line), `without aiming, what another function gives back is left out: ${unasked.by.Ask?.line ?? unasked.error}`);
+  const asked = await checking(join(HERE, 'answered.c'), { calls: 2000 });
+  check(asked.by.Ask?.kind === 'same' && asked.by.Ask.whole === true && /aimed at a branch way/.test(asked.by.Ask.line), `aimed at the comparisons inside the function it called, its calls take every path, and it's proven: ${asked.by.Ask?.line ?? asked.error}`);
+  const offAsk = join(work, `changed-${++variants}`);
+  cpSync(HERE, offAsk, { recursive: true });
+  writeFileSync(join(offAsk, 'answered.c'), readFileSync(join(HERE, 'answered.c'), 'utf8').replace('gBall.hits = 49;', 'gBall.hits = 50;'));
+  const reasked = await checking(join(offAsk, 'answered.c'), { calls: 2000 });
+  check(reasked.by.Ask?.kind === 'differs' && /at 0x0300010[67], in the work memory/.test(reasked.by.Ask.line), `and a twin wrong on that way alone is found: ${reasked.by.Ask?.line ?? reasked.error}`);
+  // where nothing a called function compared came from anywhere, what it was given is aimed at: a word set to a small number
+  const givenAt = 0x02000000, picked = { from: list => list[0], below: () => 0 };
+  const given = aimedBelow({ address: 0x08000001, span: 10 }, { order: [], depth: 1, given: [{ value: 5, from: { kind: 1, bytes: 2, where: givenAt, steps: [] } }],
+    witness: { start: Buffer.alloc(IMAGE), changed: [[givenAt, 2, 5]], args: [] } }, picked, () => [], () => Buffer.alloc(10));
+  check(given?.changed.at(-1)?.[2] === 0, `a value a called function was given is aimed at where it compared nothing the check can change: ${JSON.stringify(given?.changed)}`);
   // Wrap tests a place against a view's in 32 bits and then in 16, so its inner way needs each near an end of what it
   // can hold: the view's put there first, and then the place aimed at from that call, past the tests before (#2180)
   const around = { calls: 2000 };
