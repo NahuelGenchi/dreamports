@@ -37,3 +37,34 @@ void Settle(void) {
     gBall.hits = 77;
   }
 }
+
+extern u8 gNear;
+extern u16 gFar;
+
+/** Hold, 0x08001100: the ball's place moved by its speed a few times, with enough values that the compiler keeps some
+ *  in r4 and up, which it pushes and pops for its caller. */
+void Hold(void) {
+  s16 x = gBall.x, y = gBall.y, speed = gBall.speed;
+  u16 hits = gBall.hits;
+  int i;
+
+  for (i = 0; i < 3; i++) {
+    x += speed;
+    y -= speed;
+    hits ^= (u16)(x + y);
+  }
+  gBall.x = x;
+  gBall.y = y;
+  gBall.hits = hits;
+}
+
+/** Reach, 0x08001080: the ball's count of hits to 44 when a place worked out from a byte and a halfword, eight times
+ *  the one and 256 times the other, as a game works out a place on the screen, is from 30,000 to 30,007, tested after a
+ *  call that keeps it in a register it pushes and pops. Only the halfword takes it that far, and only the byte lands it
+ *  in so few. */
+void Reach(void) {
+  s16 place = (s16)((gNear << 3) + (gFar << 8));
+
+  Hold();
+  if (place >= 30000 && place < 30008) gBall.hits = 44;
+}

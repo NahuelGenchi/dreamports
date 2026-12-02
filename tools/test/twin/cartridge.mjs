@@ -64,10 +64,12 @@ export const KINDS = 0x08000F00, PIECES = [[0x0001, 0x4002, 0x8003, 0x0004], [0x
 export const INSIDE = { Pour: 0x08000F80 };
 NAMED.set('gStrip', 0x030000D0).set('gSpilled', 0x030000D4);
 NAMED.set('gMark', 0x030000E0);
-// a function that tests what holds a thing twice, with a store through a pointer it reads between, and the place it
-// reads the pointer from and the hold, in a file of their own (settled.c), past the rest, in a cartridge twice as long
-export const SETTLED = { Settle: 0x08001000 };
-NAMED.set('gSlot', 0x030000E4).set('gHold', 0x030000E8);
+// a function that tests what holds a thing twice, with a store through a pointer it reads between, one that tests a
+// place worked out from a byte and a halfword after a call that pushes and pops it, that call, and the place the first
+// reads its pointer from, the hold, the byte and the halfword, in a file of their own (settled.c), past the rest, in a
+// cartridge twice as long
+export const SETTLED = { Settle: 0x08001000, Reach: 0x08001080, Hold: 0x08001100 };
+NAMED.set('gSlot', 0x030000E4).set('gHold', 0x030000E8).set('gNear', 0x030000F0).set('gFar', 0x030000F2);
 
 // The made-up cartridge, from the assembly the compiler wrote: a header and a loop that does nothing, each function's
 // bytes where FUNCTIONS says, with each place the assembler left filled in, and the few bytes the program doesn't define.
