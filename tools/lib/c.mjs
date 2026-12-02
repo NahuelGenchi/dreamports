@@ -253,7 +253,21 @@ const building = new Map();
 // run of the function check, links it as it is: the PlayStation's draw.c, which builds psx_gpu, takes a minute and a
 // half to build to WebAssembly, the same in every game. A kept object no build has asked for in two weeks goes.
 const OBJECTS = join(LOCAL, 'c', 'objects');
+const MODULES = join(LOCAL, 'c', 'modules');
 const KEPT_DAYS = 14;
+
+function writeKeptFile(folder, file, bytes) {
+  mkdirSync(folder, { recursive: true });
+  const part = `${file}.${process.pid}.part`;
+  writeFileSync(part, bytes);
+  renameSync(part, file);
+  const old = Date.now() - KEPT_DAYS * 24 * 3600 * 1000;
+  for (const name of readdirSync(folder)) {
+    try {
+      if (statSync(join(folder, name)).mtimeMs < old) rmSync(join(folder, name), { force: true });
+    } catch {}
+  }
+}
 
 /** The object `make()` builds, `{ made }`, or what went wrong, `{ error }`, from the compiler's file tree `files` and
  *  what it's asked, `args`: kept in .dreamports/c/objects/ by all three and the compiler's version, so it's made once,
@@ -269,18 +283,7 @@ export async function keptObject(files, args, make) {
     return { made: readFileSync(file) };
   }
   const built = await make();
-  if (file && built.made) {
-    mkdirSync(OBJECTS, { recursive: true });
-    const part = `${file}.${process.pid}.part`;
-    writeFileSync(part, built.made);
-    renameSync(part, file);
-    const old = Date.now() - KEPT_DAYS * 24 * 3600 * 1000;
-    for (const name of readdirSync(OBJECTS)) {
-      try {
-        if (statSync(join(OBJECTS, name)).mtimeMs < old) rmSync(join(OBJECTS, name), { force: true });
-      } catch {}
-    }
-  }
+  if (file && built.made) writeKeptFile(OBJECTS, file, built.made);
   return built;
 }
 
@@ -298,19 +301,31 @@ export function buildWasm(sources, out, kit) {
   return building.get(out);
 }
 
-async function build(sources, out, { folders, flags = [], addressOf = null, codeOf = null, neverWait = [] }) {
+async function build(sources, out, { folders, flags = [], addressOf = null, codeOf = null, neverWait = [], cacheKey }) {
   // the compiler runs in a folder of its own, with the repository's C at the same paths
   const files = filesFor(sources, folders), name = basename(out);
-  const args = ['clang', ...WASM_FLAGS, ...FLAGS, ...flags,
+  const linkArgs = ['clang', ...WASM_FLAGS, ...FLAGS, ...flags,
     // with addresses to place, the linker leaves what says where each one goes, and a name nothing defines for them
-    ...folders.flatMap(folder => ['-I', inRepo(folder)]), '-Wl,--no-entry', '-Wl,-z,stack-size=1048576', ...(addressOf ? ['-Wl,--emit-relocs', '-Wl,--allow-undefined'] : ['-Wl,--strip-all']), '-o', name,
-    ...sources.map(inRepo)];
+    ...folders.flatMap(folder => ['-I', inRepo(folder)]), '-Wl,--no-entry', '-Wl,-z,stack-size=1048576', ...(addressOf ? ['-Wl,--emit-relocs', '-Wl,--allow-undefined'] : ['-Wl,--strip-all'])];
+  const args = [...linkArgs, '-o', name, ...sources.map(inRepo)];
+  // canonical cache args independent of output path/filename so site/share/temp builds reuse cached modules
+  const cacheArgs = [...linkArgs, '-o', 'game.wasm', ...sources.map(inRepo), ...(addressOf ? ['--twins', cacheKey ?? ''] : []), ...(neverWait.length ? ['--never-wait', ...neverWait.map(inRepo)] : []), '--binaryen', BINARYEN_VERSION];
   // only what's built inside the repository is remembered: anywhere else, such as a test's own folder, it's built each time
   const key = relative(REPO, out).split(sep).join('/'), compiler = compilerVersion();
-  const from = compiler && !key.startsWith('../') && !isAbsolute(key) ? buildFingerprint(files, args, compiler) : null;
+  const from = compiler && !key.startsWith('../') && !isAbsolute(key) ? buildFingerprint(files, cacheArgs, compiler) : null;
   if (from && existsSync(out)) {
     const was = readBuilt()[key];
     if (was?.from === from && was.module === sha1(readFileSync(out)) && (was.pass ?? BINARYEN_VERSION) === BINARYEN_VERSION) return out;
+  }
+  const cached = from && ((!addressOf && !codeOf) || cacheKey !== undefined) ? join(MODULES, `${from}.wasm`) : null;
+  if (cached && existsSync(cached)) {
+    const now = new Date();
+    utimesSync(cached, now, now);
+    const bytes = readFileSync(cached);
+    mkdirSync(dirname(out), { recursive: true });
+    writeFileSync(out, bytes);
+    remember(key, { from, module: sha1(bytes), pass: BINARYEN_VERSION });
+    return out;
   }
   let runClang, runLLVM;
   try {
@@ -378,7 +393,9 @@ async function build(sources, out, { folders, flags = [], addressOf = null, code
   } else if (waits) {
     module = await withWaits(linked);
   }
+  mkdirSync(dirname(out), { recursive: true });
   writeFileSync(out, module);
+  if (cached) writeKeptFile(MODULES, cached, module);
   if (from) remember(key, { from, module: sha1(module), ...(waits ? { pass: BINARYEN_VERSION } : {}) });
   return out;
 }
@@ -729,8 +746,8 @@ export async function buildGame(folder, out = join(folder, 'src', 'game.wasm')) 
   const parts = await partsOf(folder), { kit, sources, folders, twins, flags, all } = parts;
   if (!twins) return buildWasm(sources, out, { ...kit, folders, ...(flags.length ? { flags } : {}) });
   const stacked = await stackedOf(folder, parts);
-  if (stacked) return buildWasm(sources.map(file => stacked.copies.get(file) ?? file), out, { ...kit, folders: stacked.folders, flags, addressOf: twins.addressOf, codeOf: twins.codeOf });
-  return buildWasm(sources, out, { ...kit, folders: all, flags, addressOf: twins.addressOf, codeOf: twins.codeOf });
+  if (stacked) return buildWasm(sources.map(file => stacked.copies.get(file) ?? file), out, { ...kit, folders: stacked.folders, flags, addressOf: twins.addressOf, codeOf: twins.codeOf, cacheKey: twins.cacheKey });
+  return buildWasm(sources, out, { ...kit, folders: all, flags, addressOf: twins.addressOf, codeOf: twins.codeOf, cacheKey: twins.cacheKey });
 }
 
 // a file of the game's own that includes twins.h
@@ -846,7 +863,7 @@ export async function twinsFolder(folder) {
     mkdirSync(made, { recursive: true });
     writeFileSync(header, text);
   }
-  return { folder: made, named, addressOf: addressFinder({ named, twins, shifts }), codeOf: name => (twins.get(name)?.size === 1 ? [...twins.get(name)][0] | 1 : null) };
+  return { folder: made, named, addressOf: addressFinder({ named, twins, shifts }), codeOf: name => (twins.get(name)?.size === 1 ? [...twins.get(name)][0] | 1 : null), cacheKey: JSON.stringify(shifts) };
 }
 
 /** The folders under kit/ a game's build reads on `console`, as the repository has them, such as kit/c/ and kit/gba/c/. */

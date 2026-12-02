@@ -27,19 +27,25 @@ export const isNewDreamport = issue => folderIn(issue) !== null && field(issue.b
  * game's issue and its pieces. Throws when the GitHub CLI can't read them.
  */
 export function readClaims(repository = UPSTREAM) {
-  const issues = [];
-  for (let page = 1; ; page++) {
-    const batch = api(`repos/${repository}/issues?state=open&per_page=100&page=${page}`);
-    if (!batch) throw new Error(`${repository} isn't on GitHub, or its issues are switched off.`);
-    issues.push(...batch.filter(i => !i.pull_request));
-    if (batch.length < 100) break;
-  }
-  issues.sort((a, b) => a.number - b.number);
-  const leads = new Map();
-  for (const issue of issues.filter(isNewDreamport)) {
-    const game = folderIn(issue);
-    if (NAME.test(game) && !leads.has(game)) leads.set(game, issue);
-  }
+  let loaded = null;
+  const loadIssues = () => {
+    if (loaded) return loaded;
+    const issues = [];
+    for (let page = 1; ; page++) {
+      const batch = api(`repos/${repository}/issues?state=open&per_page=100&page=${page}`);
+      if (!batch) throw new Error(`${repository} isn't on GitHub, or its issues are switched off.`);
+      issues.push(...batch.filter(i => !i.pull_request));
+      if (batch.length < 100) break;
+    }
+    issues.sort((a, b) => a.number - b.number);
+    const leads = new Map();
+    for (const issue of issues.filter(isNewDreamport)) {
+      const game = folderIn(issue);
+      if (NAME.test(game) && !leads.has(game)) leads.set(game, issue);
+    }
+    loaded = { issues, leads };
+    return loaded;
+  };
   const homes = new Map(), pieces = new Map();
   let reviewing = null;
   /**
@@ -50,15 +56,15 @@ export function readClaims(repository = UPSTREAM) {
   const gameIssueOf = (game, entry) => {
     if (!homes.has(game)) {
       const number = entry?.issue;
-      const named = Number.isInteger(number) ? issues.find(i => i.number === number) ?? api(`repos/${repository}/issues/${number}`) : null;
-      homes.set(game, named && !named.pull_request && isNewDreamport(named) && folderIn(named) === game ? named : leads.get(game) ?? null);
+      const named = Number.isInteger(number) ? loaded?.issues.find(i => i.number === number) ?? api(`repos/${repository}/issues/${number}`) : null;
+      homes.set(game, named && !named.pull_request && isNewDreamport(named) && folderIn(named) === game ? named : loadIssues().leads.get(game) ?? null);
     }
     return homes.get(game);
   };
   return {
     repository,
     /** The New Dreamport issue of each game claimed with one: Map(game → issue). */
-    leads,
+    get leads() { return loadIssues().leads; },
     gameIssueOf,
     /**
      * A game's pieces, open and closed: the repository's issues under its game's issue, in its order, then those under
@@ -109,7 +115,7 @@ export function readClaims(repository = UPSTREAM) {
       return reviewing;
     },
     /** The game's name in its New Dreamport issue, such as Sonic Battle, or null. */
-    nameOf: game => field(leads.get(game)?.body, 'Game')?.replace(/\s+Dreamport$/i, '') ?? null,
+    nameOf: game => field(loadIssues().leads.get(game)?.body, 'Game')?.replace(/\s+Dreamport$/i, '') ?? null,
   };
 }
 
@@ -126,7 +132,11 @@ export function leadOf(game, claims, entry) {
  */
 export function teamBuildOf(lead, game, named) {
   const branch = teamBranch(game);
-  for (const repository of named ? [named] : forksOf(lead)) {
+  const owner = UPSTREAM.split('/')[0].toLowerCase();
+  if (!named && lead.toLowerCase() === owner) {
+    if (api(`repos/${UPSTREAM}/branches/${encodeURIComponent(branch)}`)) return { repository: UPSTREAM, branch, url: `https://github.com/${UPSTREAM}/tree/${branch}` };
+  }
+  for (const repository of named ? [named] : forksOf(lead, !named && lead.toLowerCase() === owner)) {
     if (api(`repos/${repository}/branches/${encodeURIComponent(branch)}`)) return { repository, branch, url: `https://github.com/${repository}/tree/${branch}` };
   }
   return null;
@@ -149,8 +159,8 @@ export function gatheredIn(build) {
 }
 
 // the repositories of the network an account can hold a team build in: its forks, and the repository itself if it's theirs
-function forksOf(owner) {
-  const found = UPSTREAM.split('/')[0].toLowerCase() === owner.toLowerCase() ? [UPSTREAM] : [];
+function forksOf(owner, skipUpstream = false) {
+  const found = !skipUpstream && UPSTREAM.split('/')[0].toLowerCase() === owner.toLowerCase() ? [UPSTREAM] : [];
   for (let page = 1; ; page++) {
     const batch = api(`repos/${UPSTREAM}/forks?per_page=100&page=${page}`) ?? [];
     found.push(...batch.filter(f => f.owner.login.toLowerCase() === owner.toLowerCase()).map(f => f.full_name));

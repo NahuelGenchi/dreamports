@@ -3,7 +3,7 @@
 // step can say stays as the template's own words in <angle brackets>, and `share --check` refuses a text that still
 // has any, so a pull request never goes out half filled in.
 
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { proofOf, percentText } from '../../src/lib/entries.mjs';
 import { languageOf, versionOf } from '../../src/lib/languages.mjs';
 import { notesIn } from '../../src/lib/notes.mjs';
@@ -137,12 +137,58 @@ export function unfilled(text, template) {
 }
 
 /**
+ * Batch-reads a game's entry and proof files from a git commit using one `git ls-tree` and one `git cat-file --batch`,
+ * returning `[read(path), list(folder)]` as `proofAt` expects.
+ */
+export function commitReader(wanted, game) {
+  const base = versionOf(game).game;
+  const targets = [`games/${base}/entry.md`, `games/${base}/proof`, ...(game !== base ? [`games/${game}/proof`] : [])];
+  const files = new Map();
+  const listed = spawnSync('git', ['ls-tree', '-r', '-z', '--full-tree', wanted, '--', ...targets], { cwd: REPO, encoding: 'utf8', maxBuffer: 2 ** 28 });
+  if (listed.status === 0 && listed.stdout) {
+    const entries = [];
+    for (const row of listed.stdout.split('\0').filter(Boolean)) {
+      const tab = row.indexOf('\t');
+      if (tab < 0) continue;
+      const [mode, type, oid] = row.slice(0, tab).split(' ');
+      if (type === 'blob' && mode) entries.push([row.slice(tab + 1), oid]);
+    }
+    if (entries.length) {
+      const oids = [...new Set(entries.map(([, oid]) => oid))];
+      const batched = execFileSync('git', ['cat-file', '--batch'], { cwd: REPO, input: `${oids.join('\n')}\n`, maxBuffer: 2 ** 28, stdio: ['pipe', 'pipe', 'ignore'] });
+      const blobs = new Map();
+      let pos = 0;
+      for (const oid of oids) {
+        const nl = batched.indexOf(10, pos);
+        if (nl < 0) break;
+        const header = batched.subarray(pos, nl).toString('utf8');
+        const parts = header.split(' ');
+        pos = nl + 1;
+        if (parts[1] === 'missing') continue;
+        const size = Number(parts[2]);
+        blobs.set(oid, batched.subarray(pos, pos + size).toString('utf8'));
+        pos += size + 1;
+      }
+      for (const [path, oid] of entries) {
+        if (blobs.has(oid)) files.set(path, blobs.get(oid));
+      }
+    }
+  }
+  const read = path => files.get(path) ?? null;
+  const list = folder => {
+    const prefix = `${folder.replace(/\/$/, '')}/`;
+    return [...files.keys()].filter(path => path.startsWith(prefix) && !path.slice(prefix.length).includes('/')).map(path => path.slice(prefix.length));
+  };
+  return [read, list];
+}
+
+/**
  * What the tools know of a step for its pull request's text, as pullRequestText takes it, read from the repository and
  * from GitHub: `game` is the version shared, `commit` what was shared from `branch`, `base` where the branch started
- * on main, or null, and `about`, `preview` and `clips` what share was told and made. What GitHub can't say now is
- * left out, and stays in the text to fill in.
+ * on main, or null, and `about`, `preview`, `clips` and optional `login` what share was told and made. What GitHub
+ * can't say now is left out, and stays in the text to fill in.
  */
-export function knownOf({ game, branch, commit, base, about, preview, clips }) {
+export function knownOf({ game, branch, commit, base, about, preview, clips, login = null }) {
   const git = args => execFileSync('git', args, { cwd: REPO, encoding: 'utf8', maxBuffer: 2 ** 28, stdio: ['ignore', 'pipe', 'ignore'] });
   const has = args => {
     try {
@@ -152,13 +198,12 @@ export function knownOf({ game, branch, commit, base, about, preview, clips }) {
       return false;
     }
   };
-  // a commit's files, as proofAt reads them
-  const at = wanted => [path => (has(['cat-file', '-e', `${wanted}:${path}`]) ? git(['show', `${wanted}:${path}`]) : null),
-    folder => (has(['cat-file', '-e', `${wanted}:${folder}`]) ? git(['ls-tree', '--name-only', `${wanted}:${folder}/`]).split('\n').filter(Boolean).map(path => path.split('/').pop()) : [])];
+  const atCommit = commitReader(commit, game);
+  const atBase = base ? commitReader(base, game) : null;
   const issue = issueOfBranch(branch);
   // the game's lead, when it's someone else than whoever is signed in: whoever its game's issue is assigned to, or else
   // its entry's lead
-  const entry = at(commit)[0](`games/${versionOf(game).game}/entry.md`) ?? '';
+  const entry = atCommit[0](`games/${versionOf(game).game}/entry.md`) ?? '';
   const home = Number(/^issue:\s*(\d+)/m.exec(entry)?.[1]) || null;
   let milestone = null, title = null, buildsOn = [], lead = /^lead:\s*['"]?([\w-]+)/m.exec(entry)?.[1] ?? null;
   try {
@@ -166,17 +211,17 @@ export function knownOf({ game, branch, commit, base, about, preview, clips }) {
     milestone = item?.milestone?.title ?? null;
     title = item?.title ?? null;
     lead = (home ? api(`repos/${UPSTREAM}/issues/${home}`)?.assignees?.[0]?.login : null) ?? lead;
-    if (lead?.toLowerCase() === signedInAs().toLowerCase()) lead = null;
+    if (lead && lead.toLowerCase() === (login ?? signedInAs()).toLowerCase()) lead = null;
     // the pull requests in review whose commits the branch carries and main doesn't have, as a piece on top of one starts from it
     const carried = sha => has(['merge-base', '--is-ancestor', sha, commit]) && !(base && has(['merge-base', '--is-ancestor', sha, base]));
     buildsOn = (api(`repos/${UPSTREAM}/pulls?state=open&per_page=100`) ?? []).filter(pull => !pull.draft && pull.head.ref !== branch && carried(pull.head.sha)).map(pull => pull.number);
   } catch {
     // GitHub can't be read now
   }
-  const before = base ? proofAt(game, ...at(base)) : null, after = proofAt(game, ...at(commit));
+  const before = atBase ? proofAt(game, ...atBase) : null, after = proofAt(game, ...atCommit);
   let closes = true;
   try {
-    const read = at(commit)[0], own = `games/${game}/proof`, shared = `games/${versionOf(game).game}/proof`;
+    const read = atCommit[0], own = `games/${game}/proof`, shared = `games/${versionOf(game).game}/proof`;
     const proofsText = read(`${own}/proofs.json`), mapText = read(`${shared}/code-map.json`);
     if (title && proofsText && mapText) {
       const original = read(`${shared}/original.json`) ? JSON.parse(read(`${shared}/original.json`)) : null;
