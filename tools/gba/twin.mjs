@@ -908,6 +908,78 @@ export function landing(witness, origin, now, wanted, other) {
   return best === null ? null : { args: witness.args, changed: [...witness.changed.filter(([at]) => at !== address), [address, bytes, best >>> 0]] };
 }
 
+// The call a witness was, with a byte or a halfword its comparison read set to one that sends the branch the way
+// `wanted` says and leaves every earlier comparison the call made of a value from the same place, for a branch of its
+// own, going as it went: a place on the screen tested edge by edge, and against the camera's before, is past them all
+// only at a few of all it could hold (#2180). The nearest of those to what it held, or with `another`, any of them. Null
+// for a word, when no earlier comparison read the place, or when no value does it all.
+export function keeping(f, branch, witness, origin, now, wanted, bytesOf, another = null) {
+  if (origin.kind !== 1 || ![1, 2].includes(origin.bytes) || inImage(origin.where) < 0) return null;
+  const { where: address, bytes } = origin, bits = bytes * 8, mask = (1 << bits) - 1;
+  const set = witness.changed.find(([at, size]) => at === address && size === bytes);
+  const held = set ? set[2] : read(witness.start, inImage(address), bytes);
+  const signed = value => (value >> (bits - 1) & 1 ? value - 2 ** bits : value) >>> 0;
+  // the ways a value from the place can have been read, signed or not, that give what a comparison held of it: both when
+  // they give the same, as the steps don't say which, and then one that does is enough
+  const readsOf = (steps, was) => [value => value >>> 0, signed].filter(as => throughSteps(as(held), steps) === was >>> 0);
+  const ofPlace = from => from?.kind === 1 && from.where === address && from.bytes === bytes;
+  const earlier = [];
+  for (const compare of witness.compares ?? []) {
+    if (compare.when >= witness.compare.when) continue;
+    const after = branchAfter(f, compare.pc, bytesOf);
+    // an `and` before this branch's own `cmp` is no earlier test
+    if (!after || after.where === branch.where) continue;
+    const sides = [0, 1].map(side => [compare.from[side], compare.also?.[side]].find(ofPlace) ?? null);
+    if (!sides[0] && !sides[1]) continue;
+    const reads = [0, 1].map(side => (sides[side] ? readsOf(sides[side].steps, side ? compare.b : compare.a) : [() => (side ? compare.b : compare.a)]));
+    if (!reads[0].length || !reads[1].length) return null;
+    const went = holds(after.cond, compare.a, compare.b, compare.test);
+    earlier.push(value => reads[0].some(a => reads[1].some(b => holds(after.cond, sides[0] ? throughSteps(a(value), sides[0].steps) : a(), sides[1] ? throughSteps(b(value), sides[1].steps) : b(), compare.test) === went)));
+  }
+  if (!earlier.length) return null;
+  const reads = readsOf(origin.steps, now), all = [];
+  for (let d = 1; d <= mask; d++) {
+    const value = (d & 1 ? held + (d + 1 >> 1) : held - (d >> 1)) & mask;
+    if (!reads.some(as => wanted(throughSteps(as(value), origin.steps))) || !earlier.every(same => same(value))) continue;
+    if (!another) { all.push(value); break; }
+    all.push(value);
+  }
+  if (!all.length) return null;
+  const value = all[another ? another(all.length) : 0] >>> 0;
+  return { args: witness.args, changed: [...witness.changed.filter(([at]) => at !== address), [address, bytes, value]] };
+}
+
+// The call a witness was, with what an earlier test compared the same place with at the end of its range, that test
+// still going as it went: a place in the stage tested against the camera's in 32 bits, and against the screen's edges in
+// 16, only wraps round onto the screen with the camera's at an end too, which no change to the place itself makes
+// (#2180). `places` are the ones the branch's comparison came from. Null when no earlier test compared one of them with a
+// byte or a halfword of another place.
+export function atTheEnd(f, branch, witness, places, choose, bytesOf) {
+  const of = from => from?.kind === 1 && places.some(place => place.where === from.where && place.bytes === from.bytes), ends = [];
+  for (const compare of witness.compares ?? []) {
+    const after = compare.when < witness.compare.when ? branchAfter(f, compare.pc, bytesOf) : null;
+    if (!after || after.where === branch.where) continue;
+    for (const side of [0, 1]) {
+      const other = compare.from[side], now = side ? compare.b : compare.a;
+      const beside = [compare.from[1 - side], compare.also?.[1 - side]].filter(of);
+      if (!beside.length || other?.kind !== 1 || beside.some(place => place.where === other.where) || ![1, 2].includes(other.bytes) || inImage(other.where) < 0) continue;
+      const bits = other.bytes * 8, set = witness.changed.find(([at, size]) => at === other.where && size === other.bytes);
+      const held = set ? set[2] : read(witness.start, inImage(other.where), other.bytes);
+      const signed = value => (value >> (bits - 1) & 1 ? value - 2 ** bits : value) >>> 0;
+      const went = holds(after.cond, compare.a, compare.b, compare.test);
+      for (const as of [signed, value => value >>> 0].filter(as => throughSteps(as(held), other.steps) === now >>> 0)) {
+        for (const end of [2 ** (bits - 1) - 1, 2 ** (bits - 1)]) {
+          const value = throughSteps(as(end), other.steps);
+          if (end !== held && holds(after.cond, side ? compare.a : value, side ? value : compare.b, compare.test) === went) ends.push([other.where, other.bytes, end]);
+        }
+      }
+    }
+  }
+  if (!ends.length) return null;
+  const [where, bytes, end] = choose.from(ends);
+  return { args: witness.args, changed: [...witness.changed.filter(([at]) => at !== where), [where, bytes, end]] };
+}
+
 // The call a witness was, with one value a comparison read changed so that the branch goes the way `wanted` says:
 // an argument, or what came from the image. Null when it can't be had that way.
 function withValue(witness, origin, now, wanted, other, seenAt = () => [], another = null) {
@@ -1047,6 +1119,21 @@ export function detoursOf(f, aim, theirs, call, bytesOf) {
   }
   if ((ways.get(aim.branch.where) ?? 0) & (aim.branch.taken ? 2 : 4)) return;
   const reached = theirs.compares.find(compare => compare.pc === aim.compare.pc);
+  if (aim.back) {
+    // a call with what an earlier test compared the place with at the end of its range (atTheEnd): aimed at again from
+    // where it is, when it makes the comparison, and brought back to it when it doesn't, at the first test on its way
+    // that went another way than its witness's, each with the tests before going as they went (#2180)
+    const parted = reached ? null : aim.witness.compares.map(was => {
+      const compare = theirs.compares.find(made => made.pc === was.pc), after = compare && branchAfter(f, was.pc, bytesOf);
+      const went = after && holds(after.cond, was.a, was.b, was.test);
+      return after && typeof went === 'boolean' && holds(after.cond, compare.a, compare.b, compare.test) !== went ? { compare, after, went } : null;
+    }).find(Boolean);
+    const to = reached ? { compare: reached, branch: aim.branch } : parted && { compare: parted.compare, branch: { where: parted.after.where, cond: parted.after.cond, taken: parted.went } };
+    if (!to || (aim.depth ?? 0) >= DETOUR_DEPTH) return;
+    f.aim.detours.push({ witness: { ...call_, madeAt: aim.madeAt, compare: to.compare }, branch: to.branch, target: aim.branch, targetCompare: aim.compare, madeAt: aim.madeAt, depth: (aim.depth ?? 0) + 1, first: true, back: aim.witness });
+    if (f.aim.detours.length > DETOURS) f.aim.detours.shift();
+    return;
+  }
   if (!reached) return;
   const before = new Set(aim.madeAt ?? []), made = theirs.compares.map(compare => compare.pc);
   const compares = theirs.compares.filter(compare => compare.when < reached.when && !before.has(compare.pc));
@@ -1088,6 +1175,13 @@ function aimed(f, choose, seenAt = () => [], bytesOf = null) {
     const [detour] = f.aim.detours.splice(deepest, 1), { witness, branch } = detour, { compare } = witness;
     for (const side of [0, 1]) {
       const wanted = value => holds(branch.cond, side ? compare.a : value, side ? value : compare.b, compare.test) === branch.taken;
+      if (detour.back) {
+        // brought back to a comparison: only by a value that leaves the tests before it as they went
+        const call = [compare.from[side], compare.also?.[side]].filter(origin => origin?.kind)
+          .reduce((found, origin) => found ?? keeping(f, branch, witness, origin, side ? compare.b : compare.a, wanted, bytesOf, choose.below), null);
+        if (call) return { ...call, witness: detour.back, back: true, onto: false, branch: detour.target, compare: detour.targetCompare, madeAt: detour.madeAt, depth: detour.depth, root: detour.root };
+        continue;
+      }
       // where the value came from, or where its second did: the one whose value comes out nearest what it's compared
       // with, as a byte that can only wrap the sum round to the other side of the screen goes past the next test, where
       // a halfword beside it lands just inside
@@ -1120,12 +1214,20 @@ function aimed(f, choose, seenAt = () => [], bytesOf = null) {
     // does it, or half the time when the witness is aimed at again
     const second = compare.also?.[side]?.kind ? compare.also[side] : null;
     const first = second && again && !onto && choose.below(2) ? second : origin;
-    const call = onto ?? withValue(witness, first, now, wanted, side ? compare.a : compare.b, seenAt, again ? choose.below : null)
+    // first of all a value that leaves the call's earlier tests of the same place as they went, from either origin, and
+    // half the time when the witness is aimed at again, any of them (#2180)
+    const kept = onto || !bytesOf || !f.span || (again && choose.below(2)) ? null
+      : [first, first === second ? origin : second].filter(each => each?.kind).reduce((found, each) => found ?? keeping(f, branch, witness, each, now, wanted, bytesOf, again ? choose.below : null), null);
+    // and where none does, half the time when it's aimed at again, what an earlier test compared the place with at the end
+    // of its range, from where the call is brought back to this comparison (detoursOf)
+    const end = again && !onto && !kept && bytesOf && f.span && choose.below(2)
+      ? atTheEnd(f, branch, witness, [origin, second].filter(each => each?.kind === 1), choose, bytesOf) : null;
+    const call = onto ?? kept ?? end ?? withValue(witness, first, now, wanted, side ? compare.a : compare.b, seenAt, again ? choose.below : null)
       ?? (second && first !== second ? withValue(witness, second, now, wanted, side ? compare.a : compare.b, seenAt, again ? choose.below : null) : null);
     if (call) {
       witness.aimed ??= new Map();
       witness.aimed.set(branch.where, (witness.aimed.get(branch.where) ?? 0) + 1);
-      return { ...call, witness, onto: onto !== null, branch, compare, madeAt: witness.madeAt, depth: 0 };
+      return { ...call, witness, onto: onto !== null, back: end !== null, branch, compare, madeAt: witness.madeAt, depth: 0 };
     }
   }
   if (bytesOf && f.span) detoursFrom(f, branch, witness, bytesOf);

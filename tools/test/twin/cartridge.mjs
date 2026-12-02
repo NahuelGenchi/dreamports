@@ -70,6 +70,10 @@ NAMED.set('gMark', 0x030000E0);
 // cartridge twice as long
 export const SETTLED = { Settle: 0x08001000, Reach: 0x08001080, Hold: 0x08001100 };
 NAMED.set('gSlot', 0x030000E4).set('gHold', 0x030000E8).set('gNear', 0x030000F0).set('gFar', 0x030000F2);
+// a function that tests a place against a view's in 32 bits and then in 16, which one of its ways needs to wrap round,
+// and the place and the view, in a file of their own (wrapped.c)
+export const WRAPPED = { Wrap: 0x08001180 };
+NAMED.set('gSpot', 0x030000F4).set('gView', 0x030000F6);
 
 // The made-up cartridge, from the assembly the compiler wrote: a header and a loop that does nothing, each function's
 // bytes where FUNCTIONS says, with each place the assembler left filled in, and the few bytes the program doesn't define.
@@ -177,6 +181,13 @@ export function withSettled(rom, assembly) {
   rom.copy(settled);
   place(settled, assembly, SETTLED);
   return settled;
+}
+
+// The same cartridge with the function of twin/wrapped.c, whose place wraps round.
+export function withWrapped(rom, assembly) {
+  const wrapped = Buffer.from(rom);
+  place(wrapped, assembly, WRAPPED);
+  return wrapped;
 }
 
 // The same cartridge with the function of twin/kept.c, whose last branch goes by a value it keeps on its stack.
