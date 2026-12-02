@@ -28,6 +28,7 @@ Commands: `npm run dev`, `npm run test:game`, `npm run check`, `npm run build`, 
 ## Working well here
 
 - Start from the active issue, then read only the files involved.
+- Never ask a technical question: a Dreamport is the original, one to one, and that answers it (`tools/commands/parts/gaps.md`, When something has to be decided).
 - Keep files you make for yourself, such as scripts, builds and frame dumps, in `.dreamports/tmp/`, never in /tmp, and delete big ones once read: a full /tmp stops every command on the computer.
 - Keep the README and site text plain enough for someone who has never used GitHub.
 - The site never hosts ROMs, game files or extracted game assets, and only links to projects that require players to bring their own legal copy.
