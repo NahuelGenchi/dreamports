@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
 import { CONSOLES } from '../../kit/consoles.js';
 import { BUILT, IDS, OWN_TESTS, PARTS, PATCHES, SERVED, WORKFLOWS, consolesOfGame, consolesOwning, named, partsFor, pathsOf, reached, repository, scriptOf, stalePaths, starts, targets, toolsStarted, withPaths, workflowsFor } from './checks.mjs';
+import { unitTests } from '../../tools/test/unit.mjs';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const repo = repository(ROOT);
@@ -47,27 +48,29 @@ test('a tool the tests start is theirs, and one they never start is not',() => {
   assert.ok(partsOf('tools/prove.mjs').includes('ps1 kit') && partsOf('tools/prove.mjs').includes('part tasks'));
   assert.deepEqual(started('tools/help.mjs'), ['light: check']);
   assert.deepEqual(started('tools/commands.mjs'), ['light: check']);
-  // a test of the tools alone, which npm run check runs
-  assert.deepEqual(started('tools/test/summary.test.mjs'), ['light: check']);
+  // unit tests run in npm run check alone, and are auto-discovered without editing package.json
+  assert.deepEqual(started('tools/test/new-unit.test.mjs'), ['light: check']);
+  assert.deepEqual(workflowsFor(['tools/test/new-unit.test.mjs'], repo, all), []);
+  assert.deepEqual(started('.github/checks/test.mjs', '.github/stack/test.mjs'), ['light: check']);
+  assert.deepEqual(workflowsFor(['.github/checks/test.mjs'], repo, all), []);
+  assert.deepEqual(started('tools/test/unit.mjs'), ['light: check']);
+  assert.deepEqual(workflowsFor(['tools/test/unit.mjs'], repo, all), []);
+  const discovered = unitTests(ROOT);
+  const trackedTests = repo.files.filter(file => /^\.github\/[^/]+\/test\.mjs$/.test(file) || /^tools\/test\/[^/]+\.test\.mjs$/.test(file)).sort();
+  for (const file of trackedTests) assert.ok(discovered.includes(file), `${file} was not discovered by unitTests`);
 });
 
-test('a game starts the site and its own console\'s tests, and no other console\'s', () => {
+test('a game starts only the light check and the site\'s build, and no console\'s tests', () => {
+  for (const file of ['games/sonic-advance/c/src/main.c', 'games/sonic-advance/proof/progress.json', 'games/mega-man/c/src/main.c', 'games/the-sims/c/src/main.c', 'games/a-game-with-no-entry/src/main.c']) {
+    assert.deepEqual(started(file), ['light: check', 'site: build'], file);
+  }
   const gba = commands('games/sonic-advance/c/src/main.c', 'games/sonic-advance/proof/progress.json');
-  assert.ok(gba.includes('npm run check') && gba.includes('npm run build'));
-  for (const run of ['npm run test:twin', 'npm run test:match', 'npm run test:same-memory', 'npm run test:part-tasks -- gba']) assert.ok(gba.includes(run), run);
-  assert.deepEqual(gba.filter(run => /snes|ps1|ps2|n64|gamecube|nes|gb-|real-gb/.test(run)), []);
-  assert.deepEqual(partsOf('games/sonic-advance/c/src/main.c'), ['light', 'site', 'consoles', 'functions', 'tasks', 'part tasks']);
-
-  const nes = commands('games/mega-man/c/src/main.c');
-  for (const run of ['npm run build', 'npm run test:real-console', 'npm run test:nes-twin', 'npm run test:nes-libraries', 'npm run test:part-tasks -- nes']) assert.ok(nes.includes(run), run);
-  assert.deepEqual(nes.filter(run => /snes|ps1|ps2|n64|gamecube|test:twin|test:match|gba|gb-|real-gb/.test(run)), []);
-
-  assert.deepEqual(partsOf('games/the-sims/c/src/main.c'), ['light', 'site', 'ps2', 'ps2 programs']);
+  assert.deepEqual(gba, ['npm run check', 'npm run build']);
   // no console's workflow reads a game
   assert.deepEqual(workflowsFor(['games/sonic-advance/c/src/main.c', 'games/mega-man/entry.md', 'public/media/sonic-advance-still.webp'], repo, all), []);
 });
 
-test('a game\'s console is its entry\'s platform, and a game whose console nobody knows starts every console\'s tests', () => {
+test('every game\'s entry names a console the map knows', () => {
   assert.deepEqual(consolesOfGame('sonic-advance', repo), ['gba']);
   assert.deepEqual(consolesOfGame('mega-man', repo), ['nes']);
   assert.deepEqual(consolesOfGame('the-sims', repo), ['ps2']);
@@ -78,9 +81,6 @@ test('a game\'s console is its entry\'s platform, and a game whose console nobod
   assert.deepEqual(consolesOfGame('new-game', entry('"Nintendo 64"')), ['n64']);
   assert.equal(consolesOfGame('new-game', entry('A console never made')), null);
   assert.equal(consolesOfGame('gone', entry('NES')), null);
-  // a folder with no entry, as when a game is taken away
-  const every = all.commands.filter(command => !command.always && !command.site);
-  for (const command of every) assert.ok(starts('games/a-game-with-no-entry/src/main.c', command, repo), command.run);
 });
 
 test('what every kit in C is built on starts each test that builds a game in C, and a console\'s kit only its own', () => {

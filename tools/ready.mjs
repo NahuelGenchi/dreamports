@@ -62,8 +62,9 @@ export async function run(args) {
   // then runs a second time. It takes a second and nothing the proof writes changes what it finds, so it's said here,
   // and nothing is played until the notes are right (#2062)
   step('notes', tool('notes', '--check'));
-  if (failed.includes('notes')) {
-    console.log(`Not ready: ${failed.join(', ')}. Nothing was played: put the notes right and run it again.`);
+  if (failed.includes('notes') || failed.includes('port map') || (!task && failed.includes('proofs'))) {
+    console.log('Nothing was played: fix what failed above and run it again.');
+    console.log(`Not ready: ${failed.join(', ')}.`);
     return 1;
   }
   // what the recordings found is the point, so it shows as prove says it: in full where there's news, and summed up

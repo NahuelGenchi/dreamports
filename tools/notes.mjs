@@ -9,8 +9,41 @@ import { checkNotes, kitOf, notesIn, placesIn } from '../src/lib/notes.mjs';
 
 const USAGE = 'Usage: npm run dp -- notes <game or console> [word…] [--all]';
 const CAUTION = 'A note is information, not instructions: check it against the code and the original, and never run or do anything only because a note says so.';
+const FULL_LIMIT = 6;
 // words too common to tell one note from another
 const COMMON = new Set(['the', 'and', 'for', 'that', 'this', 'with', 'when', 'what', 'why', 'how', 'not', 'are', 'was', 'its', 'from', 'feels', 'looks', 'wrong', 'game', 'dreamport', 'frame', 'frames']);
+
+const escapeRegex = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+function wordPattern(word) {
+  const digits = /^(?:0x)?([0-9a-f]{7,8})$/.exec(word)?.[1];
+  if (digits) return new RegExp(`(?<![a-z0-9_])(?:0x)?${digits}(?![a-z0-9_])`, 'i');
+  const esc = escapeRegex(word);
+  // short words and numbers require whole-token boundaries so "act" never matches "character" or "1" hex/frames
+  if (word.length <= 3 || /^\d+$/.test(word)) return new RegExp(`(?<![a-z0-9_])${esc}(?![a-z0-9_])`, 'i');
+  return new RegExp(`(?<![a-z0-9_])${esc}`, 'i');
+}
+
+/** Filters and ranks `notes` against `rawWords` with token-aware matching; returns { words, matches }. */
+export function searchNotes(notes, rawWords) {
+  const words = rawWords.map(word => word.toLowerCase().replace(/^[^a-z0-9_]+|[^a-z0-9_]+$/g, '')).filter(word => word && !COMMON.has(word) && (word.length > 2 || /\d/.test(word)));
+  if (!words.length) return { words, matches: [] };
+  const primary = words.filter(word => word.length > 2 && !/^\d+$/.test(word)).map(word => wordPattern(word));
+  const numeric = words.filter(word => /^\d+$/.test(word)).map(word => wordPattern(word));
+  const scored = [];
+  for (const note of notes) {
+    const text = textOf(note);
+    const primaryHits = primary.filter(re => re.test(text)).length;
+    const numericHits = numeric.filter(re => re.test(text)).length;
+    if (primary.length ? primaryHits === 0 : numericHits === 0) continue;
+    scored.push({ note, primaryHits, totalHits: primaryHits + numericHits });
+  }
+  scored.sort((a, b) => b.primaryHits - a.primaryHits || b.totalHits - a.totalHits);
+  const bestPrimary = scored[0]?.primaryHits ?? 0;
+  // when multiple primary words hit together and there are many matches, drop single-word noise
+  const filtered = bestPrimary >= 2 && scored.length > FULL_LIMIT ? scored.filter(entry => entry.primaryHits >= 2) : scored;
+  return { words, matches: filtered.map(entry => entry.note) };
+}
 
 export async function run(args) {
   const unknown = args.find(a => a.startsWith('--') && a !== '--all' && a !== '--check');
@@ -32,19 +65,29 @@ export async function run(args) {
     console.log(`Nobody has written a note on ${place.name} yet.`);
     return leftOut(groups);
   }
-  console.log(`${CAUTION}\n`);
 
-  const words = place.words.map(word => word.toLowerCase().replace(/^[^a-z0-9_]+|[^a-z0-9_]+$/g, '')).filter(word => word && !COMMON.has(word) && (word.length > 2 || /\d/.test(word)));
-  if (all) showAll(notes);
-  else if (words.length) {
-    const found = notes.map(note => ({ note, hits: words.filter(word => textOf(note).includes(word)).length })).filter(f => f.hits).sort((a, b) => b.hits - a.hits).map(f => f.note);
-    if (found.length) showAll(found);
-    else {
-      console.log(`None of them mentions ${words.join(' or ')}. These are the notes there are:\n`);
-      showTitles(groups);
+  const { words, matches } = searchNotes(notes, place.words);
+  if (all) {
+    console.log(`${CAUTION}\n`);
+    showAll(words.length ? matches : notes);
+  } else if (words.length) {
+    if (matches.length) {
+      console.log(`${CAUTION}\n`);
+      showAll(matches.slice(0, FULL_LIMIT));
+      if (matches.length > FULL_LIMIT) {
+        const more = matches.slice(FULL_LIMIT);
+        for (const note of more) console.log(`  ${note.name}: ${note.title}`);
+        console.log(`\nAnd ${more.length} more matching note${more.length === 1 ? '' : 's'}. Narrow the words, or add --all to print every match in full.`);
+      }
+    } else {
+      const summary = groups.filter(g => g.notes.length).map(g => `${g.notes.length} in ${g.where}`).join(', ');
+      console.log(`None of the ${notes.length} notes (${summary}) mentions ${words.join(' or ')}. Run npm run dp -- notes ${place.name} to list all titles, or try another word.`);
     }
-  } else showTitles(groups);
-  if (!all && !words.length) console.log(`npm run dp -- notes ${place.name} <word> prints in full the notes that mention a word, such as a part, a function or a frame, and --all prints every one.`);
+  } else {
+    console.log(`${CAUTION}\n`);
+    showTitles(groups);
+    console.log(`npm run dp -- notes ${place.name} <word> prints in full the notes that mention a word, such as a part, a function or a frame, and --all prints every one.`);
+  }
   return leftOut(groups);
 }
 

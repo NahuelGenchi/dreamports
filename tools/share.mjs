@@ -138,7 +138,7 @@ export async function run(args, { team = false } = {}) {
     console.log(`\nFor the step's pull request, under Clips, in place of a clip:\n\n${saved.proofs.find(kept => kept.key === game).lines.replace(/^/gm, '  ')}`);
     console.log('\nIt\'s in .dreamports/share/clips.md. Paste that file under Clips as it is, and check the text with npm run dp -- share --check <the filled-in template>.');
   }
-  if (!team) writeText({ game, branch, commit, base, about, preview: `${siteUrl}${name}/`, clips: savedLines(saved) });
+  if (!team) writeText({ game, branch, commit, base, about, preview: `${siteUrl}${name}/`, clips: savedLines(saved), login });
   await waitUntilOnline(fork.repository, preview.commit, `${siteUrl}${name}/preview.json`, preview.made);
   console.log(`\nOnline: ${siteUrl}${name}/`);
   return 0;
@@ -331,13 +331,15 @@ function proveClip(results, file) {
   return { file, bytes, still, sideBySide: basename(file) === 'clip.mp4', recording, shows: report?.shows ?? null, report };
 }
 
+const clipHash = clip => (clip._sha1 ??= createHash('sha1').update(readFileSync(clip.file)).digest('hex'));
+
 // what the pull request's check reads of a clip, published beside it: the measures prove made, and what they belong to
 function measuresOf(clip, commit, base) {
   const { recording, recordingFile, recordingSha1, clip: measured } = clip.report;
   const { bytes, bitrate, dreamport, ...rest } = measured;
   return {
     clip: 'dreamports', recording, recordingFile, recordingSha1, commit, base, sideBySide: clip.sideBySide,
-    video: createHash('sha1').update(readFileSync(clip.file)).digest('hex'), measures: rest,
+    video: clipHash(clip), measures: rest,
     // the other recordings that gave this very video, which shows once for them all (#2075)
     ...(clip.also?.length ? { also: clip.also } : {}),
   };
@@ -346,7 +348,7 @@ function measuresOf(clip, commit, base) {
 // where a clip, its frame and its measures go on the previews site. What's in the clip names it too, so a step's
 // second clip, from the same commit, has an address of its own and leaves the first where its pull request shows it
 export function clipFiles(game, commit, clip, day = new Date().toISOString().slice(0, 10), base = null) {
-  const stamp = `${day}-${commit.slice(0, 7)}-${createHash('sha1').update(readFileSync(clip.file)).digest('hex').slice(0, 7)}`;
+  const stamp = `${day}-${commit.slice(0, 7)}-${clipHash(clip).slice(0, 7)}`;
   return [
     { path: `${CLIPS}/${game}/${stamp}${extname(clip.file)}`, file: clip.file },
     ...(clip.still ? [{ path: `${CLIPS}/${game}/${stamp}-still.png`, file: clip.still }] : []),
@@ -358,7 +360,7 @@ export function clipFiles(game, commit, clip, day = new Date().toISOString().sli
 // presses has the same frames cut out of each, so the same bytes, which have one address (clipFiles): shown once for
 // each recording, a pull request held one video 76 times (#2075). The first of them shows it, `also` names the other
 // recordings, and who the original plays is said only when all of them agree, as one video can't show two.
-export function sameVideoOnce(clips, hashOf = clip => createHash('sha1').update(readFileSync(clip.file)).digest('hex')) {
+export function sameVideoOnce(clips, hashOf = clipHash) {
   const videos = new Map();
   for (const clip of clips) {
     const hash = hashOf(clip), first = videos.get(hash);
@@ -468,12 +470,12 @@ function checkText(file) {
   const { branch, commit } = head();
   const saved = readSaved();
   if (saved?.branch !== branch) throw new Error(`Nothing has been shared from ${branch} yet, and a Dreamport's pull request shows its clips: run npm run dp -- share <game> first.`);
+  const base = mainBase(), kept = stillGood(saved, branch, commit, base);
   // a clip shared before that no longer keeps the rules, such as after a merge of main, is shared again, not shown
-  if (stillGood(saved, branch, commit, mainBase()).clips.length < saved.clips.length) {
+  if (kept.clips.length < saved.clips.length) {
     throw new Error(`A clip shared from ${branch} no longer keeps the rules, as it says above: prove its recording again and run npm run dp -- share <game> again.`);
   }
   // and so is a proof's record that no longer stands in for one
-  const base = mainBase(), kept = stillGood(saved, branch, commit, base);
   if ((kept.proofs ?? []).length < (saved.proofs ?? []).length) {
     throw new Error(`What was shared from ${branch} in a clip's place no longer stands in for one, as the commit or main changed since: prove the game with every recording, or the functions that changed, and run npm run dp -- share <game> again.`);
   }

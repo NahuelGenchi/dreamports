@@ -106,11 +106,12 @@ export function framesOf(text) {
  */
 export function stateAt(version, commit, main) {
   const textOf = at => (at ? git(['show', `${at}:${proofOf(version)}`]) : null);
-  const hashOf = at => (textOf(at) === null ? null : sha1(textOf(at)));
-  const shownOf = at => (textOf(at) === null ? null : sha1(framesOf(textOf(at))));
+  const commitText = textOf(commit), mainText = textOf(main);
+  const hashOf = text => (text === null ? null : sha1(text));
+  const shownOf = text => (text === null ? null : sha1(framesOf(text)));
   const tree = folder => git(['rev-parse', '-q', '--verify', `${commit}:${folder}`])?.trim() ?? null;
   const recordings = (git(['ls-tree', '--name-only', `${commit}:games/${gameOf(version)}/proof/recordings/`]) ?? '').split('\n').filter(name => name.endsWith('.json')).length;
-  return { trees: { game: tree(`games/${gameOf(version)}`), kit: tree('kit'), played: playedAt(version, commit) }, progress: hashOf(commit), mains: hashOf(main), shown: shownOf(commit), mainsShown: shownOf(main), recordings };
+  return { trees: { game: tree(`games/${gameOf(version)}`), kit: tree('kit'), played: playedAt(version, commit) }, progress: hashOf(commitText), mains: hashOf(mainText), shown: shownOf(commitText), mainsShown: shownOf(mainText), recordings };
 }
 
 /**

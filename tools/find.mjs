@@ -47,25 +47,48 @@ export async function run(args) {
   // a version in another language is found as its game, as in sonic-battle/c
   const rest = words0.map(word => (word.includes('/') ? (() => { try { return versionOf(word).game; } catch { return word; } })() : word));
   const here = new Map(dreamports().map(d => [d.game, d]));
-  let claims = null;
-  try {
-    claims = readClaims(repo);
-  } catch (error) {
-    console.log(`The claims and tasks need ${repo}'s issues, which couldn't be read: ${error.message}\n`);
-  }
   const key = text => (text ?? '').toLowerCase().replace(/\bdreamport\b/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
   const words = key(rest.join(' '));
   if (take && !words) throw new Error(`--take needs the game.\n${USAGE}`);
-  if (take && !claims) return 1;
-  if (!words) return list(here, claims);
-
-  const claimed = claims ? [...claims.leads.keys()] : [];
   const folder = rest.join('-').toLowerCase();
-  const found = here.has(folder) || claimed.includes(folder) ? [folder] : [...new Set([
-    ...[...here.values()].filter(d => key(d.entry.title).includes(words) || key(d.game).includes(words)).map(d => d.game),
-    ...claimed.filter(g => key(claims.nameOf(g)).includes(words) || key(g).includes(words)),
-  ])];
-  if (found.length === 1 && take) return taken(found[0], here.get(found[0]), claims, team, { ...take, named: piece ?? null });
+  const localMatch = Boolean(words && here.has(folder));
+  let claims = readClaims(repo);
+  const claimsError = error => console.log(`The claims and tasks need ${repo}'s issues, which couldn't be read: ${error.message}\n`);
+  let found;
+  if (localMatch) {
+    found = [folder];
+    if (!take) {
+      // prefetch only this game's issue when showing local info so offline/unauth runs still fall back cleanly
+      try {
+        claims.gameIssueOf(folder, here.get(folder).entry);
+      } catch (error) {
+        claimsError(error);
+        claims = null;
+      }
+    }
+  } else {
+    let claimed = [];
+    try {
+      claimed = [...claims.leads.keys()];
+    } catch (error) {
+      claimsError(error);
+      claims = null;
+    }
+    if (take && !claims) return 1;
+    if (!words) return list(here, claims);
+    found = claimed.includes(folder) ? [folder] : [...new Set([
+      ...[...here.values()].filter(d => key(d.entry.title).includes(words) || key(d.game).includes(words)).map(d => d.game),
+      ...claimed.filter(g => key(claims.nameOf(g)).includes(words) || key(g).includes(words)),
+    ])];
+  }
+  if (found.length === 1 && take) {
+    try {
+      return taken(found[0], here.get(found[0]), claims, team, { ...take, named: piece ?? null });
+    } catch (error) {
+      claimsError(error);
+      return 1;
+    }
+  }
   if (found.length === 1) show(found[0], here.get(found[0]), claims, team, all);
   else if (found.length) console.log(`More than one Dreamport goes by "${rest.join(' ')}": ${found.join(', ')}. npm run dp -- find <folder> shows one.`);
   else if (take) console.log(`Nobody makes a Dreamport of "${rest.join(' ')}" yet, so there's no task to take: it starts as a whole new game.`);
@@ -236,10 +259,13 @@ function taken(game, local, claims, team, { language, languageNamed, named }) {
     for (const below of buildsOn(found.piece)) console.log(`  Its branch starts on top of #${below.pull}, which has #${below.number} ${below.name} in review.`);
   } else if (found.do === 'start-version') {
     console.log(`It has no version in ${called} yet. npm run dp -- new ${version(found.language)} starts it, and npm run dp -- tasks ${version(found.language)} --yes opens its tasks: run both, then ask again.`);
-  } else if (found.do === 'open-tasks' && madeOf(found.language)) {
-    console.log(`Nothing is free in ${called}, and ${missing(found.language)} group${missing(found.language) === 1 ? '' : 's'} of its functions with something to prove ${missing(found.language) === 1 ? 'has' : 'have'} no task yet. npm run dp -- tasks ${version(found.language)} --yes opens them: run it, then ask again.`);
   } else if (found.do === 'open-tasks') {
-    console.log(`Nothing is free in ${called}, and ${missing(found.language)} of its parts have no task yet. npm run dp -- tasks ${version(found.language)} --yes opens them: run it, then ask again.`);
+    const need = missing(found.language);
+    if (madeOf(found.language)) {
+      console.log(`Nothing is free in ${called}, and ${need} group${need === 1 ? '' : 's'} of its functions with something to prove ${need === 1 ? 'has' : 'have'} no task yet. npm run dp -- tasks ${version(found.language)} --yes opens them: run it, then ask again.`);
+    } else {
+      console.log(`Nothing is free in ${called}, and ${need} of its parts have no task yet. npm run dp -- tasks ${version(found.language)} --yes opens them: run it, then ask again.`);
+    }
   } else {
     const held = pieces.filter(t => t.state === 'open' && t.assignees.length);
     console.log(`Nothing can be taken now${languageNamed ? ` in ${called}` : ''}.`);
