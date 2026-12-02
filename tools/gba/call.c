@@ -45,8 +45,11 @@
 //                         went on: 2 somewhere else, as a branch taken does, 4 to the instruction after it, or both
 //                         how many comparisons of the function's own it made, and each: its address, 0 for a cmp or
 //                         1 for a tst, its two values, and where each came from, as from[] below keeps it: its kind,
-//                         bytes and how many steps since (in one word), where, and each of six steps, a kind and a
-//                         number
+//                         bytes and how many steps since (in one word), where, and each of ten steps, a kind and a
+//                         number; and how many instructions into the call it was made
+//                         how many stores of the function's own it made whose address came from somewhere, and each:
+//                         its address, where it wrote, how many bytes, how many instructions into the call, and where
+//                         its address came from, as a comparison's values (#2170)
 //                         whether it read what the link port received (1) or not (0)
 //                       A call that didn't come back is taken back at once, and changes nothing.
 //   't' top             the stack the calls after it start on: an address, or 0 for the game's own. Answers 0.
@@ -214,13 +217,67 @@ static struct origin readFromStack(uint32_t at, uint32_t value) {
 }
 static uint32_t lastRead, lastReadBytes;
 static int lastReadKept;
+// The same for what the function stores anywhere else, so the load that reads it back has where it came from, as a
+// function that tests a place, stores over it through a pointer and tests it again has to be aimed through the store
+// (#2170). A value stored from nowhere the check can change comes from nowhere when it's read back, where it was once
+// taken for the value the call started with there. Any write over a kept one forgets it.
+#define STORED 64
+static struct { uint32_t at, bytes, value; struct origin o; } stored[STORED];
+static size_t storedCount, storedNext;
+static uint32_t lastWrite, lastWriteBytes;
+static int lastWrote;
+static void forgetStored(uint32_t at, uint32_t bytes) {
+	for (size_t i = 0; i < storedCount; i++) if (stored[i].at < at + bytes && at < stored[i].at + stored[i].bytes) stored[i].bytes = 0;
+}
+static void keptStored(uint32_t at, uint32_t bytes, uint32_t value, const struct origin* o) {
+	size_t i = 0;
+	while (i < storedCount && stored[i].bytes) i++;
+	if (i == storedCount && storedCount < STORED) storedCount++;
+	else if (i == storedCount) i = storedNext++ % STORED;
+	stored[i].at = at; stored[i].bytes = bytes; stored[i].value = value; stored[i].o = *o;
+}
+static const uint32_t MASKS[5] = { 0, 0xFF, 0xFFFF, 0, 0xFFFFFFFFu };
+static struct origin readStored(uint32_t at, uint32_t bytes, uint32_t value) {
+	for (size_t i = 0; i < storedCount; i++) {
+		if (stored[i].at == at && stored[i].bytes == bytes && ((stored[i].value ^ value) & MASKS[bytes]) == 0) return stored[i].o;
+	}
+	return (struct origin) { 0 };
+}
+// whether the function stored at a place in this call, kept or not
+static int storedAt(uint32_t at, uint32_t bytes) {
+	for (size_t i = 0; i < storedCount; i++) if (stored[i].at == at && stored[i].bytes == bytes) return 1;
+	return 0;
+}
 #define AIMS 256
-#define AIM_WORDS (4 + 2 * (2 + 2 * STEPS))
+// a comparison's pc, kind and two values, each value's origin, and when in the call it was made
+#define AIM_WORDS (4 + 2 * (2 + 2 * STEPS) + 1)
 static uint32_t aims[AIMS][AIM_WORDS];
 static size_t aimCount;
+// Each store of the function's own whose address came from a value the call read or was given, so the check can aim a
+// call at a place a later comparison reads by moving the store onto it (#2170): its pc, where it wrote, how many bytes,
+// when in the call, and where its address came from. The first of each pc and origin is kept.
+#define STORES 128
+#define STORE_WORDS (4 + 2 + 2 * STEPS)
+static uint32_t stores[STORES][STORE_WORDS];
+static size_t storeCount;
+static uint32_t stepNow;
+static void originWords(uint32_t* at, const struct origin* o) {
+	at[0] = o->kind | o->bytes << 8 | o->steps << 16;
+	at[1] = o->where;
+	for (int i = 0; i < STEPS; i++) { at[2 + 2 * i] = o->step[i]; at[3 + 2 * i] = o->by[i]; }
+}
+static void storedThrough(uint32_t pc, uint32_t at, uint32_t bytes, const struct origin* o) {
+	if (!o->kind) return;
+	for (size_t i = 0; i < storeCount; i++) if (stores[i][0] == pc && stores[i][5] == o->where && stores[i][4] == (o->kind | o->bytes << 8 | o->steps << 16)) return;
+	if (storeCount >= STORES) return;
+	uint32_t* kept = stores[storeCount++];
+	kept[0] = pc; kept[1] = at; kept[2] = bytes; kept[3] = stepNow;
+	originWords(kept + 4, o);
+}
 
-// what one Thumb instruction did to the registers' origins, given the registers before it
-static void carry(uint32_t op, const uint32_t* was) {
+// what one Thumb instruction did to the registers' origins, given the registers before it, and whether it's one of
+// the called function's own
+static void carry(uint32_t op, const uint32_t* was, uint32_t pc, int mine) {
 	int handled = -1;
 	struct origin none = { 0 };
 	if ((op & 0xF800) == 0x9800) {
@@ -239,7 +296,27 @@ static void carry(uint32_t op, const uint32_t* was) {
 		if (loads) {
 			handled = op & 7;
 			struct origin read = { CAME_FROM_MEMORY, lastReadBytes, lastRead, 0, { 0 }, { 0 } };
-			from[handled] = lastReadKept ? read : none;
+			// a value the function stored there itself comes from where the stored one did
+			if (lastReadKept && storedAt(lastRead, lastReadBytes)) from[handled] = readStored(lastRead, lastReadBytes, (uint32_t) cpu->gprs[handled]);
+			else from[handled] = lastReadKept ? read : none;
+		} else if (lastWrote) {
+			// a store: what it stored and where from, and, for one of the function's own, where its address came from
+			int rd = op & 7, rb = op >> 3 & 7;
+			uint32_t mask = MASKS[lastWriteBytes];
+			keptStored(lastWrite, lastWriteBytes, was[rd] & mask, &from[rd]);
+			if (mine) {
+				struct origin address = { 0 };
+				if ((op & 0xF000) == 0x5000) {
+					int ro = op >> 6 & 7;
+					if (from[rb].kind) { address = from[rb]; stepped(&address, STEP_ADD, was[ro]); }
+					else if (from[ro].kind) { address = from[ro]; stepped(&address, STEP_ADD, was[rb]); }
+				} else {
+					uint32_t n = op >> 6 & 31, by = (op & 0xF000) == 0x8000 ? n * 2 : (op & 0x1000) ? n : n * 4;
+					address = from[rb];
+					if (by) stepped(&address, STEP_ADD, by);
+				}
+				storedThrough(pc, lastWrite, lastWriteBytes, &address);
+			}
 		}
 	} else if ((op & 0xFC00) == 0x1C00) {
 		// add or take away a small number, which a move is with none
@@ -321,13 +398,8 @@ static void compared(uint32_t pc, uint32_t op, const uint32_t* r) {
 	if (aimCount >= AIMS) return;
 	uint32_t* kept = aims[aimCount++];
 	kept[0] = pc; kept[1] = (uint32_t) kind; kept[2] = r[a]; kept[3] = bValue;
-	for (int side = 0; side < 2; side++) {
-		uint32_t* at = kept + 4 + side * (2 + 2 * STEPS);
-		const struct origin* o = both[side];
-		at[0] = o->kind | o->bytes << 8 | o->steps << 16;
-		at[1] = o->where;
-		for (int i = 0; i < STEPS; i++) { at[2 + 2 * i] = o->step[i]; at[3 + 2 * i] = o->by[i]; }
-	}
+	for (int side = 0; side < 2; side++) originWords(kept + 4 + side * (2 + 2 * STEPS), both[side]);
+	kept[AIM_WORDS - 1] = stepNow;
 }
 
 // where an address is in the image, or -1
@@ -416,6 +488,11 @@ static void touched(uint32_t address, int bytes, int write) {
 	long at = inImage(address);
 	if (write && at >= 0 && gba->performingDMA && (gba->memory.dma[gba->performingDMA >> 1].reg >> 12 & 3)) clocked = 1;
 	if (at >= 0 && inImage(address + bytes - 1) >= 0) {
+		// a write: what the function kept of the place before is gone, and a store of its own is noted (carry)
+		if (write) {
+			forgetStored(address, (uint32_t) bytes);
+			if (!gba->performingDMA && !inBios) { lastWrite = address; lastWriteBytes = (uint32_t) bytes; lastWrote = 1; }
+		}
 		// a constant the code keeps beside itself, in work memory, or code it ran there, is the code's and not a value
 		// to change
 		if (!write && !gba->performingDMA && (ranAsCode[at] || ranAsCode[at + bytes - 1] || besideTheCode(address))) {
@@ -649,9 +726,10 @@ static void call(void* state) {
 	// the check can change
 	memset(from, 0, sizeof from);
 	slotCount = 0;
+	storedCount = 0; storedNext = 0; storeCount = 0;
 	for (uint32_t i = 0; i < 4 + highCount; i++) from[i] = (struct origin) { CAME_FROM_ARGUMENT, 4, i, 0, { 0 }, { 0 } };
 	aimCount = 0;
-	lastReadKept = 0;
+	lastReadKept = 0; lastWrote = 0;
 	watching = 1;
 	uint32_t steps = 0;
 	int ended = DID_NOT;
@@ -679,6 +757,7 @@ static void call(void* state) {
 			if ((opcode & 0xF800) == 0x2800) pair(cpu->gprs[opcode >> 8 & 7], opcode & 0xFF);
 			else if ((opcode & 0xFFC0) == 0x4280) pair(cpu->gprs[opcode & 7], cpu->gprs[opcode >> 3 & 7]);
 			else if ((opcode & 0xFF00) == 0x4500) pair(cpu->gprs[(opcode & 7) | (opcode >> 4 & 8)], cpu->gprs[opcode >> 3 & 15]);
+			stepNow = steps;
 			if (pc >= own && pc - own < span) compared(pc, opcode, (const uint32_t*) cpu->gprs);
 		} else {
 			// and in ARM code a cmp that always runs, with a number, turned as the instruction says, or with another
@@ -691,10 +770,10 @@ static void call(void* state) {
 			} else if ((arm & 0xFFF00FF0u) == 0xE1500000u) pair(cpu->gprs[arm >> 16 & 15], cpu->gprs[arm & 15]);
 		}
 		memcpy(was, cpu->gprs, sizeof was);
-		lastReadKept = 0;
+		lastReadKept = 0; lastWrote = 0;
 		ARMRun(cpu);
 		steps++;
-		if (inThumb) carry(opcode, was);
+		if (inThumb) carry(opcode, was, pc, pc >= own && pc - own < span);
 		else for (int r = 0; r < 15; r++) if ((uint32_t) cpu->gprs[r] != was[r]) from[r] = (struct origin) { 0 };
 		if (pc >= own && pc - own < span) {
 			uint32_t width = inThumb ? WORD_SIZE_THUMB : WORD_SIZE_ARM, place = (pc - own) >> 1;
@@ -768,6 +847,8 @@ static void call(void* state) {
 	for (size_t i = 0; ended == CAME_BACK && i < ranCount; i++) { out32(own + ranAt[i] * 2); out32(ran[ranAt[i]]); }
 	out32(ended == CAME_BACK ? (uint32_t) aimCount : 0);
 	for (size_t i = 0; ended == CAME_BACK && i < aimCount; i++) for (int w = 0; w < AIM_WORDS; w++) out32(aims[i][w]);
+	out32(ended == CAME_BACK ? (uint32_t) storeCount : 0);
+	for (size_t i = 0; ended == CAME_BACK && i < storeCount; i++) for (int w = 0; w < STORE_WORDS; w++) out32(stores[i][w]);
 	out32(linkRead);
 	answer();
 }
