@@ -130,7 +130,7 @@ export async function run(args) {
   const asBefore = (result, name) => !result.changed && !result.wrong && !result.neverInPlay.length && !result.unreached?.length && JSON.stringify(keptOf(result)) === JSON.stringify(progress.recordings[name]);
   // what every lane plays with: what was asked, and what each recording found when last proven
   const paced = args.includes('--paced');
-  const setup = { game, quick, paced, asked, askedState, before: progress.recordings };
+  const setup = { game, quick, paced, asked, askedState, before: progress.recordings, prepared: true };
   // how many play at the same time. One held to the console's speed plays alone, as its page does the timing
   const lanes = atOnce({ wanted: recordings.length, asked: paced ? 1 : atOnceAt >= 0 ? args[atOnceAt + 1] : undefined });
   // each recording's result, kept with what it said until every one before it has ended, so they print and are
@@ -247,15 +247,15 @@ export async function run(args) {
   }
   // the two numbers the game shows now
   try {
-    const { ported, gameplay } = readProof(game) ?? {};
+    const summary = readProof(game) ?? {};
+    const { ported, gameplay, saves } = summary;
     console.log([ported && `Code ported: ${percentText(ported.percent)}${totals.codeMap ? `, ${ported.functions} of ${totals.codeMap.functions} functions` : ''}.`,
       gameplay && `Gameplay proven: ${gameplayText(gameplay)}.`].filter(Boolean).join(' '));
     // what keeps it from done, whatever the numbers say (docs/STANDARD.md#stops)
-    const { saves } = readProof(game) ?? {};
     if (saves?.differ.length) {
       console.log(`Saves: ${saves.same} of the original's ${saves.original} writes of its save come out the same in the Dreamport. They differ in ${saves.differ.length} recording${saves.differ.length === 1 ? '' : 's'}: ${saves.differ.slice(0, 8).join(', ')}${saves.differ.length > 8 ? ` and ${saves.differ.length - 8} more` : ''}.`);
     }
-    const left = leftToDo(readProof(game));
+    const left = leftToDo(summary);
     console.log(left.length ? `Not done yet (docs/STANDARD.md#done): ${left.join('; ')}. npm run dp -- untouched ${game} lists what hasn't been played.` : 'Done: all of the original is ported and proven.');
     if (ported && (ported.stops || ported.unnamed)) {
       console.log([ported.stops && `Stops, paths the code says it hasn't ported: ${ported.stops}, in ${ported.stopped} function${ported.stopped === 1 ? '' : 's'}, which don't count as ported.`,
@@ -323,14 +323,14 @@ export function partsItCouldProve(name, parts) {
  * `wrong`, how many things its name says that the original doesn't show. `log` takes each line it has to say, and
  * `say` what it's doing now. `close()` ends it.
  */
-async function laneFor({ game, quick, paced, asked, askedState, before }) {
+async function laneFor({ game, quick, paced, asked, askedState, before, prepared = false }) {
   const original = readOriginal(game);
   // what main's proof had, which tells the frames this step changed, where each clip starts (lib/clips.mjs)
   const main = quick ? null : mainProof(game);
   const kinds = kindsOf(original, `games/${versionOf(game).game}/proof/original.json`);
   const reference = await referenceOf(original), copy = copyWith(original.sha1).path, codeMap = readCodeMap(game), parts = readParts(game);
   // what a disc's console needs read before its bytes are given at once (lib/proof-files.mjs)
-  await prepareCopy(copy, original.console);
+  if (!prepared) await prepareCopy(copy, original.console);
   // the work memory a game that keeps it at the console's addresses asks to have compared (lib/memory.mjs)
   const memory = workMemoryOf(original, `games/${versionOf(game).game}/proof/original.json`);
   if (memory && reference.seesMemory !== true) throw new Error(`${reference.machine.name}'s emulator can't have its work memory compared yet, which this game asks for (original.json).`);
@@ -446,7 +446,7 @@ async function prove({ page, reference, game, recording, copy, server, codeMap, 
     // buttons, and the Dreamport's frame f is the original's frame originalOf[f] + 1. Its sound lines up the same way
     say('playing the original…');
     const cartridge = cartridgeOf(copy, machine.id);
-    const functions = codeMap ? watchesOf(codeMap, cartridge) : [];
+    const functions = !quick && codeMap ? watchesOf(codeMap, cartridge) : [];
     // what its parts say they reach, read as each of the recording's frames ends (src/lib/reaches.mjs), and what it
     // holds of each kind original.json lists under `shows`, such as who is playing, as its last frame ends
     const aims = goalsNamed(parts, route, `games/${versionOf(game).game}/proof/`);

@@ -63,12 +63,14 @@ export function findFork(remotes, wanted, github = FROM_GITHUB) {
   for (const { name: remote, url } of remotes) {
     const repository = repositoryOf(url);
     if (!repository || (wanted && repository.toLowerCase() !== wanted.toLowerCase())) continue;
+    if (repository.toLowerCase() === UPSTREAM.toLowerCase()) {
+      tried.push(`${remote} is ${UPSTREAM} itself, where previews never go`);
+      continue;
+    }
     const found = github.repository(repository);
     if (!found) continue;
     const forkOf = found.parent?.full_name ?? found.source?.full_name;
-    if (found.full_name.toLowerCase() === UPSTREAM.toLowerCase()) {
-      tried.push(`${remote} is ${UPSTREAM} itself, where previews never go`);
-    } else if (!found.fork || forkOf?.toLowerCase() !== UPSTREAM.toLowerCase()) {
+    if (!found.fork || forkOf?.toLowerCase() !== UPSTREAM.toLowerCase()) {
       tried.push(`${remote} is ${found.full_name}, which isn't a fork of ${UPSTREAM}`);
     } else if (!found.permissions?.push) {
       tried.push(`${remote} is ${found.full_name}, which you can't push to`);
