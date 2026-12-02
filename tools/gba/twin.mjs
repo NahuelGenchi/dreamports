@@ -61,7 +61,7 @@ import { addressFinder, compilerAt, readCompiler, runIn, throughOf, twinsIn } fr
 import { addressAt, CARTRIDGE, IMAGE, inImage } from './twin-memory.mjs';
 import { hasMemories, memoriesKey, openMemories, takeMemories } from './twin-memories.mjs';
 import { shapesOf, typesOfFile } from './twin-shapes.mjs';
-import { byteStores, STORE8_C } from './twin-bytes.mjs';
+import { asWritten, byteStores, STORE8_C } from './twin-bytes.mjs';
 
 const WORKER = fileURLToPath(new URL('./twin-worker.mjs', import.meta.url));
 // the names the check adds to a module: what calls a twin, what finds the twin of an address, and what's called for an
@@ -109,14 +109,20 @@ export const DEFAULTS = {
 // function is given up on
 const TRIES = 4, HOPELESS = 400;
 // how call.c sends a comparison: four words, then each value's origin, two words and ten steps of two, then when in the
-// call it was made; and a store of the function's own, four words and where its address came from (#2170)
-const ORIGIN_BYTES = 4 * (2 + 2 * 10), AIM_BYTES = 16 + 2 * ORIGIN_BYTES + 4, STORE_BYTES = 16 + ORIGIN_BYTES;
+// call it was made and each value's second origin; a store of the function's own, four words and where its address
+// came from; and a place read through an address that came from somewhere, two words and where it came from (#2170)
+const ORIGIN_BYTES = 4 * (2 + 2 * 10), AIM_BYTES = 16 + 4 * ORIGIN_BYTES + 4, STORE_BYTES = 16 + ORIGIN_BYTES, LOAD_BYTES = 8 + ORIGIN_BYTES;
 // after how many calls compared, and every how many, a function's branch ways no call took are worked out to aim
 // calls at; how many calls to keep as witnesses to each; and how many aimed calls each gets before it's left
 // A comparison's witnesses keep changing through a run, each call that made it as likely to be one as any other, and
 // each new one brings a few more aimed calls, as the first few can all start where an earlier test of the same place
 // undoes what an aimed call changed (#2170)
 const AIM_AFTER = 10, AIM_EVERY = 50, WITNESSES = 8, AIM_TRIES = 48, AIM_TRIES_MORE = 6;
+// An aimed call that makes its comparison again and still goes the old way can have gone another way before it, where
+// a test its witness never made undid what was changed, as the right hook rail's first test lets go of the player the
+// aimed call put a flag on, and so can a witness no value takes the other way: such a branch on the way is aimed at
+// next, from that call, a few deep, and a few kept at a time (#2170)
+const DETOURS = 16, DETOUR_DEPTH = 6;
 // how many structs, one through another, a call is made again with, each time it leaves through a pointer to one, and
 // how many times it's made again with another for each
 const MADE_UP = 3, MADE_AGAIN = 8;
@@ -310,6 +316,7 @@ class Original {
       a: kept.readUInt32LE(i * AIM_BYTES + 8), b: kept.readUInt32LE(i * AIM_BYTES + 12),
       from: [origin(i * AIM_BYTES + 16), origin(i * AIM_BYTES + 16 + ORIGIN_BYTES)],
       when: kept.readUInt32LE(i * AIM_BYTES + 16 + 2 * ORIGIN_BYTES),
+      also: [origin(i * AIM_BYTES + 20 + 2 * ORIGIN_BYTES), origin(i * AIM_BYTES + 20 + 3 * ORIGIN_BYTES)],
     }));
     // each store of the function's own whose address came from somewhere, to aim a call through (call.c, #2170)
     const storeCount = (await this.take(4)).readUInt32LE(0), noted = await this.take(storeCount * STORE_BYTES);
@@ -323,9 +330,15 @@ class Original {
         },
       };
     });
+    // each place it read through an address that came from somewhere, for a struct to move with a moved store (#2170)
+    const loadCount = (await this.take(4)).readUInt32LE(0), through = await this.take(loadCount * LOAD_BYTES);
+    const loads = Array.from({ length: loadCount }, (_, i) => {
+      const at = i * LOAD_BYTES, head = through.readUInt32LE(at + 8);
+      return { address: through.readUInt32LE(at), bytes: through.readUInt32LE(at + 4), from: { kind: head & 0xFF, bytes: head >>> 8 & 0xFF, where: through.readUInt32LE(at + 12) } };
+    });
     // whether it read what the link port received (call.c)
     const link = (await this.take(4)).readUInt32LE(0) === 1;
-    return { ended, gave, steps, hardware, link, leftFor, reads, numbers, pairs, runs, ran, compares, stores };
+    return { ended, gave, steps, hardware, link, leftFor, reads, numbers, pairs, runs, ran, compares, stores, loads };
   }
 
   close() {
@@ -601,11 +614,13 @@ export function openBuild({ root, includes = [root], files = [], console: id = '
           const ask = [...kit.flags, ...given.flatMap(folder => ['-I', folder]), ...kit.includes], made = `__twin_unit${n}.o`;
           const tree = { ...source, [name]: Buffer.from(`${lines.join('\n')}\n`), [KIT]: kit.tree, [ELSEWHERE]: elsewhere };
           if (!bytes) return compile([...ask, '-c', name], tree, made);
-          // to LLVM's IR, its bytes written through a pointer made calls, and from there to the object, with nothing
-          // made faster again, as the IR already is
-          const ir = `__twin_unit${n}.ll`, written = await compile([...ask, '-S', '-emit-llvm', name], tree, ir);
+          // to LLVM's IR unoptimised, every read and write through a pointer kept as written (asWritten), then made faster,
+          // its bytes written through a pointer made calls, and from there to the object, with nothing made faster again
+          const raw = `__twin_unit${n}.ll`, written = await compile([...ask, '-O0', '-Xclang', '-disable-O0-optnone', '-S', '-emit-llvm', name], tree, raw);
           if (written.error) return written;
-          return compile([...WASM_FLAGS, '-O2', '-Xclang', '-disable-llvm-passes', '-w', '-c', ir], { [ir]: Buffer.from(byteStores(Buffer.from(written.made).toString('utf8')).ir) }, made);
+          const ir = `__twin_unit${n}.opt.ll`, faster = await compile([...WASM_FLAGS, '-O2', '-fwrapv', '-w', '-S', '-emit-llvm', raw], { [raw]: Buffer.from(asWritten(Buffer.from(written.made).toString('utf8'))) }, ir);
+          if (faster.error) return faster;
+          return compile([...WASM_FLAGS, '-O2', '-Xclang', '-disable-llvm-passes', '-w', '-c', ir], { [ir]: Buffer.from(byteStores(Buffer.from(faster.made).toString('utf8')).ir) }, made);
         };
         let built = await build();
         // A twin that takes or gives something whole words can't be made into, a struct as it is, can't be called from
@@ -791,7 +806,7 @@ function branchesLeft(f, bytesOf) {
 }
 
 // A value through the steps call.c saw it take since it was read: numbers added, shifts and masks.
-function throughSteps(value, steps) {
+export function throughSteps(value, steps) {
   let v = value >>> 0;
   for (const [kind, by] of steps) {
     if (kind === 1) v = (v + by) >>> 0;
@@ -824,23 +839,29 @@ export function sourceFor(held, bytes, now, steps, wanted, other, seen = [], ano
   }
   const read = reads[0];
   if (bytes < 4) return sourceRead(read, held, bits, mask, steps, wanted, another);
-  // a word the game itself kept there in a memory of play, as a pointer to one of its own things, which no number
-  // near another is: a pointer compared with 0 is then used (#1709)
-  for (const value of seen) if (value !== held && wanted(throughSteps(read(value), steps))) return value >>> 0;
-  // through a mask, a flag among others, as in a byte or a halfword: one bit changed
+  // through a mask, a flag among others, as in a byte or a halfword: one bit changed, first, as a word the game kept
+  // there in play changes the other flags too, as the one that sent the call that way (#2170)
   if (steps.some(([kind]) => kind === 5)) {
     for (let bit = 0; bit < 32; bit++) if (wanted(throughSteps(read((held ^ 2 ** bit) >>> 0), steps))) return (held ^ 2 ** bit) >>> 0;
   }
-  // a word through numbers added and turnings round: what comes out is the value, turned round or not, and a number
-  if (steps.some(([kind]) => kind !== 1 && kind !== 6)) return null;
-  let sign = 1, added = 0;
-  for (const [kind, by] of steps) {
-    if (kind === 6) {
-      sign = -sign;
-      added = -added;
-    } else added += by;
+  // a word the game itself kept there in a memory of play, as a pointer to one of its own things, which no number
+  // near another is: a pointer compared with 0 is then used (#1709)
+  for (const value of seen) if (value !== held && wanted(throughSteps(read(value), steps))) return value >>> 0;
+  // a word through its steps worked backwards from a value the comparison wants: a number added taken away, a turning
+  // round turned back, a shift down shifted up and one up shifted down, and a mask's other bits as the word held them,
+  // as a position kept in 256ths is compared in whole pixels (#2170), and kept only where the steps give it back
+  for (const want of CANDIDATES(now, other)) {
+    if (!wanted(want)) continue;
+    let value = want >>> 0;
+    for (const [kind, by] of [...steps].reverse()) {
+      if (kind === 1) value = (value - by) >>> 0;
+      else if (kind === 6) value = (0 - value) >>> 0;
+      else if (kind === 2) value = by >= 32 ? held : value >>> by;
+      else if (kind === 3 || kind === 4) value = by >= 32 ? held : (value << by) >>> 0;
+      else if (kind === 5) value = ((value & by) | (held & ~by)) >>> 0;
+    }
+    if (wanted(throughSteps(read(value), steps))) return value >>> 0;
   }
-  for (const want of CANDIDATES(now, other)) if (wanted(want)) return (sign * (want - added)) >>> 0;
   return null;
 }
 
@@ -863,6 +884,29 @@ function sourceRead(read, held, bits, mask, steps, wanted, another) {
   return null;
 }
 const CANDIDATES = (now, other) => [other, other + 1, other - 1, other + 2, other - 2, other ^ 0x80000000, 0, 1, 0xFFFFFFFF, 0x7FFFFFFF, 0x80000000, now + 1, now - 1, ~now].map(value => value >>> 0);
+
+// The call a witness was, with a byte or a halfword a comparison read set to the value whose result, through the steps it
+// took, comes out nearest what it's compared with of all those that send the branch the way `wanted` says: a place on
+// the screen tested against an edge lands just inside it, where the value nearest what it held can wrap the sum round
+// to the other side, past the next test (#2170). Null for a word, or when none does it.
+export function landing(witness, origin, now, wanted, other) {
+  if (origin.kind !== 1 || ![1, 2].includes(origin.bytes) || inImage(origin.where) < 0) return null;
+  const { where: address, bytes } = origin, bits = bytes * 8, mask = (1 << bits) - 1;
+  const set = witness.changed.find(([at, size]) => at === address && size === bytes);
+  const held = set ? set[2] : read(witness.start, inImage(address), bytes);
+  const signed = value => (value >> (bits - 1) & 1 ? value - 2 ** bits : value) >>> 0;
+  const reads = [value => value >>> 0, signed].filter(as => throughSteps(as(held), origin.steps) === now >>> 0);
+  let best = null, far = Infinity;
+  for (const as of reads) {
+    for (let value = 0; value <= mask; value++) {
+      const result = throughSteps(as(value), origin.steps);
+      if (!wanted(result)) continue;
+      const apart = Math.abs((result | 0) - (other | 0));
+      if (apart < far) [best, far] = [value, apart];
+    }
+  }
+  return best === null ? null : { args: witness.args, changed: [...witness.changed.filter(([at]) => at !== address), [address, bytes, best >>> 0]] };
+}
 
 // The call a witness was, with one value a comparison read changed so that the branch goes the way `wanted` says:
 // an argument, or what came from the image. Null when it can't be had that way.
@@ -888,18 +932,145 @@ function withValue(witness, origin, now, wanted, other, seenAt = () => [], anoth
 // starts with can't take the branch the other way, as the first test undoes it, and only what the call itself stores
 // there between can (#2170). The value the moved store puts there is then aimed through the store, from this call
 // as a witness. Null when no store of the call's own before the comparison can be moved there.
-export function ontoPlace(witness, origin, choose) {
+export function ontoPlace(witness, origin, choose, alongside = new Map()) {
   const before = (witness.stores ?? []).filter(store => store.when < witness.compare.when && store.bytes === origin.bytes && store.address !== origin.where
     && store.from.kind && store.from.steps.every(([kind]) => kind === 1));
   if (!before.length) return null;
   const store = choose.from(before);
-  return withValue(witness, store.from, store.address, value => value >>> 0 === origin.where, origin.where);
+  const call = withValue(witness, store.from, store.address, value => value >>> 0 === origin.where, origin.where);
+  return call && { ...call, changed: movedAlong(witness, store, (origin.where - store.address) >>> 0, call.changed, [origin.where, origin.bytes], alongside) };
+}
+
+// For each store of a function's own, the places its calls read through the same value its address came from, each
+// as how far from where the store wrote and how many bytes, gathered over all its calls: what a struct moved with the
+// store holds, more than one call reads, as a call that goes off the screen never draws its sprite (#2170)
+const ALONGSIDE = 512;
+export function noteAlongside(alongside, theirs) {
+  for (const store of theirs.stores ?? []) {
+    let places = alongside.get(store.pc);
+    for (const load of theirs.loads ?? []) {
+      if (load.from.kind !== store.from.kind || load.from.where !== store.from.where) continue;
+      places ??= new Map();
+      if (places.size < ALONGSIDE) places.set((load.address - store.address) | 0, load.bytes);
+    }
+    if (places) alongside.set(store.pc, places);
+  }
+}
+
+// What a call read through the same value a moved store's address came from, moved `by` with it, as a struct moves with
+// the pointer to it, and as the call needs to find its own things where it now looks for them: each place's value as
+// the call started with it, at its place moved, but over the place `kept`, anything changed for the call already or
+// anything the call read otherwise, which keeps theirs (#2170)
+function movedAlong(witness, store, by, changed, kept, alongside) {
+  const same = load => load.from.kind === store.from.kind && load.from.where === store.from.where;
+  const through = (witness.loads ?? []).filter(same);
+  for (const [apart, bytes] of alongside.get(store.pc) ?? []) {
+    const address = (store.address + apart) >>> 0;
+    if (!through.some(load => load.address === address)) through.push({ address, bytes });
+  }
+  const otherwise = (witness.reads ?? []).filter(([address]) => !through.some(load => load.address === address));
+  const covers = (at, bytes, [other, size]) => at < other + size && other < at + bytes;
+  const moved = [...changed];
+  for (const load of through) {
+    const to = (load.address + by) >>> 0;
+    if (inImage(to) < 0 || inImage(to + load.bytes - 1) < 0 || inImage(load.address) < 0) continue;
+    if (covers(to, load.bytes, kept) || otherwise.some(read => covers(to, load.bytes, read)) || moved.some(([at, bytes]) => covers(to, load.bytes, [at, bytes]))) continue;
+    const set = witness.changed.find(([at, bytes]) => at === load.address && bytes === load.bytes);
+    moved.push([to, load.bytes, set ? set[2] : read(witness.start, inImage(load.address), load.bytes)]);
+  }
+  return moved;
+}
+
+// Branches to aim at the other way first, on the way to a comparison that no change to one value takes the way it's
+// aimed at (DETOURS): each of `compares` a call made, with the branch it goes by, at most four instructions on, gone
+// one way in that call, as `ran` says. Each is aimed at from that call, with the comparison's way still the aim.
+function detours(f, { target, targetCompare, compares, ran, call, madeAt, depth, onto = false, root = null }, bytesOf) {
+  if (depth >= DETOUR_DEPTH) return;
+  const ways = new Map(ran);
+  for (const compare of compares.toReversed()) {
+    const after = branchAfter(f, compare.pc, bytesOf);
+    const way = after ? ways.get(after.where) ?? 0 : 0;
+    if ((way === 2 || way === 4) && after.where !== target.where) {
+      f.aim.detours.push({
+        witness: { ...call, madeAt, compare }, branch: { where: after.where, cond: after.cond, taken: way === 4 },
+        target, targetCompare, madeAt, depth: depth + 1, onto, root,
+      });
+      if (f.aim.detours.length > DETOURS) f.aim.detours.shift();
+    }
+  }
+}
+
+// The branch on a condition a comparison is made for: the first at most four instructions after it, or null, as an
+// `and` with no such branch after it is a sum, not a test
+function branchAfter(f, pc, bytesOf) {
+  const at = f.address & ~1, code = bytesOf(at, f.span);
+  for (let where = pc + 2; where <= pc + 8 && where + 2 <= at + f.span; where += 2) {
+    const op = code.readUInt16LE(where - at);
+    if ((op & 0xF000) === 0xD000 && (op >> 8 & 15) < 14) return { where, cond: op >> 8 & 15 };
+  }
+  return null;
+}
+
+// Whether a branch on a condition only skips a few instructions, every branch among them going where it goes, so that
+// either way it goes the code goes on the same from there, as a test that clears a flag when it's set does
+export function joins(f, where, bytesOf) {
+  const at = f.address & ~1, code = bytesOf(at, f.span), op = code.readUInt16LE(where - at);
+  const to = where + 4 + ((op & 0xFF) << 24 >> 23);
+  if (to <= where || to > at + f.span) return false;
+  for (let pc = where + 2; pc < to; pc += 2) {
+    const next = code.readUInt16LE(pc - at);
+    if ((next & 0xF000) === 0xD000 && (next >> 8 & 15) < 14) {
+      if (pc + 4 + ((next & 0xFF) << 24 >> 23) !== to) return false;
+    } else if ((next & 0xF800) === 0xE000 || (next & 0xF000) === 0xF000 || (next & 0xFF00) === 0x4700 || (next & 0xFF00) === 0xBD00 || (next & 0xFF87) === 0x4687) return false;
+  }
+  return true;
+}
+
+// An aimed call that made its comparison again and still went the old way: the branches on its way there that its
+// witness never reached, as one of them undid what was changed
+export function detoursOf(f, aim, theirs, call, bytesOf) {
+  const ways = new Map(theirs.ran);
+  const call_ = { ...call, stores: theirs.stores, ran: theirs.ran, compares: theirs.compares, loads: theirs.loads, reads: theirs.reads };
+  if (theirs.ended !== 0) {
+    // a call that left, as one with a struct moved under it can, as the right hook rail moved over the player goes
+    // off the screen and frees its data, which isn't in the heap then: the branches it went one way after its
+    // comparison, or after its start where it never made it, the last first, a few, as one of them led it there
+    // the last branch it went one way before it left, but one that only skips a few instructions, after its
+    // comparison: the test that sent it where it left, as the rail's test of its place on the screen
+    const at = theirs.compares.find(compare => compare.pc === aim.compare.pc)?.when ?? -1;
+    const last = theirs.compares.filter(compare => compare.when > at).sort((a, b) => b.when - a.when).filter(compare => {
+      const branch = branchAfter(f, compare.pc, bytesOf)?.where;
+      return branch !== undefined && (ways.get(branch) === 2 || ways.get(branch) === 4) && !joins(f, branch, bytesOf);
+    }).slice(0, 1);
+    detours(f, { target: aim.branch, targetCompare: aim.compare, compares: last, ran: theirs.ran, call: call_, madeAt: aim.madeAt, depth: aim.depth ?? 0, onto: aim.onto, root: aim.root ?? aim.witness }, bytesOf);
+    return;
+  }
+  if ((ways.get(aim.branch.where) ?? 0) & (aim.branch.taken ? 2 : 4)) return;
+  const reached = theirs.compares.find(compare => compare.pc === aim.compare.pc);
+  if (!reached) return;
+  const before = new Set(aim.madeAt ?? []), made = theirs.compares.map(compare => compare.pc);
+  const compares = theirs.compares.filter(compare => compare.when < reached.when && !before.has(compare.pc));
+  detours(f, { target: aim.branch, targetCompare: aim.compare, compares, ran: theirs.ran, call: call_, madeAt: made, depth: aim.depth ?? 0, onto: aim.onto, root: aim.root ?? aim.witness }, bytesOf);
+}
+
+// A witness whose comparison no change to one value takes the other way, as the value it read is one an earlier test
+// of the same place left as it was: the branches between that test and this one, the nearest first, where what the
+// call did there can be what left it so, as the right hook rail lets go of the player at its first test (#2170)
+export function detoursFrom(f, branch, witness, bytesOf) {
+  if (witness.detoured || !witness.compares) return;
+  witness.detoured = true;
+  const { compare } = witness, places = compare.from.filter(origin => origin.kind === 1).map(origin => origin.where);
+  // the tests made for a branch of their own, before it: not those made for this one, as an `and` before its `cmp`
+  const earlier = witness.compares.filter(other => other.when < compare.when && ![undefined, branch.where].includes(branchAfter(f, other.pc, bytesOf)?.where));
+  const same = earlier.filter(other => other.from.some(origin => origin.kind === 1 && places.includes(origin.where))).at(-1);
+  const between = earlier.filter(other => !same || other.when > same.when).reverse();
+  detours(f, { target: branch, targetCompare: compare, compares: between, ran: witness.ran, call: witness, madeAt: witness.madeAt, depth: 0 }, bytesOf);
 }
 
 // A call aimed at one of a function's branches its calls haven't taken both ways: a call that made the comparison
 // before it, again, with one of the two values it compared changed so that the branch goes the other way, or a store
 // of its own moved onto a place one of them was read from. Null when there's none to aim at, or no value found does it.
-function aimed(f, choose, seenAt = () => []) {
+function aimed(f, choose, seenAt = () => [], bytesOf = null) {
   // the calls that made the comparison just before a branch: at most four instructions before it, the nearest first
   const comparedAt = branch => {
     for (let pc = branch.where - 2; pc >= branch.where - 8; pc -= 2) if (f.aim.witnesses.get(pc)?.length) return pc;
@@ -907,6 +1078,31 @@ function aimed(f, choose, seenAt = () => []) {
   };
   const witnessesOf = branch => f.aim.witnesses.get(comparedAt(branch)) ?? [];
   const tries = branch => AIM_TRIES + AIM_TRIES_MORE * (f.aim.fresh.get(comparedAt(branch)) ?? 0);
+  // first, a branch on an aimed call's way that its witness never reached, while the way it was aimed at is still
+  // open: the deepest first, and of those the newest, so one call's way is followed to its end before another's
+  const stillOpen = target => f.aim.branches.some(branch => branch.where === target.where && branch.taken === target.taken);
+  f.aim.detours = f.aim.detours.filter(detour => stillOpen(detour.target));
+  if (f.aim.detours.length) {
+    const rank = detour => (detour.first ? 1000 : 0) + detour.depth;
+    const deepest = f.aim.detours.reduce((best, detour, i) => (rank(detour) >= rank(f.aim.detours[best]) ? i : best), 0);
+    const [detour] = f.aim.detours.splice(deepest, 1), { witness, branch } = detour, { compare } = witness;
+    for (const side of [0, 1]) {
+      const wanted = value => holds(branch.cond, side ? compare.a : value, side ? value : compare.b, compare.test) === branch.taken;
+      // where the value came from, or where its second did: the one whose value comes out nearest what it's compared
+      // with, as a byte that can only wrap the sum round to the other side of the screen goes past the next test, where
+      // a halfword beside it lands just inside
+      const other = (side ? compare.a : compare.b) | 0;
+      const tries = [compare.from[side], compare.also?.[side]].filter(origin => origin?.kind).map(origin => {
+        const now = side ? compare.b : compare.a;
+        const call = landing(witness, origin, now, wanted, other) ?? withValue(witness, origin, now, wanted, side ? compare.a : compare.b, seenAt);
+        const value = !call ? null : origin.kind === 2 ? call.args[origin.where] : call.changed.findLast(([at, bytes]) => at === origin.where && bytes === origin.bytes)?.[2];
+        return { origin, call, far: value === undefined || value === null ? Infinity : Math.abs((throughSteps(value >>> 0, origin.steps) | 0) - other) };
+      }).filter(each => each.call).sort((a, b) => a.far - b.far);
+      for (const { origin, call } of tries) {
+        if (call) return { ...call, witness, onto: detour.onto ?? false, branch: detour.target, compare: detour.targetCompare, madeAt: detour.madeAt, depth: detour.depth, root: detour.root };
+      }
+    }
+  }
   const open = f.aim.branches.filter(branch => witnessesOf(branch).length && (f.aim.tries.get(branch.where) ?? 0) < tries(branch));
   if (!open.length) return null;
   const branch = choose.from(open), witness = choose.from(witnessesOf(branch)), { compare } = witness;
@@ -919,14 +1115,20 @@ function aimed(f, choose, seenAt = () => []) {
     // a witness aimed from before, whose nearest value didn't take the branch or it wouldn't be aimed at still: another,
     // or, half the time, a store of the call's own moved onto the place the value was read from
     const again = (witness.aimed?.get(branch.where) ?? 0) > 0;
-    const onto = again && origin.kind === 1 && choose.below(2) ? ontoPlace(witness, origin, choose) : null;
-    const call = onto ?? withValue(witness, origin, now, wanted, side ? compare.a : compare.b, seenAt, again ? choose.below : null);
+    const onto = again && origin.kind === 1 && choose.below(2) ? ontoPlace(witness, origin, choose, f.aim.alongside) : null;
+    // the value's second origin, for a sum of two that each came from somewhere, where the first gives nothing that
+    // does it, or half the time when the witness is aimed at again
+    const second = compare.also?.[side]?.kind ? compare.also[side] : null;
+    const first = second && again && !onto && choose.below(2) ? second : origin;
+    const call = onto ?? withValue(witness, first, now, wanted, side ? compare.a : compare.b, seenAt, again ? choose.below : null)
+      ?? (second && first !== second ? withValue(witness, second, now, wanted, side ? compare.a : compare.b, seenAt, again ? choose.below : null) : null);
     if (call) {
       witness.aimed ??= new Map();
       witness.aimed.set(branch.where, (witness.aimed.get(branch.where) ?? 0) + 1);
-      return { ...call, witness, onto: onto !== null };
+      return { ...call, witness, onto: onto !== null, branch, compare, madeAt: witness.madeAt, depth: 0 };
     }
   }
+  if (bytesOf && f.span) detoursFrom(f, branch, witness, bytesOf);
   return null;
 }
 
@@ -981,7 +1183,7 @@ export async function compareCalls({ original, twins, start, functions, options,
   await original.set(mirror);
   // the addresses of the functions the module has twins of, for a value that is a pointer to code
   const code = functions.map(f => f.address);
-  for (const f of functions) Object.assign(f, { compared: 0, tried: 0, aside: { never: 0, left: 0, clocked: 0, code: 0, unbuilt: 0, mismatch: 0, impossible: 0 }, fields: new Map(), good: [], result: null, ran: new Map(), aimedCalls: 0, madeUp: 0, aim: { branches: [], witnesses: new Map(), tries: new Map(), seen: new Map(), fresh: new Map(), sample: chooser(((options.seed ?? 1) * 0x9E3779B1 ^ f.address) >>> 0) }, tables: { witnesses: new Map(), compared: 0, tried: 0, inside: 0 } });
+  for (const f of functions) Object.assign(f, { compared: 0, tried: 0, aside: { never: 0, left: 0, clocked: 0, code: 0, unbuilt: 0, mismatch: 0, impossible: 0 }, fields: new Map(), good: [], result: null, ran: new Map(), aimedCalls: 0, madeUp: 0, aim: { branches: [], witnesses: new Map(), tries: new Map(), seen: new Map(), fresh: new Map(), detours: [], alongside: new Map(), sample: chooser(((options.seed ?? 1) * 0x9E3779B1 ^ f.address) >>> 0) }, tables: { witnesses: new Map(), compared: 0, tried: 0, inside: 0 } });
   let since = 0, lost = 0;
   // with memories of play: whose memory the calls are going on from and which it was, the memory this call starts
   // from, if it starts from one, and the stack the original's calls start on, 0 for the game's own
@@ -1064,7 +1266,7 @@ export async function compareCalls({ original, twins, start, functions, options,
     // now and then a call aimed at a branch way no call took yet, from the memory a call that reached it started from
     // or the call before it again, with a struct made up for it
     const aim = retry ? { args: retry.args, changed: [...retry.base, ...made], witness: retry }
-      : changing && options.aim !== false && f.aim.branches.length && !choose.below(3) ? aimed(f, choose, address => memories?.heldAt?.(address) ?? []) : null;
+      : changing && options.aim !== false && f.aim.branches.length && !choose.below(3) ? aimed(f, choose, address => memories?.heldAt?.(address) ?? [], bytesOf) : null;
     if (aim) {
       mirror = Buffer.from(aim.witness.start);
       await original.set(mirror);
@@ -1146,6 +1348,8 @@ export async function compareCalls({ original, twins, start, functions, options,
     // more for one before a branch way no call took, all of a call's sharing one copy of the memory it started from.
     // Once those are kept, a call that made one before a branch way no call took takes a witness's place as often as
     // keeps each of them a fair sample of all such calls, by a chooser of its own, so the calls made are the same
+    if (theirs.ended === 0 && options.aim !== false) noteAlongside(f.aim.alongside, theirs);
+    if (aim?.branch && (theirs.ended === 0 || theirs.ended === 2) && bytesOf && f.span) detoursOf(f, aim, theirs, { start: Buffer.from(startedFrom), changed: changed.map(change => [...change]), args: [...args], top, spare, based }, bytesOf);
     if (theirs.ended === 0 && changing && options.aim !== false && bytesOf && f.span) {
       let call = null;
       for (const compare of theirs.compares) {
@@ -1161,9 +1365,14 @@ export async function compareCalls({ original, twins, start, functions, options,
         }
         if (slot < 0) continue;
         if (slot < kept.length) f.aim.fresh.set(compare.pc, (f.aim.fresh.get(compare.pc) ?? 0) + 1);
-        call ??= { start: Buffer.from(startedFrom), changed: changed.map(change => [...change]), args: [...args], top, spare, based, stores: theirs.stores };
+        call ??= { start: Buffer.from(startedFrom), changed: changed.map(change => [...change]), args: [...args], top, spare, based, stores: theirs.stores, madeAt: theirs.compares.map(made => made.pc), compares: theirs.compares, ran: theirs.ran, loads: theirs.loads, reads: theirs.reads };
         kept[slot] = { ...call, compare };
         f.aim.witnesses.set(compare.pc, kept);
+        // and the next call is aimed from it, at the way the moved store was for, before anything else
+        const open = aim?.onto && f.aim.branches.find(branch => branch.where === aim.branch.where && branch.taken === aim.branch.taken);
+        if (open && compare.pc === aim.compare.pc) {
+          f.aim.detours.push({ witness: kept[slot], branch: open, target: open, targetCompare: compare, madeAt: call.madeAt, depth: 0, first: true, onto: false });
+        }
       }
     }
     const expected = Buffer.from(mirror);
