@@ -36,13 +36,13 @@ import { withBuildTools } from '../gba/build.mjs';
 import { buildCompilers, isCompilerBuilt } from '../gba/agbcc.mjs';
 import { twinsHeader } from '../lib/c.mjs';
 import { addressFinder, matchFile, runIn, throughOf, twinsIn } from '../gba/match.mjs';
-import { armIn, checkFile, detoursFrom, detoursOf, ensureCaller, givesBackUsed, joins, landing, noteAlongside, ontoPlace, openBuild, openCaller, openOriginal, sourceFor, throughSteps } from '../gba/twin.mjs';
+import { armIn, checkFile, detoursFrom, detoursOf, ensureCaller, givesBackUsed, joins, keeping, landing, noteAlongside, ontoPlace, openBuild, openCaller, openOriginal, sourceFor, throughSteps } from '../gba/twin.mjs';
 import { asWritten as keptAsWritten } from '../gba/twin-bytes.mjs';
 import { typesOfFile } from '../gba/twin-shapes.mjs';
 import { IMAGE, inImage } from '../gba/twin-memory.mjs';
 import { callsFolder, keepCall, readCall } from '../lib/twin-calls.mjs';
 import { memoriesKey, openMemories, takeMemories } from '../gba/twin-memories.mjs';
-import { AIMED, BIOS, cartridge, compiler, DIVIDES, FUNCTIONS, GIVES, INSIDE, KEPT, LINKED, LINKED_LENGTH, NAMED, PEEK, PEEK_LENGTH, PLAYED, REGISTER, SETTLED, SPILL_LENGTH, TABLE, THROUGH, TURN, TURN_LENGTH, TWICE, TWICE_PIECES, VIA, VIDEO, withAimed, withDivision, withGives, withInside, withKept, withLinked, withPeek, withPlay, withRegister, withSettled, withTable, withThrough, withTurn, withTwice, withVideo } from './twin/cartridge.mjs';
+import { AIMED, BIOS, cartridge, compiler, DIVIDES, FUNCTIONS, GIVES, INSIDE, KEPT, LINKED, LINKED_LENGTH, NAMED, PEEK, PEEK_LENGTH, PLAYED, REGISTER, SETTLED, SPILL_LENGTH, TABLE, THROUGH, TURN, TURN_LENGTH, TWICE, TWICE_PIECES, VIA, VIDEO, withAimed, withDivision, withGives, withInside, withKept, withLinked, withPeek, withPlay, withRegister, withSettled, withTable, withThrough, withTurn, withTwice, withVideo, withWrapped, WRAPPED } from './twin/cartridge.mjs';
 
 const HERE = fileURLToPath(new URL('./twin/', import.meta.url));
 const work = join(LOCAL, 'tmp', 'twin-test');
@@ -112,6 +112,12 @@ const settling = await matchFile({
   sizeOf: () => null, original: (address, bytes) => ({ bytes: Buffer.alloc(bytes) }),
 });
 check(!settling.error && ['Settle', 'Reach'].every(name => settling.functions.find(f => f.name === name)?.length <= 0x80), `the functions that test the same place twice and a place worked out from two values build with ${compiler.name} and fit their places${settling.error ? `: ${settling.error}` : ''}`);
+// and a function whose last way only a place that wraps round takes, from a file of its own
+const wrapping = await matchFile({
+  file: join(HERE, 'wrapped.c'), compiler, work: join(work, 'built', 'wrapped'), addressOf: name => addressOf(name) ?? null,
+  sizeOf: () => null, original: (address, bytes) => ({ bytes: Buffer.alloc(bytes) }),
+});
+check(!wrapping.error && wrapping.functions.find(f => f.name === 'Wrap')?.length <= 0x80, `the function that tests a place that wraps round builds with ${compiler.name} and fits its place${wrapping.error ? `: ${wrapping.error}` : ''}`);
 // and a function that goes through a list of pointers to structs, from a file of its own
 const listed = await matchFile({
   file: join(HERE, 'through.c'), compiler, work: join(work, 'built', 'through'), addressOf: name => addressOf(name) ?? null,
@@ -131,7 +137,7 @@ const spilled = await matchFile({
 });
 check(!spilled.error && spilled.functions.find(f => f.name === 'Pour')?.length <= 0x1000 - (INSIDE.Pour - 0x08000000), `the function that writes through a pointer in its struct builds with ${compiler.name} and fits the cartridge${spilled.error ? `: ${spilled.error}` : ''}`);
 const copy = join(work, 'cartridge.gba');
-writeFileSync(copy, withSettled(withKept(withLinked(withInside(withTable(withThrough(withPeek(withTwice(withTurn(withAimed(withRegister(withVideo(withGives(withDivision(cartridge(assembly), readFileSync(join(work, 'built', 'bios.s'), 'utf8')), readFileSync(join(work, 'built', 'gives.s'), 'utf8')), readFileSync(join(work, 'built', 'video.s'), 'utf8')), readFileSync(join(work, 'built', 'register.s'), 'utf8')), readFileSync(join(work, 'built', 'aim.s'), 'utf8'))))), readFileSync(join(work, 'built', 'through.s'), 'utf8')), readFileSync(join(work, 'built', 'table.s'), 'utf8')), readFileSync(join(work, 'built', 'inside.s'), 'utf8'))), readFileSync(join(work, 'built', 'kept.s'), 'utf8')), readFileSync(join(work, 'built', 'settled.s'), 'utf8')));
+writeFileSync(copy, withWrapped(withSettled(withKept(withLinked(withInside(withTable(withThrough(withPeek(withTwice(withTurn(withAimed(withRegister(withVideo(withGives(withDivision(cartridge(assembly), readFileSync(join(work, 'built', 'bios.s'), 'utf8')), readFileSync(join(work, 'built', 'gives.s'), 'utf8')), readFileSync(join(work, 'built', 'video.s'), 'utf8')), readFileSync(join(work, 'built', 'register.s'), 'utf8')), readFileSync(join(work, 'built', 'aim.s'), 'utf8'))))), readFileSync(join(work, 'built', 'through.s'), 'utf8')), readFileSync(join(work, 'built', 'table.s'), 'utf8')), readFileSync(join(work, 'built', 'inside.s'), 'utf8'))), readFileSync(join(work, 'built', 'kept.s'), 'utf8')), readFileSync(join(work, 'built', 'settled.s'), 'utf8')), readFileSync(join(work, 'built', 'wrapped.s'), 'utf8')));
 
 // what git says has changed in the repository, to see that nothing the check keeps is among it
 const changed = () => execFileSync('git', ['status', '--porcelain', '--untracked-files=all'], { cwd: REPO, encoding: 'utf8' });
@@ -154,7 +160,7 @@ const program = (...replaced) => {
   return join(folder, 'program.c');
 };
 // how long the cartridge's functions are, as a game's code map says it
-const lengths = new Map([...settling.functions.filter(f => SETTLED[f.name]).map(f => [SETTLED[f.name], f.length]), ...stashing.functions.filter(f => KEPT[f.name]).map(f => [KEPT[f.name], f.length]), ...spilled.functions.filter(f => INSIDE[f.name]).map(f => [INSIDE[f.name], f.length]), ...listed.functions.filter(f => THROUGH[f.name]).map(f => [THROUGH[f.name], f.length]), ...tabled.functions.filter(f => TABLE[f.name]).map(f => [TABLE[f.name], f.length]), ...rare.functions.filter(f => AIMED[f.name]).map(f => [AIMED[f.name], f.length]), ...first.functions.map(f => [FUNCTIONS[f.name], f.length]), ...divides.functions.filter(f => DIVIDES[f.name]).map(f => [DIVIDES[f.name], f.length]), ...gives.functions.filter(f => GIVES[f.name]).map(f => [GIVES[f.name], f.length]), ...looks.functions.filter(f => VIDEO[f.name]).map(f => [VIDEO[f.name], f.length]), ...shifts.functions.filter(f => REGISTER[f.name]).map(f => [REGISTER[f.name], f.length])]);
+const lengths = new Map([...wrapping.functions.filter(f => WRAPPED[f.name]).map(f => [WRAPPED[f.name], f.length]), ...settling.functions.filter(f => SETTLED[f.name]).map(f => [SETTLED[f.name], f.length]), ...stashing.functions.filter(f => KEPT[f.name]).map(f => [KEPT[f.name], f.length]), ...spilled.functions.filter(f => INSIDE[f.name]).map(f => [INSIDE[f.name], f.length]), ...listed.functions.filter(f => THROUGH[f.name]).map(f => [THROUGH[f.name], f.length]), ...tabled.functions.filter(f => TABLE[f.name]).map(f => [TABLE[f.name], f.length]), ...rare.functions.filter(f => AIMED[f.name]).map(f => [AIMED[f.name], f.length]), ...first.functions.map(f => [FUNCTIONS[f.name], f.length]), ...divides.functions.filter(f => DIVIDES[f.name]).map(f => [DIVIDES[f.name], f.length]), ...gives.functions.filter(f => GIVES[f.name]).map(f => [GIVES[f.name], f.length]), ...looks.functions.filter(f => VIDEO[f.name]).map(f => [VIDEO[f.name], f.length]), ...shifts.functions.filter(f => REGISTER[f.name]).map(f => [REGISTER[f.name], f.length])]);
 const sizeOf = address => lengths.get(address) ?? null;
 const checking = async (file, options = {}, more = {}) => {
   const result = await checkFile({
@@ -414,6 +420,18 @@ try {
   writeFileSync(join(offReach, 'settled.c'), readFileSync(join(HERE, 'settled.c'), 'utf8').replace('gBall.hits = 44;', 'gBall.hits = 43;'));
   const reached = await checking(join(offReach, 'settled.c'));
   check(reached.by.Reach?.kind === 'differs' && /at 0x0300010[67], in the work memory/.test(reached.by.Reach.line), `and a twin wrong on that way alone is found: ${reached.by.Reach?.line ?? reached.error}`);
+  // Wrap tests a place against a view's in 32 bits and then in 16, so its inner way needs each near an end of what it
+  // can hold: the view's put there first, and then the place aimed at from that call, past the tests before (#2180)
+  const around = { calls: 2000 };
+  const unwrapped = await checking(join(HERE, 'wrapped.c'), { ...around, aim: false });
+  check(unwrapped.by.Wrap?.kind === 'same' && unwrapped.by.Wrap.whole === false && /left out/.test(unwrapped.by.Wrap.line), `without aiming, the place that wraps round is left out: ${unwrapped.by.Wrap?.line ?? unwrapped.error}`);
+  const wrapped = await checking(join(HERE, 'wrapped.c'), around);
+  check(wrapped.by.Wrap?.kind === 'same' && wrapped.by.Wrap.whole === true && /aimed at a branch way/.test(wrapped.by.Wrap.line), `aimed with the view at the end of its range and the earlier tests as they went, its calls take every path, and it's proven: ${wrapped.by.Wrap?.line ?? wrapped.error}`);
+  const offWrap = join(work, `changed-${++variants}`);
+  cpSync(HERE, offWrap, { recursive: true });
+  writeFileSync(join(offWrap, 'wrapped.c'), readFileSync(join(HERE, 'wrapped.c'), 'utf8').replace('gBall.hits = 45;', 'gBall.hits = 46;'));
+  const rewrapped = await checking(join(offWrap, 'wrapped.c'), around);
+  check(rewrapped.by.Wrap?.kind === 'differs' && /at 0x0300010[67], in the work memory/.test(rewrapped.by.Wrap.line), `and a twin wrong on that way alone is found: ${rewrapped.by.Wrap?.line ?? rewrapped.error}`);
   // the count as the comparison reads it: one more than a halfword, as a halfword, made signed. The nearest value that
   // isn't above none gives none, and another gives one below it
   const ofCount = [[1, 1], [2, 16], [3, 16], [2, 16], [4, 16]], noneOrLess = value => (value | 0) <= 0;
@@ -495,6 +513,17 @@ try {
   check(at(slotAt) === 0x01C0 && at(0x030001C0) === 0x11111111 && at(0x030001D0) === 0x33333333 && at(0x030001C8) === undefined && at(0x03000200) === undefined,
     `a store moved onto a place takes what its pointer leads to along, but over what the call read itself: ${moved.map(([where, , value]) => `0x${where.toString(16)}=0x${value.toString(16)}`).join(' ')}`);
   // every read and write a twin's C makes through a pointer is kept as written, and its own locals are left to be made
+  // keeping: cmp r0, #176   beq   cmp r0, #20   bls   bx lr, a byte as it is and then with 100 added in 8 bits: 176 is
+  // the nearest to 200 that comes out at 20 or less, and 175 the nearest that isn't the 176 the first test is for
+  const keepCode = Buffer.alloc(10), keepAt = 0x02000000;
+  [0x28B0, 0xD000, 0x2814, 0xD900, 0x4770].forEach((op, at) => keepCode.writeUInt16LE(op, 2 * at));
+  const keepPlace = steps => [{ kind: 1, bytes: 1, where: keepAt, steps }, { kind: 0 }];
+  const keptFrom = firstTest => keeping({ address: 0x08000001, span: 10 }, { where: 0x08000006 }, {
+    start: Buffer.alloc(IMAGE), changed: [[keepAt, 1, 200]], args: [],
+    compare: { pc: 0x08000004, when: 2, a: 44, b: 20, test: false, from: keepPlace([[1, 100], [5, 255]]) },
+    compares: [{ pc: 0x08000000, when: 1, a: 200, b: firstTest, test: false, from: keepPlace([]), also: [] }],
+  }, keepPlace([[1, 100], [5, 255]])[0], 44, value => value <= 20, (at, size) => keepCode.subarray(0, size));
+  check(keptFrom(176)?.changed.at(-1)?.[2] === 175 && keptFrom(170)?.changed.at(-1)?.[2] === 176, `an aimed value leaves the earlier test of the same place as it went, past the nearest that doesn't: ${keptFrom(176)?.changed.at(-1)?.[2]} and ${keptFrom(170)?.changed.at(-1)?.[2]}`);
   // faster; a function not to be made faster stays not inlined, and the rest may be inlined again
   const asIs = keptAsWritten(['define void @f(ptr %p) #1 {', '  %a = alloca i32', '  %b = getelementptr inbounds i8, ptr %a, i32 2', '  store i32 1, ptr %a', '  %1 = load i32, ptr @g', '  store i16 2, ptr %b', '  store i32 %1, ptr %p', '  ret void', '}', 'attributes #0 = { noinline nounwind optnone }', 'attributes #1 = { noinline nounwind }'].join('\n')).split('\n');
   check(asIs[3] === '  store i32 1, ptr %a' && asIs[4] === '  %1 = load volatile i32, ptr @g' && asIs[5] === '  store i16 2, ptr %b' && asIs[6] === '  store volatile i32 %1, ptr %p'
