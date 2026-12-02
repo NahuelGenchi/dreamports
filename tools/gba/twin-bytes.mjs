@@ -100,3 +100,57 @@ export function byteStores(ir) {
   if (made) lines.push(`declare void @${STORE8}(ptr, i8)`, '');
   return { ir: lines.join('\n'), made };
 }
+
+// Every read and write a twin's C makes through a pointer, as it's written (#2170). The console's compiler reads a
+// value again after a store through a pointer that could lead to it, and a twin built by clang, which takes a pointer
+// worked out from a number for one that can't lead to a value the C names, can keep what it read before: a hook rail
+// that writes its sprite's place and then works out the player's place on the screen again reads the player's place
+// once, where the original reads it again, and on a call the check moves the rail's data over the player, as it may,
+// the two go different ways. So the check builds each file to IR unoptimised and makes every load and store volatile
+// but those of the function's own locals, which it then makes faster as ever: each is then made, once and in order, as
+// the C says. A function the compiler isn't to inline at all keeps that, and the rest may be inlined again.
+
+// what a pointer of a function whose values are `defs` is: true when it's one of its own locals, or a place in one
+function local(pointer, defs, seen = new Set()) {
+  if (!pointer.startsWith('%') || seen.has(pointer)) return false;
+  seen.add(pointer);
+  const made = defs.get(pointer);
+  if (made === undefined) return false;
+  if (/^alloca\b/.test(made)) return true;
+  const through = /^(getelementptr|bitcast|addrspacecast)\b(?: inbounds| nuw| nusw| inrange\(\d+, ?\d+\))*\s*(.*)$/.exec(made);
+  if (!through) return false;
+  const parts = split(through[2].replace(/ to .*$/, ''));
+  const base = through[1] === 'getelementptr' ? parts[1] : parts[0];
+  return Boolean(base?.startsWith('ptr ')) && local(base.slice(4).trim(), defs, seen);
+}
+
+/** The IR of a file built with -O0, every load and store not of a local made volatile, and inlining let be again. */
+export function asWritten(ir) {
+  const lines = ir.split('\n');
+  for (let start = 0; start < lines.length; start++) {
+    if (!lines[start].startsWith('define ')) continue;
+    let end = start + 1;
+    while (end < lines.length && lines[end] !== '}') end++;
+    const defs = new Map();
+    for (let i = start + 1; i < end; i++) {
+      const found = /^\s+(%[-\w.$]+) = (.*)$/.exec(lines[i]);
+      if (found) defs.set(found[1], found[2]);
+    }
+    for (let i = start + 1; i < end; i++) {
+      const load = /^(\s+%[-\w.$]+ = )load (?!volatile|atomic)(.*)$/.exec(lines[i]);
+      if (load) {
+        const pointer = split(load[2])[1];
+        if (pointer?.startsWith('ptr ') && !local(pointer.slice(4).trim(), defs)) lines[i] = `${load[1]}load volatile ${load[2]}`;
+        continue;
+      }
+      const store = /^(\s+)store (?!volatile|atomic)(.*)$/.exec(lines[i]);
+      if (store) {
+        const pointer = split(store[2])[1];
+        if (pointer?.startsWith('ptr ') && !local(pointer.slice(4).trim(), defs)) lines[i] = `${store[1]}store volatile ${store[2]}`;
+      }
+    }
+    start = end;
+  }
+  // -O0 asks for no inlining of anything; a function marked not to be made faster keeps it
+  return lines.map(line => (/^attributes #\d+ = \{/.test(line) && !/\boptnone\b/.test(line) ? line.replace(/ noinline\b/, '') : line)).join('\n');
+}
