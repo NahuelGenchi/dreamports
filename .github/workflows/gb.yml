@@ -197,8 +197,30 @@ jobs:
           check-latest: true
           cache: npm
       - run: npm ci
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.event_name != 'schedule'
+        with:
+          path: .dreamports/binaryen/
+          key: binaryen-${{ hashFiles('tools/lib/binaryen.mjs') }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.event_name != 'schedule'
+        with:
+          path: .dreamports/c/modules/
+          key: c-modules-${{ hashFiles('kit/c/**', 'kit/*/c/**', 'games/*/c/**', 'tools/lib/c.mjs', 'tools/lib/binaryen.mjs', 'package-lock.json') }}
+          restore-keys: c-modules-
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: gambatte
+        if: github.event_name != 'schedule'
+        with:
+          path: .dreamports/libretro/gambatte_libretro-*
+          key: gambatte-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/consoles.mjs', 'tools/libretro/gambatte.patch', 'tools/libretro/build.mjs', 'tools/gba/windows.mjs') }}
       # the first two tests run in Check
       - run: npm run test:part-tasks -- gb gbc
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.gambatte.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          path: .dreamports/libretro/gambatte_libretro-*
+          key: gambatte-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/consoles.mjs', 'tools/libretro/gambatte.patch', 'tools/libretro/build.mjs', 'tools/gba/windows.mjs') }}
 
   mac:
     name: Mac (Game Boy)
@@ -226,7 +248,29 @@ jobs:
         run: |
           node --version
           npm ci
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.event_name != 'schedule'
+        with:
+          path: .dreamports/binaryen/
+          key: binaryen-${{ hashFiles('tools/lib/binaryen.mjs') }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.event_name != 'schedule'
+        with:
+          path: .dreamports/c/modules/
+          key: c-modules-${{ hashFiles('kit/c/**', 'kit/*/c/**', 'games/*/c/**', 'tools/lib/c.mjs', 'tools/lib/binaryen.mjs', 'package-lock.json') }}
+          restore-keys: c-modules-
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: gambatte
+        if: github.event_name != 'schedule'
+        with:
+          path: .dreamports/libretro/gambatte_libretro-*
+          key: gambatte-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/consoles.mjs', 'tools/libretro/gambatte.patch', 'tools/libretro/build.mjs', 'tools/gba/windows.mjs') }}
       - run: npm run test:real-gb
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.gambatte.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          path: .dreamports/libretro/gambatte_libretro-*
+          key: gambatte-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/consoles.mjs', 'tools/libretro/gambatte.patch', 'tools/libretro/build.mjs', 'tools/gba/windows.mjs') }}
       - run: npm run test:gb-twin
       - run: npm run test:part-tasks -- gb gbc
 
@@ -247,6 +291,28 @@ jobs:
           check-latest: true
           cache: npm
       - run: npm ci
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.event_name != 'schedule'
+        with:
+          path: .dreamports/binaryen/
+          key: binaryen-${{ hashFiles('tools/lib/binaryen.mjs') }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.event_name != 'schedule'
+        with:
+          path: .dreamports/c/modules/
+          key: c-modules-${{ hashFiles('kit/c/**', 'kit/*/c/**', 'games/*/c/**', 'tools/lib/c.mjs', 'tools/lib/binaryen.mjs', 'package-lock.json') }}
+          restore-keys: c-modules-
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: gambatte
+        if: github.event_name != 'schedule'
+        with:
+          path: .dreamports/libretro/gambatte_libretro-*
+          key: gambatte-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/consoles.mjs', 'tools/libretro/gambatte.patch', 'tools/libretro/build.mjs', 'tools/gba/windows.mjs') }}
       - run: npm run test:real-gb
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.gambatte.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          path: .dreamports/libretro/gambatte_libretro-*
+          key: gambatte-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/consoles.mjs', 'tools/libretro/gambatte.patch', 'tools/libretro/build.mjs', 'tools/gba/windows.mjs') }}
       - run: npm run test:gb-twin
       - run: npm run test:part-tasks -- gb gbc

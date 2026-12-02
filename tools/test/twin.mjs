@@ -36,12 +36,13 @@ import { withBuildTools } from '../gba/build.mjs';
 import { buildCompilers, isCompilerBuilt } from '../gba/agbcc.mjs';
 import { twinsHeader } from '../lib/c.mjs';
 import { addressFinder, matchFile, runIn, throughOf, twinsIn } from '../gba/match.mjs';
-import { armIn, checkFile, ensureCaller, givesBackUsed, openBuild, openCaller, openOriginal, sourceFor } from '../gba/twin.mjs';
+import { armIn, checkFile, detoursFrom, detoursOf, ensureCaller, givesBackUsed, joins, landing, noteAlongside, ontoPlace, openBuild, openCaller, openOriginal, sourceFor, throughSteps } from '../gba/twin.mjs';
+import { asWritten as keptAsWritten } from '../gba/twin-bytes.mjs';
 import { typesOfFile } from '../gba/twin-shapes.mjs';
 import { IMAGE, inImage } from '../gba/twin-memory.mjs';
 import { callsFolder, keepCall, readCall } from '../lib/twin-calls.mjs';
 import { memoriesKey, openMemories, takeMemories } from '../gba/twin-memories.mjs';
-import { AIMED, BIOS, cartridge, compiler, DIVIDES, FUNCTIONS, GIVES, INSIDE, KEPT, LINKED, LINKED_LENGTH, NAMED, PEEK, PEEK_LENGTH, PLAYED, REGISTER, SPILL_LENGTH, TABLE, THROUGH, TURN, TURN_LENGTH, TWICE, TWICE_PIECES, VIA, VIDEO, withAimed, withDivision, withGives, withInside, withKept, withLinked, withPeek, withPlay, withRegister, withTable, withThrough, withTurn, withTwice, withVideo } from './twin/cartridge.mjs';
+import { AIMED, BIOS, cartridge, compiler, DIVIDES, FUNCTIONS, GIVES, INSIDE, KEPT, LINKED, LINKED_LENGTH, NAMED, PEEK, PEEK_LENGTH, PLAYED, REGISTER, SETTLED, SPILL_LENGTH, TABLE, THROUGH, TURN, TURN_LENGTH, TWICE, TWICE_PIECES, VIA, VIDEO, withAimed, withDivision, withGives, withInside, withKept, withLinked, withPeek, withPlay, withRegister, withSettled, withTable, withThrough, withTurn, withTwice, withVideo } from './twin/cartridge.mjs';
 
 const HERE = fileURLToPath(new URL('./twin/', import.meta.url));
 const work = join(LOCAL, 'tmp', 'twin-test');
@@ -105,6 +106,12 @@ const stashing = await matchFile({
   sizeOf: () => null, original: (address, bytes) => ({ bytes: Buffer.alloc(bytes) }),
 });
 check(!stashing.error && stashing.functions.find(f => f.name === 'Stash')?.length <= 0x80, `the function that keeps a value on its stack builds with ${compiler.name} and fits its place${stashing.error ? `: ${stashing.error}` : ''}`);
+// and a function that tests the same place twice with a store through a pointer between, from a file of its own
+const settling = await matchFile({
+  file: join(HERE, 'settled.c'), compiler, work: join(work, 'built', 'settled'), addressOf: name => addressOf(name) ?? null,
+  sizeOf: () => null, original: (address, bytes) => ({ bytes: Buffer.alloc(bytes) }),
+});
+check(!settling.error && ['Settle', 'Reach'].every(name => settling.functions.find(f => f.name === name)?.length <= 0x80), `the functions that test the same place twice and a place worked out from two values build with ${compiler.name} and fit their places${settling.error ? `: ${settling.error}` : ''}`);
 // and a function that goes through a list of pointers to structs, from a file of its own
 const listed = await matchFile({
   file: join(HERE, 'through.c'), compiler, work: join(work, 'built', 'through'), addressOf: name => addressOf(name) ?? null,
@@ -124,7 +131,7 @@ const spilled = await matchFile({
 });
 check(!spilled.error && spilled.functions.find(f => f.name === 'Pour')?.length <= 0x1000 - (INSIDE.Pour - 0x08000000), `the function that writes through a pointer in its struct builds with ${compiler.name} and fits the cartridge${spilled.error ? `: ${spilled.error}` : ''}`);
 const copy = join(work, 'cartridge.gba');
-writeFileSync(copy, withKept(withLinked(withInside(withTable(withThrough(withPeek(withTwice(withTurn(withAimed(withRegister(withVideo(withGives(withDivision(cartridge(assembly), readFileSync(join(work, 'built', 'bios.s'), 'utf8')), readFileSync(join(work, 'built', 'gives.s'), 'utf8')), readFileSync(join(work, 'built', 'video.s'), 'utf8')), readFileSync(join(work, 'built', 'register.s'), 'utf8')), readFileSync(join(work, 'built', 'aim.s'), 'utf8'))))), readFileSync(join(work, 'built', 'through.s'), 'utf8')), readFileSync(join(work, 'built', 'table.s'), 'utf8')), readFileSync(join(work, 'built', 'inside.s'), 'utf8'))), readFileSync(join(work, 'built', 'kept.s'), 'utf8')));
+writeFileSync(copy, withSettled(withKept(withLinked(withInside(withTable(withThrough(withPeek(withTwice(withTurn(withAimed(withRegister(withVideo(withGives(withDivision(cartridge(assembly), readFileSync(join(work, 'built', 'bios.s'), 'utf8')), readFileSync(join(work, 'built', 'gives.s'), 'utf8')), readFileSync(join(work, 'built', 'video.s'), 'utf8')), readFileSync(join(work, 'built', 'register.s'), 'utf8')), readFileSync(join(work, 'built', 'aim.s'), 'utf8'))))), readFileSync(join(work, 'built', 'through.s'), 'utf8')), readFileSync(join(work, 'built', 'table.s'), 'utf8')), readFileSync(join(work, 'built', 'inside.s'), 'utf8'))), readFileSync(join(work, 'built', 'kept.s'), 'utf8')), readFileSync(join(work, 'built', 'settled.s'), 'utf8')));
 
 // what git says has changed in the repository, to see that nothing the check keeps is among it
 const changed = () => execFileSync('git', ['status', '--porcelain', '--untracked-files=all'], { cwd: REPO, encoding: 'utf8' });
@@ -147,7 +154,7 @@ const program = (...replaced) => {
   return join(folder, 'program.c');
 };
 // how long the cartridge's functions are, as a game's code map says it
-const lengths = new Map([...stashing.functions.filter(f => KEPT[f.name]).map(f => [KEPT[f.name], f.length]), ...spilled.functions.filter(f => INSIDE[f.name]).map(f => [INSIDE[f.name], f.length]), ...listed.functions.filter(f => THROUGH[f.name]).map(f => [THROUGH[f.name], f.length]), ...tabled.functions.filter(f => TABLE[f.name]).map(f => [TABLE[f.name], f.length]), ...rare.functions.filter(f => AIMED[f.name]).map(f => [AIMED[f.name], f.length]), ...first.functions.map(f => [FUNCTIONS[f.name], f.length]), ...divides.functions.filter(f => DIVIDES[f.name]).map(f => [DIVIDES[f.name], f.length]), ...gives.functions.filter(f => GIVES[f.name]).map(f => [GIVES[f.name], f.length]), ...looks.functions.filter(f => VIDEO[f.name]).map(f => [VIDEO[f.name], f.length]), ...shifts.functions.filter(f => REGISTER[f.name]).map(f => [REGISTER[f.name], f.length])]);
+const lengths = new Map([...settling.functions.filter(f => SETTLED[f.name]).map(f => [SETTLED[f.name], f.length]), ...stashing.functions.filter(f => KEPT[f.name]).map(f => [KEPT[f.name], f.length]), ...spilled.functions.filter(f => INSIDE[f.name]).map(f => [INSIDE[f.name], f.length]), ...listed.functions.filter(f => THROUGH[f.name]).map(f => [THROUGH[f.name], f.length]), ...tabled.functions.filter(f => TABLE[f.name]).map(f => [TABLE[f.name], f.length]), ...rare.functions.filter(f => AIMED[f.name]).map(f => [AIMED[f.name], f.length]), ...first.functions.map(f => [FUNCTIONS[f.name], f.length]), ...divides.functions.filter(f => DIVIDES[f.name]).map(f => [DIVIDES[f.name], f.length]), ...gives.functions.filter(f => GIVES[f.name]).map(f => [GIVES[f.name], f.length]), ...looks.functions.filter(f => VIDEO[f.name]).map(f => [VIDEO[f.name], f.length]), ...shifts.functions.filter(f => REGISTER[f.name]).map(f => [REGISTER[f.name], f.length])]);
 const sizeOf = address => lengths.get(address) ?? null;
 const checking = async (file, options = {}, more = {}) => {
   const result = await checkFile({
@@ -384,6 +391,29 @@ try {
   check(unfound.by.Stash?.kind === 'same', `a twin wrong on that branch alone isn't found without aiming: ${unfound.by.Stash?.line ?? unfound.error}`);
   const refound = await checking(join(offStack, 'kept.c'));
   check(refound.by.Stash?.kind === 'differs' && /at 0x0300010[67], in the work memory/.test(refound.by.Stash.line), `and is found by a call aimed through the stack: ${refound.by.Stash?.line ?? refound.error}`);
+  // Settle tests what holds a thing twice, and lets go of it the first time, so its inner way the second time needs
+  // the store between, through a pointer it reads, to move the thing under the hold: the check moves the store onto
+  // the hold, and then aims what it stores there through the store (#2170)
+  const unsettled = await checking(join(HERE, 'settled.c'), { aim: false });
+  check(unsettled.by.Settle?.kind === 'same' && unsettled.by.Settle.whole === false && /left out/.test(unsettled.by.Settle.line), `without aiming, the second test's inner way is left out: ${unsettled.by.Settle?.line ?? unsettled.error}`);
+  const settled = await checking(join(HERE, 'settled.c'));
+  check(settled.by.Settle?.kind === 'same' && settled.by.Settle.whole === true && /aimed at a branch way/.test(settled.by.Settle.line), `aimed through a store of the call's own, its calls take every path, and it's proven: ${settled.by.Settle?.line ?? settled.error}`);
+  const offHold = join(work, `changed-${++variants}`);
+  cpSync(HERE, offHold, { recursive: true });
+  writeFileSync(join(offHold, 'settled.c'), readFileSync(join(HERE, 'settled.c'), 'utf8').replace('gBall.hits = 77;', 'gBall.hits = 76;'));
+  const unheld = await checking(join(offHold, 'settled.c'), { aim: false });
+  check(unheld.by.Settle?.kind === 'same', `a twin wrong on that way alone isn't found without aiming: ${unheld.by.Settle?.line ?? unheld.error}`);
+  const reheld = await checking(join(offHold, 'settled.c'));
+  check(reheld.by.Settle?.kind === 'differs' && /at 0x0300010[67], in the work memory/.test(reheld.by.Settle.line), `and is found by a call aimed through the store: ${reheld.by.Settle?.line ?? reheld.error}`);
+  // Reach tests a place worked out from a byte and a halfword after a call that pushes it and pops it again: followed
+  // through the push and the pop, and through the halfword where the byte can't take it far enough, it's aimed at
+  check(unsettled.by.Reach?.kind === 'same' && unsettled.by.Reach.whole === false && /left out/.test(unsettled.by.Reach.line), `without aiming, the place worked out from two values is left out: ${unsettled.by.Reach?.line ?? unsettled.error}`);
+  check(settled.by.Reach?.kind === 'same' && settled.by.Reach.whole === true, `aimed through the halfword, across the call's push and pop, its calls take every path, and it's proven: ${settled.by.Reach?.line ?? settled.error}`);
+  const offReach = join(work, `changed-${++variants}`);
+  cpSync(HERE, offReach, { recursive: true });
+  writeFileSync(join(offReach, 'settled.c'), readFileSync(join(HERE, 'settled.c'), 'utf8').replace('gBall.hits = 44;', 'gBall.hits = 43;'));
+  const reached = await checking(join(offReach, 'settled.c'));
+  check(reached.by.Reach?.kind === 'differs' && /at 0x0300010[67], in the work memory/.test(reached.by.Reach.line), `and a twin wrong on that way alone is found: ${reached.by.Reach?.line ?? reached.error}`);
   // the count as the comparison reads it: one more than a halfword, as a halfword, made signed. The nearest value that
   // isn't above none gives none, and another gives one below it
   const ofCount = [[1, 1], [2, 16], [3, 16], [2, 16], [4, 16]], noneOrLess = value => (value | 0) <= 0;
@@ -399,6 +429,76 @@ try {
   // a flag of a word, read and masked: aimed at, only its bit changes too
   const wide = sourceFor(0x00000001, 4, 0, [[5, 0x10000], [3, 15]], value => value > 1, 1);
   check(wide === 0x00010001, `a word's flag aimed at changes only its own bit: 0x${wide?.toString(16)}`);
+  // and only its bit, though the game kept a word there in play that sets it too, as that word can clear another flag
+  // the call's way goes by, as the right hook rail's player being dead (#2170)
+  const kept = sourceFor(0x80, 4, 0, [[5, 8]], value => value !== 0, 0, [0x08]);
+  check(kept === 0x88, `a word's flag aimed at keeps its other flags over a word the game kept there: 0x${kept?.toString(16)}`);
+  // a word compared in whole pixels after a shift, as a position kept in 256ths is, is aimed at through the shift
+  const pixels = sourceFor(0x1000, 4, 0x10, [[1, 16], [4, 8]], value => (value | 0) > 480, 480);
+  check(pixels === 0x1E0F0 && (pixels + 16) >> 8 === 481, `a word compared after a shift is aimed at through it: 0x${pixels?.toString(16)}`);
+  // three tests, as the right hook rail makes them: a flag, what holds a thing against what it should, and the flag
+  // again, each with its branch, in made-up code: cmp r0, #0 / beq, cmp r0, r1 / bne, cmp r0, #0 / beq
+  const code = Buffer.alloc(12);
+  [0x2800, 0xD000, 0x4288, 0xD100, 0x2800, 0xD000].forEach((op, i) => code.writeUInt16LE(op, 2 * i));
+  const bytesOf = () => code, flagAt = { kind: 1, bytes: 4, where: 0x03000010, steps: [[5, 8]] }, hold = { kind: 1, bytes: 4, where: 0x03000014, steps: [] };
+  const tests = [{ pc: 0x08000000, when: 1, from: [flagAt, { kind: 0 }] }, { pc: 0x08000004, when: 4, from: [hold, { kind: 0 }] }, { pc: 0x08000008, when: 9, from: [flagAt, { kind: 0 }] }];
+  const lastWay = { where: 0x0800000A, cond: 0, taken: false };
+  // a witness no value takes the last way: the test between the flag's two, which it went one way, is aimed at next
+  const fromWitness = { address: 0x08000000, span: code.length, aim: { detours: [] } };
+  detoursFrom(fromWitness, lastWay, { compare: tests[2], compares: tests, ran: [[0x08000002, 4], [0x08000006, 4], [0x0800000A, 2]], madeAt: tests.map(test => test.pc) }, bytesOf);
+  const [between] = fromWitness.aim.detours;
+  check(fromWitness.aim.detours.length === 1 && between.branch.where === 0x08000006 && between.branch.taken === true && between.target === lastWay,
+    `a witness no value takes the way it's aimed at is aimed first at the test between the two of the same place: ${fromWitness.aim.detours.map(detour => `0x${detour.branch.where.toString(16)}`).join(', ') || 'none'}`);
+  // an aimed call that made the last test again and still went the old way: the test it made that its witness never
+  // did is aimed at next, and one that took the way is aimed at no more
+  const fromCall = { address: 0x08000000, span: code.length, aim: { detours: [] } };
+  const aimedAtLast = { branch: lastWay, compare: tests[2], madeAt: [0x08000000, 0x08000008], depth: 0, onto: false };
+  detoursOf(fromCall, aimedAtLast, { ended: 0, ran: [[0x08000002, 4], [0x08000006, 4], [0x0800000A, 2]], compares: tests, stores: [] }, {}, bytesOf);
+  detoursOf(fromCall, aimedAtLast, { ended: 0, ran: [[0x08000002, 4], [0x08000006, 2], [0x0800000A, 4]], compares: tests, stores: [] }, {}, bytesOf);
+  check(fromCall.aim.detours.length === 1 && fromCall.aim.detours[0].branch.where === 0x08000006 && fromCall.aim.detours[0].depth === 1,
+    `an aimed call that still went the old way is aimed next at the test its witness never made: ${fromCall.aim.detours.map(detour => `0x${detour.branch.where.toString(16)}`).join(', ') || 'none'}`);
+  // a branch over a few instructions, every branch among them going where it goes, changes nothing after it; one over a
+  // call does: cmp r0, #0 / beq over a bl, cmp r0, r1 / bne over a mov, mov, mov
+  const away = Buffer.alloc(20);
+  [0x2800, 0xD002, 0xF000, 0xF800, 0x2000, 0x4288, 0xD101, 0x2000, 0x2000, 0x2000].forEach((op, i) => away.writeUInt16LE(op, 2 * i));
+  const awayCode = { address: 0x08000000, span: away.length, aim: { detours: [] } }, awayBytes = () => away;
+  check(!joins(awayCode, 0x08000002, awayBytes) && joins(awayCode, 0x0800000C, awayBytes), 'a branch over a call goes on otherwise, and one over a few instructions that only skips them joins again');
+  // a call that left: aimed at the last branch it went one way before it left, but not one that joins again
+  const left = { address: 0x08000000, span: away.length, aim: { detours: [] } };
+  const leftTests = [{ pc: 0x08000000, when: 1, from: [hold, { kind: 0 }] }, { pc: 0x0800000A, when: 4, from: [hold, { kind: 0 }] }];
+  detoursOf(left, { branch: { where: 0x08000010, cond: 0, taken: true }, compare: { pc: 0x0800000E }, madeAt: [], depth: 0, onto: false }, { ended: 2, ran: [[0x08000002, 4], [0x0800000C, 4]], compares: leftTests, stores: [] }, {}, awayBytes);
+  check(left.aim.detours.length === 1 && left.aim.detours[0].branch.where === 0x08000002 && left.aim.detours[0].branch.taken === true,
+    `a call that left is aimed next at the last branch it went one way, past one that joins again: ${left.aim.detours.map(detour => `0x${detour.branch.where.toString(16)}`).join(', ') || 'none'}`);
+  // a place on the screen worked out from a halfword, 256 times it as a signed halfword, tested against its top edge:
+  // the value nearest what it held wraps the place round to the far side, and the one whose place lands nearest the
+  // edge stays on the screen
+  const screen = Buffer.alloc(IMAGE), heightAt = 0x03000010, height = [[2, 8], [1, 128], [2, 16], [4, 16], [1, 128]];
+  screen.writeUInt16LE(0x8B, inImage(heightAt));
+  const onScreen = value => (value | 0) >= 0, heightNow = throughSteps(0x8B, height);
+  const nearest = sourceFor(0x8B, 2, heightNow, height, onScreen, 0), landed = landing({ start: screen, changed: [], args: [] }, { kind: 1, bytes: 2, where: heightAt, steps: height }, heightNow, onScreen, 0)?.changed.at(-1)?.[2];
+  check(nearest !== null && (throughSteps(nearest, height) | 0) > 288 && landed !== undefined && (throughSteps(landed, height) | 0) < 8,
+    `a halfword aimed at a screen's edge lands just inside it, where the nearest value wraps past the far edge: ${landed === undefined ? 'none' : throughSteps(landed, height) | 0} for ${nearest === null ? 'none' : throughSteps(nearest, height) | 0}`);
+  // a store moved onto a place by the halfword its address came from, as a task's data is, and what the call read through
+  // that halfword, and what other calls read through it, moved with it, but not over the place or what it read itself
+  const memory = Buffer.alloc(IMAGE), slotAt = 0x03000020, base = { kind: 1, bytes: 2, where: slotAt, steps: [[1, 0x03000040]] };
+  memory.writeUInt16LE(0x0100, inImage(slotAt));
+  [[0x03000100, 0x11111111], [0x03000108, 0x22222222], [0x03000110, 0x33333333]].forEach(([at, value]) => memory.writeUInt32LE(value, inImage(at)));
+  const moving = {
+    start: memory, changed: [], args: [], compare: { when: 10 },
+    stores: [{ pc: 0x08000020, address: 0x03000140, bytes: 4, when: 5, from: base }],
+    loads: [{ address: 0x03000100, bytes: 4, from: base }, { address: 0x03000108, bytes: 4, from: base }], reads: [[slotAt, 2], [0x03000200, 4], [0x030001C8, 4]],
+  };
+  const alongside = new Map();
+  noteAlongside(alongside, { stores: [{ pc: 0x08000020, address: 0x03000340, bytes: 4, from: base }], loads: [{ address: 0x03000310, bytes: 4, from: base }] });
+  const moved = ontoPlace(moving, { kind: 1, bytes: 4, where: 0x03000200 }, { from: list => list[0], below: () => 0 }, alongside)?.changed ?? [];
+  const at = address => moved.find(([where]) => where === address)?.[2];
+  check(at(slotAt) === 0x01C0 && at(0x030001C0) === 0x11111111 && at(0x030001D0) === 0x33333333 && at(0x030001C8) === undefined && at(0x03000200) === undefined,
+    `a store moved onto a place takes what its pointer leads to along, but over what the call read itself: ${moved.map(([where, , value]) => `0x${where.toString(16)}=0x${value.toString(16)}`).join(' ')}`);
+  // every read and write a twin's C makes through a pointer is kept as written, and its own locals are left to be made
+  // faster; a function not to be made faster stays not inlined, and the rest may be inlined again
+  const asIs = keptAsWritten(['define void @f(ptr %p) #1 {', '  %a = alloca i32', '  %b = getelementptr inbounds i8, ptr %a, i32 2', '  store i32 1, ptr %a', '  %1 = load i32, ptr @g', '  store i16 2, ptr %b', '  store i32 %1, ptr %p', '  ret void', '}', 'attributes #0 = { noinline nounwind optnone }', 'attributes #1 = { noinline nounwind }'].join('\n')).split('\n');
+  check(asIs[3] === '  store i32 1, ptr %a' && asIs[4] === '  %1 = load volatile i32, ptr @g' && asIs[5] === '  store i16 2, ptr %b' && asIs[6] === '  store volatile i32 %1, ptr %p'
+    && asIs[9] === 'attributes #0 = { noinline nounwind optnone }' && asIs[10] === 'attributes #1 = { nounwind }', `a twin's reads and writes through a pointer are kept as written: ${asIs.slice(3, 7).join(' | ')}`);
 
   console.log('A list of pointers to structs, empty in the memory it\'s called from:');
   // the file's types as the console's compiler lays them out, from its debugging records
