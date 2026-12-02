@@ -7,8 +7,9 @@ import { madeUpGame } from '../made-up-game.mjs';
 
 export const compiler = { name: 'agbcc', flags: ['-mthumb-interwork', '-O2', '-fprologue-bugfix'] };
 export const CARTRIDGE = 0x08000000;
-// a function that reads video memory, in a file of its own (video.c)
-export const VIDEO = { Look: 0x080005C0 };
+// a function that reads video memory, and one that writes a byte where a pointer the program keeps leads, and that
+// pointer, in a file of their own (video.c)
+export const VIDEO = { Look: 0x080005C0, Mark: 0x08000700 };
 // where the made-up cartridge has each function, as the program's comments say, and each value the program names
 export const FUNCTIONS = { Fall: 0x08000200, Scale: 0x08000240, Sum: 0x08000280, Paint: 0x080002C0, Step: 0x08000300, Skip: 0x08000320, Choose: 0x08000340, Run: 0x08000380 };
 export const NAMED = new Map([['gBall', 0x03000100], ['gFrame', 0x03000020], ['gHandler', 0x03000040], ['gSteps', 0x08000600]]);
@@ -62,6 +63,7 @@ export const KINDS = 0x08000F00, PIECES = [[0x0001, 0x4002, 0x8003, 0x0004], [0x
 // (inside.c)
 export const INSIDE = { Pour: 0x08000F80 };
 NAMED.set('gStrip', 0x030000D0).set('gSpilled', 0x030000D4);
+NAMED.set('gMark', 0x030000E0);
 
 // The made-up cartridge, from the assembly the compiler wrote: a header and a loop that does nothing, each function's
 // bytes where FUNCTIONS says, with each place the assembler left filled in, and the few bytes the program doesn't define.
