@@ -40,10 +40,14 @@ const char *kit_host_problem(void) { return has_problem ? problem : NULL; }
 void kit_host_forget(void) { has_problem = 0; }
 
 // what went wrong, the file it went wrong with, and the system's word for it when it has one
-static int went_wrong(const char *what, const char *path, int reason) {
-  if (reason) snprintf(problem, sizeof problem, "%s: %s (%s)", what, path, strerror(reason));
-  else snprintf(problem, sizeof problem, "%s: %s", what, path);
+void kit_host_said(const char *what, const char *path, int reason) {
+  const char *colon = path[0] ? ": " : "";
+  if (reason) snprintf(problem, sizeof problem, "%s%s%s (%s)", what, colon, path, strerror(reason));
+  else snprintf(problem, sizeof problem, "%s%s%s", what, colon, path);
   has_problem = 1;
+}
+static int went_wrong(const char *what, const char *path, int reason) {
+  kit_host_said(what, path, reason);
   return 0;
 }
 

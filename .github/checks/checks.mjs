@@ -176,9 +176,10 @@ const EVERY_SYSTEM = ['kit/consoles.js', 'tools/lib/paths.mjs', 'tools/gba/windo
 const asksSystem = text => /\bprocess\.platform\b|\bwin32\b|\bdarwin\b/.test(text);
 
 // The files of kit/c/ that only a build for a computer reads: the program a game with no kit of its own runs as there,
-// what switches a waiting game's stack, and what stands in for the page (host.c, host.h). They start only what builds
-// such a program (buildsForComputer), never an emulator's tests, which read the game as WebAssembly.
-export const COMPUTER_ONLY = ['kit/c/native.c', 'kit/c/minicoro.h', 'kit/c/host.c', 'kit/c/host.h'];
+// what switches a waiting game's stack, what stands in for the page (host.c, host.h), and what reads a disc from a file
+// where the page would (host-disc.c, host-disc.h). They start only what builds such a program (buildsForComputer),
+// never an emulator's tests, which read the game as WebAssembly.
+export const COMPUTER_ONLY = ['kit/c/native.c', 'kit/c/minicoro.h', 'kit/c/host.c', 'kit/c/host.h', 'kit/c/host-disc.c', 'kit/c/host-disc.h'];
 const BUILDER = 'tools/lib/c.mjs';
 const builders = new WeakMap();
 // whether anything a target reaches builds a game for a computer, by calling the one function that does

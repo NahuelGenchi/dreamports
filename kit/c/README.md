@@ -22,6 +22,7 @@ Like the rest of the kits it's under [GPL-3.0-or-later](LICENSE), and nothing fr
 | `console.c` | A game on a console with no kit in C of its own: what the page calls to start it, run its frames, draw them and hear them |
 | `worklet.js` | That game's sound on its audio thread: the samples each frame made, played as they come |
 | `host.h`, `host.c` | What the page does for a game, on a computer, where there is no page: the player's copy from a file, the start point's words, the save memory in a file, and a frame called again while the game is paused partway through it ([The host on a computer](#the-host-on-a-computer)) |
+| `host-disc.h`, `host-disc.c` | The player's disc from a file, on a computer, for a console whose games come on discs: an ISO, a BIN, or a .cue with its files beside it, read as the page's reader reads them ([The disc on a computer](#the-disc-on-a-computer)) |
 | `native.c` | That game on a computer, a small program on the host: it plays a list of button presses, with the words of a start point if it's given them, and writes every frame, and its sound if asked, for tests |
 
 ## A game on a console with no kit of its own
@@ -40,7 +41,7 @@ A console whose games come on discs, the PlayStation, the PlayStation 2 and the 
 
 `kit_disc_read(lba, count, from, size, to)` copies `count` sectors from `lba`, `size` bytes of each from byte `from` of the whole sector as the drive reads it: 2352 bytes on a CD, its sync at 0, its header at 12, a Mode 2 sector's subheader at 16 and data at 24, a Mode 1 sector's data at 16, and 2048 bytes on a DVD. What an ISO leaves out of a CD's sectors, their sync, header, subheader, EDC and ECC, is made again as the disc holds them. `kit_disc_kind()`, `kit_disc_sectors()`, `kit_disc_layer_break()` and `kit_disc_track(number)` give the disc's layout and table of contents, `kit_disc_q(lba, q)` the subchannel Q a CD's drive reads beside a sector, and `kit_disc_ahead(lba, count)` says the drive was told to seek there, so the page fetches those sectors between frames.
 
-How long the console's drive takes to seek and read, in the console's time, is the console's kit's to count: `kit_disc_read` gives the bytes at once, as far as the game can tell. When the page hasn't fetched them yet, the game pauses partway through its frame with `kit_pause()`, the page fetches them, and calls the frame again, which goes on from where it paused, so nothing the game sees depends on how fast the player's computer reads. That pause is the same Asyncify wait as `kit_wait_frame()`, so a disc is read from code that runs under `kit_run()`, which returns 0 when it paused partway: `game_step` then returns at once, doing nothing it does after a frame, and a console's kit does its own work before and after the frame only when `kit_frame_paused()` says the frame isn't paused. A game that reads a disc runs as WebAssembly only for now: the pause works on a computer, and what's missing there is the page's part, reading the sectors from the player's file, which a program gives the host as its answer to a pause ([The host on a computer](#the-host-on-a-computer), [A launcher in C](../../docs/NATIVE-LAUNCHER.md)).
+How long the console's drive takes to seek and read, in the console's time, is the console's kit's to count: `kit_disc_read` gives the bytes at once, as far as the game can tell. When the page hasn't fetched them yet, the game pauses partway through its frame with `kit_pause()`, the page fetches them, and calls the frame again, which goes on from where it paused, so nothing the game sees depends on how fast the player's computer reads. That pause is the same Asyncify wait as `kit_wait_frame()`, so a disc is read from code that runs under `kit_run()`, which returns 0 when it paused partway: `game_step` then returns at once, doing nothing it does after a frame, and a console's kit does its own work before and after the frame only when `kit_frame_paused()` says the frame isn't paused. On a computer the same pause is answered from the player's file, where the page would fetch the sectors, so a game that reads a disc is the same C there too ([The disc on a computer](#the-disc-on-a-computer)).
 
 ## Waiting on a computer
 
@@ -72,6 +73,26 @@ In the browser, `game.js` is what stands between the page and a game: it hands t
 **A pause is the program's to answer.** A game that waits for something partway through its frame, as one that reads its disc does, pauses with `kit_pause()`. `kit_host_frame` asks the program's `answer` each time, with whatever the program handed it, and calls the frame again. That is where reading a disc's sectors from a file goes, with nothing else of the loop to change. A program with nothing to fetch gives no `answer`, and the frame is just called again.
 
 Nothing in the host ends the program or prints: a function says what went wrong by what it gives back, so a launcher can tell the player in its own way. `npm run test:c-kit-computer` tries all of it on Linux on an Intel and an ARM chip and on a Mac.
+
+## The disc on a computer
+
+On a console whose games come on discs, `host-disc.c` is on a computer what the page's reader is in the browser ([`kit/copy/disc.js`](../copy/disc.js), [`kit/copy/cd.js`](../copy/cd.js)), carried into C. `disc.c`, the game's side, is the same file in both, and so is every game's C.
+
+| Function | What it does |
+| :--- | :--- |
+| `kit_host_disc(path)` | Opens the disc in a file and tells the game its layout, before the game starts. 1 for a disc, 0 for a file that isn't one, so a program can read it as a cartridge's copy, and -1 for a disc that can't be read |
+| `kit_host_disc_serve()` | Gives the game every run of sectors it has asked for, from the file. A program calls it once the game has started and after each frame, as the page does |
+| `kit_host_disc_answer` | The same, as `kit_host_frame`'s answer to a pause: a game that waits for its sectors is given them and goes on in the same frame |
+| `kit_host_disc_read(lba, count, to)` | The sectors themselves, as the drive reads them, for a program that wants them |
+| `kit_host_disc_close()` | Lets go of the disc's files |
+
+**What it reads.** An ISO, of a CD or of a DVD of any size, two layers and more than 4 GB among them; a BIN, raw sectors of 2352 bytes, in Mode 1 or Mode 2; and a .cue with its files, of data kept as 2048, 2324, 2336 or 2352 bytes a sector and of sound, with the pregaps a file keeps and the ones it doesn't, gaps after a track, and sound kept with its bytes the other way round. Whatever the file leaves out of a CD's sectors is made again as the disc holds it: sync, header, subheader, EDC and both layers of ECC. A CHD, a CSO and a ZSO aren't read on a computer yet, and say so.
+
+**A .cue opens only what's beside it.** A .cue is a file a player was given, and it names other files to open. One it names by a path from the top of the computer, with `..` in it, or with a drive's letter is refused, and that file is never opened, whatever it would have reached. Files in a folder beside the .cue are read.
+
+**How it's known to be the same.** `npm run test:c-kit-computer` opens made-up discs of every kind above both ways, as a program for a computer does and as the page's reader does, and fails on any difference in what the game is told of the disc or in any byte of any sector. Then it plays the two made-up discs `test:ps1-kit` proves against the PlayStation's emulator, on the PlayStation's kit built for the computer and as WebAssembly, and fails on any frame or sample that differs.
+
+Only a console whose games come on discs has any of this: `cKit()` builds `host-disc.c` for those alone, with `KIT_DISC` defined, which is how the kits' program for a computer (`native.c`) knows to try a file as a disc first.
 
 ## How it's built
 

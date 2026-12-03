@@ -14,13 +14,13 @@ A game's C doesn't change for any of this. What changes is what stands under it:
 
 ## What the kit in C can't do on a computer today
 
-A game in C is built two ways already: to WebAssembly for the page, and for the computer it's on (`buildNative` in [`tools/lib/c.mjs`](../tools/lib/c.mjs)), which `npm run test:c-kit` holds to the same frames and samples. Three parts of the kit stopped that second build when this plan was written, each with the words "only as WebAssembly". The first is done since #2198:
+A game in C is built two ways already: to WebAssembly for the page, and for the computer it's on (`buildNative` in [`tools/lib/c.mjs`](../tools/lib/c.mjs)), which `npm run test:c-kit` holds to the same frames and samples. Three parts of the kit stopped that second build when this plan was written, each with the words "only as WebAssembly". The first is done since #2198, and the third since #2201 for the files step 5 names:
 
 | Part | Where | Why it stops |
 | :--- | :--- | :--- |
 | Waiting from inside a function | [`kit/c/pause.c`](../kit/c/pause.c) | It leaned on Binaryen's Asyncify pass, which only WebAssembly has. Now the game runs on a stack of its own on a computer ([Waiting on a computer](../kit/c/README.md#waiting-on-a-computer)) |
 | Memory at the console's addresses | `kit_memory_keep` in [`kit/c/kit.c`](../kit/c/kit.c), `gba_console_memory` in [`kit/gba/c/memory.c`](../kit/gba/c/memory.c) | A computer's program doesn't choose its addresses, and the fold pass ([`tools/lib/wasm-fold.mjs`](../tools/lib/wasm-fold.mjs)) works on a module |
-| The player's disc | [`kit/c/disc.c`](../kit/c/disc.c) | It waits for the page to fetch sectors, with the same pause |
+| The player's disc | [`kit/c/disc.c`](../kit/c/disc.c) | It waited for the page to fetch sectors, with the same pause. Now a program for a computer reads them from the file (#2201), an ISO, a BIN or a .cue; a CHD and a CSO are step 6 |
 
 Of the eight games with a version in C today, one uses the first two (Sonic Advance), and the PlayStation's and the Nintendo DS's kits run every game under `kit_run`.
 
@@ -172,7 +172,7 @@ Each line is one issue, small enough for one pull request, and each ends with a 
 2. **Waits on a computer.** Done in #2198, on Linux on x86_64: `pause.c` runs a waiting game on a stack of its own, switched by minicoro, with a page below each stack that stops a game that overruns it, and `test:c-kit` holds a game that waits to the same frames and samples built both ways ([Waiting on a computer](../kit/c/README.md#waiting-on-a-computer)).
 3. **The kit's checks on arm64.** Done in #2199 for a game's C built directly: `npm run test:c-kit-computer`, the part of the kit's test that builds for the computer and compares with WebAssembly, runs on Linux on ARM and on a Mac with Apple's chip in the workflow that already tries the Game Boy Advance tools there (`.github/workflows/gba.yml`), and a build for a computer keeps a multiply and an add as two steps (`-ffp-contract=off`), which the test holds with a game of sums of products shown to their last bits. A module turned into C joins this check when step 7 builds one.
 4. **A host in C in place of the page.** Done in #2200: `kit/c/host.c` gives a game its copy and the start point's words, keeps its save in a file that is always a whole save, and calls a frame again while the game is paused, asking the program for what the game waits for. `native.c` and the Game Boy Advance's are small programs on top of it ([The host on a computer](../kit/c/README.md#the-host-on-a-computer)).
-5. **The disc from a file.** ISO and BIN with `.cue` first, read through the loop of step 4, with `test:ps1-kit`'s made-up disc played on a computer.
+5. **The disc from a file.** Done in #2201 for an ISO, a BIN and a .cue with its files: `kit/c/host-disc.c` is the page's reader carried into C, and answers the pause of step 4's loop from the file. `test:ps1-kit`'s two made-up discs play on the PlayStation's kit built for a computer with every frame and sample the same as WebAssembly's ([The disc on a computer](../kit/c/README.md#the-disc-on-a-computer)).
 6. **CSO and CHD from a file.** The page's readers carried into C, checked against the page's on the same made-up discs.
 7. **Build a game from its module.** `buildNative` learns the second way of question 2, with wasm2c at a pinned release, built by the tools as they build their other compilers, and picks it for a game that keeps the console's memory.
 8. **Every kit on a computer.** One console at a time, its own test built for the computer and held to its WebAssembly frames: Game Boy Advance, NES, Game Boy, Nintendo DS, then the PlayStation and on.
