@@ -8,6 +8,8 @@ Today a Dreamport plays in a web browser, from dreamports.net. [The goal](../REA
 
 This page is the plan for that app, written in C. Nothing here is built yet beyond a small trial. It answers five questions, each with one recommendation, and ends with the order of the work. Where something was tried, it says so and what was found; where it wasn't, it says that too.
 
+**Linux comes first**: x86_64 on a contributor's computer, with arm64 tried by a workflow. Windows on x64 and macOS on Apple's chip follow, then Android, then the handhelds. Each step of the plan below is done on Linux before any other system.
+
 A game's C doesn't change for any of this. What changes is what stands under it: the kit in C, and a new host in place of the page.
 
 ## What the kit in C can't do on a computer today
@@ -74,9 +76,29 @@ On the page, the game can't wait for a file, so `disc.c` pauses the frame partwa
 | **Disc, the reading** | Keep `disc.c` and its pause as they are. The launcher's loop does what the page does: after a step, if the game paused, read what `dp_disc_wanted` asks for from the file and call the step again | The game runs the very same code as in the browser, so nothing it sees can differ, and a local read is done before the next line runs. A straight read with no pause can come later, as a speed-up, once this is proven |
 | **Disc, the formats** | Carry the page's own readers in [`kit/copy/`](../kit/copy/README.md) into C one at a time: ISO and BIN with its `.cue` first, then CSO, then CHD | They are the project's own, small, and already give the bytes `prove` matched. [libchdr](https://github.com/rtissera/libchdr) (BSD 3-Clause) is the other way for CHD, at the cost of three libraries inside it |
 | **Saves** | The save memory's bytes in a file, `<game>.sav`, written to a second file and renamed over the first | The same bytes as the cartridge's, so a save moves between the app, the site and an emulator. The rename means a power cut never leaves half a save |
-| **Achievements and profile** | Kept on the device first, in a small file per profile, each unlock a line with its time. When the device is online and the player has signed in, the lines not yet sent go to the same API the site uses ([Profiles and achievements](ACCOUNTS.md#the-api)) | The app works with no network for ever, and nothing depends on one host: the address it syncs with is a setting |
+| **Achievements and profile** | Kept on the device, with no server needed, and sent on only if the player asks ([Profiles on the device first](#profiles-on-the-device-first)) | The app plays, saves and earns achievements with no network for ever |
 
 **Main risk:** two devices unlocking offline and syncing later. Unlocks only ever add, so joining them is safe. Saves are different: the newest wins, and the older is kept beside it rather than lost.
+
+### Profiles on the device first
+
+**A profile is a folder on the device, and that's all the app needs.** Playing, saving and earning achievements work for ever with no network and no account, whether dreamports.net is up or not. Nothing in the app waits for a server.
+
+| Part | Plan |
+| :--- | :--- |
+| **What's kept** | The profile's name, its settings, each game's saves, and its achievements as a list that only ever grows: one line for each unlock, `{ game, id, timestamp }` |
+| **Moving it** | Export and import of the whole folder as one file, from the app's settings. A player can carry it to another device, or keep the folder in a synced folder of their own, with no help from any server |
+| **Earning one** | A function in the kit in C, beside `kit_save_write`, that a game calls with an achievement's id, as a JavaScript game calls [`/dreamports.js`](ACCOUNTS.md#for-a-game-dreamportsjs) today. The launcher writes the line and shows the trophy |
+| **The lists** | Each game's list of achievements comes inside its module's package, the same `{ id, title, description }` the site serves at `/achievements/<game>.json`, so titles show offline |
+| **Syncing, if the player wants it** | Off until the player turns it on. The server's address is a setting, `dreamports.net` unless changed. The server is the project's own Worker and its SQLite database ([Profiles and achievements](ACCOUNTS.md)), open source, so it can be run somewhere other than Cloudflare if that's ever needed |
+
+**The site's API can't be used by the app as it is.** A request that changes anything must come from the site's own pages, with the site's `Origin` and the browser's `__Host-dreamports` cookie (`worker/index.ts`). An app has neither. So syncing needs a way to sign in of its own on the Worker, which is new work:
+
+- The app opens the player's browser at the site's sign-in, and the site sends the result back to the app on the same computer (`127.0.0.1`). A device with no browser, such as a handheld, shows a short code to type on the site from a phone instead.
+- The Worker then gives the app a token of its own, kept in the database, that the player can see and take away from their profile page. It lets the app send and fetch that profile's achievements and nothing else.
+- The app needs a small HTTPS client in C for this, the only part of it that touches the network.
+
+**Left open on purpose:** because unlocks are kept as a list that only grows, another way to sync could be added later with no change to what's on the device, such as a relay nobody owns ([Nostr](https://github.com/nostr-protocol/nostr)), where the player's own key signs each line.
 
 ## 4. The launcher and how games load
 
@@ -84,11 +106,11 @@ On the page, the game can't wait for a file, so `disc.c` pauses the frame partwa
 
 | Way | For | Against |
 | :--- | :--- | :--- |
-| **[SDL3](https://libsdl.org) (zlib licence) behind a small layer of the launcher's own** | One library gives the window, a 2D picture, OpenGL, Vulkan or its own GPU API for 3D, sound, the keyboard and controllers with Xbox's layout known by name. It runs on Linux, Windows, macOS and Android, and lists ports for the PSP, the PS Vita and the 3DS, which Phase C has to try before leaning on them. Its licence fits both MIT and GPL-3.0-or-later | A system library to install to build. Its handheld ports are kept by fewer people |
+| **[SDL3](https://libsdl.org) (zlib licence) behind a small layer of the launcher's own** | One library gives the window, a 2D picture, its own GPU API for 3D (over Vulkan, Metal and Direct3D 12), sound, the keyboard and controllers with Xbox's layout known by name. It runs on Linux, Windows, macOS and Android, and lists ports for the PSP, the PS Vita and the 3DS, which Phase C has to try before leaning on them. Its licence fits both MIT and GPL-3.0-or-later | A system library to install to build. Its handheld ports are kept by fewer people |
 | SDL2 | The same, and older systems have it | In upkeep only; new work goes to SDL3 |
 | A backend written per system | Nothing to install | Six or more of everything to write and keep |
 
-**Recommendation: SDL3, with every call to it in one folder** (`launcher/host/`), so a handheld whose SDL port falls short gets a backend of its own without the launcher changing. A game hands the launcher a picture in memory and samples, exactly what the page gets today, so the first launcher needs only a 2D picture stretched to the window. A 3D game's draw list ([`docs/STANDARD.md`](STANDARD.md)) goes to OpenGL ES 2, the one 3D API every target has or can stand in for.
+**Recommendation: SDL3, with every call to it in one folder** (`launcher/host/`), so a handheld whose SDL port falls short gets a backend of its own without the launcher changing. A game hands the launcher a picture in memory and samples, exactly what the page gets today, so the first launcher needs only a 2D picture stretched to the window. A 3D game's draw list ([`docs/STANDARD.md`](STANDARD.md)) goes to **SDL3's GPU API** on desktops and Android, which draws with Vulkan, Metal or Direct3D 12 as the system has them. OpenGL ES 2 isn't the base: Apple has marked OpenGL as deprecated on macOS. It stays, or a handheld's own drawing does, only for the older handhelds, which have nothing newer.
 
 The launcher's own code is MIT, as the site's is. A program that holds a game's kit is GPL-3.0-or-later as a whole, as the kits are, which both licences allow.
 
@@ -105,6 +127,10 @@ The kit keeps its state in plain variables, one set for a whole program, so two 
 
 **Recommendation: a module per game on desktops and Android, and a program per game on the handhelds, both built from the same source.** The launcher starts either through the same handful of functions. Whether the module was built directly or from the game's WebAssembly (question 2) is the build's business.
 
+**What the module tells the launcher, besides how to run it:** the copies it reads and the extras it has. A game can need more than one copy: Sonic Advance's Boost Mode needs the player's Sonic Advance 2 as well. So a module lists each copy it takes, whether the game needs it or only an extra does, and the versions it supports; and each extra, with its name, the copy it needs if any, and a way to turn it on and off. The launcher asks for the copies and draws the switches, as the page does.
+
+An extra written only in a game's JavaScript version isn't in the app until it's written in C too. The app shows the extras the module lists and no others.
+
 **Main risk:** keeping that handful of functions steady. It gets a version number from the first day, and the launcher refuses a module it doesn't know rather than guess.
 
 ## 5. The order of the work
@@ -113,9 +139,9 @@ Each line is one issue, small enough for one pull request, and each ends with a 
 
 ### Phase A: the kit in C runs the same on a computer
 
-1. **Try a game's module turned into C.** Build the same-memory test's module with wasm2c or w2c2, run it on a computer, and compare frames and work memory with the browser's. Decides question 2 for good.
+1. **Try a game's module turned into C.** Build the same-memory test's module with wasm2c or w2c2, run it on a computer, and compare frames and work memory with the browser's. Decides question 2 for good. It also has to show how the module's waits behave: a module that waits already carries Asyncify's own way of stopping and going on, so it must run as it is, with the four calls `pause.c` makes answered by the made C, and never be wrapped in a coroutine as well.
 2. **Waits on a computer.** `pause.c` gets coroutines for its five functions, and `test:c-kit` gains a game that waits, held to the same frames built both ways.
-3. **The trial's checks for arm64.** The same test on a Mac with Apple's chip and on Linux on ARM, in the workflow that already tries the Game Boy Advance tools there, with floating point kept exact (`-ffp-contract=off`).
+3. **The trial's checks for arm64.** The same test on a Mac with Apple's chip and on Linux on ARM, after Linux on x86_64 passes, in the workflow that already tries the Game Boy Advance tools there, with floating point kept exact (`-ffp-contract=off`).
 4. **A host in C in place of the page.** `kit/c/host.c`: the copy, the start point's words, saves in files, the loop that answers a pause. `native.c` becomes a small program on top of it.
 5. **The disc from a file.** ISO and BIN with `.cue` first, read through the loop of step 4, with `test:ps1-kit`'s made-up disc played on a computer.
 6. **CSO and CHD from a file.** The page's readers carried into C, checked against the page's on the same made-up discs.
@@ -123,25 +149,34 @@ Each line is one issue, small enough for one pull request, and each ends with a 
 8. **Every kit on a computer.** One console at a time, its own test built for the computer and held to its WebAssembly frames: Game Boy Advance, NES, Game Boy, Nintendo DS, then the PlayStation and on.
 9. **`prove` for a computer's build.** A version's proof can be run against the program as well as the page, so "the same as the original" is measured on what players run.
 
-### Phase B: a small launcher that plays, on Linux, Windows and macOS
+### Phase B: a small launcher that plays, on Linux first, then Windows and macOS
 
-10. **The module's functions, written down and numbered.** One header, and the version check.
-11. **A window that plays one game.** SDL3: picture, sound in step with the frames, keyboard and an Xbox controller, a game named on the command line.
+10. **The module's functions, written down and numbered.** One header, and the version check. It covers running the game, the copies it takes, needed or optional, and its extras and their switches.
+11. **A window that plays one game.** SDL3 on Linux: picture, sound in step with the frames, keyboard and an Xbox controller, a game named on the command line.
 12. **Sound that never drifts.** The page's audio thread, done again: samples asked for as the device wants them.
-13. **The player's copy.** Pick a file, check it, remember where it is, as the page does.
-14. **Saves and settings on disk.** Where each system keeps them, and the safe write.
-15. **The list of games.** A plain screen of what's installed, from each game's `entry.md`, with keyboard and controller.
-16. **Built on three systems.** A workflow that builds the launcher and one game on Linux, Windows and macOS, and plays a recording in each with no window.
+13. **The player's copies.** Pick a file for each copy the module lists, check it, remember where it is, as the page does, and say which extras a missing optional copy leaves off.
+14. **Saves, settings and the profile's folder on disk.** Where each system keeps them, and the safe write.
+15. **The list of games.** A plain screen of what's installed, from each game's `entry.md`, with keyboard and controller, and each game's extras as switches.
+16. **Controls the player can change.** Keyboard and controller, each button, kept in the profile.
+17. **Light and dark.** The system's choice unless the player picks one, as on the site.
+18. **Built on three systems.** A workflow that builds the launcher and one game on Linux on x86_64 and arm64, then Windows on x64 and macOS on Apple's chip, and plays a recording in each with no window.
 
 ### Phase C: packaging, the same comforts, and handhelds
 
-17. **Achievements kept on the device, synced when online.**
-18. **The launcher's look.** The site's cards, clips and settings, drawn in the app.
-19. **Packages.** An AppImage or Flatpak, a Windows installer, a signed macOS app.
-20. **Getting games.** Download a game's module from a release, checked by its hash, with no account.
-21. **Android.** Touch controls drawn as the page draws them.
-22. **PS Vita, then PSP, then 3DS.** One at a time, a program per game, starting with the Game Boy Advance's kit.
-23. **3D games.** The draw list to OpenGL ES 2.
+19. **Achievements on the device.** The kit's function for an unlock, the list that only grows, each game's list in its package, and the trophies in the app.
+20. **Export and import of a profile.** One file, from the app's settings.
+21. **Signing in from an app, on the Worker.** The browser's way back to `127.0.0.1`, the code for a device with no browser, and a token the player can take away.
+22. **Syncing, if the player turns it on.** The HTTPS client in C, the server's address as a setting, and unlocks joined from both sides.
+23. **Report a problem.** As the site's: what the game read at every frame of a visit and the save it started from, kept as a file, and sent to the site only when the player says so.
+24. **The asset viewer.** A game's pictures and sounds read from the player's copy, as the game's page shows them.
+25. **The launcher's look.** The site's cards, clips and settings, drawn in the app.
+26. **Packages.** An AppImage or Flatpak first, then a Windows installer and a signed macOS app.
+27. **Getting games, signed.** A game's module downloaded from a release, with no account. A module runs with everything the app can do, and nothing fences it in, so a hash from the same server isn't enough: each module carries an Ed25519 signature, the launcher has the project's public key built into it, and it refuses to load a module whose signature doesn't hold. The private key is kept off the servers that hand out the files.
+28. **Android.** Touch controls drawn as the page draws them.
+29. **PS Vita, then PSP, then 3DS.** One at a time, a program per game, starting with the Game Boy Advance's kit.
+30. **3D games.** The draw list to SDL3's GPU API on desktops and Android, and to OpenGL ES 2 or the handheld's own drawing on the older handhelds.
+
+**Later, and not planned here:** playing together online. The site has none yet either. Frames that come out the same on every device, which this plan is built on, are what it would need first.
 
 ## What the trial found
 
