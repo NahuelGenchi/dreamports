@@ -14,11 +14,11 @@ A game's C doesn't change for any of this. What changes is what stands under it:
 
 ## What the kit in C can't do on a computer today
 
-A game in C is built two ways already: to WebAssembly for the page, and for the computer it's on (`buildNative` in [`tools/lib/c.mjs`](../tools/lib/c.mjs)), which `npm run test:c-kit` holds to the same frames and samples. Three parts of the kit stop that second build, each with the words "only as WebAssembly":
+A game in C is built two ways already: to WebAssembly for the page, and for the computer it's on (`buildNative` in [`tools/lib/c.mjs`](../tools/lib/c.mjs)), which `npm run test:c-kit` holds to the same frames and samples. Three parts of the kit stopped that second build when this plan was written, each with the words "only as WebAssembly". The first is done since #2198:
 
 | Part | Where | Why it stops |
 | :--- | :--- | :--- |
-| Waiting from inside a function | [`kit/c/pause.c`](../kit/c/pause.c) | It leans on Binaryen's Asyncify pass, which only WebAssembly has |
+| Waiting from inside a function | [`kit/c/pause.c`](../kit/c/pause.c) | It leaned on Binaryen's Asyncify pass, which only WebAssembly has. Now the game runs on a stack of its own on a computer ([Waiting on a computer](../kit/c/README.md#waiting-on-a-computer)) |
 | Memory at the console's addresses | `kit_memory_keep` in [`kit/c/kit.c`](../kit/c/kit.c), `gba_console_memory` in [`kit/gba/c/memory.c`](../kit/gba/c/memory.c) | A computer's program doesn't choose its addresses, and the fold pass ([`tools/lib/wasm-fold.mjs`](../tools/lib/wasm-fold.mjs)) works on a module |
 | The player's disc | [`kit/c/disc.c`](../kit/c/disc.c) | It waits for the page to fetch sectors, with the same pause |
 
@@ -169,7 +169,7 @@ Each line is one issue, small enough for one pull request, and each ends with a 
 ### Phase A: the kit in C runs the same on a computer
 
 1. **Try a game's module turned into C.** Done in #2196: wasm2c, with every byte the same and the waits working as they are ([The module turned into C](#the-module-turned-into-c-wasm2c)). What it had to settle: build the same-memory test's module with wasm2c or w2c2, run it on a computer, and compare frames and work memory with WebAssembly's. It also had to show that a module that waits runs as it is, by the Asyncify pass's own code, and it does.
-2. **Waits on a computer.** `pause.c` gets coroutines for its five functions, and `test:c-kit` gains a game that waits, held to the same frames built both ways.
+2. **Waits on a computer.** Done in #2198, on Linux on x86_64: `pause.c` runs a waiting game on a stack of its own, switched by minicoro, with a page below each stack that stops a game that overruns it, and `test:c-kit` holds a game that waits to the same frames and samples built both ways ([Waiting on a computer](../kit/c/README.md#waiting-on-a-computer)).
 3. **The trial's checks for arm64.** The same test on a Mac with Apple's chip and on Linux on ARM, after Linux on x86_64 passes, in the workflow that already tries the Game Boy Advance tools there, with floating point kept exact (`-ffp-contract=off`).
 4. **A host in C in place of the page.** `kit/c/host.c`: the copy, the start point's words, saves in files, the loop that answers a pause. `native.c` becomes a small program on top of it.
 5. **The disc from a file.** ISO and BIN with `.cue` first, read through the loop of step 4, with `test:ps1-kit`'s made-up disc played on a computer.
