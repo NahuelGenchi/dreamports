@@ -12,6 +12,7 @@
     "test:game": "node tools/test/game-page.mjs",
     "test:capture-window": "node tools/test/capture-window.mjs",
     "test:c-kit": "node tools/test/c-kit.mjs",
+    "test:c-kit-computer": "node tools/test/c-kit-computer.mjs",
     "test:consoles": "node tools/test/any-console.mjs",
     "test:real-console": "node tools/test/real-console.mjs",
     "test:real-gb": "node tools/test/real-gb.mjs",

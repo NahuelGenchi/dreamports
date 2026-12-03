@@ -662,11 +662,18 @@ export async function withWaits(module, neverWait = []) {
   }
 }
 
+/** What a build for a computer asks for besides: a multiply and an add stay two steps, each rounded, as WebAssembly
+ *  has them. A processor with one instruction for both, an ARM one or a newer Intel one, rounds once, and a compiler
+ *  that joins them, as Clang does unless told, gives other last bits than the same C in the browser. It isn't among
+ *  the flags every build shares, as WebAssembly has no such instruction and every game's module is kept by how it
+ *  was asked for. */
+export const COMPUTER_FLAGS = ['-ffp-contract=off'];
+
 /** Builds `sources` (paths of .c files) to the program `out` for this computer, with its C compiler ($CC, or cc), with
  *  the kit's `folders` to include it from. */
 export function buildNative(sources, out, { folders }) {
   const compiler = process.env.CC || (process.platform === 'win32' ? 'gcc' : 'cc');
-  const result = spawnSync(compiler, [...FLAGS, ...folders.flatMap(folder => ['-I', folder]), '-o', out, ...sources], { encoding: 'utf8' });
+  const result = spawnSync(compiler, [...FLAGS, ...COMPUTER_FLAGS, ...folders.flatMap(folder => ['-I', folder]), '-o', out, ...sources], { encoding: 'utf8' });
   if (result.error?.code === 'ENOENT') throw new Error(`There's no C compiler here (${compiler}): tools/README.md says how to get one.`);
   if (result.status !== 0) throw new Error(`The C didn't build: ${(result.stderr || '').trim()}`);
   if (result.stderr.trim()) console.log(result.stderr.trim());
