@@ -24,6 +24,13 @@ extern struct Box gBox;
 extern int gTop, gTopLeft[6];
 // the two words Twice may keep the address of, and what it left (#2216)
 extern int gTwiceA, gTwiceB, gTwiceLeft[6];
+// a struct of the program's own with a 16-bit field 6 bytes in, as a task's own memory is named, the pointer to it the
+// program keeps in memory, what Data saw of the field and what it left (#2218)
+struct Slot { unsigned short parent, prev, next, data; };
+extern struct Slot gSlotOwn, *gSlot;
+extern int gSlotSeen, gSlotLeft[6];
+// the field through a macro, as a game reads a task's through one
+#define DATA_OF(slot) ((slot)->data)
 
 void Inner(void);
 void Push(void);
@@ -267,8 +274,25 @@ void Twice(void) {
   *twice = 4;
 }
 
-/** Params, 0x08000C80: Hold, Field, Pick, Spare, Twice and Wider, each but the last followed by a look at what it
- *  left, for Main, which has no room for more. */
+/** Data, 0x08000D40: keeps the 16-bit field it reads through the pointer in memory across its call, in a register Deep
+ *  saves, where no local of a word holds it, so only the C's read of the field says what the register holds (#2218). */
+void Data(void) {
+  unsigned short data = DATA_OF(gSlot);
+  Deep();
+  gSlotSeen = data;
+}
+
+/** Slots, 0x08000D80: sets the program's own slot's field and the pointer to it in memory, then Data, followed by a
+ *  look at what it left, for Params, which has no room for more. */
+void Slots(void) {
+  gSlotOwn.data = 0x2218;
+  gSlot = &gSlotOwn;
+  Data();
+  Look(gSlotLeft);
+}
+
+/** Params, 0x08000C80: Hold, Field, Pick, Spare, Twice, Slots and Wider, each but the last two followed by a look at
+ *  what it left, for Main, which has no room for more. */
 void Params(void) {
   Hold(&gHeld);
   Look(gHoldLeft);
@@ -280,6 +304,7 @@ void Params(void) {
   Look(gSpareLeft);
   Twice();
   Look(gTwiceLeft);
+  Slots();
   Wider();
 }
 

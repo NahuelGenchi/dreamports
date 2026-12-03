@@ -25,16 +25,19 @@ const AT = { location: 0x02, name: 0x03, byteSize: 0x0b, bitSize: 0x0d, lowPc: 0
 
 /**
  * The stack map of `assemblyText`, agbcc's assembly of a C file built with -g:
- * { functions: { [name]: { pushes, frame, frameBase, params, locals, calls, stores, notes? } }, lines }.
+ * { functions: { [name]: { pushes, frame, frameBase, params, locals, calls, stores, notes? } }, lines, globals }.
  * - pushes: [{ reg, slot }], what the prologue saves, in the order it stores them, with each slot's offset from the sp
  *   at entry (lr at -4). A high register saved through a low one (mov r7, r8 then push {r7}) is named as itself.
  * - frame: the bytes the prologue takes from sp after the pushes. frameBase: where DWARF's frame base is, from the sp
  *   at entry (normally the sp after the prologue).
- * - params: [{ name, location, entry, bytes }], location as DWARF gives it ({ reg } or { fbreg }), entry where it
- *   arrives ('r0' to 'r3', or { stack: offset from the sp at entry }).
+ * - params: [{ name, location, entry, bytes, fields? }], location as DWARF gives it ({ reg } or { fbreg }), entry where
+ *   it arrives ('r0' to 'r3', or { stack: offset from the sp at entry }).
  * - locals: [{ name, fbreg, bytes }], the locals DWARF keeps in the frame, bytes null where the type's size is unknown.
- * - registers: [{ name, reg, bytes }], the locals DWARF keeps in a register. agbcc gives none for a local of one or
- *   two bytes, which it holds widened to a word, as its debugging records take it for one optimized out.
+ * - registers: [{ name, reg, bytes, fields? }], the locals DWARF keeps in a register. agbcc gives none for a local of
+ *   one or two bytes, which it holds widened to a word, as its debugging records take it for one optimized out.
+ * - fields, of a parameter or a local in a register that is a struct or a union or points to one, and of each such
+ *   value the file defines or declares (`globals`, a Map by name): { arrow, fields }, arrow true for a pointer, and
+ *   each field { name, offset, bytes, signed, bits? } as the console's compiler lays it out (#2218).
  * - start: { bytes, loads }, how many bytes the prologue is, from the function's first, and whether it loads a word
  *   kept beside the function, as one with a frame too big for an instruction's own number does.
  * - calls: [{ offset, returnOffset, line, file, callee, regs, args, sp }], each bl that calls, offset from the
@@ -42,7 +45,11 @@ const AT = { location: 0x02, name: 0x03, byteSize: 0x0b, bitSize: 0x0d, lowPc: 0
  *   saying which register and what it holds. regs are r4 to r11 at the call, only those the function changed on some
  *   path to it, and writers, for each of those, the lines of the instructions that can have written it last ([{ line,
  *   file }], with { entry: true } for a path on which nothing has); args are r0 to r3; sp is the sp at the call from
- *   the frame base.
+ *   the frame base. loads has, for each of r4 to r11 the arithmetic can't follow whose last writer on every path is
+ *   one load from a register's address with a number added, that load: { bytes, signed, offset, line, file, base },
+ *   base the register it read through as it was then, { reg, value, writers, loaded? }, loaded where one load of a
+ *   word from a name's own address, { symbol, add }, wrote it last on every path, as a pointer kept in memory is read
+ *   (#2218).
  * - stores: [{ offset, line, file, bytes, fbreg, slot, value }], every store to the stack after the prologue, fbreg
  *   from the frame base and slot from the sp at entry (both null where the address in the frame isn't known).
  * - lines: [{ section, at, line, file }], the rows of .debug_line, by their place in the code.
@@ -81,8 +88,8 @@ export function stackMap(assemblyText, { keeps = new Map() } = {}) {
   const described = readInfo(debug);
   const words = new Map(made.relocations.filter(r => r.kind === 'word').map(r => [`${r.section}:${r.at}`, r]));
   const functions = {};
-  for (const fn of readFunctions(codeLines, made, where)) functions[fn.name] = mapFunction(fn, made, words, described.get(fn.name), rowAt, keeps);
-  return { functions, lines: rows };
+  for (const fn of readFunctions(codeLines, made, where)) functions[fn.name] = mapFunction(fn, made, words, described.functions.get(fn.name), rowAt, keeps);
+  return { functions, lines: rows, globals: described.globals };
 }
 
 // The assembly's lines apart: the code's, for the tools' assembler, with each line of the debugging sections left
@@ -512,9 +519,10 @@ function readUnits(debug) {
 }
 
 // Each function DWARF describes, by name: its parameters, its locals in the frame, its frame base and whether it
-// returns a struct through memory.
+// returns a struct through memory; and the fields of each value the file defines or declares that is a struct or
+// points to one: { functions, globals }.
 function readInfo(debug) {
-  const functions = new Map();
+  const functions = new Map(), globals = new Map();
   const info = debug.get('.debug_info');
   for (const { dies, root } of readUnits(debug)) {
     const typeOf = die => {
@@ -548,6 +556,30 @@ function readInfo(debug) {
       const encoding = die.attrs.get(AT.encoding);
       return encoding === 5 || encoding === 6 ? true : encoding === 2 || encoding === 7 || encoding === 8 ? false : null;
     };
+    // The fields of the struct or union a value of a type is, or points to, as the console's compiler lays them out,
+    // { arrow, fields }, or nothing for any other type: what a read of a field through the value's name finds (#2218)
+    const withFields = die => {
+      let type = bare(die);
+      const arrow = type?.tag === TAG.pointer;
+      if (arrow) type = bare(typeOf(type));
+      if (type?.tag !== TAG.structure && type?.tag !== TAG.union) return {};
+      const fields = type.children.filter(c => c.tag === TAG.member).map(m => ({
+        name: m.attrs.get(AT.name) ?? null,
+        offset: memberOffset(info, m.attrs.get(AT.dataMemberLocation)),
+        bytes: sizeOf(typeOf(m)),
+        signed: signedOf(typeOf(m)),
+        ...(m.attrs.has(AT.bitSize) ? { bits: m.attrs.get(AT.bitSize) } : {}),
+      }));
+      return { fields: { arrow, fields } };
+    };
+    for (const unit of root.children) {
+      for (const die of unit.children) {
+        const name = die.attrs.get(AT.name);
+        if (die.tag !== TAG.variable || typeof name !== 'string' || globals.has(name)) continue;
+        const { fields } = withFields(typeOf(die));
+        if (fields) globals.set(name, fields);
+      }
+    }
     const visit = die => {
       const low = die.attrs?.get(AT.lowPc);
       if (die.tag === TAG.subprogram && low?.name && typeof die.attrs.get(AT.name) === 'string') {
@@ -556,6 +588,7 @@ function readInfo(debug) {
           location: locationOf(info, p.attrs.get(AT.location)),
           bytes: sizeOf(typeOf(p)),
           signed: signedOf(typeOf(p)),
+          ...withFields(typeOf(p)),
         }));
         const frameBase = locationOf(info, die.attrs.get(AT.frameBase));
         const locals = [], registers = [];
@@ -566,7 +599,7 @@ function readInfo(debug) {
             const where = locationOf(info, child.attrs.get(AT.location));
             const fbreg = where?.fbreg ?? (where?.breg && where.breg === frameBase?.reg ? where.offset : undefined);
             if (fbreg !== undefined) locals.push({ name: child.attrs.get(AT.name) ?? null, fbreg, bytes: sizeOf(typeOf(child)) });
-            else if (where?.reg) registers.push({ name: child.attrs.get(AT.name) ?? null, reg: where.reg, bytes: sizeOf(typeOf(child)) });
+            else if (where?.reg) registers.push({ name: child.attrs.get(AT.name) ?? null, reg: where.reg, bytes: sizeOf(typeOf(child)), ...withFields(typeOf(child)) });
           }
         };
         walk(die);
@@ -580,7 +613,7 @@ function readInfo(debug) {
     };
     visit(root);
   }
-  return functions;
+  return { functions, globals };
 }
 
 // --- the code
@@ -1025,7 +1058,7 @@ function mapFunction(fn, made, words, info, rowAt, keeps = new Map()) {
       if (word < 4) r[word] = v;
       else slots[(word - 4) * 4] = v;
     }
-    return { name: p.name, location: p.location, entry, bytes: p.bytes };
+    return { name: p.name, location: p.location, entry, bytes: p.bytes, ...(p.fields ? { fields: p.fields } : {}) };
   });
 
   // Forward through the code until nothing changes, in the order of the code.
@@ -1071,22 +1104,52 @@ function mapFunction(fn, made, words, info, rowAt, keeps = new Map()) {
     const row = rowAt(fn.section, fn.instrs[i].at);
     return { offset: fn.instrs[i].at - fn.start, line: row?.line ?? null, file: row?.file ?? null };
   };
+  const lineOf = i => (({ line, file }) => ({ line, file }))(placeOf(i));
+  // What load `i` reads, as the state before it has it: its size, whether it extends the sign, the register it reads
+  // through and the number added to it, from the instruction or from a register that holds a known one; or null for
+  // anything else, such as a load of a word kept beside the function.
+  const loadAt = i => {
+    const { op, args } = fn.instrs[i], kind = LOADS[op], state = states[i];
+    const inside = /^\[(.*)\]$/.exec(args[1]?.trim() ?? '')?.[1];
+    if (!kind || !state || inside === undefined) return null;
+    const [through, by] = operands(inside).map(part => part.trim());
+    const b = REGISTERS[through?.toLowerCase()];
+    if (b === undefined || b === PC) return null;
+    const added = by === undefined ? 0 : isImmediate(by) ? immediate(by) : state.r[REGISTERS[by.toLowerCase()]]?.const;
+    return typeof added === 'number' ? { bytes: kind[0], signed: kind[1], b, added: added | 0, state } : null;
+  };
+  // The one load that wrote a register last on every path to a call, as the C may say what it read (#2218): what it
+  // reads, its line, and the register it read through as it was then: its value, the lines of the instructions that can
+  // have written it last, and, where that was one load of a word from a name's own address, as a pointer kept in memory
+  // is read, that name.
+  const loadOf = k => {
+    const at = loadAt(k);
+    if (!at) return null;
+    const writers = at.state.d[at.b];
+    const load = { bytes: at.bytes, signed: at.signed, offset: at.added, ...lineOf(k), base: { reg: nameOf(at.b), value: exported(at.state.r[at.b], base, params), writers: writers.map(j => (j < 0 ? { entry: true } : lineOf(j))) } };
+    const from = writers.length === 1 && writers[0] >= 0 ? loadAt(writers[0]) : null;
+    const address = from?.bytes === 4 ? offset(from.state.r[from.b], from.added) : null;
+    if (address && 'symbol' in address) load.base.loaded = { symbol: address.symbol, add: address.add };
+    return load;
+  };
   const record = event => {
     if (event.kind === 'push' && event.i <= last) {
       const push = { reg: 'caller' in event.value ? event.value.caller : nameOf(event.from), slot: event.slot };
       if (!('caller' in event.value)) push.value = exported(event.value, base, params);
       pushes.push(push);
     } else if (event.kind === 'call') {
-      const at = placeOf(event.i), regs = {}, args = {}, writers = {};
+      const at = placeOf(event.i), regs = {}, args = {}, writers = {}, loads = {};
       for (let n = 4; n <= 11; n++) {
         if (same(event.r[n], caller(nameOf(n)))) continue;
         regs[nameOf(n)] = exported(event.r[n], base, params);
-        writers[nameOf(n)] = event.d[n].map(k => (k < 0 ? { entry: true } : (({ line, file }) => ({ line, file }))(placeOf(k))));
+        writers[nameOf(n)] = event.d[n].map(k => (k < 0 ? { entry: true } : lineOf(k)));
+        const load = event.d[n].length === 1 && event.d[n][0] >= 0 && !isKnown(event.r[n]) && !('caller' in event.r[n]) ? loadOf(event.d[n][0]) : null;
+        if (load) loads[nameOf(n)] = load;
       }
       for (let n = 0; n < 4; n++) args[nameOf(n)] = exported(event.r[n], base, params);
       const call = { offset: at.offset, returnOffset: at.offset + 4, line: at.line, file: at.file, callee: event.callee };
       if (event.through) Object.assign(call, { through: event.through, target: exported(event.target, base, params) });
-      calls.push(Object.assign(call, { regs, writers, args, sp: 'sp' in event.r[SP] && base !== null ? event.r[SP].sp - base : null }));
+      calls.push(Object.assign(call, { regs, writers, loads, args, sp: 'sp' in event.r[SP] && base !== null ? event.r[SP].sp - base : null }));
     } else if (event.kind === 'store' || event.kind === 'push') {
       const at = placeOf(event.i);
       stores.push({ offset: at.offset, line: at.line, file: at.file, bytes: event.bytes, fbreg: event.slot !== null && base !== null ? event.slot - base : null, slot: event.slot, value: exported(event.value, base, params, event.bytes) });
