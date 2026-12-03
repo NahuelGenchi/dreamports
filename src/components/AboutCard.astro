@@ -5,7 +5,7 @@ import OwnGameSteps from './OwnGameSteps.astro';
 import ViewBar from './ViewBar.astro';
 import { MINIMUM_AGE } from '../lib/players';
 import { KEPT_DAYS as REPORT_DAYS } from '../../kit/gba/report.js';
-import { CONTACT_EMAIL, GITHUB_NOTICES_URL, OWNER_URL, SOURCE_URL, SUGGEST_URL, pageTitle } from '../lib/site';
+import { CODEBERG_URL, CONTACT_EMAIL, GITHUB_NOTICES_URL, OWNER_URL, RADICLE_ID, RADICLE_URL, SOURCE_URL, SUGGEST_URL, pageTitle } from '../lib/site';
 
 interface Props {
   // Open when the page loads, at /about/.
@@ -190,7 +190,15 @@ const sections = [
         <ul>
           <li>
             <strong>The site.</strong> Made by <a href={OWNER_URL}>Nahuel Genchi</a>.
-            Its <a href={SOURCE_URL}>source code</a> is free to reuse under the MIT License.
+            Its <a href={SOURCE_URL}>source code</a> is free to reuse under the MIT License, with a read-only mirror on{' '}
+            <a href={CODEBERG_URL}>Codeberg</a>
+            {RADICLE_ID && RADICLE_URL ? (
+              <>
+                {' '}and a peer-to-peer copy on <a href={RADICLE_URL}>Radicle</a> (<code>{RADICLE_ID}</code>)
+              </>
+            ) : (
+              ' and a peer-to-peer backup on Radicle'
+            )}.
           </li>
           <li>
             <strong>Type.</strong> Set in <a href="https://github.com/IdreesInc/Monocraft">Monocraft</a> by

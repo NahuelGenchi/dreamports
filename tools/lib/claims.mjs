@@ -4,7 +4,9 @@
 // build, a branch of their fork that gathers the team's finished pieces.
 
 import { UPSTREAM, api } from './github.mjs';
-import { inReview, languageOfIssue, piecesUnderNow } from '../../src/lib/pieces.mjs';
+import { createForge, loadForgeConfig } from './forge.mjs';
+import { effectiveAssignees } from '../../src/lib/claims-state.mjs';
+import { holdsTasks, inReview, languageOfIssue, piecesUnderNow } from '../../src/lib/pieces.mjs';
 
 const NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
@@ -23,21 +25,51 @@ const folderIn = issue => field(issue.body, 'Game folder')?.replace(/`/g, '').tr
 export const isNewDreamport = issue => folderIn(issue) !== null && field(issue.body, 'Where it starts') !== null;
 
 /**
- * The repository's open issues as claims: for each game claimed with a New Dreamport issue, the first one, and each
- * game's issue and its pieces. Throws when the GitHub CLI can't read them.
+ * Portable, sub-issue-free task discovery: selects a game's task issues from a flat list of forge issues
+ * (by `### Game folder` or game label, excluding the lead New Dreamport issue and any legacy holder issues),
+ * and enriches assignees deterministically from comments when no bot assigned them.
  */
-export function readClaims(repository = UPSTREAM) {
+export function portablePiecesOf(issues, game, commentsByIssue = null, opts = {}) {
+  const key = String(game).toLowerCase();
+  return [...issues]
+    .filter(issue => {
+      if (issue.pull_request || isNewDreamport(issue) || holdsTasks(issue)) return false;
+      const folder = folderIn(issue)?.toLowerCase();
+      if (folder) return folder === key;
+      const hasLabel = (issue.labels ?? []).some(l => String(l.name ?? l).toLowerCase() === key);
+      return hasLabel && /^Task:\s*/i.test(issue.title ?? '');
+    })
+    .sort((a, b) => (typeof a.number === 'number' && typeof b.number === 'number' ? a.number - b.number : String(a.id ?? a.number).localeCompare(String(b.id ?? b.number))))
+    .map(issue => {
+      if ((issue.assignees ?? []).length || !commentsByIssue) return issue;
+      const comments = typeof commentsByIssue === 'function' ? commentsByIssue(issue) : (commentsByIssue.get(issue.id ?? issue.number) ?? []);
+      return { ...issue, assignees: effectiveAssignees(issue, comments, opts) };
+    });
+}
+
+/**
+ * The repository's open issues as claims: for each game claimed with a New Dreamport issue, the first one, and each
+ * game's issue and its pieces. Works on GitHub (with or without sub-issues), Codeberg (Forgejo), and Radicle P2P.
+ */
+export function readClaims(repository = UPSTREAM, { forge = null } = {}) {
+  const activeForge = forge ?? (process.env.DREAMPORTS_FORGE || loadForgeConfig().active !== 'github' ? createForge() : null);
+  const usePortable = Boolean(activeForge && !activeForge.supportsSubIssues);
   let loaded = null;
   const loadIssues = () => {
     if (loaded) return loaded;
-    const issues = [];
-    for (let page = 1; ; page++) {
-      const batch = api(`repos/${repository}/issues?state=open&per_page=100&page=${page}`);
-      if (!batch) throw new Error(`${repository} isn't on GitHub, or its issues are switched off.`);
-      issues.push(...batch.filter(i => !i.pull_request));
-      if (batch.length < 100) break;
+    let issues;
+    if (activeForge) {
+      issues = activeForge.listIssues({ state: 'open' });
+    } else {
+      issues = [];
+      for (let page = 1; ; page++) {
+        const batch = api(`repos/${repository}/issues?state=open&per_page=100&page=${page}`);
+        if (!batch) throw new Error(`${repository} isn't on GitHub, or its issues are switched off.`);
+        issues.push(...batch.filter(i => !i.pull_request));
+        if (batch.length < 100) break;
+      }
     }
-    issues.sort((a, b) => a.number - b.number);
+    issues.sort((a, b) => (typeof a.number === 'number' && typeof b.number === 'number' ? a.number - b.number : String(a.id ?? a.number).localeCompare(String(b.id ?? b.number))));
     const leads = new Map();
     for (const issue of issues.filter(isNewDreamport)) {
       const game = folderIn(issue);
@@ -56,22 +88,32 @@ export function readClaims(repository = UPSTREAM) {
   const gameIssueOf = (game, entry) => {
     if (!homes.has(game)) {
       const number = entry?.issue;
-      const named = Number.isInteger(number) ? loaded?.issues.find(i => i.number === number) ?? api(`repos/${repository}/issues/${number}`) : null;
+      const named = !usePortable && Number.isInteger(number)
+        ? loaded?.issues.find(i => i.number === number) ?? (activeForge ? activeForge.getIssue(number) : api(`repos/${repository}/issues/${number}`))
+        : null;
       homes.set(game, named && !named.pull_request && isNewDreamport(named) && folderIn(named) === game ? named : loadIssues().leads.get(game) ?? null);
     }
     return homes.get(game);
   };
   return {
-    repository,
+    repository: activeForge ? activeForge.repo : repository,
+    forge: activeForge,
     /** The New Dreamport issue of each game claimed with one: Map(game → issue). */
     get leads() { return loadIssues().leads; },
     gameIssueOf,
     /**
-     * A game's pieces, open and closed: the repository's issues under its game's issue, in its order, then those under
-     * each issue there that holds tasks, a version's and under it a stretch of its code's (src/lib/pieces.mjs), or []
-     * without one.
+     * A game's pieces, open and closed: on GitHub uses sub-issues (with portable label+folder fallback when empty);
+     * on Codeberg and Radicle discovers tasks directly by game label + `### Game folder` without needing sub-issues.
      */
     piecesOf: (game, entry) => {
+      if (usePortable) {
+        if (!pieces.has(game)) {
+          const all = activeForge.listIssues({ state: 'all', labels: [game] });
+          const commentsFor = issue => (issue.state === 'open' && !(issue.assignees ?? []).length ? activeForge.listComments(issue.id ?? issue.number) : []);
+          pieces.set(game, portablePiecesOf(all, game, commentsFor));
+        }
+        return pieces.get(game);
+      }
       const home = gameIssueOf(game, entry);
       if (!home) return [];
       if (!pieces.has(home.number)) {
@@ -89,6 +131,7 @@ export function readClaims(repository = UPSTREAM) {
     },
     /** The issue under a game's issue that holds its tasks in `language`, such as 'c', or null while it has none. */
     languageIssueOf: (game, entry, language) => {
+      if (usePortable) return null;
       const home = gameIssueOf(game, entry);
       if (!home) return null;
       for (let page = 1; ; page++) {
@@ -104,13 +147,18 @@ export function readClaims(repository = UPSTREAM) {
      */
     reviewing: () => {
       if (!reviewing) {
-        const pulls = [];
-        for (let page = 1; ; page++) {
-          const batch = api(`repos/${repository}/pulls?state=open&per_page=100&page=${page}`) ?? [];
-          pulls.push(...batch);
-          if (batch.length < 100) break;
+        let pulls;
+        if (activeForge) {
+          pulls = activeForge.listProposals({ state: 'open' });
+        } else {
+          pulls = [];
+          for (let page = 1; ; page++) {
+            const batch = api(`repos/${repository}/pulls?state=open&per_page=100&page=${page}`) ?? [];
+            pulls.push(...batch);
+            if (batch.length < 100) break;
+          }
         }
-        reviewing = inReview(pulls, repository);
+        reviewing = inReview(pulls, activeForge ? activeForge.repo : repository);
       }
       return reviewing;
     },

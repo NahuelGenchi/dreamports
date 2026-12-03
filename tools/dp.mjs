@@ -23,6 +23,7 @@ const TOOLS = {
   claim: 'Claims a task with /claim on its issue, waits for the claims bot\'s answer to that claim, and says whether it\'s yours (--for: waits on for a claim made before, or for a new game\'s issue)',
   tasks: 'Opens a Task issue for each of a game\'s foundations and parts that has none yet, foundations first, or for each group of functions in a version made a function at a time',
   kit: 'Shows where each console\'s kit stands and its tasks, the free ones first to see, and opens a task for what a kit can\'t do yet (--task, --done)',
+  forge: 'Checks the 3-tier forge setup (GitHub, Codeberg, Radicle), backs up or restores issues/milestones/claims, and switches the active forge on failover',
   notes: 'Shows what people found while making a game or its console\'s kit, so nobody has to find it again',
   team: 'The team build, the lead\'s branch with the team\'s finished pieces: start, join, send and add a piece',
   readme: 'Writes the table of Dreamports in docs/STATUS.md, with each one\'s numbers and lead, from their entries',

@@ -197,6 +197,10 @@ Privately, please, through the **Security** tab. [SECURITY.md](SECURITY.md) expl
 
 </details>
 
+## Mirrors and backup
+
+Dreamports is kept in three places so an outage on one host never stops the project: [GitHub](https://github.com/NahuelGenchi/dreamports) (primary), [Codeberg](https://codeberg.org/dreamports/dreamports) (read-only failover mirror), and [Radicle](https://app.radicle.xyz/nodes/iris.radicle.xyz/rad:z4RM3Dzp3YbfKwRXg2Y98cVrXn13P) (peer-to-peer copy, ID `rad:z4RM3Dzp3YbfKwRXg2Y98cVrXn13P`). To clone and seed the Radicle copy on your own computer, run `rad clone rad:z4RM3Dzp3YbfKwRXg2Y98cVrXn13P`. [Mirrors and backup](docs/MIRRORS.md) explains how syncing, failover and rights-holder removals work across all three.
+
 ## License and credits
 
 The code is free and open source under the [MIT License](LICENSE). These aren't covered by it:

@@ -1,0 +1,31 @@
+{
+  "active": "github",
+  "tiers": [
+    {
+      "id": "github",
+      "driver": "github",
+      "repo": "NahuelGenchi/dreamports",
+      "web": "https://github.com/NahuelGenchi/dreamports",
+      "git": "https://github.com/NahuelGenchi/dreamports.git",
+      "remote": "origin"
+    },
+    {
+      "id": "codeberg",
+      "driver": "forgejo",
+      "host": "https://codeberg.org",
+      "repo": "dreamports/dreamports",
+      "web": "https://codeberg.org/dreamports/dreamports",
+      "git": "https://codeberg.org/dreamports/dreamports.git",
+      "remote": "codeberg"
+    },
+    {
+      "id": "radicle",
+      "driver": "radicle",
+      "rid": "rad:z4RM3Dzp3YbfKwRXg2Y98cVrXn13P",
+      "seed": "iris.radicle.xyz",
+      "web": "https://app.radicle.xyz/nodes/iris.radicle.xyz/rad:z4RM3Dzp3YbfKwRXg2Y98cVrXn13P",
+      "delegate": "did:key:z6Mkw2NuWigYpfybBQacYnNvtm9K7DeJau7tiy9FeCL1HmDk",
+      "remote": "rad"
+    }
+  ]
+}
