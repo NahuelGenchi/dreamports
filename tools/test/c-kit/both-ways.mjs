@@ -5,7 +5,7 @@
 // doesn't have (../c-kit-computer.mjs). Everything played is made up: nothing from any game is in it.
 
 import { execFileSync, spawnSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildNative, buildWasm, cKit } from '../../lib/c.mjs';
@@ -40,7 +40,9 @@ export async function bothWaysChecks({ work, check, exe }) {
     writeFileSync(join(work, `${name}.copy`), cartridge);
     writeFileSync(join(work, `${name}-buttons`), `${held.join('\n')}\n`);
     const program = buildNative([forComputer, ...kit.native], exe(name), kit);
-    execFileSync(program, [join(work, `${name}.copy`), join(work, `${name}-buttons`), join(work, `${name}.out`), words, join(work, `${name}.sound`)]);
+    // what the program says of its host as it ends (kit/c/native.c): frames that went on after a pause, and saves kept
+    const said = execFileSync(program, [join(work, `${name}.copy`), join(work, `${name}-buttons`), join(work, `${name}.out`), words, join(work, `${name}.sound`)], { encoding: 'utf8' });
+    const went = Number(/^(\d+) frames went on after a pause/m.exec(said)?.[1] ?? NaN);
     const frames = readFileSync(join(work, `${name}.out`)), heard = readFileSync(join(work, `${name}.sound`));
     const module = new WebAssembly.Module(readFileSync(await buildWasm([source, ...kit.sources], join(work, `${name}.wasm`), kit)));
     const nothing = () => {};
@@ -82,12 +84,12 @@ export async function bothWaysChecks({ work, check, exe }) {
     // built for the computer from C written wrong on purpose, the difference has to be found
     if (differs) {
       check(wrongFrame >= 0 && wrongSound >= 0, `${what}: is found, the picture from frame ${wrongFrame} and the sound from frame ${wrongSound}`);
-      return { frames, firsts, loudest, again, wrongFrame, wrongSound };
+      return { frames, firsts, loudest, again, went, wrongFrame, wrongSound };
     }
     check(wrongFrame < 0 && frameAt === frames.length, `${what}: its ${held.length} frames are the same built for this computer and as WebAssembly${wrongFrame < 0 ? '' : `, but not frame ${wrongFrame}`}`);
     check(wrongSound < 0 && soundAt === heard.length, `${what}: and so is every sound sample, ${soundAt / 4} of them${wrongSound < 0 ? '' : `, but not at frame ${wrongSound}`}`);
     check(sizes.size === 1 && sizes.has(machine.screen.join(' by ')), `${what}: at the console's screen, ${[...sizes].join(', ')}`);
-    return { frames, firsts, loudest, again };
+    return { frames, firsts, loudest, again, went };
   }
 
   // a game on a console with no kit in C of its own, on the base alone: the made-up console's test game (made-up-game.c)
@@ -130,6 +132,7 @@ export async function bothWaysChecks({ work, check, exe }) {
       ['runs a second program beside itself from inside its own code', /if \(kit_run_beside\(second\)\)/], ['runs it from outside its own code too', /frames % 7 == 0\) kit_run_beside\(second\)/], ['has that program come back and start again', /turns \^= 0x10000;/]]) check(pattern.test(text), `it ${uses}`);
     const same = await bothWays({ what: 'the game that waits', name: 'waits', source, kit: MADE_UP, machine, cartridge: Buffer.from('WAITS'), words: '', held });
     check(same.again > 0 && same.again % 2 === 0, `the game that waits: paused partway through a frame ${same.again} times as WebAssembly, and went on in the same frame each time`);
+    check(same.went === same.again, `the game that waits: and ${same.went} times on the computer, where the host calls the frame again (kit/c/host.c)`);
     check(new Set(same.firsts).size > 20, `the game that waits: its picture changes as it plays, ${new Set(same.firsts).size} first words over ${held.length} frames`);
     // the same game with one wait a frame short, on the computer only: the test has to be able to fail
     const short = join(work, 'waits-short.c'), from = '    wait(3);\n  }\n}';
@@ -139,6 +142,46 @@ export async function bothWaysChecks({ work, check, exe }) {
     // sums of products come out the same to the last bit: the build for a computer never joins a multiply and an add
     // into one step, as a processor that can would round once where WebAssembly rounds twice (buildNative)
     await bothWays({ what: 'a game of sums of products, shown and played to their last bits', name: 'floats', source: fileURLToPath(new URL('./floats.c', import.meta.url)), kit: MADE_UP, machine, cartridge: Buffer.from('FLOATS'), words: '', held });
+    // The host in place of the page (kit/c/host.c). A game that keeps a save (keeps.c), run three times with the same
+    // save file: each run reads what the one before kept, the file is the save memory's bytes and nothing else, and no
+    // second file is left beside it, even when a run that was stopped partway had left one
+    const keeps = buildNative([fileURLToPath(new URL('./keeps.c', import.meta.url)), ...MADE_UP.native], exe('keeps'), MADE_UP);
+    const out = join(work, 'keeps.out'), sav = `${out}.sav`, left = `${sav}.tmp`;
+    const run = (buttons, to = out, copy = join(work, 'waits.copy')) => {
+      writeFileSync(join(work, 'keeps-buttons'), `${buttons.join('\n')}\n`);
+      return spawnSync(keeps, [copy, join(work, 'keeps-buttons'), to], { encoding: 'utf8' });
+    };
+    // the counts the last frame shows, in its first word
+    const shown = () => { const frames = readFileSync(out); return frames.readUInt32LE(frames.length - machine.screen[0] * machine.screen[1] * 4) & 0xFFFF; };
+    const kept = said => Number(/the save was kept (\d+) times/.exec(said.stdout)?.[1] ?? NaN);
+    let said = run([0, A, A, 0, A]);
+    let bytes = existsSync(sav) ? readFileSync(sav) : Buffer.alloc(0);
+    check(said.status === 0 && bytes.length === 32 && bytes[0] === 1 && bytes[1] === 2 && bytes.subarray(2).every(byte => byte === 0xFF), `a game that keeps a save: its file is the save memory, 32 bytes, with 0xFF where nothing was written: ${bytes.subarray(0, 4).toString('hex')}…`);
+    check(kept(said) === 3 && !existsSync(left), `a game that keeps a save: kept ${kept(said)} times, at its start and at each press, each time as a second file that took the first one's place, with none left beside it`);
+    said = run([0, A]);
+    bytes = readFileSync(sav);
+    check(said.status === 0 && shown() === (2 | 3 << 8) && bytes[0] === 2 && bytes[1] === 3, `a game that keeps a save: the next run of the program reads it, its second start and third press: ${bytes.subarray(0, 2).toString('hex')}`);
+    writeFileSync(left, 'half of a save, from a run stopped partway');
+    said = run([0]);
+    bytes = readFileSync(sav);
+    check(said.status === 0 && bytes.length === 32 && bytes[0] === 3 && bytes[1] === 3 && !existsSync(left), 'a game that keeps a save: a second file left by a run stopped partway is never read as the save, and is gone after the next one');
+    // a save that can't be kept is said, and the program doesn't end as if nothing happened: here its file's name is a folder's
+    mkdirSync(`${join(work, 'kept-nowhere.out')}.sav`, { recursive: true });
+    said = run([0], join(work, 'kept-nowhere.out'));
+    check(said.status === 1 && /the save/.test(said.stderr) && !existsSync(`${join(work, 'kept-nowhere.out')}.sav.tmp`), `a game whose save can't be kept: the program says so and leaves no second file: ${said.stderr.trim().split('\n')[0]}`);
+    // and a copy that isn't there is said, with its path
+    said = run([0], out, join(work, 'no-such-copy'));
+    check(said.status === 1 && said.stderr.includes('no-such-copy'), `a copy that isn't there: the program says so: ${said.stderr.trim()}`);
+
+    // a second program on the same host, which answers a game's pauses itself, and says no to one (host-check.c)
+    const hostCheck = buildNative([source, fileURLToPath(new URL('./host-check.c', import.meta.url)), ...MADE_UP.native.filter(file => !file.endsWith('native.c'))], exe('host-check'), MADE_UP);
+    const told = spawnSync(hostCheck, [join(work, 'waits.copy'), join(work, 'no-such-copy')], { encoding: 'utf8' });
+    const line = start => told.stdout.split('\n').find(each => each.startsWith(start))?.slice(start.length).trim();
+    check(told.status === 0 && line('missing copy read:') === '0' && line('missing copy said:') === 'yes' && line('copy read:') === '1, 5 bytes, problem after: no', `a program on the host: a copy that isn't there gives the game nothing and is said, and the copy that is there is read whole: ${line('copy read:')}`);
+    check(line('refused:') === 'yes, still paused after: 1' && line('frames that went on before the refusal:') === '2' && line('asked:') === '5', `a program on the host: it answers each pause itself, and one it says no to leaves the game paused there: ${line('refused:')}, asked ${line('asked:')} times`);
+    check(line('the same frame went on after:') === '2, paused after: 0', `a program on the host: the same frame then goes on from where it paused, through both of its pauses: ${line('the same frame went on after:')}`);
+    check(line('with no answer, frames went on:') === 'yes' && line('picture:') === 'yes', 'a program on the host: with nothing to fetch, a paused frame is just called again');
+
     // a game that goes deeper than its stack stops at the page below it, in its second frame
     const deep = buildNative([fileURLToPath(new URL('./deep.c', import.meta.url)), ...MADE_UP.native], exe('deep'), MADE_UP);
     writeFileSync(join(work, 'deep-buttons'), '0\n0\n0\n');
