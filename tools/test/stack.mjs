@@ -46,7 +46,7 @@ const HERE = fileURLToPath(new URL('./stack/', import.meta.url));
 const WORK = join(LOCAL, 'tmp', 'stack-test');
 const PROGRAM = join(HERE, 'leftovers.c'), ROUTINES = join(HERE, 'routines.s');
 const compiler = { name: 'agbcc', flags: ['-mthumb-interwork', '-O2', '-fprologue-bugfix'] };
-const FUNCTIONS = { Keep: 0x08000200, Push: 0x08000240, Inner: 0x08000280, Read: 0x080002C0, Copy: 0x08000300, Main: 0x08000740, Deep: 0x08000380, Through: 0x080003C0, Far: 0x08000400, Local: 0x08000440, Pass: 0x08000480, Wrap: 0x080004C0, Take: 0x08000600, Look: 0x08000640, Hand: 0x08000700, Again: 0x08000800, Top: 0x08000880, Hold: 0x08000A00, Field: 0x08000A40, Params: 0x08000C80, Pick: 0x08000AC0, Spare: 0x08000B00, Four: 0x08000B40, Wide: 0x08000B80, Wider: 0x08000C00 };
+const FUNCTIONS = { Keep: 0x08000200, Push: 0x08000240, Inner: 0x08000280, Read: 0x080002C0, Copy: 0x08000300, Main: 0x08000740, Deep: 0x08000380, Through: 0x080003C0, Far: 0x08000400, Local: 0x08000440, Pass: 0x08000480, Wrap: 0x080004C0, Take: 0x08000600, Look: 0x08000640, Hand: 0x08000700, Again: 0x08000800, Top: 0x08000880, Hold: 0x08000A00, Field: 0x08000A40, Params: 0x08000C80, Pick: 0x08000AC0, Spare: 0x08000B00, Four: 0x08000B40, Wide: 0x08000B80, Wider: 0x08000C00, Twice: 0x08000D00 };
 // those the cartridge has as the console's compiler builds the C, all but the routine in assembly
 const COMPILED = new Set(Object.keys(FUNCTIONS).filter(name => name !== 'Hand'));
 const NAMED = new Map([['gKept', 0x03000100], ['gOther', 0x03000104], ['gInner', 0x03000108], ['gDone', 0x0300010C], ['gOut', 0x03000110],
@@ -62,6 +62,8 @@ for (const [name, address] of [['gSplit', 0x0300014C], ['gFill', 0x03000150], ['
 // what Hold and Field are handed, and what they left (#2117)
 for (const [name, address] of [['gHeld', 0x03000164], ['gHoldLeft', 0x03000260], ['gFieldLeft', 0x03000278], ['gBox', 0x03000290], ['gPick', 0x03000168], ['gPickLeft', 0x030002A0],
   ['gSpared', 0x0300016C], ['gSpareLeft', 0x030002B8], ['gWider', 0x030002D0], ['gWide', 0x030002E8], ['gFour', 0x03000170]]) NAMED.set(name, address);
+// the two words Twice may keep the address of, and what it left (#2216)
+for (const [name, address] of [['gTwiceA', 0x03000300], ['gTwiceB', 0x03000304], ['gTwiceLeft', 0x03000308]]) NAMED.set(name, address);
 const STUBS = { Div: BIOS.Div, CpuSet: 0x08000518 }, SWI_OF = { Div: 6, CpuSet: 11 };
 const BIOS_FILE = join(REPO, 'kit', 'gba', 'c', 'lib', 'bios', 'bios.c');
 const biosCompiler = { name: 'agbcc', flags: ['-mthumb-interwork', '-O2'] };
@@ -74,7 +76,7 @@ const FAR_HERE = 0x03000400, FAR_BYTES = 0x100;
 const START = [0xE59F0008, 0xE1A0E00F, 0xE12FFF10, 0xEAFFFFFE, FUNCTIONS.Main + 1], BACK = 0x080000CC;
 // what's compared: the program's values, and the stack under Main's own frame, whose first push is the start's r4,
 // which no C gives
-const VALUES = { address: 0x03000100, bytes: 0x200 }, STACK = { address: 0x03007E00, bytes: 0xF4 };
+const VALUES = { address: 0x03000100, bytes: 0x220 }, STACK = { address: 0x03007E00, bytes: 0xF4 };
 
 let failed = 0;
 const check = (ok, what) => {
@@ -264,6 +266,13 @@ check(heldIn && holds?.regs?.[heldIn]?.unknown !== undefined, `the compiler keep
 check(theirLeft('gHoldLeft').includes(NAMED.get('gHeld')) && sameLeft(mine, 'gHoldLeft'), `mGBA's stack has the pointer Hold was handed, which Deep saved, and so has the Dreamport's: ${show(theirLeft('gHoldLeft'))}`);
 const noParams = await built_('no-params', { without: new Set(['params']) });
 check(!sameLeft(noParams, 'gHoldLeft') && noParams.gaps.length === 1 && noParams.gaps[0].startsWith('Hold') && sameLeft(noParams, 'gLocalLeft'), `without the parameter a register holds, it's missing, and listed: ${show(noParams.left('gHoldLeft'))}; ${noParams.gaps.join('; ')}`);
+// A local set in two places and kept in a register across a call (#2216): Twice's, the address of one of two words
+// by the seed, which the arithmetic can't say, as the paths to the call disagree
+const twices = map.functions.Twice?.calls.find(c => c.callee === 'Deep');
+const twiceIn = Object.keys(twices?.regs ?? {}).find(reg => twices.regs[reg].unknown !== undefined);
+check(twiceIn, `the compiler keeps Twice's local in a register its arithmetic can't follow at its call of Deep: ${JSON.stringify(twices?.regs)}`);
+check(theirLeft('gTwiceLeft').includes(NAMED.get('gTwiceB')) && sameLeft(mine, 'gTwiceLeft'), `mGBA's stack has the address Twice set the second time, which Deep saved, and so has the Dreamport's: ${show(theirLeft('gTwiceLeft'))}`);
+check(!sameLeft(noLocals, 'gTwiceLeft') && noLocals.gaps.some(gap => gap.startsWith('Twice ')), `without the local a register holds, it's missing, and listed: ${show(noLocals.left('gTwiceLeft'))}`);
 const fields = map.functions.Field?.calls.find(c => c.callee === 'Deep');
 const fieldIn = Object.keys(fields?.regs ?? {}).find(reg => fields.regs[reg].param === 'box');
 check(fieldIn && fields.regs[fieldIn].add === 8, `the compiler's assembly says Field holds its parameter with 8 added in ${fieldIn} at its call of Deep: ${JSON.stringify(fields?.regs?.[fieldIn])}`);

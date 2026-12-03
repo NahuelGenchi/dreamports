@@ -13,10 +13,10 @@
 // - A value that is a pointer in the C (a name's address, a pointer parameter, a pointer local) goes on the stack
 //   as gba_stack_address gives it, so a game that keeps some of the console's memory elsewhere says where the
 //   console has it.
-// - A register holds a local where the compiler's debugging records keep that local in it, the C assigns the local
-//   in one place only and never takes its address, the local is used at the call or after it, so it's alive there,
-//   and every instruction that can have written the register last before the call is on that assignment's lines,
-//   with the call on another line. A local of one or two bytes is none of them: agbcc's debugging records give no
+// - A register holds a local where the compiler's debugging records keep that local in it, the C sets the local only
+//   with = and never takes its address, the local is used at the call or after it, so it's alive there, and every
+//   instruction that can have written the register last before the call is on one of those assignments' lines, with
+//   the call on another line (#2216). A local of one or two bytes is none of them: agbcc's debugging records give no
 //   register for it.
 // - A function that isn't proven by the same bytes but starts as the original's does (`match` keeps which, in
 //   proofs.json's "starts") saves what the original's saves, so its pushes are written, and the registers it doesn't
@@ -127,7 +127,7 @@ const bare = node => {
 };
 
 // The locals of a function's body that a register can be taken to hold: for each register the debugging records keep
-// a four-byte local in, the local's name, whether it's a pointer, the lines of the one place the C assigns it, the
+// a four-byte local in, the local's name, whether it's a pointer, the lines of each place the C assigns it, the
 // stretch of the file where its name is the local, from its declaration to the end of its block, and where it's used.
 function heldLocals(body, info, text, file, fn = null) {
   const held = new Map(), all = [...everything(body)];
@@ -148,12 +148,15 @@ function heldLocals(body, info, text, file, fn = null) {
       else if (node.kind === 'CompoundAssignOperator' && isIt(kids(node)[0])) certain = false;
       else if (node.kind === 'UnaryOperator' && ['++', '--', '&'].includes(node.opcode) && isIt(kids(node)[0])) certain = false;
     }
-    const at = places[0]?.written;
-    // an assignment that ends in a macro's use counts where the use's closing bracket was found
-    if (!certain || places.length !== 1 || !at || at.file !== file || (at.endsInMacro && !at.closed)) continue;
+    // set in more than one place with = alone, as a script set where it starts and again where it restarts (#2216),
+    // the register holds its value where every instruction that can have written it last is on one of those places'
+    // lines, as for a parameter (#2117). An assignment that ends in a macro's use counts where the use's closing
+    // bracket was found
+    const at = places.map(place => place?.written);
+    if (!certain || !at.length || at.some(each => !each || each.file !== file || (each.endsInMacro && !each.closed))) continue;
     if (!held.has(reg)) held.set(reg, []);
     const uses = all.filter(node => node.kind === 'DeclRefExpr' && node.referencedDecl?.id === decl.id).map(ref => ref.written?.begin ?? ref.name_at?.offset).filter(at => at !== undefined);
-    held.get(reg).push({ name, pointer: isPointer(decl), lines: [{ from: lineOf(text, at.begin), to: lineOf(text, at.end) }], scope: { begin: declared.written.end, end: block.written.end }, uses });
+    held.get(reg).push({ name, pointer: isPointer(decl), lines: at.map(each => ({ from: lineOf(text, each.begin), to: lineOf(text, each.end) })), scope: { begin: declared.written.end, end: block.written.end }, uses });
   }
   // A parameter the debugging records keep in one register all through, which the C sets with = and nothing else, as
   // `if (rot == NULL) rot = &own;` does (#2117): the register holds its value wherever every instruction that can
