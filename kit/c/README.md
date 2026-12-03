@@ -49,7 +49,9 @@ Below each stack is a page of memory that nothing may read or write, which `paus
 
 The switch itself is [minicoro](https://github.com/edubart/minicoro)'s, in `minicoro.h`: version 0.2.0, the file as it is at that project's commit `ff5321d93fe2a3fb067a8dd97a37dd623337b9c0`, unchanged, SHA-256 `c4205e8db0a95456dfde9f73f071609c6d2cad2ebfd1d74ed0a9254f121caa2f`. Its author gives it as public domain or under MIT No Attribution, as the end of the file says, and either fits the kits' GPL-3.0-or-later. It has the instructions for x86_64, arm64, 32-bit ARM and RISC-V, and uses the system's own way where it has none. Only `pause.c` includes it, and only when it's built for a computer: nothing of it is in a game's WebAssembly, which is the same bytes as before.
 
-Tried so far on Linux on x86_64 with GCC and Clang, and built, not run, for Windows with MinGW. Apple's chip and Linux on ARM are next ([A launcher in C](../../docs/NATIVE-LAUNCHER.md)).
+`npm run test:c-kit` runs on Linux on an Intel chip in Check. Its checks of a build for a computer next to WebAssembly, which need no browser, also run by themselves as `npm run test:c-kit-computer`, on Linux on an ARM chip and on a Mac with Apple's chip, whose pages of memory are 16 KB, in the Game Boy Advance's workflow (`.github/workflows/gba.yml`). `pause.c` asks the system how big a page is and never takes 4 KB for granted. For Windows it's built with MinGW, not run.
+
+A build for a computer keeps a multiply and an add as two steps, each rounded (`-ffp-contract=off`, `COMPUTER_FLAGS` in [`tools/lib/c.mjs`](../../tools/lib/c.mjs)), as WebAssembly has them: an ARM chip and a newer Intel one can do both in one, rounded once, and Clang joins them unless told, which gives other last bits than the browser's. The test has a game of sums of products, shown and played to their last bits, that such a build fails.
 
 ## How it's built
 
