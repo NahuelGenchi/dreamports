@@ -148,13 +148,11 @@ test('a pull request starts a console\'s workflow for the console\'s own files, 
 });
 
 test('what only a build for a computer reads starts only the tests that build one', () => {
-  for (const file of COMPUTER_ONLY.filter(each => each !== 'kit/c/host.c')) {
+  for (const file of COMPUTER_ONLY) {
     assert.ok(repo.files.includes(file), file);
     assert.deepEqual(started(file), ['light: check', 'site: build', 'consoles: test:c-kit'], file);
     assert.deepEqual(pulled(file), [], file);
   }
-  // the file that will hold a computer's side, when it's made
-  assert.deepEqual(started('kit/c/host.c'), ['light: check', 'site: build', 'consoles: test:c-kit']);
   // each test they start builds a game for a computer, and no workflow that builds none starts on main
   const builds = target => [...target.reaches].some(file => file !== 'tools/lib/c.mjs' && (repo.text(file) ?? '').includes('buildNative('));
   assert.ok(builds(all.commands.find(({ run }) => run === 'npm run test:c-kit')));

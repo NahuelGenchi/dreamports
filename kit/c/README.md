@@ -21,7 +21,8 @@ Like the rest of the kits it's under [GPL-3.0-or-later](LICENSE), and nothing fr
 | `game.js` | The page's side: it loads the game's WebAssembly, hands it the copy, the save memory and the words, and plays sound on an audio thread of its own. A console's kit builds on it, and `loadGame` runs a game on a console with none |
 | `console.c` | A game on a console with no kit in C of its own: what the page calls to start it, run its frames, draw them and hear them |
 | `worklet.js` | That game's sound on its audio thread: the samples each frame made, played as they come |
-| `native.c` | That game on a computer: it plays a list of button presses, with the words of a start point if it's given them, and writes every frame, and its sound if asked, for tests |
+| `host.h`, `host.c` | What the page does for a game, on a computer, where there is no page: the player's copy from a file, the start point's words, the save memory in a file, and a frame called again while the game is paused partway through it ([The host on a computer](#the-host-on-a-computer)) |
+| `native.c` | That game on a computer, a small program on the host: it plays a list of button presses, with the words of a start point if it's given them, and writes every frame, and its sound if asked, for tests |
 
 ## A game on a console with no kit of its own
 
@@ -39,7 +40,7 @@ A console whose games come on discs, the PlayStation, the PlayStation 2 and the 
 
 `kit_disc_read(lba, count, from, size, to)` copies `count` sectors from `lba`, `size` bytes of each from byte `from` of the whole sector as the drive reads it: 2352 bytes on a CD, its sync at 0, its header at 12, a Mode 2 sector's subheader at 16 and data at 24, a Mode 1 sector's data at 16, and 2048 bytes on a DVD. What an ISO leaves out of a CD's sectors, their sync, header, subheader, EDC and ECC, is made again as the disc holds them. `kit_disc_kind()`, `kit_disc_sectors()`, `kit_disc_layer_break()` and `kit_disc_track(number)` give the disc's layout and table of contents, `kit_disc_q(lba, q)` the subchannel Q a CD's drive reads beside a sector, and `kit_disc_ahead(lba, count)` says the drive was told to seek there, so the page fetches those sectors between frames.
 
-How long the console's drive takes to seek and read, in the console's time, is the console's kit's to count: `kit_disc_read` gives the bytes at once, as far as the game can tell. When the page hasn't fetched them yet, the game pauses partway through its frame with `kit_pause()`, the page fetches them, and calls the frame again, which goes on from where it paused, so nothing the game sees depends on how fast the player's computer reads. That pause is the same Asyncify wait as `kit_wait_frame()`, so a disc is read from code that runs under `kit_run()`, which returns 0 when it paused partway: `game_step` then returns at once, doing nothing it does after a frame, and a console's kit does its own work before and after the frame only when `kit_frame_paused()` says the frame isn't paused. A game that reads a disc runs as WebAssembly only for now: the pause works on a computer, and what's missing there is the page's part, reading the sectors from the player's file ([A launcher in C](../../docs/NATIVE-LAUNCHER.md)).
+How long the console's drive takes to seek and read, in the console's time, is the console's kit's to count: `kit_disc_read` gives the bytes at once, as far as the game can tell. When the page hasn't fetched them yet, the game pauses partway through its frame with `kit_pause()`, the page fetches them, and calls the frame again, which goes on from where it paused, so nothing the game sees depends on how fast the player's computer reads. That pause is the same Asyncify wait as `kit_wait_frame()`, so a disc is read from code that runs under `kit_run()`, which returns 0 when it paused partway: `game_step` then returns at once, doing nothing it does after a frame, and a console's kit does its own work before and after the frame only when `kit_frame_paused()` says the frame isn't paused. A game that reads a disc runs as WebAssembly only for now: the pause works on a computer, and what's missing there is the page's part, reading the sectors from the player's file, which a program gives the host as its answer to a pause ([The host on a computer](#the-host-on-a-computer), [A launcher in C](../../docs/NATIVE-LAUNCHER.md)).
 
 ## Waiting on a computer
 
@@ -52,6 +53,25 @@ The switch itself is [minicoro](https://github.com/edubart/minicoro)'s, in `mini
 `npm run test:c-kit` runs on Linux on an Intel chip in Check. Its checks of a build for a computer next to WebAssembly, which need no browser, also run by themselves as `npm run test:c-kit-computer`, on Linux on an ARM chip and on a Mac with Apple's chip, whose pages of memory are 16 KB, in the Game Boy Advance's workflow (`.github/workflows/gba.yml`). `pause.c` asks the system how big a page is and never takes 4 KB for granted. For Windows it's built with MinGW, not run.
 
 A build for a computer keeps a multiply and an add as two steps, each rounded (`-ffp-contract=off`, `COMPUTER_FLAGS` in [`tools/lib/c.mjs`](../../tools/lib/c.mjs)), as WebAssembly has them: an ARM chip and a newer Intel one can do both in one, rounded once, and Clang joins them unless told, which gives other last bits than the browser's. The test has a game of sums of products, shown and played to their last bits, that such a build fails.
+
+## The host on a computer
+
+In the browser, `game.js` is what stands between the page and a game: it hands the game its copy, keeps its save, and calls its frames. On a computer `host.c` does that, and a program stands on it: the kits' own, which play a list of button presses for the tests (`native.c` here and the Game Boy Advance's), and later a launcher with a window. A game never includes `host.h`, and nothing of it is in a game's WebAssembly.
+
+| Function | What it does |
+| :--- | :--- |
+| `kit_host_copy(path)` | Reads the player's copy from a file and gives it to the game whole. A file that can't be read to its end, or that changes while it's read, gives the game nothing, never part of a copy |
+| `kit_host_start_point(words)` | Gives the game the words the page's address would give it |
+| `kit_host_save_at(path)` | Says which file keeps the save memory. It holds the cartridge's bytes and nothing else, so it's the file an emulator keeps |
+| `kit_host_saves()`, `kit_host_saves_lost()` | How many times the save was kept, and how many times it couldn't be |
+| `kit_host_frame(buttons, answer, with)` | Runs one frame, and while the game is paused partway through it, asks `answer` and calls the frame again. It gives back how many times, or -1 when `answer` couldn't, and then the next call goes on with the same frame |
+| `kit_host_problem()`, `kit_host_forget()` | What last went wrong, in words, with the file's path |
+
+**A save is always a whole save.** Each time the game writes its save memory, the bytes go to a second file beside the save, with `.tmp` after its name, are sent to the disk, and then take the first file's place in one step (`rename`, or `MoveFileEx` on Windows, where `rename` won't take a name that's in use). Whatever stops the program, the save file is the new save or the one before, never half of one. A second file left behind by a program that was stopped is never read as the save.
+
+**A pause is the program's to answer.** A game that waits for something partway through its frame, as one that reads its disc does, pauses with `kit_pause()`. `kit_host_frame` asks the program's `answer` each time, with whatever the program handed it, and calls the frame again. That is where reading a disc's sectors from a file goes, with nothing else of the loop to change. A program with nothing to fetch gives no `answer`, and the frame is just called again.
+
+Nothing in the host ends the program or prints: a function says what went wrong by what it gives back, so a launcher can tell the player in its own way. `npm run test:c-kit-computer` tries all of it on Linux on an Intel and an ARM chip and on a Mac.
 
 ## How it's built
 

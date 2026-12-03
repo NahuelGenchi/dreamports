@@ -99,6 +99,8 @@ on:
       - 'tools/twin.mjs'
       - '!kit/c/**/*.md'
       - '!kit/c/**/LICENSE'
+      - '!kit/c/host.c'
+      - '!kit/c/host.h'
       - '!kit/c/minicoro.h'
       - '!kit/c/native.c'
   schedule:
