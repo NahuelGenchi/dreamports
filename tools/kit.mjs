@@ -19,6 +19,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { CONSOLES, consoleOf } from './consoles.mjs';
 import { UPSTREAM, api as github } from './lib/github.mjs';
+import { createForge, issuesSearchUrlFor, loadForgeConfig } from './lib/forge.mjs';
 import { REPO } from './lib/paths.mjs';
 import { KIT, freeKitTasks, kitLabel, kitName, kitTaskName, kitTaskText, kitTaskTitle, kitsIn } from '../src/lib/kits.mjs';
 
@@ -36,13 +37,16 @@ export async function run(args, { api = github, folder = REPO, log = console.log
     log(check ? 'The table of kits is up to date everywhere it is.' : stale.length ? `Updated the table of kits in ${stale.join(', ')}.` : 'The table of kits was already up to date.');
     return 0;
   }
-  const { rest, repo = UPSTREAM, task, done, game, name, yes = false } = options(args);
+  const { rest, repo = UPSTREAM, task, done, game, name, yes = false, forge: tier = null } = options(args);
+  const chosenTier = tier || process.env.DREAMPORTS_FORGE || loadForgeConfig(folder).active;
+  const activeForge = api === github && chosenTier !== 'github' ? createForge({ folder, tier: chosenTier }) : null;
   let kits = null;
   try {
-    kits = readKits(repo, api);
+    kits = activeForge ? kitsIn(activeForge.listIssues({ state: 'open', labels: [KIT] })) : readKits(repo, api);
   } catch (error) {
-    if (task) throw new Error(`A kit's tasks need ${repo}'s issues, which couldn't be read: ${error.message}`);
-    log(`The kits' tasks need ${repo}'s issues, which couldn't be read: ${error.message}\n`);
+    const target = activeForge ? activeForge.repo : repo;
+    if (task) throw new Error(`A kit's tasks need ${target}'s issues, which couldn't be read: ${error.message}`);
+    log(`The kits' tasks need ${target}'s issues, which couldn't be read: ${error.message}\n`);
   }
   if (!rest.length) {
     if (task) throw new Error(`--task needs the console.\n${USAGE}`);
@@ -64,7 +68,7 @@ export async function run(args, { api = github, folder = REPO, log = console.log
   if (kit !== found) log(`${found.name} games are made on ${kitName(kit.name).replace(/^The/, 'the')}, in kit/${kit.id}/.\n`);
   if (!task) return show(kit, kits, folder, log);
   if (!done) throw new Error(`--task needs --done, what shows it's finished.\n${USAGE}`);
-  return open(kit, { task, done, game, yes, repo }, kits, api, log);
+  return open(kit, { task, done, game, yes, repo, activeForge }, kits, api, log);
 }
 
 // the consoles whose games are made on another console's kit, as the Game Boy's are on the Game Boy Color's (lib/c.mjs)
@@ -74,7 +78,7 @@ export const kitFolderOf = id => SHARED[id] ?? id;
 
 function options(args) {
   const found = { rest: [] };
-  const valued = { '--task': 'task', '--done': 'done', '--for': 'game', '--name': 'name', '--repo': 'repo' };
+  const valued = { '--task': 'task', '--done': 'done', '--for': 'game', '--name': 'name', '--repo': 'repo', '--forge': 'forge' };
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (valued[arg]) {
@@ -155,7 +159,7 @@ export function kitsTable(up = '', folder = REPO, repo = UPSTREAM) {
     const guide = ['README.md', 'c/README.md'].find(file => existsSync(join(folder, 'kit', kit, file)));
     const named = guide ? `[\`kit/${kit}/\`](${up}kit/${kit}/${guide})` : `\`kit/${kit}/\``;
     const where = !stand.inC ? 'Not started yet' : `${named}${kit === id ? '' : `, the ${CONSOLES[kit].name}'s`}`;
-    const tasks = `https://github.com/${repo}/issues?q=${encodeURIComponent(`is:issue state:open label:${kitLabel(kit)}`)}`;
+    const tasks = issuesSearchUrlFor(kitLabel(kit), { folder, repoOverride: repo !== UPSTREAM ? repo : null });
     return `| ${CONSOLES[id].name} | ${where} | [Open tasks](${tasks}) |`;
   });
   return ['| Console | Its kit | Help with it |', '| :--- | :--- | :--- |', ...rows].join('\n');
@@ -229,7 +233,7 @@ function show(found, kits, folder, log) {
 }
 
 // opens a Kit task issue, unless the kit has an open one of the same name
-function open(found, { task, done, game, yes, repo }, kits, api, log) {
+function open(found, { task, done, game, yes, repo, activeForge = null }, kits, api, log) {
   const title = kitTaskTitle(task);
   const same = kits.get(found.id)?.tasks.find(each => key(kitTaskName(each)) === key(kitTaskName({ title })));
   if (same) {
@@ -237,8 +241,15 @@ function open(found, { task, done, game, yes, repo }, kits, api, log) {
     return 0;
   }
   const body = kitTaskText({ kit: found.id, console: found.name, what: task, done, game });
+  const targetRepo = activeForge ? activeForge.repo : repo;
   if (!yes) {
-    log(`This would open "${title}" in ${repo}, for ${kitName(found.name).replace(/^The/, 'the')}:\n\n${body}\n\nNothing was opened: --yes opens it, once you have said yes.`);
+    log(`This would open "${title}" in ${targetRepo}, for ${kitName(found.name).replace(/^The/, 'the')}:\n\n${body}\n\nNothing was opened: --yes opens it, once you have said yes.`);
+    return 0;
+  }
+  if (activeForge) {
+    const issue = activeForge.createIssue({ title, body, labels: [KIT, kitLabel(found.id)] });
+    log(`Opened #${issue.number} on ${activeForge.id}: ${title}`);
+    log(`  npm run dp -- claim ${issue.number} --forge ${activeForge.id} takes it.`);
     return 0;
   }
   const issue = api(`repos/${repo}/issues`, { method: 'POST', body: { title, body } });

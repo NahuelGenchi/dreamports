@@ -41,11 +41,21 @@ export function bringNewest({ folder = REPO, here = () => null, fetch = fetchMai
     return ran.status === 0 ? ran.stdout.trim() : null;
   };
   const names = (said(['remote']) ?? '').split('\n').filter(Boolean);
-  const remote = ['upstream', 'origin'].find(name => names.includes(name));
-  if (!remote) return { state: 'unreached', why: 'this folder has no remote named upstream or origin' };
-  const failed = fetch(git, remote);
-  const main = `${remote}/main`, tip = said(['rev-parse', '--verify', '--quiet', main]);
-  if (failed || !tip) return { state: 'unreached', why: failed || `${remote} has no main` };
+  // Try remotes in 3-tier failover order: upstream/origin (GitHub) -> codeberg (Forgejo) -> rad (Radicle P2P)
+  const candidates = ['upstream', 'origin', 'codeberg', 'rad'].filter(name => names.includes(name));
+  if (!candidates.length) return { state: 'unreached', why: 'this folder has no remote named upstream or origin' };
+  let remote = null, failed = null, main = null, tip = null;
+  for (const candidate of candidates) {
+    failed = fetch(git, candidate);
+    const ref = `${candidate}/main`, foundTip = said(['rev-parse', '--verify', '--quiet', ref]);
+    if (!failed && foundTip) {
+      remote = candidate;
+      main = ref;
+      tip = foundTip;
+      break;
+    }
+  }
+  if (!remote || !tip) return { state: 'unreached', why: failed || `${candidates[0]} has no main` };
   if (git(['merge-base', '--is-ancestor', tip, 'HEAD']).status === 0) return { state: 'newest', main };
 
   const differs = path => (said(['diff', '--name-only', 'HEAD', tip, '--', path]) ?? '').split('\n').filter(Boolean);

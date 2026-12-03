@@ -87,6 +87,8 @@ int main(int argc, char **argv) {
   unsigned long held;
   while (fscanf(buttons, "%lu", &held) == 1) {
     dp_step((uint32_t)held);
+    // a game paused partway through its frame has what it waited for at once here: the same frame goes on (kit_pause)
+    while (kit_frame_paused()) dp_step((uint32_t)held);
     if (heard) {
       int count = (int)(floor_of((double)(played + 1) * step) - floor_of((double)played * step)), max = dp_sound_render_max();
       played++;

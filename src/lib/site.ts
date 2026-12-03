@@ -1,11 +1,29 @@
 import { getCollection, type CollectionEntry } from 'astro:content';
+import forgeConfig from '../../forge.json';
 
 export type Game = CollectionEntry<'games'>;
 export type Kind = Game['data']['kind'];
 
+interface ForgeTier {
+  id: string;
+  driver: string;
+  web?: string | null;
+  rid?: string | null;
+  seed?: string | null;
+}
+
+const forgeTiers = forgeConfig.tiers as ForgeTier[];
+const codebergTier = forgeTiers.find((t) => t.id === 'codeberg');
+const radicleTier = forgeTiers.find((t) => t.id === 'radicle');
+
 export const SUGGEST_URL =
   'https://github.com/NahuelGenchi/dreamports/issues/new?template=work-item.yml';
 export const SOURCE_URL = 'https://github.com/NahuelGenchi/dreamports';
+export const CODEBERG_URL = codebergTier?.web ?? 'https://codeberg.org/dreamports/dreamports';
+export const RADICLE_ID: string | null = radicleTier?.rid ?? null;
+export const RADICLE_URL: string | null =
+  radicleTier?.web ??
+  (radicleTier?.rid ? `https://app.radicle.xyz/nodes/${radicleTier.seed ?? 'iris.radicle.xyz'}/${radicleTier.rid}` : null);
 // The README's steps for making a Dreamport, which start from one sentence pasted into a coding agent (#141).
 export const MAKE_GUIDE_URL = `${SOURCE_URL}#make-a-dreamport`;
 export const OWNER_URL = 'https://nahuelgenchi.com/';

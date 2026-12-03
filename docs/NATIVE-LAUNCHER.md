@@ -1,0 +1,222 @@
+# A launcher in C, with no browser
+
+[Back to README](../README.md) · [The kits in C](../kit/c/README.md) · [The Dreamport standard](STANDARD.md) · [Written in: #2194](https://github.com/NahuelGenchi/dreamports/issues/2194)
+
+## In plain words
+
+Today a Dreamport plays in a web browser, from dreamports.net. [The goal](../README.md#the-goal) is the same launcher as an app on Linux, Windows, macOS and Android, and on older handhelds such as the Nintendo 3DS, the PSP and the PS Vita, where there is no browser to lean on and nothing to fetch from a server.
+
+This page is the plan for that app, written in C. Nothing here is built yet beyond a small trial. It answers five questions, each with one recommendation, and ends with the order of the work. Where something was tried, it says so and what was found; where it wasn't, it says that too.
+
+**Linux comes first**: x86_64 on a contributor's computer, with arm64 tried by a workflow. Windows on x64 and macOS on Apple's chip follow, then Android, then the handhelds. Each step of the plan below is done on Linux before any other system.
+
+A game's C doesn't change for any of this. What changes is what stands under it: the kit in C, and a new host in place of the page.
+
+## What the kit in C can't do on a computer today
+
+A game in C is built two ways already: to WebAssembly for the page, and for the computer it's on (`buildNative` in [`tools/lib/c.mjs`](../tools/lib/c.mjs)), which `npm run test:c-kit` holds to the same frames and samples. Three parts of the kit stopped that second build when this plan was written, each with the words "only as WebAssembly". The first is done since #2198:
+
+| Part | Where | Why it stops |
+| :--- | :--- | :--- |
+| Waiting from inside a function | [`kit/c/pause.c`](../kit/c/pause.c) | It leaned on Binaryen's Asyncify pass, which only WebAssembly has. Now the game runs on a stack of its own on a computer ([Waiting on a computer](../kit/c/README.md#waiting-on-a-computer)) |
+| Memory at the console's addresses | `kit_memory_keep` in [`kit/c/kit.c`](../kit/c/kit.c), `gba_console_memory` in [`kit/gba/c/memory.c`](../kit/gba/c/memory.c) | A computer's program doesn't choose its addresses, and the fold pass ([`tools/lib/wasm-fold.mjs`](../tools/lib/wasm-fold.mjs)) works on a module |
+| The player's disc | [`kit/c/disc.c`](../kit/c/disc.c) | It waits for the page to fetch sectors, with the same pause |
+
+Of the eight games with a version in C today, one uses the first two (Sonic Advance), and the PlayStation's and the Nintendo DS's kits run every game under `kit_run`.
+
+## 1. Waiting from inside a function
+
+`kit_wait_frame()`, `kit_pause()`, `kit_run()`, `kit_run_beside()` and `kit_wait_beside()` let a game's C stop in the middle of a function and go on from there later. On a computer that is a coroutine: the game runs on a stack of its own, and a wait switches back to the caller's stack.
+
+| Way | For | Against |
+| :--- | :--- | :--- |
+| **A stack of its own, switched by a few instructions of assembly** (as [minicoro](https://github.com/edubart/minicoro) does, MIT No Attribution or public domain, one header) | 15 ns for a turn and back in the trial. minicoro has x86_64, arm64 and 32-bit ARM, so every desktop, Android, the 3DS and the PS Vita. No threads, so the order things run in is fixed | A few lines of assembly per processor to keep, and the PSP's MIPS needs its own written |
+| The system's own: `swapcontext` on Linux, fibers on Windows | No assembly | `swapcontext` took 246 ns in the trial, a system call each switch, which matters for a sound processor run thousands of times a frame. macOS marks it deprecated, Android and the handhelds don't have it |
+| A thread for the game, handed the turn with a lock | Works anywhere with threads | The slowest, the hardest to keep exact, and the PSP's and 3DS's threads are few |
+
+**Recommendation: a stack of its own, switched in assembly, behind the same five functions.** Use minicoro rather than write the assembly again, with its one header kept in `kit/c/`. The kit keeps two coroutines, the game's and the second program's, as `pause.c` keeps two sets of saved values today.
+
+Why the frames stay the same: a wait happens only where the game's C calls one, never by a timer, so the order of every read and write is the same as with Asyncify. The trial found every frame and sample the same over 600 frames.
+
+**Main risk:** a game that uses more stack than the coroutine was given writes past it without a word. The stack gets a page with no access below it, so that stops the game at once, and its size is the kit's to choose per console (the trial used 1 MB).
+
+## 2. Console memory and address folding
+
+This is the hard one, and the trial changed the answer.
+
+A game of twins keeps every value where the console keeps it, **and keeps pointers in that memory as the console does, in 32 bits.** `struct Obj { struct Obj *next; ... }` at `0x03000010` is 4 bytes of pointer on the console and in WebAssembly. On a 64-bit computer the same C makes it 8 bytes, every value after it moves, and the game stops. The trial showed exactly that: mapped at the right addresses, the 64-bit build stopped in its first frames, as an 8-byte pointer written at `0x03000008` landed on the value at `0x0300000C`.
+
+So the question isn't only where the memory goes. It's also how big a pointer is.
+
+| Way | For | Against |
+| :--- | :--- | :--- |
+| Ask the system for memory at the console's address (`mmap` with `MAP_FIXED_NOREPLACE`, `VirtualAlloc`) and build the C as it is | Proven in the trial on 32-bit x86: every byte of the work memory the same as WebAssembly's over 600 frames. The fastest | Needs 32-bit pointers, so a 32-bit program. macOS has run none since 2019, and on Apple's chip the first 4 GB can't be mapped at all. The PlayStation's `0x80000000` and up is the kernel's on most 32-bit systems. A handheld's own program may already sit at those addresses: the default 32-bit Linux program sits at `0x08048000`, inside the Game Boy Advance's cartridge, and the trial had to link it elsewhere |
+| A base pointer around every access, in the game's C | Works on any computer | It changes every game's C, which this plan may not do, and #1558 already chose against a macro around every access |
+| **Let the tools do the base pointer: the game's own WebAssembly module, turned into C once more and built for the computer** ([wasm2c](https://github.com/WebAssembly/wabt), Apache-2.0, or [w2c2](https://github.com/turbolent/w2c2), MIT) | The module is the one `prove` already proved, with its 32-bit pointers, its folded addresses, its bytes turned round for the Nintendo 64 and its small floats flushed, all as they are today. Every address becomes "the module's memory plus this much", so it runs on any 64-bit or 32-bit computer. Nothing interprets anything while the game plays: it's compiled C. Tried in #2196: every byte the same as WebAssembly's, at about the speed of WebAssembly in Node | A second build step, and a debugger shows the made C, not the game's |
+| An interpreter for WebAssembly inside the launcher | One file per game for every system | Slow on a PSP, and not "the game in C" any more |
+
+**Recommendation: two ways to build a game, behind one way to call it.**
+
+1. **Built directly**, for a game that keeps its values in C's own variables: the host's compiler, the kit in C, coroutines for waits. This is what `buildNative` does now.
+2. **Built from its module**, for a game that keeps the console's memory at the console's addresses, and for every console whose addresses are folded (PlayStation, Nintendo 64, PlayStation 2, PSP, GameCube, Super Nintendo): `game.wasm`, as the site builds it, turned into C and built for the computer.
+
+Both give the same functions to the launcher (`dp_start`, `dp_step`, `dp_draw` and the rest, as [`kit/c/game.js`](../kit/c/game.js) calls them today), so the launcher doesn't know which it has.
+
+Mapping at the console's real addresses stays as a faster path for a 32-bit system where those addresses are free, once a game needs the speed. It isn't the base of the plan, since it can't work on macOS or on 64-bit Android.
+
+**Main risk:** the second way is tried on Linux on x86_64 only. If its speed on a handheld isn't enough, that console's games need the direct mapping there.
+
+### The module turned into C: wasm2c
+
+[#2196](https://github.com/NahuelGenchi/dreamports/issues/2196) tried both tools on Linux on x86_64, with the module of the same-memory test's program ([`tools/test/same-memory.mjs`](../tools/test/same-memory.mjs)): work memory at the console's addresses, pointers kept there in 32 bits, a function called through its address in the cartridge, and waits from inside functions. Each tool's C was built as a 64-bit program with GCC 15.2 and with Clang 21.1.
+
+**Both work.** All four programs gave every byte WebAssembly in Node gave over 600 frames: 5,266,800 bytes of sound, 92,160,000 of picture and 176,947,200 of work memory. Against a module with one wait a frame short, each found the difference at frame 354, in the picture and in the memory. The 64-bit problem is gone: the module's memory is one stretch the program asks the system for, and the console's `0x03000000` is that far into it.
+
+**The waits need nothing added.** The module already carries the Asyncify pass's own way of stopping and going on, and it runs as it is once it's C: `kit_wait_frame`, `kit_pause` and `kit_run_beside` all behaved as in Node, a pause partway through a frame was answered by the same 20 calls again, and no frame ended with the pass still busy. A module turned into C is never given a coroutine as well. Coroutines (question 1) are only for a game's C built directly.
+
+| | wasm2c | w2c2 |
+| :--- | :--- | :--- |
+| Whose it is | The WebAssembly group's own tools (wabt), with numbered releases; tried at 1.0.37 | One person's project, with no releases; tried at commit `bc3fd9a` |
+| Licence | Apache-2.0, for the tool and the few files it adds to a program | MIT |
+| Building the tool here | 5 seconds, with CMake and a C++ compiler | 2 seconds, with CMake and a C compiler |
+| The C it made of the 55 KB module | 937 KB, in 24 ms | 462 KB, in 16 ms |
+| Building that C | 1.5 s with GCC, 1.0 s with Clang | 1.4 s with GCC, 0.8 s with Clang |
+| The program, with the trial's host | 109 KB | 97 to 101 KB |
+| Frames a second, the best of three runs | 7,004 with GCC, 7,713 with Clang | 7,468 with GCC, 7,807 with Clang |
+| A read or write outside the module's memory | Stops the game, as a browser does: 4 GB of addresses kept for the module with nothing behind them. Where a system can't do that, a check on every access instead, which gave 5,667 frames a second | Not checked unless asked: it reads or writes whatever is there. With its checks on, 6,122 frames a second |
+| The names of the module's functions | As the page calls them: `w2c_game_dp_step` | Changed, with a number that depends on the module: `m4_gameExport7_dpX5Fstep` |
+| What its C needs | C99, and a system's way to keep addresses or catch a fault, for the fast path | C89, by design, for old systems and compilers |
+
+WebAssembly in Node ran the same program at 7,019 frames a second, so all of these are the same speed for a player: the console's 60 frames take under 1% of one processor. A second, made-up game that waits five calls deep, pauses partway and runs a second program beside itself ran at 195,000 to 244,000 frames a second from wasm2c, 299,000 to 353,000 from w2c2, 211,000 in Node and 266,000 to 346,000 built directly with a coroutine, from one run each, with every byte the same in all of them.
+
+**Recommendation: wasm2c.** Its speed and sizes are w2c2's within the noise of the measure. What decides it is what happens when a game goes wrong: a Dreamport stops where its original would have gone astray, as when it calls a function nobody has written yet, and a read outside the module's memory has to stop it the same way in the app as in the browser, not carry on with whatever was there. wasm2c does that by default, at full speed on a 64-bit system. It also has releases to pin, the group that writes WebAssembly's rules behind it, and names the launcher can call without a table.
+
+w2c2 stays the second choice for one case: a handheld whose compiler can't build wasm2c's C. It gave the same bytes, so the choice can change for one system without changing anything else.
+
+On other systems, by each project's own word and not tried here: wasm2c builds with MSVC, GCC and Clang, and keeps its 4 GB of addresses with `VirtualAlloc` on Windows and `mmap` on macOS and Linux; on a 32-bit system it checks each access instead. w2c2 names Windows, macOS and many older systems.
+
+## 3. The player's copy, disc and saves
+
+On the page, the game can't wait for a file, so `disc.c` pauses the frame partway until the page has the sectors. On a computer a file read is just a call.
+
+| Part | Recommendation | Why |
+| :--- | :--- | :--- |
+| **Cartridge** | Read the whole file, check its SHA-1 against the versions the game supports as the page does, and hand it to `dp_rom` | Nothing changes for the game |
+| **Disc, the reading** | Keep `disc.c` and its pause as they are. The launcher's loop does what the page does: after a step, if the game paused, read what `dp_disc_wanted` asks for from the file and call the step again | The game runs the very same code as in the browser, so nothing it sees can differ, and a local read is done before the next line runs. A straight read with no pause can come later, as a speed-up, once this is proven |
+| **Disc, the formats** | Carry the page's own readers in [`kit/copy/`](../kit/copy/README.md) into C one at a time: ISO and BIN with its `.cue` first, then CSO, then CHD | They are the project's own, small, and already give the bytes `prove` matched. [libchdr](https://github.com/rtissera/libchdr) (BSD 3-Clause) is the other way for CHD, at the cost of three libraries inside it |
+| **Saves** | The save memory's bytes in a file, `<game>.sav`, written to a second file and renamed over the first | The same bytes as the cartridge's, so a save moves between the app, the site and an emulator. The rename means a power cut never leaves half a save |
+| **Achievements and profile** | Kept on the device, with no server needed, and sent on only if the player asks ([Profiles on the device first](#profiles-on-the-device-first)) | The app plays, saves and earns achievements with no network for ever |
+
+**Main risk:** two devices unlocking offline and syncing later. Unlocks only ever add, so joining them is safe. Saves are different: the newest wins, and the older is kept beside it rather than lost.
+
+### Profiles on the device first
+
+**A profile is a folder on the device, and that's all the app needs.** Playing, saving and earning achievements work for ever with no network and no account, whether dreamports.net is up or not. Nothing in the app waits for a server.
+
+| Part | Plan |
+| :--- | :--- |
+| **What's kept** | The profile's name, its settings, each game's saves, and its achievements as a list that only ever grows: one line for each unlock, `{ game, id, timestamp }` |
+| **Moving it** | Export and import of the whole folder as one file, from the app's settings. A player can carry it to another device, or keep the folder in a synced folder of their own, with no help from any server |
+| **Earning one** | A function in the kit in C, beside `kit_save_write`, that a game calls with an achievement's id, as a JavaScript game calls [`/dreamports.js`](ACCOUNTS.md#for-a-game-dreamportsjs) today. The launcher writes the line and shows the trophy |
+| **The lists** | Each game's list of achievements comes inside its module's package, the same `{ id, title, description }` the site serves at `/achievements/<game>.json`, so titles show offline |
+| **Syncing, if the player wants it** | Off until the player turns it on. The server's address is a setting, `dreamports.net` unless changed. The server is the project's own Worker and its SQLite database ([Profiles and achievements](ACCOUNTS.md)), open source, so it can be run somewhere other than Cloudflare if that's ever needed |
+
+**The site's API can't be used by the app as it is.** A request that changes anything must come from the site's own pages, with the site's `Origin` and the browser's `__Host-dreamports` cookie (`worker/index.ts`). An app has neither. So syncing needs a way to sign in of its own on the Worker, which is new work:
+
+- The app opens the player's browser at the site's sign-in, and the site sends the result back to the app on the same computer (`127.0.0.1`). A device with no browser, such as a handheld, shows a short code to type on the site from a phone instead.
+- The Worker then gives the app a token of its own, kept in the database, that the player can see and take away from their profile page. It lets the app send and fetch that profile's achievements and nothing else.
+- The app needs a small HTTPS client in C for this, the only part of it that touches the network.
+
+**Left open on purpose:** because unlocks are kept as a list that only grows, another way to sync could be added later with no change to what's on the device, such as a relay nobody owns ([Nostr](https://github.com/nostr-protocol/nostr)), where the player's own key signs each line.
+
+## 4. The launcher and how games load
+
+### Window, picture, sound and controllers
+
+| Way | For | Against |
+| :--- | :--- | :--- |
+| **[SDL3](https://libsdl.org) (zlib licence) behind a small layer of the launcher's own** | One library gives the window, a 2D picture, its own GPU API for 3D (over Vulkan, Metal and Direct3D 12), sound, the keyboard and controllers with Xbox's layout known by name. It runs on Linux, Windows, macOS and Android, and lists ports for the PSP, the PS Vita and the 3DS, which Phase C has to try before leaning on them. Its licence fits both MIT and GPL-3.0-or-later | A system library to install to build. Its handheld ports are kept by fewer people |
+| SDL2 | The same, and older systems have it | In upkeep only; new work goes to SDL3 |
+| A backend written per system | Nothing to install | Six or more of everything to write and keep |
+
+**Recommendation: SDL3, with every call to it in one folder** (`launcher/host/`), so a handheld whose SDL port falls short gets a backend of its own without the launcher changing. A game hands the launcher a picture in memory and samples, exactly what the page gets today, so the first launcher needs only a 2D picture stretched to the window. A 3D game's draw list ([`docs/STANDARD.md`](STANDARD.md)) goes to **SDL3's GPU API** on desktops and Android, which draws with Vulkan, Metal or Direct3D 12 as the system has them. OpenGL ES 2 isn't the base: Apple has marked OpenGL as deprecated on macOS. It stays, or a handheld's own drawing does, only for the older handhelds, which have nothing newer.
+
+The launcher's own code is MIT, as the site's is. A program that holds a game's kit is GPL-3.0-or-later as a whole, as the kits are, which both licences allow.
+
+### How a game gets into the launcher
+
+The kit keeps its state in plain variables, one set for a whole program, so two games can't be linked into one program as they are.
+
+| Way | For | Against |
+| :--- | :--- | :--- |
+| **One module per game, loaded when it's chosen** (`.so`, `.dll`, `.dylib`), each with its own kit inside | A game is added or updated without a new launcher. The kit's variables need no change. A crash's cause is one file | The 3DS has no easy way to load one, and Apple's phones allow none |
+| Every game linked into the launcher | Works everywhere | Every name in every game and kit would need a prefix, and every new game means a new launcher |
+| One program per game, started by the launcher | No loading, no clashes, and it's what a handheld's homebrew does anyway | Starting a game leaves the launcher |
+| The module's WebAssembly, interpreted | One file for every system | See question 2 |
+
+**Recommendation: a module per game on desktops and Android, and a program per game on the handhelds, both built from the same source.** The launcher starts either through the same handful of functions. Whether the module was built directly or from the game's WebAssembly (question 2) is the build's business.
+
+**What the module tells the launcher, besides how to run it:** the copies it reads and the extras it has. A game can need more than one copy: Sonic Advance's Boost Mode needs the player's Sonic Advance 2 as well. So a module lists each copy it takes, whether the game needs it or only an extra does, and the versions it supports; and each extra, with its name, the copy it needs if any, and a way to turn it on and off. The launcher asks for the copies and draws the switches, as the page does.
+
+An extra written only in a game's JavaScript version isn't in the app until it's written in C too. The app shows the extras the module lists and no others.
+
+**Main risk:** keeping that handful of functions steady. It gets a version number from the first day, and the launcher refuses a module it doesn't know rather than guess.
+
+## 5. The order of the work
+
+Each line is one issue, small enough for one pull request, and each ends with a check that `npm run check` or a workflow runs.
+
+### Phase A: the kit in C runs the same on a computer
+
+1. **Try a game's module turned into C.** Done in #2196: wasm2c, with every byte the same and the waits working as they are ([The module turned into C](#the-module-turned-into-c-wasm2c)). What it had to settle: build the same-memory test's module with wasm2c or w2c2, run it on a computer, and compare frames and work memory with WebAssembly's. It also had to show that a module that waits runs as it is, by the Asyncify pass's own code, and it does.
+2. **Waits on a computer.** Done in #2198, on Linux on x86_64: `pause.c` runs a waiting game on a stack of its own, switched by minicoro, with a page below each stack that stops a game that overruns it, and `test:c-kit` holds a game that waits to the same frames and samples built both ways ([Waiting on a computer](../kit/c/README.md#waiting-on-a-computer)).
+3. **The trial's checks for arm64.** The same test on a Mac with Apple's chip and on Linux on ARM, after Linux on x86_64 passes, in the workflow that already tries the Game Boy Advance tools there, with floating point kept exact (`-ffp-contract=off`).
+4. **A host in C in place of the page.** `kit/c/host.c`: the copy, the start point's words, saves in files, the loop that answers a pause. `native.c` becomes a small program on top of it.
+5. **The disc from a file.** ISO and BIN with `.cue` first, read through the loop of step 4, with `test:ps1-kit`'s made-up disc played on a computer.
+6. **CSO and CHD from a file.** The page's readers carried into C, checked against the page's on the same made-up discs.
+7. **Build a game from its module.** `buildNative` learns the second way of question 2, with wasm2c at a pinned release, built by the tools as they build their other compilers, and picks it for a game that keeps the console's memory.
+8. **Every kit on a computer.** One console at a time, its own test built for the computer and held to its WebAssembly frames: Game Boy Advance, NES, Game Boy, Nintendo DS, then the PlayStation and on.
+9. **`prove` for a computer's build.** A version's proof can be run against the program as well as the page, so "the same as the original" is measured on what players run.
+
+### Phase B: a small launcher that plays, on Linux first, then Windows and macOS
+
+10. **The module's functions, written down and numbered.** One header, and the version check. It covers running the game, the copies it takes, needed or optional, and its extras and their switches.
+11. **A window that plays one game.** SDL3 on Linux: picture, sound in step with the frames, keyboard and an Xbox controller, a game named on the command line.
+12. **Sound that never drifts.** The page's audio thread, done again: samples asked for as the device wants them.
+13. **The player's copies.** Pick a file for each copy the module lists, check it, remember where it is, as the page does, and say which extras a missing optional copy leaves off.
+14. **Saves, settings and the profile's folder on disk.** Where each system keeps them, and the safe write.
+15. **The list of games.** A plain screen of what's installed, from each game's `entry.md`, with keyboard and controller, and each game's extras as switches.
+16. **Controls the player can change.** Keyboard and controller, each button, kept in the profile.
+17. **Light and dark.** The system's choice unless the player picks one, as on the site.
+18. **Built on three systems.** A workflow that builds the launcher and one game on Linux on x86_64 and arm64, then Windows on x64 and macOS on Apple's chip, and plays a recording in each with no window.
+
+### Phase C: packaging, the same comforts, and handhelds
+
+19. **Achievements on the device.** The kit's function for an unlock, the list that only grows, each game's list in its package, and the trophies in the app.
+20. **Export and import of a profile.** One file, from the app's settings.
+21. **Signing in from an app, on the Worker.** The browser's way back to `127.0.0.1`, the code for a device with no browser, and a token the player can take away.
+22. **Syncing, if the player turns it on.** The HTTPS client in C, the server's address as a setting, and unlocks joined from both sides.
+23. **Report a problem.** As the site's: what the game read at every frame of a visit and the save it started from, kept as a file, and sent to the site only when the player says so.
+24. **The asset viewer.** A game's pictures and sounds read from the player's copy, as the game's page shows them.
+25. **The launcher's look.** The site's cards, clips and settings, drawn in the app.
+26. **Packages.** An AppImage or Flatpak first, then a Windows installer and a signed macOS app.
+27. **Getting games, signed.** A game's module downloaded from a release, with no account. A module runs with everything the app can do, and nothing fences it in, so a hash from the same server isn't enough: each module carries an Ed25519 signature, the launcher has the project's public key built into it, and it refuses to load a module whose signature doesn't hold. The private key is kept off the servers that hand out the files.
+28. **Android.** Touch controls drawn as the page draws them.
+29. **PS Vita, then PSP, then 3DS.** One at a time, a program per game, starting with the Game Boy Advance's kit.
+30. **3D games.** The draw list to SDL3's GPU API on desktops and Android, and to OpenGL ES 2 or the handheld's own drawing on the older handhelds.
+
+**Later, and not planned here:** playing together online. The site has none yet either. Frames that come out the same on every device, which this plan is built on, are what it would need first.
+
+## What the trial found
+
+A small program in `.dreamports/tmp/native-proto/`, which isn't kept in the repository, on Linux on x86_64 with GCC 15.2 and Clang 21.1. It used two made-up programs and nobody's copy of any game. Each was built as WebAssembly the way the site builds a game, run in Node as the page runs it, and built for the computer with the trial's own `pause.c` and memory; then every byte of every frame was compared.
+
+| What | Result |
+| :--- | :--- |
+| A game that waits inside loops and five calls deep, pauses partway through a frame, and runs a second program beside itself, on x86_64, with GCC and with Clang, switched in assembly and by `swapcontext` | Every byte the same as WebAssembly's over 600 frames: 3,364,800 bytes of sound and 7,372,800 of picture, each of the three builds |
+| The same with one wait a frame short on the computer only | Found, at frame 32, so the comparison can fail |
+| A turn of the second program and back | 15 ns switched in assembly, 246 ns with `swapcontext` |
+| A Game Boy Advance program with its work memory at `0x02000000` and `0x03000000`, its cartridge at `0x08000000`, a list linked by pointers kept in that memory, and waits inside functions, as a 32-bit x86 program with memory mapped at those addresses | Every byte the same over 600 frames: 5,266,800 of sound, 92,160,000 of picture and 176,947,200 of work memory |
+| The same C as a 64-bit program, mapped at the same addresses | Stops in its first frames, as its pointers are 8 bytes |
+
+Not tried by this trial: arm64, Windows, macOS, a window and a disc. A module turned into C, and a game of twins with its `twins.h`, were tried after it, in #2196 ([The module turned into C](#the-module-turned-into-c-wasm2c)). The 32-bit program used no C library, as none of that size is installed on the computer it ran on.

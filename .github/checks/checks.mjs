@@ -16,6 +16,11 @@
 // node .github/checks/checks.mjs --write writes each console workflow's paths from the same answers, as GitHub decides
 // from them alone whether a workflow starts, and the tests (test.mjs, which npm run check runs) fail when a workflow's
 // paths aren't what this would write. --say <file>... prints what a change to those files would start.
+//
+// A console's workflow has two sets of paths (#2207). On main it starts on everything it reaches, shared code and all.
+// On a pull request it starts only on the console's own files (ownOf), as no pull request waits for it, and one change
+// to kit/c/ or tools/lib/ started all nine on three systems, 64 checks and up to 48 minutes of them, on every push.
+// What a shared change breaks on a Mac or on Windows shows on main, right after the merge, and every week.
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { posix } from 'node:path';
@@ -170,6 +175,18 @@ export const WORKFLOWS = {
 const EVERY_SYSTEM = ['kit/consoles.js', 'tools/lib/paths.mjs', 'tools/gba/windows.mjs'];
 const asksSystem = text => /\bprocess\.platform\b|\bwin32\b|\bdarwin\b/.test(text);
 
+// The files of kit/c/ that only a build for a computer reads: the program a game with no kit of its own runs as there,
+// and what switches a waiting game's stack. They start only what builds such a program (buildsForComputer), never an
+// emulator's tests, which read the game as WebAssembly. host.c is here for the day it's made.
+export const COMPUTER_ONLY = ['kit/c/native.c', 'kit/c/minicoro.h', 'kit/c/host.c'];
+const BUILDER = 'tools/lib/c.mjs';
+const builders = new WeakMap();
+// whether anything a target reaches builds a game for a computer, by calling the one function that does
+function buildsForComputer(target, repo) {
+  if (!builders.has(target)) builders.set(target, [...target.reaches].some(file => file !== BUILDER && /\bbuildNative\(/.test(repo.text(file) ?? '')));
+  return builders.get(target);
+}
+
 // A file that tests reach but that starts none of them, with why. Keep this short: each one is a risk taken on purpose.
 export const OWN_TESTS = {
   // prove, proofs and ready take from it only how a game's numbers are read, and new the table's row; the table itself,
@@ -210,7 +227,7 @@ const EVERYTHING = [...INSTALLED, '.github/workflows/check.yml', '.github/checks
 // what only the light part reads: the docs, the commands for coding agents, and GitHub's own files
 const LIGHT = ['docs/', 'tools/commands/', '.claude/', '.agents/', '.gemini/', '.github/', '.gitignore', '.gitattributes', 'LICENSE'];
 // the site's own files, which its build reads
-const SITE = ['src/', 'public/', 'worker/', 'astro.config.mjs', 'tsconfig.json', 'wrangler.jsonc'];
+const SITE = ['src/', 'public/', 'worker/', 'astro.config.mjs', 'tsconfig.json', 'wrangler.jsonc', 'forge.json'];
 
 const under = (file, paths) => paths.some(path => (path.endsWith('/') ? file.startsWith(path) : file === path));
 const isCode = file => /\.(?:mjs|js)$/.test(file);
@@ -343,7 +360,7 @@ export function targets(repo) {
   const workflows = Object.entries(WORKFLOWS).map(([name, { of, also = [] }]) => {
     const file = `.github/workflows/${name}`;
     const entries = workflowEntries(repo.text(file) ?? '', scripts);
-    return { workflow: name, of, reaches: near(entries, repo, of), served: false, everything: [...INSTALLED, file, ...also], games: false };
+    return { workflow: name, file, of, reaches: near(entries, repo, of), served: false, everything: [...INSTALLED, file, ...also], games: false };
   });
   return { commands, workflows };
 }
@@ -406,6 +423,7 @@ export function starts(file, target, repo) {
     // what every console's kit in C is built on starts the tests that build a game in C or serve one, and a kit for a
     // console nothing here knows starts everything
     if (!file.startsWith('kit/c/')) return true;
+    if (COMPUTER_ONLY.includes(file)) return buildsForComputer(target, repo);
     return read && !file.endsWith('.md') && !file.endsWith('/LICENSE');
   }
   if (file.startsWith('tools/')) {
@@ -455,41 +473,88 @@ export function partsFor(changed, repo, { commands } = targets(repo)) {
   return { parts, why };
 }
 
-/** The console workflows a change to these files starts, by their file's name. */
-export function workflowsFor(changed, repo, { workflows } = targets(repo)) {
-  return workflows.filter(workflow => changed.some(file => starts(file, workflow, repo))).map(({ workflow }) => workflow);
+/**
+ * Whether a pull request that changes a file starts a console's workflow: only when the file is the console's own, its
+ * workflow's file, its kit, its tools, its tests, its emulator's patch or its picture, and starts the workflow at all.
+ * A file that asks which system it runs on is no exception unless it's the console's, as tools/gba/windows.mjs is the
+ * Game Boy Advance's: one rule, and main tries the rest on every system as soon as they merge.
+ */
+export function ownOf(file, workflow, repo) {
+  const own = file === workflow.file || consolesOwning(file).some(id => workflow.of.includes(id));
+  return own && starts(file, workflow, repo);
 }
 
+/**
+ * The console workflows a change to these files starts, by their file's name: in a pull request, or with merged, once
+ * it's on main.
+ */
+export function workflowsFor(changed, repo, { workflows } = targets(repo), { merged = false } = {}) {
+  const begins = merged ? starts : ownOf;
+  return workflows.filter(workflow => changed.some(file => begins(file, workflow, repo))).map(({ workflow }) => workflow);
+}
+
+// a file that says and builds nothing, which a folder may hold and still stand for its files
+const DOCS = { '*.md': file => file.endsWith('.md'), LICENSE: file => posix.basename(file) === 'LICENSE' };
+const docOf = file => Object.keys(DOCS).find(kind => DOCS[kind](file)) ?? null;
+
 // The paths that start a workflow, for GitHub to read: every tracked file that starts it, with a folder standing for its
-// files when all of them do, so a new file in it starts the workflow too.
-export function pathsOf(workflow, repo) {
-  const set = new Set(repo.files.filter(file => starts(file, workflow, repo)));
+// files when all of them do, so a new file in it starts the workflow too and changes no workflow's file. A folder's docs
+// and license don't keep it from that: when none of a kind starts the workflow, the kind is left out again after the
+// folder, as GitHub reads a path that starts with ! (the last path a file matches decides). The same goes for a file
+// only a build for a computer reads. `begins` is what decides: starts for main, ownOf for a pull request.
+export function pathsOf(workflow, repo, begins = starts) {
+  const set = new Set(repo.files.filter(file => begins(file, workflow, repo)));
   // a file a script names that isn't there yet, or any more
-  for (const file of workflow.reaches) if (!repo.files.includes(file) && starts(file, workflow, repo)) set.add(file);
+  for (const file of workflow.reaches) if (!repo.files.includes(file) && begins(file, workflow, repo)) set.add(file);
   const tree = new Map();
   for (const file of repo.files) {
+    const kind = docOf(file) ?? (COMPUTER_ONLY.includes(file) ? 'apart' : 'code');
     for (let folder = posix.dirname(file); folder !== '.'; folder = posix.dirname(folder)) {
-      const counted = tree.get(folder) ?? { all: 0, started: 0 };
-      counted.all++;
-      if (set.has(file)) counted.started++;
+      const counted = tree.get(folder) ?? {};
+      const of = counted[kind] ??= { all: 0, started: 0, left: [] };
+      of.all++;
+      if (set.has(file)) of.started++;
+      else of.left.push(file);
       tree.set(folder, counted);
     }
   }
-  const whole = folder => tree.get(folder)?.all === tree.get(folder)?.started;
-  const paths = new Set();
+  // every file of its code starts the workflow, and of each kind of doc either all of them or none
+  const whole = folder => {
+    const { code, apart: _, ...docs } = tree.get(folder) ?? {};
+    return Boolean(code) && code.started === code.all && Object.values(docs).every(({ all, started }) => started === 0 || started === all);
+  };
+  const paths = new Set(), left = new Set();
   for (const file of set) {
     let top = null;
     for (let folder = posix.dirname(file); folder !== '.'; folder = posix.dirname(folder)) if (whole(folder)) top = folder;
     paths.add(top ? `${top}/**` : file);
+    if (!top) continue;
+    const { code: _, apart, ...docs } = tree.get(top);
+    for (const each of apart?.left ?? []) left.add(`!${each}`);
+    for (const [kind, { started }] of Object.entries(docs)) if (!started) left.add(`!${top}/**/${kind}`);
   }
-  return [...paths].sort();
+  return [...[...paths].sort(), ...[...left].sort()];
 }
 
-const PATHS = /^( {4}paths:\n)(?: {6}- .*\n)+/gm;
+/** Whether a file is under a workflow's paths, as GitHub reads them: the last path it matches decides. */
+export function covers(paths, file) {
+  let covered = false;
+  for (const path of paths) {
+    const not = path.startsWith('!');
+    const [, folder, kind] = /^!?(?:(.*?)\/\*\*)?(?:\/?(.*))?$/.exec(path);
+    const inside = folder === undefined || file.startsWith(`${folder}/`);
+    const matches = folder === undefined ? file === kind : inside && (!kind || DOCS[kind]?.(file));
+    if (matches) covered = !not;
+  }
+  return covered;
+}
 
-// a workflow's text with these paths as what starts it, on a pull request and on main
-export function withPaths(text, paths) {
-  return text.replace(PATHS, (_, head) => head + paths.map(path => `      - '${path}'\n`).join(''));
+const PATHS = /^( {2}(pull_request|push):\n(?: {4}(?!paths:).*\n)*? {4}paths:\n)(?: {6}- .*\n)+/gm;
+
+// a workflow's text with these paths as what starts it: `pull` on a pull request, and `main` once it's merged
+export function withPaths(text, pull, main = pull) {
+  const lines = paths => paths.map(path => `      - '${path}'\n`).join('');
+  return text.replace(PATHS, (_, head, on) => head + lines(on === 'push' ? main : pull));
 }
 
 /** Each console workflow whose paths aren't what the map gives, with what they should be. */
@@ -498,7 +563,7 @@ export function stalePaths(repo, { workflows } = targets(repo)) {
   for (const workflow of workflows) {
     const file = `.github/workflows/${workflow.workflow}`;
     const text = repo.text(file);
-    const fresh = withPaths(text, pathsOf(workflow, repo));
+    const fresh = withPaths(text, pathsOf(workflow, repo, ownOf), pathsOf(workflow, repo));
     if (fresh !== text) stale.push({ file, fresh });
   }
   return stale;
@@ -526,6 +591,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     for (const { part, run } of parts) console.log(`Check (${part}): ${run.split('\n').map(each => each.replace('npm run ', '')).join(', ')}`);
     const others = workflowsFor(rest, repo, all);
     console.log(others.length ? `Workflows: ${others.join(', ')}` : 'No console workflow.');
+    const merged = workflowsFor(rest, repo, all, { merged: true });
+    console.log(merged.length ? `On main, once merged: ${merged.join(', ')}` : 'No console workflow on main.');
   } else {
     let said;
     try {
