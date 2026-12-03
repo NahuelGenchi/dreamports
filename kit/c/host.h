@@ -17,6 +17,9 @@
  *  kit_host_forget() or the next thing that goes wrong. */
 const char *kit_host_problem(void);
 void kit_host_forget(void);
+/** Says what went wrong, for the host's own other files, such as the one that reads a disc (host-disc.h): `what`, the
+ *  file's `path` or "", and the system's number for why, or 0. */
+void kit_host_said(const char *what, const char *path, int reason);
 
 /**
  * Reads the player's copy from the file at `path` and gives it to the game, whole, as the page does before it starts

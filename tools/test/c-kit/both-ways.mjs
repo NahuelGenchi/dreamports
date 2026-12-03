@@ -5,14 +5,17 @@
 // doesn't have (../c-kit-computer.mjs). Everything played is made up: nothing from any game is in it.
 
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildNative, buildWasm, cKit } from '../../lib/c.mjs';
+import { C_BASE, buildNative, buildWasm, cKit } from '../../lib/c.mjs';
+import { openDisc } from '../../lib/read-copy.mjs';
 import { startingFiles } from '../../lib/new-game.mjs';
 import { CONSOLES } from '../../../kit/consoles.js';
 import { PALETTE_AT, RAM, START as NES_START, TIMER, madeUpNes } from '../made-up-nes.mjs';
 import { madeUpGb, numbersFor } from '../made-up-gb.mjs';
+import { madeUpPs2Disc, madeUpSound, toRaw } from '../made-up-disc.mjs';
+import { CD, cdScript, cdSoundScript, madeUpCdDisc, madeUpCdSoundDisc } from '../made-up-ps1.mjs';
 
 export const SEED = Number(process.env.SEED || 0x5EED);
 
@@ -35,32 +38,58 @@ export function random(seed) {
 export async function bothWaysChecks({ work, check, exe }) {
   // a game built for this computer and as WebAssembly, run in Node as the page runs it, a frame at a time with the same
   // buttons and start point: every frame's picture and every sound sample the same. Gives each frame's first word
-  async function bothWays({ what, name, source, kit, machine, cartridge, words, held, forComputer = source, differs = false }) {
+  // With `disc`, a file's path, the game is given that disc in place of a copy: the program for the computer reads it
+  // itself (kit/c/host-disc.c), and the WebAssembly is given its sectors as the page gives them (kit/c/game.js discOf),
+  // from the page's own reader (kit/copy/disc.js)
+  async function bothWays({ what, name, source, kit, machine, cartridge, words, held, forComputer = source, differs = false, disc = null, anySize = false }) {
     const step = machine.sound * (machine.frame[0] / machine.frame[1]);
-    writeFileSync(join(work, `${name}.copy`), cartridge);
+    if (!disc) writeFileSync(join(work, `${name}.copy`), cartridge);
     writeFileSync(join(work, `${name}-buttons`), `${held.join('\n')}\n`);
     const program = buildNative([forComputer, ...kit.native], exe(name), kit);
     // what the program says of its host as it ends (kit/c/native.c): frames that went on after a pause, and saves kept
-    const said = execFileSync(program, [join(work, `${name}.copy`), join(work, `${name}-buttons`), join(work, `${name}.out`), words, join(work, `${name}.sound`)], { encoding: 'utf8' });
+    const said = execFileSync(program, [disc ?? join(work, `${name}.copy`), join(work, `${name}-buttons`), join(work, `${name}.out`), words, join(work, `${name}.sound`)], { encoding: 'utf8' });
     const went = Number(/^(\d+) frames went on after a pause/m.exec(said)?.[1] ?? NaN);
     const frames = readFileSync(join(work, `${name}.out`)), heard = readFileSync(join(work, `${name}.sound`));
     const module = new WebAssembly.Module(readFileSync(await buildWasm([source, ...kit.sources], join(work, `${name}.wasm`), kit)));
     const nothing = () => {};
     const { exports: wasm } = new WebAssembly.Instance(module, { dreamports: { save_read: nothing, save_write: nothing } });
-    const at = wasm.dp_rom(cartridge.length);
-    new Uint8Array(wasm.memory.buffer, at, cartridge.length).set(cartridge);
+    const theirDisc = disc && await openDisc(disc);
+    // every run of sectors the game has asked for, read and handed over, until it asks for no more
+    let served = 0;
+    const serve = async () => {
+      for (let count; theirDisc && (count = wasm.dp_disc_wanted());) {
+        const bytes = await theirDisc.read(wasm.dp_disc_wanted_lba(), count);
+        new Uint8Array(wasm.memory.buffer, wasm.dp_disc_buffer(), bytes.length).set(bytes);
+        wasm.dp_disc_have();
+        served += count;
+      }
+    };
+    if (theirDisc) {
+      wasm.dp_disc(theirDisc.kind === 'cd' ? 1 : 2, theirDisc.sectors, theirDisc.layerBreak);
+      for (const t of theirDisc.tracks) wasm.dp_disc_track(t.number, { audio: 0, mode1: 1, mode2: 2 }[t.type], t.first, t.pregap, t.sectors);
+    } else {
+      const at = wasm.dp_rom(cartridge.length);
+      new Uint8Array(wasm.memory.buffer, at, cartridge.length).set(cartridge);
+    }
     const text = new TextEncoder().encode(words);
     const wordsAt = wasm.dp_start_point(text.length);
     new Uint8Array(wasm.memory.buffer, wordsAt, text.length).set(text);
     wasm.dp_start();
+    await serve();
     let frameAt = 0, soundAt = 0, wrongFrame = -1, wrongSound = -1, loudest = 0;
     const sizes = new Set(), firsts = [];
     const max = wasm.dp_sound_render_max();
     let again = 0;
-    held.forEach((buttons, n) => {
+    const paused = () => !!(wasm.waits_paused ?? wasm.dp_paused)?.();
+    for (const [n, buttons] of held.entries()) {
+      // a game left paused as it started, for its disc's first sectors, goes on in its first frame
+      if (paused()) again++;
       wasm.dp_step(buttons);
-      // a game paused partway through its frame is called again, as the page calls it once it has what the game waits for
-      while (wasm.waits_paused?.()) {
+      // a game paused partway through its frame is called again, as the page calls it once it has what the game waits
+      // for: at once for a game that waits for nothing, and once its sectors are there for one that reads a disc
+      for (;;) {
+        await serve();
+        if (!paused()) break;
         again++;
         wasm.dp_step(buttons);
       }
@@ -80,7 +109,8 @@ export async function bothWaysChecks({ work, check, exe }) {
       for (let i = 0; i < width * height && wrongFrame < 0; i++) if (frames.readUInt32LE(frameAt + 8 + i * 4) !== theirs[i]) wrongFrame = n;
       firsts.push(frames.readUInt32LE(frameAt + 8));
       frameAt += 8 + width * height * 4;
-    });
+    }
+    await theirDisc?.close();
     // built for the computer from C written wrong on purpose, the difference has to be found
     if (differs) {
       check(wrongFrame >= 0 && wrongSound >= 0, `${what}: is found, the picture from frame ${wrongFrame} and the sound from frame ${wrongSound}`);
@@ -88,8 +118,8 @@ export async function bothWaysChecks({ work, check, exe }) {
     }
     check(wrongFrame < 0 && frameAt === frames.length, `${what}: its ${held.length} frames are the same built for this computer and as WebAssembly${wrongFrame < 0 ? '' : `, but not frame ${wrongFrame}`}`);
     check(wrongSound < 0 && soundAt === heard.length, `${what}: and so is every sound sample, ${soundAt / 4} of them${wrongSound < 0 ? '' : `, but not at frame ${wrongSound}`}`);
-    check(sizes.size === 1 && sizes.has(machine.screen.join(' by ')), `${what}: at the console's screen, ${[...sizes].join(', ')}`);
-    return { frames, firsts, loudest, again, went };
+    if (!anySize) check(sizes.size === 1 && sizes.has(machine.screen.join(' by ')), `${what}: at the console's screen, ${[...sizes].join(', ')}`);
+    return { frames, firsts, loudest, again, went, served };
   }
 
   // a game on a console with no kit in C of its own, on the base alone: the made-up console's test game (made-up-game.c)
@@ -287,5 +317,128 @@ export async function bothWaysChecks({ work, check, exe }) {
     const { firsts } = await bothWays({ what: `the ${machine.name} starting point`, name: `start-${id}`, source: start, kit: GB, machine, cartridge: rom, words: 'proof', held });
     const wrong = held.findIndex((buttons, n) => firsts[n] !== (buttons ? pressed : plain));
     check(wrong < 0, `the ${machine.name} starting point: ${colour ? 'blue, and green' : 'light, and dark'} while a button is held${wrong < 0 ? '' : `, but not frame ${wrong}`}`);
+  }
+
+  // The player's disc from a file (kit/c/host-disc.c), next to the page's own reader (kit/copy/disc.js): a small
+  // program opens each made-up disc as a program for a computer does and writes its sectors as the drive reads them
+  // (disc-read.c), and the same file is read as the page reads it. What the game is told of the disc, and every byte
+  // of every sector, has to be the same, the sync, header, subheader, EDC and ECC an ISO leaves out among them
+  console.log('\nThe player\'s disc from a file, on a computer and as the page reads it');
+  {
+    const base = name => join(C_BASE, name), discs = join(work, 'discs');
+    mkdirSync(join(discs, 'tracks'), { recursive: true });
+    const reader = buildNative([fileURLToPath(new URL('./disc-read.c', import.meta.url)), base('kit.c'), base('pause.c'), base('disc.c'), base('host.c'), base('host-disc.c')], exe('disc-read'), { folders: [C_BASE] });
+    const read = (path, runs = []) => {
+      const out = join(work, 'disc-read.out');
+      const ran = spawnSync(reader, [path, out, ...runs.flat().map(String)], { encoding: 'utf8' });
+      const lines = start => ran.stdout.split('\n').filter(line => line.startsWith(start)).map(line => line.slice(start.length).trim());
+      return { status: ran.status, found: Number(lines('found:')[0]), problem: lines('problem:')[0] ?? null, kind: lines('kind:')[0], sectors: Number(lines('sectors:')[0]), layerBreak: Number(lines('layer break:')[0]), tracks: lines('track:'), bytes: () => readFileSync(out) };
+    };
+    // a disc whole, in runs of 97 sectors so runs start and end partway through whatever the file keeps
+    const whole = sectors => Array.from({ length: Math.ceil(sectors / 97) }, (_, n) => [n * 97, 97]);
+    const same = async (what, path, runs = null) => {
+      const theirs = await openDisc(path);
+      const ours = read(path, runs ?? whole(theirs.sectors));
+      const tracks = theirs.tracks.map(t => `${t.number} ${t.type} ${t.first} ${t.pregap} ${t.sectors}`);
+      const layout = ours.found === 1 && ours.kind === theirs.kind && ours.sectors === theirs.sectors && ours.layerBreak === theirs.layerBreak && ours.tracks.join('; ') === tracks.join('; ');
+      const pieces = [];
+      for (const [lba, count] of runs ?? whole(theirs.sectors)) pieces.push(Buffer.from(await theirs.read(lba, count)));
+      await theirs.close();
+      const expected = Buffer.concat(pieces), got = ours.found === 1 ? ours.bytes() : Buffer.alloc(0);
+      let differs = -1;
+      if (!expected.equals(got)) for (differs = 0; differs < expected.length && expected[differs] === got[differs];) differs++;
+      const size = theirs.kind === 'cd' ? 2352 : 2048;
+      check(layout, `${what}: the game is told the same of it, a ${theirs.kind} of ${theirs.sectors.toLocaleString('en-US')} sectors, ${tracks.join('; ')}${layout ? '' : `, but on the computer ${ours.kind} ${ours.sectors}, ${ours.tracks.join('; ')} ${ours.problem ?? ''}`}`);
+      check(differs < 0, `${what}: ${(expected.length / size).toLocaleString('en-US')} sectors read are the same, ${expected.length.toLocaleString('en-US')} bytes${differs < 0 ? '' : `, but not sector ${Math.floor(differs / size)}, at its byte ${differs % size}`}`);
+      return { theirs, ours };
+    };
+    const put = (name, bytes) => { writeFileSync(join(discs, name), bytes); return join(discs, name); };
+    const fill = (bytes, seed) => { for (let i = 0, x = seed; i < bytes.length; i++) bytes[i] = (x = (Math.imul(x, 1103515245) + 12345) >>> 0) >>> 24; return bytes; };
+
+    // an ISO of a PlayStation's CD, whose sectors are made again as Mode 2 Form 1, and of any other, as Mode 1
+    const iso = madeUpPs2Disc({ console: 'ps1', sectors: 200, files: { 'DATA.BIN': fill(Buffer.alloc(60000), 7) } });
+    await same('an ISO of a PlayStation\'s CD', put('ps1.iso', iso));
+    const plain = Buffer.from(iso);
+    plain.fill(0x20, 16 * 2048 + 8, 16 * 2048 + 40);
+    plain.write('MADE UP', 16 * 2048 + 8);
+    await same('an ISO of another console\'s CD', put('plain.iso', plain));
+    // a BIN by itself, in each mode, and a BIN with its .cue
+    await same('a BIN in Mode 2 with no .cue', put('mode2.bin', toRaw(iso, 2)));
+    await same('a BIN in Mode 1 with no .cue', put('mode1.bin', toRaw(plain, 1)));
+    for (const [what, name, made] of [['the PlayStation test\'s disc, a BIN and its .cue', 'made-up-cd', await madeUpCdDisc('made-up-cd')], ['the PlayStation test\'s disc with XA sound and a track of audio', 'made-up-cd-sound', await madeUpCdSoundDisc('made-up-cd-sound')]]) {
+      put(`${name}.bin`, made.bin);
+      await same(what, put(`${name}.cue`, made.cue));
+    }
+    // a .cue of every kind of track it can name, in three files, one in a folder beside it: data kept as 2048 bytes a
+    // sector in each mode, Mode 2 kept without its sync and header, and as Form 2's 2324, sound with a pregap the file
+    // keeps and one it doesn't, a gap after a track, and sound kept with its bytes the other way round
+    put('kinds-data.bin', Buffer.concat([iso.subarray(0, 40 * 2048), toRaw(iso.subarray(0, 30 * 2048), 2).subarray(0, 30 * 2352).filter((_, i) => i % 2352 >= 16), fill(Buffer.alloc(20 * 2324), 11)]));
+    put('tracks/kinds-sound.bin', madeUpSound(90));
+    put('kinds-swapped.bin', madeUpSound(25).swap16());
+    const msf = n => [Math.floor(n / 4500), Math.floor(n / 75) % 60, n % 75].map(part => String(part).padStart(2, '0')).join(':');
+    const kinds = put('kinds.cue', [
+      'FILE "kinds-data.bin" BINARY', '  TRACK 01 MODE1/2048', '    INDEX 01 00:00:00', '  TRACK 02 MODE2/2336', `    INDEX 01 ${msf(40)}`, '  TRACK 03 MODE2/2324', `    INDEX 01 ${msf(70)}`, '    POSTGAP 00:00:10',
+      'FILE "tracks/kinds-sound.bin" BINARY', '  TRACK 04 AUDIO', '    PREGAP 00:02:00', '    INDEX 00 00:00:00', `    INDEX 01 ${msf(30)}`, '  TRACK 05 AUDIO', `    INDEX 01 ${msf(60)}`,
+      'file kinds-swapped.bin motorola', '  track 06 audio', '    index 01 00:00:00', ''].join('\r\n'));
+    const { theirs } = await same('a .cue of every kind of track, in three files', kinds);
+    check(theirs.tracks.length === 6 && theirs.tracks[3].pregap === 180 && theirs.tracks[2].sectors === 30, `a .cue of every kind of track: six tracks, the fourth with a pregap of 180 sectors, 150 the file doesn't keep and 30 it does, and the third with the gap after it: ${JSON.stringify(theirs.tracks[3])}`);
+
+    // a DVD, and one of two layers and more than 4 GB, as a file with nothing behind most of it: the sectors where it
+    // starts, each side of 4 GB, where its second layer starts, and its last ones
+    await same('an ISO of a DVD', put('dvd.iso', madeUpPs2Disc({ dvd: true, sectors: 1200, files: { 'DATA.BIN': fill(Buffer.alloc(300000), 3) } })));
+    const big = join(discs, 'big.iso'), SECTORS = 2400000, GB4 = 2 ** 32 / 2048;
+    const disc = madeUpPs2Disc({ dvd: true, sectors: SECTORS, path: big });
+    for (const lba of [GB4 - 2, GB4 - 1, GB4, GB4 + 1, GB4 + 5000, SECTORS - 3, SECTORS - 1]) disc.place(lba, fill(Buffer.alloc(2048), lba));
+    // the file system keeps only what was written, or the disc isn't tried: it would take 4.9 GB
+    const taken = statSync(big).blocks * 512;
+    if (taken > 2 ** 28) console.log(`  not tried: a disc of more than 4 GB, as this file system keeps all ${(taken / 2 ** 30).toFixed(1)} GB of it`);
+    else {
+      const far = await same('an ISO of a DVD of more than 4 GB', big, [[0, 40], [GB4 - 4, 12], [GB4 + 4998, 4], [SECTORS - 4, 9]]);
+      const got = far.ours.bytes(), at = (40 + 4) * 2048, wanted = fill(Buffer.alloc(2048), GB4);
+      check(statSync(big).size > 2 ** 32 && got.subarray(at, at + 2048).equals(wanted), `an ISO of a DVD of more than 4 GB: ${(statSync(big).size / 2 ** 30).toFixed(1)} GB, and the sector at 4 GB is the one written there, not one from the file's start`);
+    }
+    rmSync(big, { force: true });
+
+    // what isn't opened: a file a .cue names by a path that leaves its folder, though the file is there to be read
+    put('../outside.bin', toRaw(iso, 2));
+    for (const [what, name] of [['with ..', '../outside.bin'], ['with .. after a folder', 'tracks/../../outside.bin'], ['from the top of the computer', join(work, 'outside.bin')], ['with a drive\'s letter', 'C:\\outside.bin'], ['with .. and the other slash', '..\\outside.bin']]) {
+      const cue = put('leaves.cue', `FILE "${name}" BINARY\r\n  TRACK 01 MODE2/2352\r\n    INDEX 01 00:00:00\r\n`);
+      const ours = read(cue, [[0, 1]]), theirs = await openDisc(cue);
+      await theirs?.close();
+      check(ours.found === -1 && /isn't beside it/.test(ours.problem ?? '') && (theirs === null || name.includes(':\\') || name.startsWith('..\\')), `a .cue that names a file ${what} is refused, and the file is never opened: ${ours.problem}`);
+    }
+    // and beside it, the same file is read
+    put('beside.bin', toRaw(iso, 2));
+    const beside = read(put('beside.cue', 'FILE "beside.bin" BINARY\r\n  TRACK 01 MODE2/2352\r\n    INDEX 01 00:00:00\r\n'), [[0, 1]]);
+    check(beside.found === 1 && beside.sectors === 200, 'a .cue that names the same file beside it is read');
+    // a .cue whose file has gone, a file that isn't a disc, and the kinds that aren't read yet
+    let ours = read(put('gone.cue', 'FILE "gone.bin" BINARY\r\n  TRACK 01 MODE2/2352\r\n    INDEX 01 00:00:00\r\n'));
+    check(ours.found === -1 && ours.problem?.includes('gone.bin'), `a .cue whose file has gone is said: ${ours.problem}`);
+    ours = read(put('nothing.bin', fill(Buffer.alloc(70000), 5)));
+    check(ours.found === 0 && ours.problem === null, 'a file that isn\'t a disc is no disc, and nothing is said to be wrong, so a program can read it as a cartridge\'s copy');
+    ours = read(put('packed.chd', Buffer.concat([Buffer.from('MComprHD'), Buffer.alloc(200)])));
+    check(ours.found === -1 && /isn't read on a computer yet/.test(ours.problem ?? ''), `a CHD is said not to be read yet: ${ours.problem}`);
+  }
+
+  // The PlayStation's kit reading a disc, on a computer and as WebAssembly: the two made-up discs test:ps1-kit proves
+  // against the console's emulator, with the same Dreamport (../ps1-kit/cd.c). The first gives the drive a script of
+  // commands and draws every answer and each sector's sum; the second streams XA sound and plays a track of audio.
+  // Every frame's picture and every sample of sound has to be the same
+  console.log('\nA game that reads its disc, on a computer and as WebAssembly');
+  {
+    const PS1 = cKit('ps1'), machine = CONSOLES.ps1, hex = value => `0x${value.toString(16).toUpperCase()}`;
+    const game = readFileSync(fileURLToPath(new URL('../ps1-kit/cd.c', import.meta.url)), 'utf8');
+    const written = (name, script) => {
+      const source = join(work, `${name}.c`);
+      writeFileSync(source, game.replace('@SCRIPT@', script.map(hex).join(', ')).replace(/@([A-Z_]+)@/g, (_, key) => hex(CD[key])));
+      return source;
+    };
+    const held = Array.from({ length: 300 }, () => 0);
+    for (const [what, name, script] of [['the PlayStation test\'s disc', 'made-up-cd', cdScript()], ['the PlayStation test\'s disc with XA sound and a track of audio', 'made-up-cd-sound', cdSoundScript()]]) {
+      const played = await bothWays({ what, name: `disc-${name}`, source: written(`disc-${name}`, script), kit: PS1, machine, words: 'proof', held, disc: join(work, 'discs', `${name}.cue`), anySize: true });
+      check(played.served > 0 && played.again > 0 && played.went === played.again, `${what}: the game asked for ${played.served} sectors, paused partway through a frame ${played.again} times as WebAssembly until the page gave them, and ${played.went} times on the computer, where they come from the file`);
+      if (name === 'made-up-cd-sound') check(played.loudest > 50, `${what}: its sound is heard, as loud as ${played.loudest} of the proof tools' steps`);
+      else check(new Set(played.firsts).size > 1, `${what}: its picture changes as the drive answers`);
+    }
   }
 }

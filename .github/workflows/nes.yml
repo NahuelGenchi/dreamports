@@ -92,6 +92,8 @@ on:
       - 'tools/untouched.mjs'
       - '!kit/c/**/*.md'
       - '!kit/c/**/LICENSE'
+      - '!kit/c/host-disc.c'
+      - '!kit/c/host-disc.h'
       - '!kit/c/host.c'
       - '!kit/c/host.h'
       - '!kit/c/minicoro.h'

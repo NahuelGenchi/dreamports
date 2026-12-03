@@ -155,9 +155,12 @@ export function cKit(id) {
   const base = name => join(C_BASE, name);
   // the player's disc, for a console whose games come on one (disc.h)
   const disc = CONSOLES[id].disc ? [base('disc.c')] : [];
+  // and what reads it from a file on a computer, where the page reads it in the browser (host-disc.h), with the word
+  // that tells the program for a computer it has one
+  const hostDisc = CONSOLES[id].disc ? [base('host-disc.c')] : [], computerFlags = CONSOLES[id].disc ? ['-DKIT_DISC'] : [];
   if (own && !own.header) {
     const sources = [base('kit.c'), base('pause.c'), base('libc.c'), ...disc, ...own.sources.map(name => join(own.folder, name))];
-    return { id, own: true, folders: [C_BASE, own.folder, ...(own.includes ?? []).map(name => join(own.folder, name))], trees: (own.trees ?? []).map(name => join(own.folder, name)), sources, native: [...sources.filter(f => !f.endsWith('libc.c')), base('host.c'), join(own.folder, 'native.c')], twinFlags: own.twinFlags ?? [], checkFlags: own.checkFlags ?? [], neverWait: (own.neverWait ?? []).map(name => join(own.folder, name)) };
+    return { id, own: true, folders: [C_BASE, own.folder, ...(own.includes ?? []).map(name => join(own.folder, name))], trees: (own.trees ?? []).map(name => join(own.folder, name)), sources, native: [...sources.filter(f => !f.endsWith('libc.c')), base('host.c'), ...hostDisc, join(own.folder, 'native.c')], computerFlags, twinFlags: own.twinFlags ?? [], checkFlags: own.checkFlags ?? [], neverWait: (own.neverWait ?? []).map(name => join(own.folder, name)) };
   }
   // console.h, written where the tools keep what they make, once it says something new
   const made = join(LOCAL, 'c', id);
@@ -168,10 +171,10 @@ export function cKit(id) {
   }
   if (own) {
     const sources = [base('kit.c'), base('pause.c'), base('libc.c'), ...disc, ...(own.generalPage ? [base('console.c')] : []), ...own.sources.map(name => join(own.folder, name))];
-    return { id, own: true, folders: [C_BASE, made, own.folder, ...(own.includes ?? []).map(name => join(own.folder, name))], trees: (own.trees ?? []).map(name => join(own.folder, name)), sources, native: [...sources.filter(f => !f.endsWith('libc.c')), base('host.c'), base('native.c')], twinFlags: own.twinFlags ?? [], checkFlags: own.checkFlags ?? [], gameFlags: own.gameFlags ?? [], neverWait: (own.neverWait ?? []).map(name => join(own.folder, name)) };
+    return { id, own: true, folders: [C_BASE, made, own.folder, ...(own.includes ?? []).map(name => join(own.folder, name))], trees: (own.trees ?? []).map(name => join(own.folder, name)), sources, native: [...sources.filter(f => !f.endsWith('libc.c')), base('host.c'), ...hostDisc, base('native.c')], computerFlags, twinFlags: own.twinFlags ?? [], checkFlags: own.checkFlags ?? [], gameFlags: own.gameFlags ?? [], neverWait: (own.neverWait ?? []).map(name => join(own.folder, name)) };
   }
   const sources = [base('kit.c'), base('pause.c'), base('libc.c'), ...disc, base('console.c')];
-  return { id, own: false, folders: [C_BASE, made], sources, native: [base('kit.c'), base('pause.c'), ...disc, base('console.c'), base('host.c'), base('native.c')], twinFlags: [] };
+  return { id, own: false, folders: [C_BASE, made], sources, native: [base('kit.c'), base('pause.c'), ...disc, base('console.c'), base('host.c'), ...hostDisc, base('native.c')], computerFlags, twinFlags: [] };
 }
 
 /** How every build of a game's C works it out, the function check's too (../gba/twin.mjs): made fast the same way, and
@@ -670,10 +673,10 @@ export async function withWaits(module, neverWait = []) {
 export const COMPUTER_FLAGS = ['-ffp-contract=off'];
 
 /** Builds `sources` (paths of .c files) to the program `out` for this computer, with its C compiler ($CC, or cc), with
- *  the kit's `folders` to include it from. */
-export function buildNative(sources, out, { folders }) {
+ *  the kit's `folders` to include it from, and what else the kit asks of such a build, `computerFlags` (cKit). */
+export function buildNative(sources, out, { folders, computerFlags = [] }) {
   const compiler = process.env.CC || (process.platform === 'win32' ? 'gcc' : 'cc');
-  const result = spawnSync(compiler, [...FLAGS, ...COMPUTER_FLAGS, ...folders.flatMap(folder => ['-I', folder]), '-o', out, ...sources], { encoding: 'utf8' });
+  const result = spawnSync(compiler, [...FLAGS, ...COMPUTER_FLAGS, ...computerFlags, ...folders.flatMap(folder => ['-I', folder]), '-o', out, ...sources], { encoding: 'utf8' });
   if (result.error?.code === 'ENOENT') throw new Error(`There's no C compiler here (${compiler}): tools/README.md says how to get one.`);
   if (result.status !== 0) throw new Error(`The C didn't build: ${(result.stderr || '').trim()}`);
   if (result.stderr.trim()) console.log(result.stderr.trim());
