@@ -293,6 +293,105 @@ u32 sub_80096B0(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p) {
   return result;
 }
 
+// Amy's hammer at its swing, as her character state numbers it
+#define CHARACTER_AMY 3
+#define AMY_HAMMER_FIRST 87
+#define AMY_HAMMER_LAST 90
+
+/** Coll_AmyHammer_Spring, 0x0800A768: whether Amy, swinging her hammer, hits a spring's sprite at a place with the
+ *  hammer's box. */
+u32 Coll_AmyHammer_Spring(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p) {
+  bool32 hit = FALSE;
+
+  if (p->character == CHARACTER_AMY) {
+    if (p->unk40 == AMY_HAMMER_FIRST || p->unk40 == AMY_HAMMER_FIRST + 1 || p->unk40 == AMY_HAMMER_FIRST + 2
+        || p->unk40 == AMY_HAMMER_LAST) {
+      if (p->bodySprite->s.hitboxes[1].index != -1) {
+        if (BOXES_MEET(x, y, s->hitboxes[0], p->x >> 8, p->y >> 8, p->bodySprite->s.hitboxes[1])) {
+          hit = TRUE;
+        }
+      }
+    }
+  }
+
+  return hit;
+}
+
+/** Coll_Player_Spring_Sideways, 0x0800A850: a spring that points sideways, its sprite at a place, against a player
+ *  who is alive. In the air, one who comes down on it stands on it, as on a solid object, and one who meets its side
+ *  stops beside it. Then a player whose body meets its side, moving into it or still, is against it, 0x20000 on its
+ *  left and 0x40000 on its right, and one moving into it pushes it, 0x20, put beside it and facing it. It answers
+ *  what the spring says of the player, with 2 while they're in the air. */
+u32 Coll_Player_Spring_Sideways(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p) {
+  s8 body[4] = { -(p->unkE + 5), 1 - p->unkF, p->unkE + 5, p->unkF - 1 };
+  s8 whole[4] = { -(p->unkE + 0), 0 - p->unkF, p->unkE + 0, p->unkF + 0 };
+  struct Box *wholeBox;
+  u32 result = 0;
+  bool32 stoodOn = FALSE;
+
+  if (s->hitboxes[0].index == -1) {
+    return result;
+  }
+
+  if (p->moveState & 0x80) {
+    return result;
+  }
+
+  result = p->moveState & 2;
+  wholeBox = (struct Box *)&whole[0];
+  if ((p->moveState & SOLID_ON_TOP) && p->unk28 == (u32)s) {
+    p->moveState &= ~SOLID_ON_TOP;
+    result |= 2;
+    stoodOn = TRUE;
+  }
+
+  if (result & 2) {
+    if (BOXES_MEET(x, y, s->hitboxes[0], p->x >> 8, p->y >> 8, *wholeBox)) {
+      if (sub_800C934(s, x, y, (struct Box *)&whole, stoodOn, p, &result)) {
+        return result;
+      }
+    } else if (BOXES_MEET(x, y, s->hitboxes[0], p->x >> 8, p->y >> 8, *(struct Box *)&body)) {
+      if ((p->x >> 8) <= x) {
+        if (p->speedAirX >= 0) {
+          p->speedAirX = 0;
+          p->x = (x + s->hitboxes[0].left - body[2]) << 8;
+          result |= SOLID_AT_LEFT;
+        }
+      } else if (p->speedAirX <= 0) {
+        p->speedAirX = 0;
+        p->x = ((x + s->hitboxes[0].right - body[0]) + 1) << 8;
+        result |= SOLID_AT_RIGHT;
+      }
+    }
+  }
+
+  if (BOXES_MEET(x, y, s->hitboxes[0], p->x >> 8, p->y >> 8, *(struct Box *)&body)) {
+    if ((p->x >> 8) <= x) {
+      if (p->speedAirX >= 0) {
+        result |= SOLID_AT_LEFT;
+
+        if (p->speedAirX > 0) {
+          result |= SOLID_PUSHED;
+          result &= ~1;
+          p->x = (x + s->hitboxes[0].left - body[2]) << 8;
+        }
+      }
+    } else {
+      if (p->speedAirX <= 0) {
+        result |= SOLID_AT_RIGHT;
+
+        if (p->speedAirX < 0) {
+          result |= SOLID_PUSHED;
+          result |= 1;
+          p->x = ((x + s->hitboxes[0].right - body[0]) + 1) << 8;
+        }
+      }
+    }
+  }
+
+  return result;
+}
+
 /** Coll_Player_Itembox, 0x0800ABEC: an item box's sprite at a place against a player who is alive. A player whose
  *  attack box touches it opens it, 0x20, bouncing back up if they were falling. In the air, one who comes down on
  *  it opens it too, 8, and bounces, though Tails flying stands on it instead; one who comes up under it stops
@@ -392,6 +491,81 @@ u32 Coll_Player_Gate(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p, u32 
   }
 
   sub_800CBBC(s, x, y, (struct Box *)body, 0, p, &result);
+  return result;
+}
+
+/** A box at a place in pixels against one at a place in 1/256 pixels, compared in 1/256 pixels: its sides. */
+#define Q_BOX_LEFT(qx, box) ((qx) + ((box).left << 8))
+#define Q_BOX_RIGHT(qx, box) (Q_BOX_LEFT(qx, box) + (((box).right - (box).left) << 8))
+#define Q_BOX_TOP(qy, box) ((qy) + ((box).top << 8))
+#define Q_BOX_BOTTOM(qy, box) (Q_BOX_TOP(qy, box) + (((box).bottom - (box).top) << 8))
+/** Whether they meet: across, one's left side between the other's sides, and the same down. */
+#define BOXES_MEET_Q(x0, y0, b0, qx1, qy1, b1)                                                                      \
+  (((Q_BOX_LEFT((x0) << 8, b0) <= Q_BOX_LEFT(qx1, b1) && Q_BOX_RIGHT((x0) << 8, b0) >= Q_BOX_LEFT(qx1, b1))       \
+    || (Q_BOX_LEFT((x0) << 8, b0) >= Q_BOX_LEFT(qx1, b1) && Q_BOX_RIGHT(qx1, b1) >= Q_BOX_LEFT((x0) << 8, b0)))   \
+   && ((Q_BOX_TOP((y0) << 8, b0) <= Q_BOX_TOP(qy1, b1) && Q_BOX_BOTTOM((y0) << 8, b0) >= Q_BOX_TOP(qy1, b1))      \
+       || (Q_BOX_TOP((y0) << 8, b0) >= Q_BOX_TOP(qy1, b1) && Q_BOX_BOTTOM(qy1, b1) >= Q_BOX_TOP((y0) << 8, b0))))
+
+/** Coll_Player_PlatformCrumbling, 0x0800B2BC: a platform that crumbles, its sprite at a place, against a player who
+ *  is alive. One whose box meets it, not rising, stands on it, 8: on its top, or under it with the stage upside down,
+ *  their fall ended, and unless they stood on it already, landed. Knuckles gliding or climbing, and Amy in her hammer
+ *  jump, stay in the air. One who stood on it and no longer does is in the air again. */
+u32 Coll_Player_PlatformCrumbling(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p) {
+  s8 whole[4] = { -p->unkE, -p->unkF, +p->unkE, +p->unkF };
+  u32 result = 0;
+  bool32 stoodOn = FALSE;
+
+  if (s->hitboxes[0].index == -1 || (p->moveState & 0x80)) {
+    return result;
+  }
+
+  if ((p->moveState & SOLID_ON_TOP) && p->unk28 == (u32)s) {
+    p->moveState &= ~SOLID_ON_TOP;
+    stoodOn = TRUE;
+  }
+
+  if (BOXES_MEET_Q(x, y, s->hitboxes[0], p->x, p->y, *(struct Box *)whole) && p->speedAirY >= 0) {
+    // the player's new place down, in the register the original's compiler kept it in
+#ifdef MATCHING
+    register s32 placeY asm("r0");
+#else
+    s32 placeY;
+#endif
+    s32 wholePixels = 0xFFFFFF00;
+
+    whole[1] = -p->unkF;
+    whole[3] = +p->unkF;
+    p->moveState |= SOLID_ON_TOP;
+    result |= SOLID_ON_TOP;
+
+    if ((p->character != 2 || ((s8)p->unk3D != 1 && (s8)p->unk3D != 3))
+        && (p->character != 3 || !(p->moveState & 0x04000000) || (s8)p->unk3E == 0)) {
+      p->moveState &= ~2;
+    }
+
+    if (!stoodOn) {
+      if (p->character != 2 || ((s8)p->unk3D != 1 && (s8)p->unk3D != 3)) {
+        PlayerLand(p);
+        p->speedGroundX = p->speedAirX;
+      }
+      p->unk14 = 0;
+    }
+
+    p->unk28 = (u32)s;
+    p->speedAirY = 0;
+
+    if (!(gStageFlags & 0x80)) {
+      placeY = (y + s->hitboxes[0].top - whole[3]) << 8;
+    } else {
+      placeY = (y + s->hitboxes[0].bottom + whole[3]) << 8;
+    }
+    // the part of a pixel the player was at kept
+    p->y = (p->y & ~wholePixels) + placeY;
+  } else if (stoodOn && !(p->moveState & SOLID_ON_TOP)) {
+    p->moveState &= ~SOLID_PUSHED;
+    p->moveState |= 2;
+  }
+
   return result;
 }
 

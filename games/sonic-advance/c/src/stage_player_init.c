@@ -14,15 +14,91 @@ void CreateRingsScatterTask(void);
 void InputRecorderReset(void);
 void InitMoonZonePlayer(struct StagePlayer *player);
 
+void Task_BrakingDustEffect(void);
+
 struct PlayerSpriteTaskData {
   /* 0x00 */ u8 id;
   /* 0x04 */ u32 unk4;
 };
 
+/** A puff of the dust a player kicks up braking: where it is in the stage, how far it moves each frame, and its
+ *  sprite. */
+struct BrakingDustPuff {
+  /* 0x00 */ u16 x;
+  /* 0x02 */ u16 y;
+  /* 0x04 */ u16 moveX;
+  /* 0x06 */ u16 moveY;
+  /* 0x08 */ struct Sprite s;
+};
+
+// the puff's sprite, and where its tiles always are
+#define ANIM_BRAKING_DUST 748
+#define BRAKING_DUST_TILES ((void *)0x06012100)
+// a sprite drawn flipped across, and down
+#define SPRITE_FLIPS 0xC00
+
 /** StageInitCounters, 0x0804012C: clears the X and Y metatile division caches. */
 void StageInitCounters(void) {
   DMA3_FILL32(0, &gStageColCacheX, sizeof(struct StageColCache));
   DMA3_FILL32(0, &gStageColCacheY, sizeof(struct StageColCache));
+}
+
+/** CreateBrakingDustEffect, 0x0804046C: a puff of braking dust at a place, flipped at random, while the braking dust's
+ *  task is there and puffs are left of the twenty it allows at a time. It gives the puff's task, or none. */
+struct Task *CreateBrakingDustEffect(s32 x, s32 y) {
+  if (gStageBrakingDust.t == NULL || (s8)gStageBrakingDust.unk0 == 0) {
+    return NULL;
+  } else {
+    struct Task *t;
+    struct BrakingDustPuff *puff;
+    struct Sprite *s;
+
+    gStageBrakingDust.unk0--;
+
+    t = TaskCreate(CODE(Task_BrakingDustEffect), sizeof(struct BrakingDustPuff), 0x4001, 0, NULL);
+
+    puff = TASK_DATA(t);
+    puff->x = x;
+    puff->y = y;
+    puff->moveX = 0;
+    puff->moveY = 0;
+
+    s = &puff->s;
+    s->graphics.dest = BRAKING_DUST_TILES;
+    s->graphics.size = 0;
+    s->graphics.anim = ANIM_BRAKING_DUST;
+    s->variant = 0;
+    s->prevVariant = 0xFF;
+    s->oamFlags = SPRITE_OAM_ORDER(8);
+    s->qAnimDelay = 0;
+    s->animSpeed = SPRITE_ANIM_SPEED_1;
+    s->palId = 0;
+    s->frameFlags = SPRITE_PRIORITY(2);
+    s->frameFlags |= (gPseudoRandom = gPseudoRandom * 0x196225 + 0x3C6EF35F) & SPRITE_FLIPS;
+    return t;
+  }
+}
+
+/** Task_BrakingDustEffect, 0x0804053C: a frame of a puff of braking dust, drawn against the camera and moved on;
+ *  when its animation is over, or the braking dust's task is gone, it goes, one more puff allowed. */
+void Task_BrakingDustEffect(void) {
+  struct StageBrakingDust *dust = &gStageBrakingDust;
+  struct BrakingDustPuff *puff = TASK_DATA(gCurTask);
+  struct Sprite *s = &puff->s;
+
+  if (dust->t == NULL || (s->frameFlags & SPRITE_FLAG_ANIM_OVER)) {
+    dust->unk0++;
+    TaskDestroy(gCurTask);
+    return;
+  } else {
+    s->x = puff->x - gStageCamera.x;
+    s->y = puff->y - gStageCamera.y;
+    UpdateSpriteAnimation(s);
+    DisplaySprite(s);
+
+    puff->x += puff->moveX;
+    puff->y += puff->moveY;
+  }
 }
 
 /** CreateBrakingDustTask, 0x080405B0: spawns the braking-dust placeholder task if not already present. */

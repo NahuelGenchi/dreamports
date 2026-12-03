@@ -52,7 +52,7 @@ struct PlayerSpriteSioBits {
 extern const u16 sCharStateAnimInfo[][2];
 extern const u16 gPlayerCharacterIdleAnims[];
 extern u8 gOamMatrixIndex;
-void CreateBrakingDustEffect(s32 x, s32 y);
+struct Task *CreateBrakingDustEffect(s32 x, s32 y);
 void TransformSprite(struct Sprite *s, struct PlayerSpriteInfo *transform);
 u16 ArcTan2(s32 x, s32 y);
 void CreateAmyAttackHeartEffect(void);
