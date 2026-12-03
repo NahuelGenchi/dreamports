@@ -52,7 +52,7 @@ So the question isn't only where the memory goes. It's also how big a pointer is
 | :--- | :--- | :--- |
 | Ask the system for memory at the console's address (`mmap` with `MAP_FIXED_NOREPLACE`, `VirtualAlloc`) and build the C as it is | Proven in the trial on 32-bit x86: every byte of the work memory the same as WebAssembly's over 600 frames. The fastest | Needs 32-bit pointers, so a 32-bit program. macOS has run none since 2019, and on Apple's chip the first 4 GB can't be mapped at all. The PlayStation's `0x80000000` and up is the kernel's on most 32-bit systems. A handheld's own program may already sit at those addresses: the default 32-bit Linux program sits at `0x08048000`, inside the Game Boy Advance's cartridge, and the trial had to link it elsewhere |
 | A base pointer around every access, in the game's C | Works on any computer | It changes every game's C, which this plan may not do, and #1558 already chose against a macro around every access |
-| **Let the tools do the base pointer: the game's own WebAssembly module, turned into C once more and built for the computer** ([wasm2c](https://github.com/WebAssembly/wabt), Apache-2.0, or [w2c2](https://github.com/turbolent/w2c2), MIT) | The module is the one `prove` already proved, with its 32-bit pointers, its folded addresses, its bytes turned round for the Nintendo 64 and its small floats flushed, all as they are today. Every address becomes "the module's memory plus this much", so it runs on any 64-bit or 32-bit computer. Nothing interprets anything while the game plays: it's compiled C | Not tried yet. Somewhat slower than the C built directly, larger programs, and a debugger shows the made C, not the game's |
+| **Let the tools do the base pointer: the game's own WebAssembly module, turned into C once more and built for the computer** ([wasm2c](https://github.com/WebAssembly/wabt), Apache-2.0, or [w2c2](https://github.com/turbolent/w2c2), MIT) | The module is the one `prove` already proved, with its 32-bit pointers, its folded addresses, its bytes turned round for the Nintendo 64 and its small floats flushed, all as they are today. Every address becomes "the module's memory plus this much", so it runs on any 64-bit or 32-bit computer. Nothing interprets anything while the game plays: it's compiled C. Tried in #2196: every byte the same as WebAssembly's, at about the speed of WebAssembly in Node | A second build step, and a debugger shows the made C, not the game's |
 | An interpreter for WebAssembly inside the launcher | One file per game for every system | Slow on a PSP, and not "the game in C" any more |
 
 **Recommendation: two ways to build a game, behind one way to call it.**
@@ -64,7 +64,36 @@ Both give the same functions to the launcher (`dp_start`, `dp_step`, `dp_draw` a
 
 Mapping at the console's real addresses stays as a faster path for a 32-bit system where those addresses are free, once a game needs the speed. It isn't the base of the plan, since it can't work on macOS or on 64-bit Android.
 
-**Main risk:** the second way isn't tried. It's the first thing to try in Phase A, and if its speed on a handheld isn't enough, that console's games need the direct mapping there.
+**Main risk:** the second way is tried on Linux on x86_64 only. If its speed on a handheld isn't enough, that console's games need the direct mapping there.
+
+### The module turned into C: wasm2c
+
+[#2196](https://github.com/NahuelGenchi/dreamports/issues/2196) tried both tools on Linux on x86_64, with the module of the same-memory test's program ([`tools/test/same-memory.mjs`](../tools/test/same-memory.mjs)): work memory at the console's addresses, pointers kept there in 32 bits, a function called through its address in the cartridge, and waits from inside functions. Each tool's C was built as a 64-bit program with GCC 15.2 and with Clang 21.1.
+
+**Both work.** All four programs gave every byte WebAssembly in Node gave over 600 frames: 5,266,800 bytes of sound, 92,160,000 of picture and 176,947,200 of work memory. Against a module with one wait a frame short, each found the difference at frame 354, in the picture and in the memory. The 64-bit problem is gone: the module's memory is one stretch the program asks the system for, and the console's `0x03000000` is that far into it.
+
+**The waits need nothing added.** The module already carries the Asyncify pass's own way of stopping and going on, and it runs as it is once it's C: `kit_wait_frame`, `kit_pause` and `kit_run_beside` all behaved as in Node, a pause partway through a frame was answered by the same 20 calls again, and no frame ended with the pass still busy. A module turned into C is never given a coroutine as well. Coroutines (question 1) are only for a game's C built directly.
+
+| | wasm2c | w2c2 |
+| :--- | :--- | :--- |
+| Whose it is | The WebAssembly group's own tools (wabt), with numbered releases; tried at 1.0.37 | One person's project, with no releases; tried at commit `bc3fd9a` |
+| Licence | Apache-2.0, for the tool and the few files it adds to a program | MIT |
+| Building the tool here | 5 seconds, with CMake and a C++ compiler | 2 seconds, with CMake and a C compiler |
+| The C it made of the 55 KB module | 937 KB, in 24 ms | 462 KB, in 16 ms |
+| Building that C | 1.5 s with GCC, 1.0 s with Clang | 1.4 s with GCC, 0.8 s with Clang |
+| The program, with the trial's host | 109 KB | 97 to 101 KB |
+| Frames a second, the best of three runs | 7,004 with GCC, 7,713 with Clang | 7,468 with GCC, 7,807 with Clang |
+| A read or write outside the module's memory | Stops the game, as a browser does: 4 GB of addresses kept for the module with nothing behind them. Where a system can't do that, a check on every access instead, which gave 5,667 frames a second | Not checked unless asked: it reads or writes whatever is there. With its checks on, 6,122 frames a second |
+| The names of the module's functions | As the page calls them: `w2c_game_dp_step` | Changed, with a number that depends on the module: `m4_gameExport7_dpX5Fstep` |
+| What its C needs | C99, and a system's way to keep addresses or catch a fault, for the fast path | C89, by design, for old systems and compilers |
+
+WebAssembly in Node ran the same program at 7,019 frames a second, so all of these are the same speed for a player: the console's 60 frames take under 1% of one processor. A second, made-up game that waits five calls deep, pauses partway and runs a second program beside itself ran at 195,000 to 244,000 frames a second from wasm2c, 299,000 to 353,000 from w2c2, 211,000 in Node and 266,000 to 346,000 built directly with a coroutine, from one run each, with every byte the same in all of them.
+
+**Recommendation: wasm2c.** Its speed and sizes are w2c2's within the noise of the measure. What decides it is what happens when a game goes wrong: a Dreamport stops where its original would have gone astray, as when it calls a function nobody has written yet, and a read outside the module's memory has to stop it the same way in the app as in the browser, not carry on with whatever was there. wasm2c does that by default, at full speed on a 64-bit system. It also has releases to pin, the group that writes WebAssembly's rules behind it, and names the launcher can call without a table.
+
+w2c2 stays the second choice for one case: a handheld whose compiler can't build wasm2c's C. It gave the same bytes, so the choice can change for one system without changing anything else.
+
+On other systems, by each project's own word and not tried here: wasm2c builds with MSVC, GCC and Clang, and keeps its 4 GB of addresses with `VirtualAlloc` on Windows and `mmap` on macOS and Linux; on a 32-bit system it checks each access instead. w2c2 names Windows, macOS and many older systems.
 
 ## 3. The player's copy, disc and saves
 
@@ -139,13 +168,13 @@ Each line is one issue, small enough for one pull request, and each ends with a 
 
 ### Phase A: the kit in C runs the same on a computer
 
-1. **Try a game's module turned into C.** Build the same-memory test's module with wasm2c or w2c2, run it on a computer, and compare frames and work memory with the browser's. Decides question 2 for good. It also has to show how the module's waits behave: a module that waits already carries Asyncify's own way of stopping and going on, so it must run as it is, with the four calls `pause.c` makes answered by the made C, and never be wrapped in a coroutine as well.
+1. **Try a game's module turned into C.** Done in #2196: wasm2c, with every byte the same and the waits working as they are ([The module turned into C](#the-module-turned-into-c-wasm2c)). What it had to settle: build the same-memory test's module with wasm2c or w2c2, run it on a computer, and compare frames and work memory with WebAssembly's. It also had to show that a module that waits runs as it is, by the Asyncify pass's own code, and it does.
 2. **Waits on a computer.** `pause.c` gets coroutines for its five functions, and `test:c-kit` gains a game that waits, held to the same frames built both ways.
 3. **The trial's checks for arm64.** The same test on a Mac with Apple's chip and on Linux on ARM, after Linux on x86_64 passes, in the workflow that already tries the Game Boy Advance tools there, with floating point kept exact (`-ffp-contract=off`).
 4. **A host in C in place of the page.** `kit/c/host.c`: the copy, the start point's words, saves in files, the loop that answers a pause. `native.c` becomes a small program on top of it.
 5. **The disc from a file.** ISO and BIN with `.cue` first, read through the loop of step 4, with `test:ps1-kit`'s made-up disc played on a computer.
 6. **CSO and CHD from a file.** The page's readers carried into C, checked against the page's on the same made-up discs.
-7. **Build a game from its module.** `buildNative` learns the second way of question 2, and picks it for a game that keeps the console's memory.
+7. **Build a game from its module.** `buildNative` learns the second way of question 2, with wasm2c at a pinned release, built by the tools as they build their other compilers, and picks it for a game that keeps the console's memory.
 8. **Every kit on a computer.** One console at a time, its own test built for the computer and held to its WebAssembly frames: Game Boy Advance, NES, Game Boy, Nintendo DS, then the PlayStation and on.
 9. **`prove` for a computer's build.** A version's proof can be run against the program as well as the page, so "the same as the original" is measured on what players run.
 
@@ -190,4 +219,4 @@ A small program in `.dreamports/tmp/native-proto/`, which isn't kept in the repo
 | A Game Boy Advance program with its work memory at `0x02000000` and `0x03000000`, its cartridge at `0x08000000`, a list linked by pointers kept in that memory, and waits inside functions, as a 32-bit x86 program with memory mapped at those addresses | Every byte the same over 600 frames: 5,266,800 of sound, 92,160,000 of picture and 176,947,200 of work memory |
 | The same C as a 64-bit program, mapped at the same addresses | Stops in its first frames, as its pointers are 8 bytes |
 
-Not tried: a module turned into C, arm64, Windows, macOS, a window, a disc, and a game of twins with its `twins.h`. The 32-bit program used no C library, as none of that size is installed on the computer it ran on.
+Not tried by this trial: arm64, Windows, macOS, a window and a disc. A module turned into C, and a game of twins with its `twins.h`, were tried after it, in #2196 ([The module turned into C](#the-module-turned-into-c-wasm2c)). The 32-bit program used no C library, as none of that size is installed on the computer it ran on.
