@@ -83,11 +83,21 @@ void CreateEntity_HookRail(struct MapEntity *me, u16 regionX, u16 regionY, u8 id
   struct Task *t;
   struct Sprite *s;
   struct HookRail *hookRail;
+#ifdef MATCHING
+  register TaskMain main asm("r0");
+#else
+  TaskMain main;
+#endif
 
+  // the original makes the hooks that go either way with one call, and the still ones with another
   if ((s8)me->d[0] == 1) {
-    t = TaskCreate(CODE(Task_HookRail_Type1), sizeof(struct HookRail), 0x2000, 0, CODE(sub_8087678));
-  } else if ((s8)me->d[0] == 2) {
-    t = TaskCreate(CODE(Task_HookRail_Type2), sizeof(struct HookRail), 0x2000, 0, CODE(sub_8087678));
+    main = CODE(Task_HookRail_Type1);
+    goto create;
+  }
+  if ((s8)me->d[0] == 2) {
+    main = CODE(Task_HookRail_Type2);
+  create:
+    t = TaskCreate(main, sizeof(struct HookRail), 0x2000, 0, CODE(sub_8087678));
   } else {
     t = TaskCreate(CODE(Task_HookRail_Type0), sizeof(struct HookRail), 0x2000, 0, CODE(sub_8087678));
   }

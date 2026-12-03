@@ -180,17 +180,10 @@ void Task_EntitiesManager(void) {
     u32 *itemBoxes;
     u32 *enemies;
 
-    if (em->spawnAll != 0) {
-      SpawnMapEntities();
-      return;
-    }
-    if (ABS(gStageCamera.x - em->prevCamX) > 248) {
-      SpawnMapEntities();
-      return;
-    }
-    if (ABS(gStageCamera.y - em->prevCamY) > 208) {
-      SpawnMapEntities();
-      return;
+    // everything near the camera at once when asked, or when the camera has jumped more than a screen: the original
+    // makes this call in one place, below, for these and for the check there
+    if (em->spawnAll != 0 || ABS(gStageCamera.x - em->prevCamX) > 248 || ABS(gStageCamera.y - em->prevCamY) > 208) {
+      goto spawn_all;
     }
 
     interactables = em->interactables;
@@ -213,6 +206,7 @@ void Task_EntitiesManager(void) {
     }
 
     if (em->spawnAll != 0) {
+    spawn_all:
       SpawnMapEntities();
       return;
     }

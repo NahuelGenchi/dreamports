@@ -1,5 +1,6 @@
 // Stage startup, camera setup, and BIOS RLE helper in C.
 #include "stage_init.h"
+#include "secret_base.h"
 #ifdef MATCHING
 void *memcpy(void *, const void *, unsigned int);
 void RLUnCompWram(const void *src, void *dest) __attribute__((naked));
@@ -50,6 +51,14 @@ void sub_803DC98(void) {
   sub_800CF04(0x2000, 0x32E, 0, NULL);
   sub_800CF04(0x2000, 0x32F, 0, NULL);
   m4aSongNumStart(12);
+}
+
+/** StageInit_Zone2Act1, 0x0803DD44: Secret Base act 1's own start: its three background animations, and its song. */
+void StageInit_Zone2Act1(void) {
+  sub_800CF04(0x2000, 0x333, 0, NULL);
+  sub_800CF04(0x2000, 0x34D, 0, NULL);
+  sub_800CF04(0x2000, 0x351, 0, NULL);
+  m4aSongNumStart(14);
 }
 
 /** StageSetTimeLimit, 0x0804CFF8: sets time-limit / demo mode configuration registers at 0x030060E0. */
