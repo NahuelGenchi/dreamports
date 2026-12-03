@@ -8,6 +8,15 @@
 //
 // A game with no wait calls none of this, the linker leaves it out, and its build gets no pass.
 
+#ifndef __wasm__
+// on a computer, the system's own way to ask for memory by the page, which plain C11 leaves out of its headers
+#if defined(__APPLE__)
+#define _DARWIN_C_SOURCE 1
+#elif !defined(_WIN32)
+#define _DEFAULT_SOURCE 1
+#endif
+#endif
+
 #include "kit.h"
 
 #ifdef __wasm__
@@ -132,31 +141,151 @@ __attribute__((noinline)) int kit_run_beside(void (*program)(void)) {
   return beside_waited;
 }
 #else
+// A computer's program has no such pass, and needs none: the game runs on a stack of its own, and a wait switches back
+// to the stack that called kit_run, with a few instructions of assembly, so the game's C is the same C. The switch is
+// minicoro's (minicoro.h, kept here as its author wrote it: kit/c/README.md), and the stacks are the kit's own, each
+// with a page below it that nothing may touch, so a game that uses more stack than it has stops at once, where it
+// would otherwise write over whatever came next. Nothing here runs by a clock or on another thread: a wait happens
+// only where the game's C calls one, so every read and write comes in the order it does as WebAssembly.
 #include <stdio.h>
 #include <stdlib.h>
-// a computer's program has no such pass
-void kit_wait_frame(void) {
-  fputs("A game that waits for the screen from inside a function runs as WebAssembly only.\n", stderr);
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
+
+// the kit gives each coroutine its memory itself (stack_alloc), so minicoro's own way of asking for it is left out
+#define MCO_NO_DEFAULT_ALLOCATOR
+#define MINICORO_IMPL
+#include "minicoro.h"
+
+// A waiting game keeps every function's values on its stack, where WebAssembly keeps most of them elsewhere, so it gets
+// more than the 256 KB the other build's has. The system gives a page only once it's written to.
+#ifndef KIT_STACK_BYTES
+#define KIT_STACK_BYTES (1u << 20)
+#endif
+
+static void stop(const char *why) {
+  fprintf(stderr, "%s\n", why);
   abort();
 }
-void kit_pause(void) { kit_wait_frame(); }
-int kit_run(void (*game)(void)) {
-  (void)game;
-  kit_wait_frame();
-  return 1;
+
+static size_t page_bytes(void) {
+#if defined(_WIN32)
+  SYSTEM_INFO info;
+  GetSystemInfo(&info);
+  return info.dwPageSize;
+#else
+  return (size_t)sysconf(_SC_PAGESIZE);
+#endif
 }
-void kit_wait_beside(void) { kit_wait_frame(); }
+
+// whole pages from the system, zeroed, as minicoro asks for a coroutine's memory, and given back the same way
+static void *stack_alloc(size_t size, void *unused) {
+  (void)unused;
+#if defined(_WIN32)
+  return VirtualAlloc(NULL, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+#else
+  void *at = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+  return at == MAP_FAILED ? NULL : at;
+#endif
+}
+static void stack_dealloc(void *at, size_t size, void *unused) {
+  (void)unused;
+#if defined(_WIN32)
+  (void)size;
+  VirtualFree(at, 0, MEM_RELEASE);
+#else
+  munmap(at, size);
+#endif
+}
+
+// A program that waits: the game's, or the one beside it. minicoro keeps a coroutine's own values below its stack in
+// the same memory, so the page nothing may touch is the stack's lowest whole one, between the two.
+typedef struct {
+  mco_coro *co;
+  mco_desc desc;
+  void (*program)(void);
+} waiting;
+
+static void enter(mco_coro *co) { ((waiting *)mco_get_user_data(co))->program(); }
+
+// makes the program ready to run from its start: the first time with memory of its own, and after that in the same
+static void start(waiting *w, void (*program)(void)) {
+  w->program = program;
+  if (w->co) {
+    if (mco_uninit(w->co) != MCO_SUCCESS || mco_init(w->co, &w->desc) != MCO_SUCCESS) stop("The kit couldn't start a waiting program again.");
+    return;
+  }
+  size_t page = page_bytes();
+  // the stack and two pages more: the one given up, and what's lost lining it up with the system's pages
+  w->desc = mco_desc_init(enter, KIT_STACK_BYTES + 2 * page);
+  w->desc.alloc_cb = stack_alloc;
+  w->desc.dealloc_cb = stack_dealloc;
+  w->desc.user_data = w;
+  if (mco_create(&w->co, &w->desc) != MCO_SUCCESS) stop("The kit couldn't get memory for a waiting program's stack.");
+  uintptr_t guard = ((uintptr_t)w->co->stack_base + page - 1) / page * page;
+#if defined(_WIN32)
+  DWORD before;
+  if (!VirtualProtect((void *)guard, page, PAGE_NOACCESS, &before)) stop("The kit couldn't guard a waiting program's stack.");
+#else
+  if (mprotect((void *)guard, page, PROT_NONE) != 0) stop("The kit couldn't guard a waiting program's stack.");
+#endif
+}
+static void resume(waiting *w) {
+  if (mco_resume(w->co) != MCO_SUCCESS) stop("The kit couldn't go on with a waiting program.");
+}
+// ends the program's turn where it is. Only the program itself can: a wait from anywhere else has nothing to come back to
+static void yield(waiting *w, const char *outside) {
+  if (!w->co || mco_running() != w->co || mco_yield(w->co) != MCO_SUCCESS) stop(outside);
+}
+
+static waiting game, beside;
+// whether the game has started, and whether it waits partway through its frame, as the other build keeps them
+static int started, partway;
+
+void kit_wait_frame(void) { yield(&game, "A game waits for the screen only from code that runs under kit_run."); }
+
+// the same, for a wait partway through the frame
+void kit_pause(void) {
+  partway = 1;
+  yield(&game, "A game pauses only from code that runs under kit_run.");
+  partway = 0;
+}
+
+int kit_run(void (*program)(void)) {
+  if (!started) {
+    started = 1;
+    start(&game, program);
+  }
+  // a main loop never ends by itself: one that did has nothing left to run, and every frame after it is the game's last
+  if (mco_status(game.co) != MCO_DEAD) resume(&game);
+  return !partway;
+}
+
+static int beside_started, beside_waited;
+
+void kit_wait_beside(void) {
+  beside_waited = 1;
+  yield(&beside, "A second program waits only from code that runs under kit_run_beside.");
+}
+
 int kit_run_beside(void (*program)(void)) {
-  (void)program;
-  kit_wait_frame();
-  return 1;
+  beside_waited = 0;
+  if (!beside_started) {
+    beside_started = 1;
+    start(&beside, program);
+  }
+  resume(&beside);
+  // a program that came back starts again the next time
+  if (!beside_waited) beside_started = 0;
+  return beside_waited;
 }
 #endif
 
-int kit_frame_paused(void) {
-#ifdef __wasm__
-  return partway;
-#else
-  return 0;
-#endif
-}
+int kit_frame_paused(void) { return partway; }

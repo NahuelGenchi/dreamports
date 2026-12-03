@@ -48,7 +48,8 @@ void kit_memory_keep(uintptr_t from, uintptr_t to);
 /**
  * Ends the frame here, from anywhere in the game's code, and carries on from here when the game next runs: what a
  * console's game does when it waits for the screen from inside a function. The game runs under kit_run, and its build
- * then gets one more pass (tools/README.md, Waiting from inside a function). Only as WebAssembly.
+ * then gets one more pass (tools/README.md, Waiting from inside a function). On a computer the game runs on a stack of
+ * its own instead (pause.c).
  */
 void kit_wait_frame(void);
 /** Runs `game`, from its start the first time and from where it last waited after that, until it next waits. Call it
@@ -60,7 +61,7 @@ int kit_run(void (*game)(void));
 /**
  * Pauses the game where it is, partway through its frame, until the page has what it waits for, such as its disc's
  * sectors (disc.h): the page fetches it and calls dp_step again, and the game goes on from here. Unlike kit_wait_frame
- * it doesn't end the frame. Only as WebAssembly, under kit_run.
+ * it doesn't end the frame. Only under kit_run.
  */
 void kit_pause(void);
 /** Whether the game is paused partway through its frame. A console's kit does its own work before and after a frame,
@@ -72,7 +73,7 @@ int kit_frame_paused(void);
  * the first time and from where it last waited after that, until it next waits with kit_wait_beside, and returns 1;
  * or 0 when it came back instead, and then the next call starts it again. A console's kit calls it whenever the second
  * processor would have something new to do, always with the same function, even from inside the game's own code: the
- * two keep their places apart. Only as WebAssembly.
+ * two keep their places apart.
  */
 int kit_run_beside(void (*program)(void));
 /** Ends the second program's turn here, and carries on from here when the kit next runs it. */

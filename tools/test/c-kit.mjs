@@ -12,7 +12,7 @@
 // NES kit in C the made-up NES program's Dreamport (made-up-nes.c) and the NES's starting point, for this computer and as
 // WebAssembly, and fails on any frame or sound sample that differs between the two.
 
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -400,11 +400,11 @@ try {
 
 // a game built for this computer and as WebAssembly, run in Node as the page runs it, a frame at a time with the same
 // buttons and start point: every frame's picture and every sound sample the same. Gives each frame's first word
-async function bothWays({ what, name, source, kit, machine, cartridge, words, held }) {
+async function bothWays({ what, name, source, kit, machine, cartridge, words, held, forComputer = source, differs = false }) {
   const step = machine.sound * (machine.frame[0] / machine.frame[1]);
   writeFileSync(join(work, `${name}.copy`), cartridge);
   writeFileSync(join(work, `${name}-buttons`), `${held.join('\n')}\n`);
-  const program = buildNative([source, ...kit.native], exe(name), kit);
+  const program = buildNative([forComputer, ...kit.native], exe(name), kit);
   execFileSync(program, [join(work, `${name}.copy`), join(work, `${name}-buttons`), join(work, `${name}.out`), words, join(work, `${name}.sound`)]);
   const frames = readFileSync(join(work, `${name}.out`)), heard = readFileSync(join(work, `${name}.sound`));
   const module = new WebAssembly.Module(readFileSync(await buildWasm([source, ...kit.sources], join(work, `${name}.wasm`), kit)));
@@ -419,8 +419,14 @@ async function bothWays({ what, name, source, kit, machine, cartridge, words, he
   let frameAt = 0, soundAt = 0, wrongFrame = -1, wrongSound = -1, loudest = 0;
   const sizes = new Set(), firsts = [];
   const max = wasm.dp_sound_render_max();
+  let again = 0;
   held.forEach((buttons, n) => {
     wasm.dp_step(buttons);
+    // a game paused partway through its frame is called again, as the page calls it once it has what the game waits for
+    while (wasm.waits_paused?.()) {
+      again++;
+      wasm.dp_step(buttons);
+    }
     const count = Math.floor((n + 1) * step) - Math.floor(n * step), first = wasm.dp_sound_render(count) >> 2, samples = new Float32Array(wasm.memory.buffer);
     for (let i = 0; i < count; i++) {
       for (const side of [0, 1]) {
@@ -438,10 +444,15 @@ async function bothWays({ what, name, source, kit, machine, cartridge, words, he
     firsts.push(frames.readUInt32LE(frameAt + 8));
     frameAt += 8 + width * height * 4;
   });
+  // built for the computer from C written wrong on purpose, the difference has to be found
+  if (differs) {
+    check(wrongFrame >= 0 && wrongSound >= 0, `${what}: is found, the picture from frame ${wrongFrame} and the sound from frame ${wrongSound}`);
+    return { frames, firsts, loudest, again, wrongFrame, wrongSound };
+  }
   check(wrongFrame < 0 && frameAt === frames.length, `${what}: its ${held.length} frames are the same built for this computer and as WebAssembly${wrongFrame < 0 ? '' : `, but not frame ${wrongFrame}`}`);
   check(wrongSound < 0 && soundAt === heard.length, `${what}: and so is every sound sample, ${soundAt / 4} of them${wrongSound < 0 ? '' : `, but not at frame ${wrongSound}`}`);
   check(sizes.size === 1 && sizes.has(machine.screen.join(' by ')), `${what}: at the console's screen, ${[...sizes].join(', ')}`);
-  return { frames, firsts, loudest };
+  return { frames, firsts, loudest, again };
 }
 
 // a game on a console with no kit in C of its own, on the base alone: the made-up console's test game (made-up-game.c)
@@ -467,6 +478,34 @@ console.log('\nA game in C on a console with no kit of its own');
       check(wrong < 0, `${what}: blue, and green while a button is held${wrong < 0 ? '' : `, but not frame ${wrong}`}`);
     }
   }
+}
+
+// a game that waits from inside its functions (c-kit/waits.c): as WebAssembly the Asyncify pass makes its waits work,
+// and on a computer the game runs on a stack of its own (kit/c/pause.c), and both have to give the same frames
+console.log('\nA game that waits from inside its functions, on a computer and as WebAssembly');
+{
+  const MADE_UP = cKit('made-up'), machine = CONSOLES['made-up'];
+  const source = fileURLToPath(new URL('./c-kit/waits.c', import.meta.url)), text = readFileSync(source, 'utf8');
+  const A = 1 << machine.buttons.indexOf('A');
+  const r = random(SEED + 4);
+  // buttons held a while at a time, so the game finds A held where it pauses, and not held
+  let now = 0;
+  const held = Array.from({ length: 600 }, (_, n) => (n % 23 === 0 ? (now = r.chance(0.5) ? A : 1 << r.int(machine.buttons.length)) : now));
+  for (const [uses, pattern] of [['waits inside a loop', /while \(n--\) kit_wait_frame\(\);/], ['waits five calls deep', /descend\(5, frames\)/], ['pauses partway through a frame, twice', /kit_pause\(\);[^}]*kit_pause\(\);/],
+    ['runs a second program beside itself from inside its own code', /if \(kit_run_beside\(second\)\)/], ['runs it from outside its own code too', /frames % 7 == 0\) kit_run_beside\(second\)/], ['has that program come back and start again', /turns \^= 0x10000;/]]) check(pattern.test(text), `it ${uses}`);
+  const same = await bothWays({ what: 'the game that waits', name: 'waits', source, kit: MADE_UP, machine, cartridge: Buffer.from('WAITS'), words: '', held });
+  check(same.again > 0 && same.again % 2 === 0, `the game that waits: paused partway through a frame ${same.again} times as WebAssembly, and went on in the same frame each time`);
+  check(new Set(same.firsts).size > 20, `the game that waits: its picture changes as it plays, ${new Set(same.firsts).size} first words over ${held.length} frames`);
+  // the same game with one wait a frame short, on the computer only: the test has to be able to fail
+  const short = join(work, 'waits-short.c'), from = '    wait(3);\n  }\n}';
+  check(text.includes(from), 'the game has the wait the test shortens');
+  writeFileSync(short, text.replace(from, '    wait(2);\n  }\n}'));
+  await bothWays({ what: 'a wait a frame short on the computer', name: 'waits-short', source, forComputer: short, kit: MADE_UP, machine, cartridge: Buffer.from('WAITS'), words: '', held, differs: true });
+  // a game that goes deeper than its stack stops at the page below it, in its second frame
+  const deep = buildNative([fileURLToPath(new URL('./c-kit/deep.c', import.meta.url)), ...MADE_UP.native], exe('deep'), MADE_UP);
+  writeFileSync(join(work, 'deep-buttons'), '0\n0\n0\n');
+  const stopped = spawnSync(deep, [join(work, 'waits.copy'), join(work, 'deep-buttons'), join(work, 'deep.out')], { encoding: 'utf8' });
+  check(process.platform === 'win32' ? stopped.status !== 0 : stopped.signal === 'SIGSEGV', `a game that goes deeper than its stack is stopped by the system there: ${stopped.signal ?? `status ${stopped.status}`}`);
 }
 
 // the NES kit in C (kit/nes/c/): the made-up NES program's Dreamport (made-up-nes.c), which test:real-console proves on
