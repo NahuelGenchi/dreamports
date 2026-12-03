@@ -65,6 +65,18 @@ test('a high register saved through a low one is pushed as itself, and the frame
   assert.ok(fn.calls[0].regs.r8.unknown);
 });
 
+test('a register one load wrote last says that load and what it read through, and one two loads may have written says none', () => {
+  const fn = stackMap(one('f', [
+    '\tpush\t{r4, lr}', '\tldr\tr0, .L9', '\tldr\tr0, [r0]', '\tldrh\tr4, [r0, #0x6]', '\tbl\tg',
+    '\tcmp\tr0, #0', '\tbeq\t.L2', '\tmov\tr1, #0x8', '\tldr\tr4, [r0, r1]',
+    '.L2:', '\tbl\th', '\tpop\t{r4}', '\tpop\t{r0}', '\tbx\tr0', '\t.align\t2, 0', '.L9:', '\t.word\tgThing',
+  ].join('\n'))).functions.f;
+  const { r4 } = fn.calls[0].loads;
+  assert.deepEqual([r4.bytes, r4.signed, r4.offset, r4.base.reg, r4.base.value], [2, false, 6, 'r0', { unknown: 'a load from memory' }]);
+  assert.deepEqual(r4.base.loaded, { symbol: 'gThing', add: 0 }, 'a pointer read from its name\'s own address');
+  assert.deepEqual(fn.calls[1].loads, {}, 'either load may have written it');
+});
+
 test('a routine in assembly from a table: its pushes and stores from where it started, its calls and what pairs them', () => {
   const table = [
     '\t.syntax unified',
