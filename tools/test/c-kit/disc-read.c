@@ -4,8 +4,12 @@
 // page's reader gives for the same file (kit/copy/disc.js), byte for byte.
 //
 //   disc-read <disc> <sectors.out> [<lba> <count>]...
+//   disc-read <disc> <sectors.out> all
+//
+// With `all`, every sector of the disc is read, a few at a time, and written, for a broken file to be read to its end.
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include "host.h"
 #include "host-disc.h"
 
@@ -13,7 +17,8 @@
 void dp_step(uint32_t buttons) { (void)buttons; }
 
 int main(int argc, char **argv) {
-  if (argc < 3 || argc % 2 == 0) return 2;
+  int all = argc == 4 && !strcmp(argv[3], "all");
+  if (argc < 3 || (argc % 2 == 0 && !all)) return 2;
   int found = kit_host_disc(argv[1]);
   printf("found: %d\n", found);
   if (kit_host_problem()) printf("problem: %s\n", kit_host_problem());
@@ -29,6 +34,16 @@ int main(int argc, char **argv) {
   FILE *out = fopen(argv[2], "wb");
   if (!out) return 1;
   size_t size = cd ? 2352 : 2048;
+  if (all) {
+    static uint8_t sectors[64 * 2352];
+    uint32_t lba = 0, read = 0;
+    while (lba < kit_disc_sectors() && (read = kit_host_disc_read(lba, 64, sectors)) > 0) {
+      fwrite(sectors, size, read, out);
+      lba += read;
+      if (read < 64) break;
+    }
+    printf("read: 0 %lu\n", (unsigned long)lba);
+  }
   for (int i = 3; i + 1 < argc; i += 2) {
     uint32_t lba = (uint32_t)strtoul(argv[i], NULL, 10), count = (uint32_t)strtoul(argv[i + 1], NULL, 10);
     uint8_t *sectors = malloc(count * size + 1);

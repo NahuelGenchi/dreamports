@@ -176,10 +176,16 @@ const EVERY_SYSTEM = ['kit/consoles.js', 'tools/lib/paths.mjs', 'tools/gba/windo
 const asksSystem = text => /\bprocess\.platform\b|\bwin32\b|\bdarwin\b/.test(text);
 
 // The files of kit/c/ that only a build for a computer reads: the program a game with no kit of its own runs as there,
-// what switches a waiting game's stack, what stands in for the page (host.c, host.h), and what reads a disc from a file
-// where the page would (host-disc.c, host-disc.h). They start only what builds such a program (buildsForComputer),
-// never an emulator's tests, which read the game as WebAssembly.
-export const COMPUTER_ONLY = ['kit/c/native.c', 'kit/c/minicoro.h', 'kit/c/host.c', 'kit/c/host.h', 'kit/c/host-disc.c', 'kit/c/host-disc.h'];
+// what switches a waiting game's stack, and every file of what stands in for the page there, whose names all start
+// with host (host.c, host-disc.c, host-unpack.c and their headers). They start only what builds such a program
+// (buildsForComputer), never an emulator's tests, which read the game as WebAssembly. A name that ends in * stands for
+// every file in its folder whose name starts so, as GitHub reads it in a workflow's paths, so a new file of the host
+// changes no workflow's file.
+export const COMPUTER_ONLY = ['kit/c/native.c', 'kit/c/minicoro.h', 'kit/c/host*'];
+/** The entry of COMPUTER_ONLY that `file` is, or null. */
+export const computerOnly = file => COMPUTER_ONLY.find(path => (path.endsWith('*') ? starsMatch(path, file) : file === path)) ?? null;
+// a path whose last part ends in *, as GitHub matches it: anything after it but a /
+const starsMatch = (path, file) => file.startsWith(path.slice(0, -1)) && !file.slice(path.length - 1).includes('/');
 const BUILDER = 'tools/lib/c.mjs';
 const builders = new WeakMap();
 // whether anything a target reaches builds a game for a computer, by calling the one function that does
@@ -424,7 +430,7 @@ export function starts(file, target, repo) {
     // what every console's kit in C is built on starts the tests that build a game in C or serve one, and a kit for a
     // console nothing here knows starts everything
     if (!file.startsWith('kit/c/')) return true;
-    if (COMPUTER_ONLY.includes(file)) return buildsForComputer(target, repo);
+    if (computerOnly(file)) return buildsForComputer(target, repo);
     return read && !file.endsWith('.md') && !file.endsWith('/LICENSE');
   }
   if (file.startsWith('tools/')) {
@@ -509,7 +515,7 @@ export function pathsOf(workflow, repo, begins = starts) {
   for (const file of workflow.reaches) if (!repo.files.includes(file) && begins(file, workflow, repo)) set.add(file);
   const tree = new Map();
   for (const file of repo.files) {
-    const kind = docOf(file) ?? (COMPUTER_ONLY.includes(file) ? 'apart' : 'code');
+    const kind = docOf(file) ?? (computerOnly(file) ? 'apart' : 'code');
     for (let folder = posix.dirname(file); folder !== '.'; folder = posix.dirname(folder)) {
       const counted = tree.get(folder) ?? {};
       const of = counted[kind] ??= { all: 0, started: 0, left: [] };
@@ -531,7 +537,7 @@ export function pathsOf(workflow, repo, begins = starts) {
     paths.add(top ? `${top}/**` : file);
     if (!top) continue;
     const { code: _, apart, ...docs } = tree.get(top);
-    for (const each of apart?.left ?? []) left.add(`!${each}`);
+    for (const each of apart?.left ?? []) left.add(`!${computerOnly(each)}`);
     for (const [kind, { started }] of Object.entries(docs)) if (!started) left.add(`!${top}/**/${kind}`);
   }
   return [...[...paths].sort(), ...[...left].sort()];
@@ -544,7 +550,7 @@ export function covers(paths, file) {
     const not = path.startsWith('!');
     const [, folder, kind] = /^!?(?:(.*?)\/\*\*)?(?:\/?(.*))?$/.exec(path);
     const inside = folder === undefined || file.startsWith(`${folder}/`);
-    const matches = folder === undefined ? file === kind : inside && (!kind || DOCS[kind]?.(file));
+    const matches = folder === undefined ? (kind.endsWith('*') ? starsMatch(kind, file) : file === kind) : inside && (!kind || DOCS[kind]?.(file));
     if (matches) covered = !not;
   }
   return covered;

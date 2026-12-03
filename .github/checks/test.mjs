@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
 import { CONSOLES } from '../../kit/consoles.js';
-import { BUILT, IDS, OWN_TESTS, PARTS, COMPUTER_ONLY, PATCHES, SERVED, WORKFLOWS, consolesOfGame, consolesOwning, covers, named, ownOf, partsFor, pathsOf, reached, repository, scriptOf, stalePaths, starts, targets, toolsStarted, withPaths, workflowsFor } from './checks.mjs';
+import { BUILT, IDS, OWN_TESTS, PARTS, COMPUTER_ONLY, computerOnly, PATCHES, SERVED, WORKFLOWS, consolesOfGame, consolesOwning, covers, named, ownOf, partsFor, pathsOf, reached, repository, scriptOf, stalePaths, starts, targets, toolsStarted, withPaths, workflowsFor } from './checks.mjs';
 import { unitTests } from '../../tools/test/unit.mjs';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
@@ -148,11 +148,17 @@ test('a pull request starts a console\'s workflow for the console\'s own files, 
 });
 
 test('what only a build for a computer reads starts only the tests that build one', () => {
-  for (const file of COMPUTER_ONLY) {
-    assert.ok(repo.files.includes(file), file);
+  // each entry is a file there, or a name that ends in * and stands for some
+  for (const path of COMPUTER_ONLY) assert.ok(repo.files.some(file => computerOnly(file) === path), path);
+  for (const file of repo.files.filter(computerOnly)) {
     assert.deepEqual(started(file), ['light: check', 'site: build', 'consoles: test:c-kit'], file);
     assert.deepEqual(pulled(file), [], file);
   }
+  // the host's files are all of it, and nothing else of kit/c/ is
+  assert.deepEqual(repo.files.filter(file => computerOnly(file) === 'kit/c/host*').sort(), ['kit/c/host-disc.c', 'kit/c/host-disc.h', 'kit/c/host-unpack.c', 'kit/c/host-unpack.h', 'kit/c/host.c', 'kit/c/host.h']);
+  for (const file of ['kit/c/pause.c', 'kit/c/disc.c', 'kit/c/kit.c']) assert.equal(computerOnly(file), null, file);
+  // and a workflow's paths leave them out with the one name, which matches what GitHub's would
+  assert.ok(covers(['kit/c/**', '!kit/c/host*'], 'kit/c/disc.c') && !covers(['kit/c/**', '!kit/c/host*'], 'kit/c/host-disc.c') && covers(['kit/c/**', '!kit/c/host*'], 'kit/c/hosts/a.c'));
   // each test they start builds a game for a computer, and no workflow that builds none starts on main
   const builds = target => [...target.reaches].some(file => file !== 'tools/lib/c.mjs' && (repo.text(file) ?? '').includes('buildNative('));
   assert.ok(builds(all.commands.find(({ run }) => run === 'npm run test:c-kit')));

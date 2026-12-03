@@ -1,5 +1,6 @@
 // The player's disc from a file, on a computer (host-disc.c), for a console whose games come on discs: what the page's
-// reader is in the browser (kit/copy/disc.js), for an ISO, a BIN, and a .cue with the files beside it. A program opens
+// reader is in the browser (kit/copy/disc.js), for an ISO, a BIN, a .cue with the files beside it, a CSO, a ZSO and a
+// CHD. A program opens
 // the disc before the game starts, and gives kit_host_frame the answer here, so a game that pauses for its disc's
 // sectors (disc.h) is given them from the file and goes on in the same frame. A game doesn't include this, and nothing
 // of it is in a game's WebAssembly.
@@ -16,11 +17,14 @@
  * kit_disc_kind() and the rest (disc.h). Call it before the game starts, in place of kit_host_copy.
  *
  * It reads an ISO, of a CD or of a DVD of any size; a BIN, raw sectors of 2352 bytes; and a .cue with its tracks'
- * files, of data and of sound, with their pregaps. A file a .cue names is opened only when its path stays in the
- * .cue's own folder: one from the top of the computer, or with ".." in it, is refused and never opened.
+ * files, of data and of sound, with their pregaps; a CSO of version 1 or 2 and a ZSO; and a CHD of version 3, 4 or 5,
+ * of a DVD or of a CD, packed with zlib, LZMA, Huffman, FLAC or their CD forms (host-unpack.h). A file a .cue names is
+ * opened only when its path stays in the .cue's own folder: one from the top of the computer, or with ".." in it, is
+ * refused and never opened. Every hunk of a CHD is checked by its CRC.
  *
  * Returns 1; 0 when the file isn't a disc, so a program can read it as a cartridge's copy instead; or -1 when it is
- * one and can't be read, which kit_host_problem() says more of. A CHD and a CSO are -1 for now.
+ * one and can't be read, which kit_host_problem() says more of: a broken file, a CHD packed with zstd, or one that
+ * holds only changes to another, its parent.
  */
 int kit_host_disc(const char *path);
 

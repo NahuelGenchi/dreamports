@@ -4,8 +4,8 @@
 //
 //   game <copy> <buttons> <frames.out> [<start point> [<sound.out>]]
 //
-// <copy> is the player's copy, or, on a console whose games come on discs, their disc: an ISO, a BIN, or a .cue with
-// its files beside it.
+// <copy> is the player's copy, or, on a console whose games come on discs, their disc: an ISO, a BIN, a .cue with its
+// files beside it, a CSO, a ZSO or a CHD.
 // <buttons> holds one line a frame, the frame's buttons as a number, a bit each as console.h has them, and <frames.out>
 // gets each frame's width and height as two 32-bit numbers, then its width × height words, red in the lowest byte. The
 // save memory is kept beside it, in <frames.out>.sav. <start point> is the words the page's address would give the game,
