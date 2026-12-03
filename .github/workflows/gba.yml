@@ -40,6 +40,7 @@ on:
       - 'kit/c/**'
       - 'kit/consoles.js'
       - 'kit/copy/cd.js'
+      - 'kit/copy/disc.js'
       - 'kit/gba/**'
       - 'package-lock.json'
       - 'package.json'

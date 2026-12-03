@@ -155,9 +155,10 @@ export function cKit(id) {
   const base = name => join(C_BASE, name);
   // the player's disc, for a console whose games come on one (disc.h)
   const disc = CONSOLES[id].disc ? [base('disc.c')] : [];
-  // and what reads it from a file on a computer, where the page reads it in the browser (host-disc.h), with the word
+  // and what reads it from a file on a computer, where the page reads it in the browser (host-disc.h), and unpacks a
+  // CSO's or a CHD's pieces (host-unpack.h), with the word
   // that tells the program for a computer it has one
-  const hostDisc = CONSOLES[id].disc ? [base('host-disc.c')] : [], computerFlags = CONSOLES[id].disc ? ['-DKIT_DISC'] : [];
+  const hostDisc = CONSOLES[id].disc ? [base('host-disc.c'), base('host-unpack.c')] : [], computerFlags = CONSOLES[id].disc ? ['-DKIT_DISC'] : [];
   if (own && !own.header) {
     const sources = [base('kit.c'), base('pause.c'), base('libc.c'), ...disc, ...own.sources.map(name => join(own.folder, name))];
     return { id, own: true, folders: [C_BASE, own.folder, ...(own.includes ?? []).map(name => join(own.folder, name))], trees: (own.trees ?? []).map(name => join(own.folder, name)), sources, native: [...sources.filter(f => !f.endsWith('libc.c')), base('host.c'), ...hostDisc, join(own.folder, 'native.c')], computerFlags, twinFlags: own.twinFlags ?? [], checkFlags: own.checkFlags ?? [], neverWait: (own.neverWait ?? []).map(name => join(own.folder, name)) };

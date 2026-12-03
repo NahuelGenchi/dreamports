@@ -6,18 +6,107 @@
 
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { C_BASE, buildNative, buildWasm, cKit } from '../../lib/c.mjs';
-import { openDisc } from '../../lib/read-copy.mjs';
+import { fileSource, openDisc } from '../../lib/read-copy.mjs';
+import { openDisc as openPageDisc } from '../../../kit/copy/disc.js';
 import { startingFiles } from '../../lib/new-game.mjs';
 import { CONSOLES } from '../../../kit/consoles.js';
 import { PALETTE_AT, RAM, START as NES_START, TIMER, madeUpNes } from '../made-up-nes.mjs';
 import { madeUpGb, numbersFor } from '../made-up-gb.mjs';
-import { madeUpPs2Disc, madeUpSound, toRaw } from '../made-up-disc.mjs';
-import { CD, cdScript, cdSoundScript, madeUpCdDisc, madeUpCdSoundDisc } from '../made-up-ps1.mjs';
+import { cdFrames, madeUpPs2Disc, madeUpSound, toRaw, writeChd, writeChdV4, writeCso } from '../made-up-disc.mjs';
+import { CD, CD_SOUND, cdScript, cdSoundScript, madeUpCdDisc, madeUpCdSoundDisc } from '../made-up-ps1.mjs';
 
 export const SEED = Number(process.env.SEED || 0x5EED);
+
+// The same version 4 CHD as version 3 made it: a header of 120 bytes, with the hunk's size and the SHA-1 elsewhere in
+// it, and every place after it 12 bytes further on
+function asVersion3(v4) {
+  const shift = 12, hunks = v4.readUInt32BE(24), header = Buffer.alloc(120), rest = Buffer.from(v4.subarray(108));
+  v4.copy(header, 0, 0, 44);
+  header.writeUInt32BE(120, 8);
+  header.writeUInt32BE(3, 12);
+  header.writeUInt32BE(v4.readUInt32BE(44), 76);
+  v4.copy(header, 80, 48, 68);
+  for (let n = 0; n < hunks; n++) {
+    const kind = rest[n * 16 + 15] & 15;
+    if (kind === 1 || kind === 2) rest.writeBigUInt64BE(rest.readBigUInt64BE(n * 16) + BigInt(shift), n * 16);
+  }
+  const metaAt = Number(v4.readBigUInt64BE(36));
+  if (metaAt) header.writeBigUInt64BE(BigInt(metaAt + shift), 36);
+  for (let at = metaAt; at;) {
+    const next = rest.readUIntBE(at - 108 + 10, 6);
+    if (next) rest.writeUIntBE(next + shift, at - 108 + 10, 6);
+    at = next;
+  }
+  return Buffer.concat([header, rest]);
+}
+
+// A version 5 CHD with no codec: each hunk kept as it is, where its word in the map says in hunks, or nowhere for one
+// of zeros
+function unpackedChd(data, hunkBytes) {
+  const hunks = Math.ceil(data.length / hunkBytes), header = Buffer.alloc(124), map = Buffer.alloc(hunks * 4), pieces = [];
+  let at = Math.ceil((124 + map.length) / hunkBytes) * hunkBytes;
+  pieces.push(Buffer.alloc(at - 124 - map.length));
+  for (let n = 0; n < hunks; n++) {
+    const hunk = Buffer.alloc(hunkBytes);
+    data.copy(hunk, 0, n * hunkBytes, Math.min(data.length, (n + 1) * hunkBytes));
+    if (hunk.every(byte => !byte)) continue;
+    map.writeUInt32BE(at / hunkBytes, n * 4);
+    pieces.push(hunk);
+    at += hunkBytes;
+  }
+  header.write('MComprHD', 0, 'latin1');
+  header.writeUInt32BE(124, 8);
+  header.writeUInt32BE(5, 12);
+  header.writeBigUInt64BE(BigInt(data.length), 32);
+  header.writeBigUInt64BE(124n, 40);
+  header.writeUInt32BE(hunkBytes, 56);
+  header.writeUInt32BE(2048, 60);
+  return Buffer.concat([header, map, ...pieces]);
+}
+
+// A CD of these tracks as a CHD keeps it, for writeChd: each frame the bytes that kind of track keeps of a sector, sound
+// the other way round, each track padded to four frames, and what each track is, said in the order of the last first
+function cdOf(tracks) {
+  const frames = [], metadata = [];
+  tracks.forEach(({ type, size, bytes, pregap = 0, stored = false, postgap = 0 }, i) => {
+    const count = bytes.length / size;
+    for (let s = 0; s < count; s++) {
+      const frame = Buffer.alloc(2448);
+      bytes.copy(frame, 0, s * size, (s + 1) * size);
+      if (type === 'AUDIO') frame.subarray(0, 2352).swap16();
+      frames.push(frame);
+    }
+    for (let pad = count; pad % 4; pad++) frames.push(Buffer.alloc(2448));
+    metadata.unshift(['CHT2', `TRACK:${i + 1} TYPE:${type} SUBTYPE:NONE FRAMES:${count} PREGAP:${pregap} PGTYPE:${stored ? 'VAUDIO' : 'MODE1'} PGSUB:RW POSTGAP:${postgap}`]);
+  });
+  return [Buffer.concat(frames), { metadata }];
+}
+
+// A disc as the page reads it: kit/copy/disc.js with only its own decoders, as a browser has no others, where the
+// tools' reader undoes deflate with Node's zlib and zstd too. A .cue's files are the ones beside it.
+async function pageDisc(path) {
+  const sources = [await fileSource(path)];
+  const close = () => Promise.all(sources.map(each => each.close()));
+  const disc = await openPageDisc(sources[0], {
+    open: async name => {
+      const beside = resolve(dirname(path), name);
+      if (relative(dirname(path), beside).startsWith('..') || !existsSync(beside)) return null;
+      sources.push(await fileSource(beside));
+      return sources.at(-1);
+    },
+  }).catch(async error => {
+    await close();
+    throw error;
+  });
+  if (!disc) {
+    await close();
+    return null;
+  }
+  return Object.assign(disc, { close });
+}
 
 // the same made-up scenes every run, from a seed
 export function random(seed) {
@@ -53,7 +142,7 @@ export async function bothWaysChecks({ work, check, exe }) {
     const module = new WebAssembly.Module(readFileSync(await buildWasm([source, ...kit.sources], join(work, `${name}.wasm`), kit)));
     const nothing = () => {};
     const { exports: wasm } = new WebAssembly.Instance(module, { dreamports: { save_read: nothing, save_write: nothing } });
-    const theirDisc = disc && await openDisc(disc);
+    const theirDisc = disc && await pageDisc(disc);
     // every run of sectors the game has asked for, read and handed over, until it asks for no more
     let served = 0;
     const serve = async () => {
@@ -327,17 +416,18 @@ export async function bothWaysChecks({ work, check, exe }) {
   {
     const base = name => join(C_BASE, name), discs = join(work, 'discs');
     mkdirSync(join(discs, 'tracks'), { recursive: true });
-    const reader = buildNative([fileURLToPath(new URL('./disc-read.c', import.meta.url)), base('kit.c'), base('pause.c'), base('disc.c'), base('host.c'), base('host-disc.c')], exe('disc-read'), { folders: [C_BASE] });
-    const read = (path, runs = []) => {
+    const readerSources = [fileURLToPath(new URL('./disc-read.c', import.meta.url)), base('kit.c'), base('pause.c'), base('disc.c'), base('host.c'), base('host-disc.c'), base('host-unpack.c')];
+    const reader = buildNative(readerSources, exe('disc-read'), { folders: [C_BASE] });
+    const read = (path, runs = [], program = reader) => {
       const out = join(work, 'disc-read.out');
-      const ran = spawnSync(reader, [path, out, ...runs.flat().map(String)], { encoding: 'utf8' });
+      const ran = spawnSync(program, [path, out, ...(runs === 'all' ? ['all'] : runs.flat().map(String))], { encoding: 'utf8', env: { ...process.env, ASAN_OPTIONS: 'detect_leaks=0', UBSAN_OPTIONS: 'halt_on_error=1:print_stacktrace=1' } });
       const lines = start => ran.stdout.split('\n').filter(line => line.startsWith(start)).map(line => line.slice(start.length).trim());
-      return { status: ran.status, found: Number(lines('found:')[0]), problem: lines('problem:')[0] ?? null, kind: lines('kind:')[0], sectors: Number(lines('sectors:')[0]), layerBreak: Number(lines('layer break:')[0]), tracks: lines('track:'), bytes: () => readFileSync(out) };
+      return { status: ran.status, signal: ran.signal, stderr: ran.stderr, found: Number(lines('found:')[0]), problem: lines('problem:')[0] ?? null, kind: lines('kind:')[0], sectors: Number(lines('sectors:')[0]), layerBreak: Number(lines('layer break:')[0]), tracks: lines('track:'), bytes: () => readFileSync(out) };
     };
     // a disc whole, in runs of 97 sectors so runs start and end partway through whatever the file keeps
     const whole = sectors => Array.from({ length: Math.ceil(sectors / 97) }, (_, n) => [n * 97, 97]);
     const same = async (what, path, runs = null) => {
-      const theirs = await openDisc(path);
+      const theirs = await pageDisc(path);
       const ours = read(path, runs ?? whole(theirs.sectors));
       const tracks = theirs.tracks.map(t => `${t.number} ${t.type} ${t.first} ${t.pregap} ${t.sectors}`);
       const layout = ours.found === 1 && ours.kind === theirs.kind && ours.sectors === theirs.sectors && ours.layerBreak === theirs.layerBreak && ours.tracks.join('; ') === tracks.join('; ');
@@ -385,7 +475,9 @@ export async function bothWaysChecks({ work, check, exe }) {
 
     // a DVD, and one of two layers and more than 4 GB, as a file with nothing behind most of it: the sectors where it
     // starts, each side of 4 GB, where its second layer starts, and its last ones
-    await same('an ISO of a DVD', put('dvd.iso', madeUpPs2Disc({ dvd: true, sectors: 1200, files: { 'DATA.BIN': fill(Buffer.alloc(300000), 3) } })));
+    // some of it noise, some sound and some words, so a CHD of it packs some hunk with each codec
+    const dvd = madeUpPs2Disc({ dvd: true, sectors: 1200, files: { 'DATA.BIN': fill(Buffer.alloc(300000), 3), 'SOUND.BIN': madeUpSound(80), 'WORDS.TXT': Buffer.from('A DISC OF THE PROJECT\'S OWN, MADE UP. '.repeat(4000)) } });
+    await same('an ISO of a DVD', put('dvd.iso', dvd));
     const big = join(discs, 'big.iso'), SECTORS = 2400000, GB4 = 2 ** 32 / 2048;
     const disc = madeUpPs2Disc({ dvd: true, sectors: SECTORS, path: big });
     for (const lba of [GB4 - 2, GB4 - 1, GB4, GB4 + 1, GB4 + 5000, SECTORS - 3, SECTORS - 1]) disc.place(lba, fill(Buffer.alloc(2048), lba));
@@ -416,8 +508,116 @@ export async function bothWaysChecks({ work, check, exe }) {
     check(ours.found === -1 && ours.problem?.includes('gone.bin'), `a .cue whose file has gone is said: ${ours.problem}`);
     ours = read(put('nothing.bin', fill(Buffer.alloc(70000), 5)));
     check(ours.found === 0 && ours.problem === null, 'a file that isn\'t a disc is no disc, and nothing is said to be wrong, so a program can read it as a cartridge\'s copy');
-    ours = read(put('packed.chd', Buffer.concat([Buffer.from('MComprHD'), Buffer.alloc(200)])));
-    check(ours.found === -1 && /isn't read on a computer yet/.test(ours.problem ?? ''), `a CHD is said not to be read yet: ${ours.problem}`);
+    // The same discs packed, each read as the page reads it, with its own decoders: a CSO of each version and a ZSO; a
+    // CHD of a DVD with every codec, a hunk kept as it is and one kept as another's; the older versions' CHDs; and CHDs
+    // of a CD with every CD codec, every kind of track a CHD names, its pregaps and gaps, in hunks whose lengths take
+    // two bytes and three, and as an older version
+    console.log('\nThe player\'s disc packed, on a computer and as the page unpacks it');
+    await same('a CSO of version 1, deflated', put('dvd.cso', writeCso(dvd)));
+    await same('a CSO of version 2, its blocks deflated and packed with LZ4 in turn, four bytes apart', put('dvd2.cso', writeCso(dvd, { version: 2, align: 2 })));
+    await same('a ZSO, packed with LZ4', put('dvd.zso', writeCso(dvd, { format: 'zso' })));
+    await same('a CSO of a PlayStation\'s CD, in blocks of 4 KB', put('ps1.cso', writeCso(iso, { blockSize: 4096 })));
+    const dvdChd = writeChd(dvd, { hunkBytes: 8192, unitBytes: 2048, codecs: ['lzma', 'zlib', 'huff', 'flac'], metadata: [['DVD ', '']] });
+    check(Object.keys(dvdChd.used).sort().join() === 'flac,huff,lzma,none,self,zlib', `a CHD of a DVD tries every codec and way of keeping a hunk: ${JSON.stringify(dvdChd.used)}`);
+    await same('a CHD of a DVD, its hunks packed with LZMA, zlib, Huffman and FLAC', put('dvd.chd', dvdChd));
+    const dvd4 = writeChdV4(dvd, { metadata: [['DVD ', '']] });
+    await same('a version 4 CHD of a DVD, its hunks deflated, kept as they are, eight bytes again and again, and kept as another', put('dvd4.chd', dvd4));
+    await same('a version 3 CHD of a DVD', put('dvd3.chd', asVersion3(dvd4)));
+    await same('a CHD with no codec, a hunk of zeros kept nowhere', put('plain.chd', unpackedChd(dvd, 4096)));
+    const sound = madeUpSound(40), cd = cdFrames([{ type: 'MODE2_RAW', sectors: toRaw(iso, 2) }, { type: 'AUDIO', sectors: sound, pregap: 10 }]);
+    const cdChd = writeChd(cd.data, { metadata: cd.metadata });
+    check(Object.keys(cdChd.used).sort().join() === 'cdfl,cdlz,cdzl,none', `a CHD of a CD tries every CD codec: ${JSON.stringify(cdChd.used)}`);
+    await same('a CHD of a CD, its sectors\' sync and ECC left out and made again, and its sound the right way round', put('cd.chd', cdChd));
+    await same('the same in hunks of 32 frames, whose lengths take three bytes', put('cd-large.chd', writeChd(cd.data, { hunkBytes: 32 * 2448, metadata: cd.metadata })));
+    await same('a version 4 CHD of a CD, its tracks said as older ones say them', put('cd4.chd', writeChdV4(cd.data, { hunkBytes: 8 * 2448, metadata: cd.metadata.map(([, words]) => ['CHTR', words]) })));
+    // every kind of track a CHD names, each frame keeping that kind's bytes, said in the order of the last first
+    const trackKinds = [
+      { type: 'MODE1', size: 2048, bytes: fill(Buffer.alloc(30 * 2048), 21) },
+      { type: 'MODE1_RAW', size: 2352, bytes: toRaw(plain.subarray(0, 20 * 2048), 1) },
+      { type: 'MODE2_FORM1', size: 2048, bytes: fill(Buffer.alloc(12 * 2048), 22) },
+      { type: 'MODE2_FORM2', size: 2324, bytes: fill(Buffer.alloc(13 * 2324), 23), postgap: 7 },
+      { type: 'MODE2', size: 2336, bytes: toRaw(iso.subarray(0, 9 * 2048), 2).filter((_, i) => i % 2352 >= 16) },
+      { type: 'MODE2_FORM_MIX', size: 2336, bytes: fill(Buffer.alloc(11 * 2336), 24) },
+      { type: 'MODE2_RAW', size: 2352, bytes: toRaw(iso.subarray(0, 15 * 2048), 2) },
+      { type: 'AUDIO', size: 2352, bytes: madeUpSound(25), pregap: 30 },
+      { type: 'AUDIO', size: 2352, bytes: Buffer.concat([Buffer.alloc(10 * 2352), madeUpSound(17)]), pregap: 10, stored: true },
+    ];
+    const everyKind = await same('a CHD of a CD of every kind of track a CHD names', put('kinds.chd', writeChd(...cdOf(trackKinds))));
+    check(everyKind.theirs.tracks.length === 9 && everyKind.theirs.tracks[7].pregap === 30 && everyKind.theirs.tracks[3].sectors === 20, `a CHD of a CD of every kind of track: nine, the eighth with a pregap the CHD doesn't keep, the fourth with a gap after it: ${JSON.stringify(everyKind.theirs.tracks.slice(3, 4))}`);
+
+    // What's broken is said, and nothing is read outside what the file holds. Each is read to its end on the computer,
+    // and as the page reads it, which refuses it too unless said
+    const refused = async (what, name, bytes, says, { page = true } = {}) => {
+      const path = put(name, bytes), ours = read(path, 'all');
+      let pageSaid = 'not tried', theirs = null;
+      if (page) {
+        try {
+          theirs = await pageDisc(path);
+          for (let lba = 0; theirs && lba < theirs.sectors; lba += 64) await theirs.read(lba, 64);
+          pageSaid = 'nothing';
+        } catch (error) {
+          pageSaid = error.message;
+        } finally {
+          await theirs?.close();
+        }
+      }
+      const fine = ours.status === 0 && !ours.signal && ours.found !== 1 || (ours.found === 1 && ours.problem);
+      check(fine && says.test(ours.problem ?? '') && (!page || pageSaid !== 'nothing'), `${what}: ${ours.problem ?? ours.stderr.trim().split('\n')[0]}${page ? `; the page: ${pageSaid}` : ''}`);
+    };
+    const at = (bytes, change) => { const copy = Buffer.from(bytes); change(copy); return copy; };
+    const mapAt = Number(dvdChd.readBigUInt64BE(40));
+    await refused('a CHD whose map isn\'t what it was', 'map.chd', at(dvdChd, b => { b[mapAt + 11] ^= 1; }), /map isn't what it was/);
+    await refused('a CHD with a byte of a packed hunk changed', 'hunk.chd', at(dvdChd, b => { b[124 + 40] ^= 0x10; }), /hunk|LZMA|deflate|Huffman|FLAC/);
+    await refused('a CHD cut short', 'short.chd', dvdChd.subarray(0, Math.floor(dvdChd.length * 0.6)), /CHD|disc/);
+    await refused('a CHD that holds only changes to another', 'parent.chd', at(dvdChd, b => { b[110] = 1; }), /parent/);
+    await refused('a CHD of a version that doesn\'t exist', 'six.chd', at(dvdChd, b => { b.writeUInt32BE(6, 12); }), /version/);
+    await refused('a CHD packed with zstd, which isn\'t undone here or in a browser', 'zstd.chd', at(dvdChd, b => { b.write('zstd', 20, 'latin1'); }), /zstd/);
+    await refused('a CHD packed with a codec that doesn\'t exist', 'abcd.chd', at(dvdChd, b => { b.write('abcd', 20, 'latin1'); }), /abcd/);
+    await refused('a CHD of a CD in hunks that aren\'t whole frames', 'frames.chd', at(dvdChd, b => { b.write('cdlz', 16, 'latin1'); }), /whole frames/);
+    // a version 4 hunk kept as it is with its CRC changed: MAME's reader checks it, and so does this one, where the
+    // page's doesn't yet
+    const raw4 = Array.from({ length: dvd4.readUInt32BE(24) }, (_, n) => n).find(n => dvd4[108 + n * 16 + 15] === 2);
+    await refused('a version 4 CHD with a hunk that isn\'t what its CRC says', 'crc4.chd', at(dvd4, b => { b[108 + raw4 * 16 + 9] ^= 1; }), /isn't what it was/, { page: false });
+    // a list of what it says of itself that comes back to where it started, which the page would follow for ever
+    const metaAt = Number(dvd4.readBigUInt64BE(36));
+    await refused('a CHD whose metadata goes round in a circle', 'circle.chd', at(dvd4, b => { b.writeUIntBE(metaAt, metaAt + 10, 6); }), /goes round/, { page: false });
+    const cso = writeCso(dvd), first = cso.readUInt32LE(24);
+    await refused('a CSO with a byte of a block changed', 'block.cso', at(cso, b => { b[first + 3] ^= 0xFF; }), /deflate/);
+    await refused('a CSO whose blocks have a size no block has', 'size.cso', at(cso, b => { b.writeUInt32LE(3000, 16); }), /size they can't have/);
+    await refused('a CSO of a version that doesn\'t exist', 'three.cso', at(cso, b => { b[20] = 3; }), /version/);
+    await refused('a CSO whose block ends before it starts', 'backwards.cso', at(cso, b => { b.writeUInt32LE(first - 1, 28); }), /ends before it starts/);
+    const zso = writeCso(dvd, { format: 'zso' });
+    await refused('a ZSO with an LZ4 block that reaches back before it starts', 'back.zso', at(zso, b => { b.set([0x00, 0x05, 0x00], zso.readUInt32LE(24)); }), /LZ4/);
+
+    // And files broken at random, a few bytes changed or cut short, each read to its end by the same program built to
+    // stop at once at any read or write outside its memory and any arithmetic C leaves undefined. Where the computer's
+    // compiler can't build it so, it isn't tried, and says so
+    let checked = null;
+    try {
+      checked = buildNative(readerSources, exe('disc-read-checked'), { folders: [C_BASE], computerFlags: ['-fsanitize=address,undefined', '-fno-sanitize-recover=all', '-fno-omit-frame-pointer', '-g'] });
+    } catch (error) {
+      console.log(`  not tried: files broken at random, as this compiler can't check its reads: ${error.message.split('\n')[0].slice(0, 200)}`);
+    }
+    if (checked) {
+      const r = random(SEED + 9), wrong = [];
+      let tries = 0, said = 0;
+      for (const [name, bytes] of [['cd.chd', cdChd], ['dvd.chd', dvdChd], ['dvd4.chd', dvd4], ['dvd2.cso', writeCso(dvd, { version: 2, align: 2 })], ['dvd.zso', zso]]) {
+        for (let k = 0; k < 60; k++) {
+          const broken = Buffer.from(r.chance(0.2) ? bytes.subarray(0, r.int(bytes.length)) : bytes);
+          for (let flips = 1 + r.int(8); flips > 0 && broken.length; flips--) {
+            // a header or a map as often as the rest
+            const place = r.chance(0.3) ? r.int(Math.min(256, broken.length)) : r.chance(0.3) && name.endsWith('.chd') && mapAt < broken.length ? mapAt + r.int(broken.length - mapAt) : r.int(broken.length);
+            broken[place] ^= 1 << r.int(8);
+          }
+          const ran = read(put(`broken-${name}`, broken), 'all', checked);
+          tries++;
+          if (ran.problem || ran.found === -1) said++;
+          if (ran.status !== 0 || ran.signal) wrong.push(`${name} #${k}: ${ran.signal ?? ran.status} ${ran.stderr.split('\n').find(line => /ERROR|runtime error/.test(line)) ?? ''}`);
+        }
+      }
+      check(wrong.length === 0, `${tries} files broken at random, read to their ends with every read and write checked: none read or wrote outside its memory, and ${said} were said to be broken${wrong.length ? `, but ${wrong.slice(0, 3).join('; ')}` : ''}`);
+    }
+
   }
 
   // The PlayStation's kit reading a disc, on a computer and as WebAssembly: the two made-up discs test:ps1-kit proves
@@ -433,9 +633,27 @@ export async function bothWaysChecks({ work, check, exe }) {
       writeFileSync(source, game.replace('@SCRIPT@', script.map(hex).join(', ')).replace(/@([A-Z_]+)@/g, (_, key) => hex(CD[key])));
       return source;
     };
-    const held = Array.from({ length: 300 }, () => 0);
-    for (const [what, name, script] of [['the PlayStation test\'s disc', 'made-up-cd', cdScript()], ['the PlayStation test\'s disc with XA sound and a track of audio', 'made-up-cd-sound', cdSoundScript()]]) {
-      const played = await bothWays({ what, name: `disc-${name}`, source: written(`disc-${name}`, script), kit: PS1, machine, words: 'proof', held, disc: join(work, 'discs', `${name}.cue`), anySize: true });
+    const held = Array.from({ length: 300 }, () => 0), discs = join(work, 'discs');
+    // and the same two discs packed: the first as a CSO, its blocks deflated and packed with LZ4 in turn, and as a ZSO,
+    // from the data its BIN keeps of each sector; the second, with its XA sound and its track of audio and that
+    // track's pregap, as a CHD of a CD packed with every CD codec
+    const bin = readFileSync(join(discs, 'made-up-cd.bin')), image = Buffer.alloc(bin.length / 2352 * 2048);
+    for (let lba = 0; lba < bin.length / 2352; lba++) bin.copy(image, lba * 2048, lba * 2352 + 24, lba * 2352 + 24 + 2048);
+    writeFileSync(join(discs, 'made-up-cd.cso'), writeCso(image, { version: 2 }));
+    writeFileSync(join(discs, 'made-up-cd.zso'), writeCso(image, { format: 'zso' }));
+    const soundBin = readFileSync(join(discs, 'made-up-cd-sound.bin')), data = soundBin.length / 2352 - CD_SOUND.PREGAP - CD_SOUND.AUDIO_SECTORS;
+    const soundCd = cdFrames([{ type: 'MODE2_RAW', sectors: soundBin.subarray(0, data * 2352) }, { type: 'AUDIO', sectors: soundBin.subarray(data * 2352), pregap: CD_SOUND.PREGAP }]);
+    const soundChd = writeChd(soundCd.data, { metadata: soundCd.metadata });
+    writeFileSync(join(discs, 'made-up-cd-sound.chd'), soundChd);
+    check(['cdfl', 'cdlz', 'cdzl'].every(codec => soundChd.used[codec]), `the disc with XA sound as a CHD packs hunks with every CD codec: ${JSON.stringify(soundChd.used)}`);
+    for (const [what, name, script, file] of [
+      ['the PlayStation test\'s disc', 'made-up-cd', cdScript(), 'made-up-cd.cue'],
+      ['the PlayStation test\'s disc with XA sound and a track of audio', 'made-up-cd-sound', cdSoundScript(), 'made-up-cd-sound.cue'],
+      ['the PlayStation test\'s disc as a CSO', 'made-up-cd', cdScript(), 'made-up-cd.cso'],
+      ['the PlayStation test\'s disc as a ZSO', 'made-up-cd', cdScript(), 'made-up-cd.zso'],
+      ['the PlayStation test\'s disc with XA sound and a track of audio, as a CHD', 'made-up-cd-sound', cdSoundScript(), 'made-up-cd-sound.chd'],
+    ]) {
+      const played = await bothWays({ what, name: `disc-${file.replace(/\W/g, '-')}`, source: written(`disc-${name}`, script), kit: PS1, machine, words: 'proof', held, disc: join(discs, file), anySize: true });
       check(played.served > 0 && played.again > 0 && played.went === played.again, `${what}: the game asked for ${played.served} sectors, paused partway through a frame ${played.again} times as WebAssembly until the page gave them, and ${played.went} times on the computer, where they come from the file`);
       if (name === 'made-up-cd-sound') check(played.loudest > 50, `${what}: its sound is heard, as loud as ${played.loudest} of the proof tools' steps`);
       else check(new Set(played.firsts).size > 1, `${what}: its picture changes as the drive answers`);
