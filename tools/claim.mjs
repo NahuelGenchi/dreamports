@@ -9,23 +9,49 @@
 
 import { UPSTREAM, api } from './lib/github.mjs';
 import { LIMIT, claim } from './lib/claim-answer.mjs';
+import { createForge, loadForgeConfig } from './lib/forge.mjs';
+import { resolveClaim } from '../src/lib/claims-state.mjs';
 
-const USAGE = 'Usage: npm run dp -- claim <issue\'s number> [--for <comment\'s id>|issue] [--repo <owner/name>]';
+const USAGE = 'Usage: npm run dp -- claim <issue\'s id or number> [--for <comment\'s id>|issue] [--repo <owner/name>] [--forge <github|codeberg|radicle>] [--no-bot]';
 
 export async function run(args) {
-  let number = null, about = null, repository = UPSTREAM;
+  let issueId = null, about = null, repository = UPSTREAM, tier = null, noBot = false;
   for (let index = 0; index < args.length; index++) {
     const arg = args[index];
-    if (arg === '--for' || arg === '--repo') {
+    if (arg === '--for' || arg === '--repo' || arg === '--forge') {
       const value = args[++index];
       if (!value || value.startsWith('--')) throw new Error(`${arg} needs a value.\n${USAGE}`);
       if (arg === '--repo') repository = value;
+      else if (arg === '--forge') tier = value;
       else about = value;
-    } else if (/^#?\d+$/.test(arg) && number === null) number = Number(arg.replace('#', ''));
-    else throw new Error(USAGE);
+    } else if (arg === '--no-bot') {
+      noBot = true;
+    } else if (/^(?:#?\d+|[0-9a-f]{7,40})$/i.test(arg) && issueId === null) {
+      issueId = arg.replace(/^#/, '');
+    } else throw new Error(USAGE);
   }
-  if (number === null || !/^[\w.-]+\/[\w.-]+$/.test(repository) || (about !== null && !/^(issue|\d+)$/.test(about))) throw new Error(USAGE);
+  if (issueId === null || !/^[\w.-]+\/[\w.-]+$/.test(repository) || (about !== null && !/^(issue|\d+)$/.test(about))) throw new Error(USAGE);
 
+  const chosenTier = tier || process.env.DREAMPORTS_FORGE || loadForgeConfig().active;
+  // On Codeberg, Radicle, or with --no-bot, claim deterministically via comments with zero bots required
+  if (chosenTier !== 'github' || noBot) {
+    const forge = createForge({ tier: chosenTier });
+    const issue = forge.getIssue(issueId);
+    if (!issue) throw new Error(`${forge.repo} has no issue ${issueId}.`);
+    const who = forge.signedInAs();
+    if (about === null) forge.addComment(issueId, '/claim');
+    const comments = forge.listComments(issueId);
+    const state = resolveClaim(issue, comments);
+    if (state.holder && state.holder.toLowerCase() === who.toLowerCase()) {
+      console.log(`#${issueId} is yours on ${forge.id} (deterministic claim, no bot needed).`);
+      return 0;
+    }
+    console.log(`#${issueId} isn't yours on ${forge.id}${state.holder ? `: it's @${state.holder}'s` : ''}.`);
+    return 0;
+  }
+
+  const number = Number(issueId);
+  if (!Number.isInteger(number)) throw new Error(USAGE);
   const started = Date.now();
   const found = await claim({ repository, number, about }, { api, sleep: ms => new Promise(resolve => setTimeout(resolve, ms)) });
   const again = `npm run dp -- claim ${number} --for ${found.about}${repository === UPSTREAM ? '' : ` --repo ${repository}`}`;
