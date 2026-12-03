@@ -640,7 +640,9 @@ int main(int argc, char **argv) {
         for(uint32 page = (begin & 0x1FFFFFFFu) >> 12; page <= (end & 0x1FFFFFFFu) >> 12 && page < codePages.size(); page++) codePages[page] = 1;
         steps += (end - begin) / unit + 1;
         uint32 next = cpu->m_State.nPC;
-        // what of the function's own code ran, and where its branch went
+        // what of the function's own code ran, and where its branch went; whether the block's last instruction had run
+        // in an earlier round, for a likely branch that doesn't go this time
+        bool ranBefore = end >= start && end - start < span && (ran[(end - start) / unit] & 1);
         for(uint32 address = begin; address <= end; address += unit) {
           if(address >= start && address - start < span) ran[(address - start) / unit] |= 1;
         }
@@ -662,11 +664,11 @@ int main(int argc, char **argv) {
           if(target != MIPS_INVALID_PC) {
             if(next == target) ran[(branch - start) / unit] |= 2;
             if(next == onward) ran[(branch - start) / unit] |= 4;
-            // a likely branch that didn't go doesn't run the instruction after it
+            // a likely branch that didn't go doesn't run the instruction after it, which an earlier round may have
             if(kind == EE && next != target && branch == end - 4) {
               uint32 opcode = cpu->m_pMemoryMap->GetInstruction(branch), op = opcode >> 26, rt = (opcode >> 16) & 0x1F, rs = (opcode >> 21) & 0x1F;
               bool likely = (op >= 0x14 && op <= 0x17) || (op == 1 && (rt == 2 || rt == 3 || rt == 0x12 || rt == 0x13)) || ((op >= 0x10 && op <= 0x12) && rs == 8 && (rt & 2));
-              if(likely && end - start < span) ran[(end - start) / unit] &= ~1;
+              if(likely && !ranBefore && end - start < span) ran[(end - start) / unit] &= ~1;
             }
           }
         }

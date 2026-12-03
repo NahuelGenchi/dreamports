@@ -28,6 +28,9 @@
 //   ten        the sum of ten arguments, the last two on the stack, eight bytes apart from where sp points
 //   moded      a0 + 1 when the program's mode is the one play sets, and a0 otherwise
 //   play       what stands for play: sets the mode, calls moded and then main, as a game's own code runs its functions
+//   highest    the place of a0's highest bit, in a loop that ends with a branch likely
+//   first      the byte a0 points at, or 7 when a0 is 0
+//   run        the words from a0 up to a1 copied to a2, and where the copy ends
 // and after them the program's values, the switch's table, the table of functions, a buffer and its mode.
 
 /** Where the program loads and starts, and where its stack starts. */
@@ -49,12 +52,14 @@ const lui = (rt, imm) => i(15, 'zero', rt, imm);
 const ori = (rt, rs, imm) => i(13, rs, rt, imm);
 const sltiu = (rt, rs, imm) => i(11, rs, rt, imm);
 const sll = (rd, rt, sa) => r('zero', rt, rd, sa, 0);
+const srl = (rd, rt, sa) => r('zero', rt, rd, sa, 2);
 const jr = rs => r(rs, 'zero', 'zero', 0, 8);
 const jalr = rs => r(rs, 'zero', 'ra', 0, 9);
 const syscall = 0x0C;
 const lw = (rt, offset, base) => i(0x23, base, rt, offset);
 const sw = (rt, offset, base) => i(0x2B, base, rt, offset);
 const sb = (rt, offset, base) => i(0x28, base, rt, offset);
+const lbu = (rt, offset, base) => i(0x24, base, rt, offset);
 const ld = (rt, offset, base) => i(0x37, base, rt, offset);
 const sd = (rt, offset, base) => i(0x3F, base, rt, offset);
 const lq = (rt, offset, base) => i(0x1E, base, rt, offset);
@@ -69,7 +74,7 @@ const sqc2 = (vf, offset, base) => ((0x3E << 26) | (R[base] << 21) | (vf << 16) 
 const vadd = (fd, fs, ft) => ((0x12 << 26) | (1 << 25) | (0xF << 21) | (ft << 16) | (fs << 11) | (fd << 6) | 0x28) >>> 0;
 // what needs to know where things are: a branch to a label, a call, and the two halves of an address
 const branch = op => (rs, rt, label) => ({ at: (labels, pc) => i(op, rs, rt, (labels[label] - pc - 4) >> 2) });
-const beq = branch(4), bne = branch(5), beql = branch(0x14);
+const beq = branch(4), bne = branch(5), beql = branch(0x14), bnel = branch(0x15);
 const b = label => beq('zero', 'zero', label);
 const jal = label => ({ at: labels => ((3 << 26) | ((labels[label] >>> 2) & 0x3FFFFFF)) >>> 0 });
 const hi = (rt, label) => ({ at: labels => lui(rt, (labels[label] + 0x8000) >>> 16) });
@@ -124,12 +129,20 @@ const PROGRAM = [
   here('modedOut'), jr('ra'), nop,
   here('play'), addiu('sp', 'sp', -16), sd('ra', 0, 'sp'), lui('t0', MODE >>> 16), ori('t0', 't0', MODE & 0xFFFF), hi('t1', 'mode'), swLo('t0', 't1', 'mode'),
   jal('moded'), addiu('a0', 'zero', 5), jal('main'), nop, ld('ra', 0, 'sp'), jr('ra'), addiu('sp', 'sp', 16),
+  here('highest'), srl('a0', 'a0', 1), beq('a0', 'zero', 'highestOut'), daddu('v0', 'zero', 'zero'), addiu('v0', 'v0', 1),
+  here('highestLoop'), srl('a0', 'a0', 1), bnel('a0', 'zero', 'highestLoop'), addiu('v0', 'v0', 1),
+  here('highestOut'), jr('ra'), nop,
+  here('first'), beq('a0', 'zero', 'firstOut'), addiu('v0', 'zero', 7), lbu('v0', 0, 'a0'),
+  here('firstOut'), jr('ra'), nop,
+  here('run'), beq('a0', 'a1', 'runOut'), nop,
+  here('runLoop'), lw('v0', 0, 'a0'), addiu('a0', 'a0', 4), addiu('a2', 'a2', 4), bne('a0', 'a1', 'runLoop'), sw('v0', -4, 'a2'),
+  here('runOut'), jr('ra'), daddu('v0', 'a2', 'zero'),
   here('end'),
 ];
 
 /** The program's functions, in order, each from its label to the next one's. */
 export const FUNCTIONS = ['start', 'main', 'sum', 'fill', 'lookup', 'twice', 'wide', 'scale', 'eight', 'copy16', 'biggest', 'likely', 'pick',
-  'hardware', 'kernel', 'forever', 'misaligned', 'vu0', 'shine', 'ten', 'moded', 'play'];
+  'hardware', 'kernel', 'forever', 'misaligned', 'vu0', 'shine', 'ten', 'moded', 'play', 'highest', 'first', 'run'];
 
 /** The program's words where it loads, every label's address, and each function's { name, address, size }. */
 export function madeUpProgram() {
