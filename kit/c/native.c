@@ -13,37 +13,23 @@
 
 #include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
 #include "console.h"
+#include "host.h"
 
-uint8_t *dp_rom(uint32_t size);
-char *dp_start_point(uint32_t size);
 void dp_start(void);
-void dp_step(uint32_t buttons);
 uint32_t *dp_draw(void);
 int dp_width(void);
 int dp_height(void);
 float *dp_sound_render(int count);
 int dp_sound_render_max(void);
 
-static char save_path[4096];
-
-void host_save_read(uint8_t *bytes, uint32_t size) {
-  FILE *f = fopen(save_path, "rb");
-  if (!f) return;
-  size_t got = fread(bytes, 1, size, f);
-  (void)got;
-  fclose(f);
-}
-void host_save_write(const uint8_t *bytes, uint32_t size) {
-  FILE *f = fopen(save_path, "wb");
-  if (!f) return;
-  fwrite(bytes, 1, size, f);
-  fclose(f);
-}
-
 static void fail(const char *what, const char *path) {
   fprintf(stderr, "%s: %s\n", what, path);
+  exit(1);
+}
+// what the host says went wrong (host.h), and the program ends
+static void stop(void) {
+  fprintf(stderr, "%s\n", kit_host_problem());
   exit(1);
 }
 
@@ -63,21 +49,14 @@ int main(int argc, char **argv) {
     fprintf(stderr, "Usage: %s <copy> <buttons> <frames.out> [<start point> [<sound.out>]]\n", argv[0]);
     return 2;
   }
-  snprintf(save_path, sizeof save_path, "%s.sav", argv[3]);
-  FILE *rom = fopen(argv[1], "rb");
-  if (!rom) fail("Can't read the copy", argv[1]);
-  fseek(rom, 0, SEEK_END);
-  long size = ftell(rom);
-  fseek(rom, 0, SEEK_SET);
-  uint8_t *bytes = dp_rom((uint32_t)size);
-  if (size && fread(bytes, 1, (size_t)size, rom) != (size_t)size) fail("Can't read the copy", argv[1]);
-  fclose(rom);
+  char save[4096];
+  if (snprintf(save, sizeof save, "%s.sav", argv[3]) >= (int)sizeof save || !kit_host_save_at(save)) fail("The path is too long", argv[3]);
+  if (!kit_host_copy(argv[1])) stop();
 
   FILE *buttons = fopen(argv[2], "r"), *out = fopen(argv[3], "wb");
   if (!buttons) fail("Can't read the buttons", argv[2]);
   if (!out) fail("Can't write the frames", argv[3]);
-  const char *words = argc >= 5 ? argv[4] : "";
-  memcpy(dp_start_point((uint32_t)strlen(words)), words, strlen(words));
+  kit_host_start_point(argc >= 5 ? argv[4] : "");
   FILE *heard = argc == 6 ? fopen(argv[5], "wb") : NULL;
   if (argc == 6 && !heard) fail("Can't write the sound", argv[5]);
   dp_start();
@@ -85,10 +64,10 @@ int main(int argc, char **argv) {
   const double step = CONSOLE_SOUND_RATE * ((double)CONSOLE_FRAME_TICKS / CONSOLE_CLOCK);
   long long played = 0;
   unsigned long held;
+  long long again = 0;
   while (fscanf(buttons, "%lu", &held) == 1) {
-    dp_step((uint32_t)held);
-    // a game paused partway through its frame has what it waited for at once here: the same frame goes on (kit_pause)
-    while (kit_frame_paused()) dp_step((uint32_t)held);
+    // a game paused partway through its frame has what it waited for at once here: the same frame goes on (host.h)
+    again += kit_host_frame((uint32_t)held, NULL, NULL);
     if (heard) {
       int count = (int)(floor_of((double)(played + 1) * step) - floor_of((double)played * step)), max = dp_sound_render_max();
       played++;
@@ -114,5 +93,9 @@ int main(int argc, char **argv) {
   fclose(buttons);
   fclose(out);
   if (heard) fclose(heard);
+  // what the tests read: how often a frame went on after a pause, and how often the save memory was kept
+  printf("%lld frames went on after a pause, the save was kept %lu times\n", again, (unsigned long)kit_host_saves());
+  // a save that couldn't be kept is said, as nothing a frame shows would say it
+  if (kit_host_problem()) stop();
   return 0;
 }

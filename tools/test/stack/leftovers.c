@@ -22,6 +22,8 @@ extern int gWider[6], gWide[6], gFour[4];
 extern struct Box gBox;
 // what Top finds from its own frame's start up, and a value it keeps across its call
 extern int gTop, gTopLeft[6];
+// the two words Twice may keep the address of, and what it left (#2216)
+extern int gTwiceA, gTwiceB, gTwiceLeft[6];
 
 void Inner(void);
 void Push(void);
@@ -256,8 +258,17 @@ void Wider(void) {
   gWider[5] = f;
 }
 
-/** Params, 0x08000C80: Hold, Field, Pick, Spare and Wider, each but the last followed by a look at what it left, for
- *  Main, which has no room for more. */
+/** Twice, 0x08000D00: keeps an address it sets in one of two places, by the seed, across its call, in a register Deep
+ *  saves, so the register holds the local wherever every place that can have set it last is one of its = (#2216). */
+void Twice(void) {
+  int *twice = &gTwiceA;
+  if (gSeed & 1) twice = &gTwiceB;
+  Deep();
+  *twice = 4;
+}
+
+/** Params, 0x08000C80: Hold, Field, Pick, Spare, Twice and Wider, each but the last followed by a look at what it
+ *  left, for Main, which has no room for more. */
 void Params(void) {
   Hold(&gHeld);
   Look(gHoldLeft);
@@ -267,6 +278,8 @@ void Params(void) {
   Look(gPickLeft);
   Spare(gSeed, 3, &gSpared);
   Look(gSpareLeft);
+  Twice();
+  Look(gTwiceLeft);
   Wider();
 }
 

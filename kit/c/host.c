@@ -1,0 +1,179 @@
+// What the page does for a game in C, on a computer (host.h): the player's copy from a file, the start point's words,
+// the save memory in a file that is always a whole save, and a frame called again while the game is paused partway
+// through it. It's the computer's side of what kit/c/game.js is in the browser, and it's built only for a computer.
+
+// the system's own calls for a file bigger than 2 GB and for sending one to the disk, which plain C11 leaves out
+#if defined(__APPLE__)
+#define _DARWIN_C_SOURCE 1
+#elif !defined(_WIN32)
+#define _POSIX_C_SOURCE 200809L
+#define _FILE_OFFSET_BITS 64
+#endif
+
+#include "host.h"
+#include "kit.h"
+
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <io.h>
+#include <windows.h>
+#else
+#include <unistd.h>
+#endif
+
+// what the page calls, by name (kit.c, and the console's own)
+uint8_t *dp_rom(uint32_t size);
+char *dp_start_point(uint32_t size);
+void dp_step(uint32_t buttons);
+
+#define PATH_MOST 4096
+static char problem[PATH_MOST + 160];
+static int has_problem;
+
+const char *kit_host_problem(void) { return has_problem ? problem : NULL; }
+void kit_host_forget(void) { has_problem = 0; }
+
+// what went wrong, the file it went wrong with, and the system's word for it when it has one
+static int went_wrong(const char *what, const char *path, int reason) {
+  if (reason) snprintf(problem, sizeof problem, "%s: %s (%s)", what, path, strerror(reason));
+  else snprintf(problem, sizeof problem, "%s: %s", what, path);
+  has_problem = 1;
+  return 0;
+}
+
+int kit_host_copy(const char *path) {
+  FILE *file = fopen(path, "rb");
+  if (!file) return went_wrong("Can't read the copy", path, errno);
+  // its size, by going to its end, which a file too big for this computer's numbers says no to
+  long long size = -1;
+#if defined(_WIN32)
+  if (_fseeki64(file, 0, SEEK_END) == 0) size = _ftelli64(file);
+  if (size >= 0 && _fseeki64(file, 0, SEEK_SET) != 0) size = -1;
+#else
+  if (fseeko(file, 0, SEEK_END) == 0) size = (long long)ftello(file);
+  if (size >= 0 && fseeko(file, 0, SEEK_SET) != 0) size = -1;
+#endif
+  if (size < 0) {
+    int reason = errno;
+    fclose(file);
+    return went_wrong("Can't tell how big the copy is", path, reason);
+  }
+  if (size > 0xFFFFFFFFLL) {
+    fclose(file);
+    return went_wrong("The copy is more than 4 GB, which only a disc is, and a disc is read as the game asks for it", path, 0);
+  }
+  uint8_t *bytes = dp_rom((uint32_t)size);
+  size_t got = size ? fread(bytes, 1, (size_t)size, file) : 0;
+  // and nothing after it: a file that grew or shrank while it was read isn't the copy that was asked for
+  int more = fgetc(file) != EOF, reason = ferror(file) ? errno : 0;
+  fclose(file);
+  if (got != (size_t)size || more) {
+    // the game is left with no copy, never part of one
+    dp_rom(0);
+    return went_wrong("Can't read the copy to its end", path, reason);
+  }
+  return 1;
+}
+
+void kit_host_start_point(const char *words) {
+  size_t length = strlen(words);
+  memcpy(dp_start_point((uint32_t)length), words, length);
+}
+
+static char save_path[PATH_MOST], save_new[PATH_MOST + 8];
+static uint32_t saves, saves_lost;
+
+int kit_host_save_at(const char *path) {
+  if (strlen(path) >= sizeof save_path) return went_wrong("The save's path is too long", path, 0);
+  strcpy(save_path, path);
+  snprintf(save_new, sizeof save_new, "%s.tmp", path);
+  return 1;
+}
+uint32_t kit_host_saves(void) { return saves; }
+uint32_t kit_host_saves_lost(void) { return saves_lost; }
+
+// What the kit asks of the page (page.h). The bytes the file has, into the save memory the kit made, which holds 0xFF
+// where the file has none: a file that isn't there is a cartridge never written, and one that can't be read is said.
+void host_save_read(uint8_t *bytes, uint32_t size) {
+  if (!save_path[0]) return;
+  FILE *file = fopen(save_path, "rb");
+  if (!file) {
+    if (errno != ENOENT) went_wrong("Can't read the save", save_path, errno);
+    return;
+  }
+  size_t got = fread(bytes, 1, size, file);
+  (void)got;
+  if (ferror(file)) went_wrong("Can't read the save", save_path, errno);
+  fclose(file);
+}
+
+// on its way to the disk, not only to the system's own memory, before it takes the old save's place
+static int on_disk(FILE *file) {
+  if (fflush(file) != 0) return 0;
+#if defined(_WIN32)
+  return _commit(_fileno(file)) == 0;
+#else
+  return fsync(fileno(file)) == 0;
+#endif
+}
+// the new file in the old one's place, in one step, which the system either does or doesn't
+static int takes_place(const char *from, const char *to) {
+#if defined(_WIN32)
+  // rename() there says no when the name is taken
+  return MoveFileExA(from, to, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+#else
+  return rename(from, to) == 0;
+#endif
+}
+
+void host_save_write(const uint8_t *bytes, uint32_t size) {
+  if (!save_path[0]) return;
+  FILE *file = fopen(save_new, "wb");
+  int ok = file != NULL, reason = ok ? 0 : errno;
+  if (ok && (fwrite(bytes, 1, size, file) != size || !on_disk(file))) {
+    ok = 0;
+    reason = errno;
+  }
+  if (file && fclose(file) != 0 && ok) {
+    ok = 0;
+    reason = errno;
+  }
+  if (ok && !takes_place(save_new, save_path)) {
+    ok = 0;
+#if defined(_WIN32)
+    reason = 0;
+#else
+    reason = errno;
+#endif
+  }
+  if (ok) {
+    saves++;
+    return;
+  }
+  // the save from before is still whole in its file: only the new one is lost, and what's left of it goes
+  remove(save_new);
+  saves_lost++;
+  went_wrong("Can't keep the save", save_path, reason);
+}
+
+int kit_host_frame(uint32_t buttons, kit_host_answer answer, void *with) {
+  int again = 0;
+  // a frame left paused by an answer that couldn't goes on from there, as the page's next call does
+  if (kit_frame_paused()) {
+    if (answer && !answer(with)) return -1;
+    again++;
+  }
+  dp_step(buttons);
+  while (kit_frame_paused()) {
+    if (answer && !answer(with)) return -1;
+    again++;
+    dp_step(buttons);
+  }
+  return again;
+}
