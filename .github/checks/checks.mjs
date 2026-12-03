@@ -210,7 +210,7 @@ const EVERYTHING = [...INSTALLED, '.github/workflows/check.yml', '.github/checks
 // what only the light part reads: the docs, the commands for coding agents, and GitHub's own files
 const LIGHT = ['docs/', 'tools/commands/', '.claude/', '.agents/', '.gemini/', '.github/', '.gitignore', '.gitattributes', 'LICENSE'];
 // the site's own files, which its build reads
-const SITE = ['src/', 'public/', 'worker/', 'astro.config.mjs', 'tsconfig.json', 'wrangler.jsonc'];
+const SITE = ['src/', 'public/', 'worker/', 'astro.config.mjs', 'tsconfig.json', 'wrangler.jsonc', 'forge.json'];
 
 const under = (file, paths) => paths.some(path => (path.endsWith('/') ? file.startsWith(path) : file === path));
 const isCode = file => /\.(?:mjs|js)$/.test(file);
