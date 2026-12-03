@@ -146,9 +146,15 @@ export function chooser(seed, free = null) {
   const place = pointers => (pointers.length && below(2) ? pointers[below(pointers.length)] : free ? free(below) : (0x01000000 + below(0xF0000) * 16 + [0, 0, 0, 0, 8, 4][below(6)]) >>> 0);
   return {
     next, below,
-    /** An argument of a type, { bits, signed, pointer, float }: a number, or a BigInt for 64 bits. */
-    value(type, pointers) {
-      if (type.pointer) return place(pointers);
+    /** An argument of a type, { bits, signed, pointer, float }: a number, or a BigInt for 64 bits. `earlier` is the
+     *  pointers the call was already given: now and then a pointer is nothing, and about half the time it's one of
+     *  those or a few words past it, as where a run of values ends is given beside where it starts. */
+    value(type, pointers, earlier = []) {
+      if (type.pointer) {
+        const way = below(16);
+        if (way === 0) return 0;
+        return way <= 8 && earlier.length ? (earlier[below(earlier.length)] + 4 * below(8)) >>> 0 : place(pointers);
+      }
       if (type.boolean) return below(2);
       if (type.float) return [() => FLOAT_EDGES[below(FLOAT_EDGES.length)], next, () => (0x3E000000 + below(0x2000000)) >>> 0][below(3)]() >>> 0;
       if (type.bits === 64) return BigInt.asUintN(64, (BigInt(type.signed && below(2) ? -1 : 0) << 32n) | BigInt(number())) ^ (below(3) ? 0n : BigInt(next()) << 32n);
@@ -162,6 +168,16 @@ export function chooser(seed, free = null) {
       return bytes === 4 ? value >>> 0 : value & (2 ** (bytes * 8) - 1);
     },
   };
+}
+
+/** A call's arguments, one for each of its parameters, each pointer made up knowing those before it. */
+function argumentsOf(params, choose, pointers) {
+  const earlier = [];
+  return params.map(type => {
+    const value = choose.value(type, pointers, earlier);
+    if (type.pointer) earlier.push(value);
+    return value;
+  });
 }
 
 /** What a function of a file of C takes and gives back, as its C writes it: { params, returns }, each { pointer: true }
@@ -492,7 +508,7 @@ export async function checkFunction({ f, original, runner, gp, options, choose, 
     const read = address => placed(address) >= 0 && !(address >= sp - SAVES && address < sp + room) && !(address >= f.code.from && address < f.code.to);
     const registers = from ? [...from.registers] : Array.from({ length: machine.words }, () => choose.next());
     // what play gave the function, read back from where a caller puts it
-    const args = asPlayed ? f.params.map((type, k) => machine.played(registers, from.image, sp, places[k], type)) : f.params.map(type => choose.value(type, pointers));
+    const args = asPlayed ? f.params.map((type, k) => machine.played(registers, from.image, sp, places[k], type)) : argumentsOf(f.params, choose, pointers);
     const changes = [];
     if (!asPlayed && pool.size && choose.below(2)) {
       const places = [...pool];
