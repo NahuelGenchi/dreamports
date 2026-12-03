@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
 import { CONSOLES } from '../../kit/consoles.js';
-import { BUILT, IDS, OWN_TESTS, PARTS, PATCHES, SERVED, WORKFLOWS, consolesOfGame, consolesOwning, named, partsFor, pathsOf, reached, repository, scriptOf, stalePaths, starts, targets, toolsStarted, withPaths, workflowsFor } from './checks.mjs';
+import { BUILT, IDS, OWN_TESTS, PARTS, COMPUTER_ONLY, PATCHES, SERVED, WORKFLOWS, consolesOfGame, consolesOwning, covers, named, ownOf, partsFor, pathsOf, reached, repository, scriptOf, stalePaths, starts, targets, toolsStarted, withPaths, workflowsFor } from './checks.mjs';
 import { unitTests } from '../../tools/test/unit.mjs';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
@@ -23,12 +23,17 @@ const partsOf = (...files) => partsFor(files, repo, all).parts.map(({ part }) =>
 
 // a made-up repository: its files and their text
 const made = files => ({ files: Object.keys(files), text: file => files[file] ?? null });
+// the console workflows a change starts in a pull request, and once it's on main
+const pulled = (...files) => workflowsFor(files, repo, all);
+const merged = (...files) => workflowsFor(files, repo, all, { merged: true });
+const EVERY = Object.keys(WORKFLOWS).sort();
 
 test('a change to the docs alone starts only the light part', () => {
   assert.deepEqual(started('docs/STATUS.md', 'README.md', 'docs/HISTORY.md', '.github/readme/progress/sonic-advance.svg'), ['light: check']);
   assert.deepEqual(started('CONTRIBUTING.md', 'tools/README.md', 'AGENTS.md', '.github/ISSUE_TEMPLATE/task.yml'), ['light: check']);
   assert.deepEqual(started('tools/commands/dreamport.md', '.claude/skills/dreamport/SKILL.md'), ['light: check']);
-  assert.deepEqual(workflowsFor(['docs/STATUS.md', 'README.md', 'tools/README.md'], repo, all), []);
+  assert.deepEqual(pulled('docs/STATUS.md', 'README.md', 'tools/README.md'), []);
+  assert.deepEqual(merged('docs/STATUS.md', 'README.md', 'tools/README.md', 'kit/c/README.md', 'kit/c/LICENSE'), []);
 });
 
 test('the status table\'s tool and its tests start no emulator', () => {
@@ -67,7 +72,8 @@ test('a game starts only the light check and the site\'s build, and no console\'
   const gba = commands('games/sonic-advance/c/src/main.c', 'games/sonic-advance/proof/progress.json');
   assert.deepEqual(gba, ['npm run check', 'npm run build']);
   // no console's workflow reads a game
-  assert.deepEqual(workflowsFor(['games/sonic-advance/c/src/main.c', 'games/mega-man/entry.md', 'public/media/sonic-advance-still.webp'], repo, all), []);
+  assert.deepEqual(pulled('games/sonic-advance/c/src/main.c', 'games/mega-man/entry.md', 'public/media/sonic-advance-still.webp'), []);
+  assert.deepEqual(merged('games/sonic-advance/c/src/main.c', 'games/mega-man/entry.md', 'public/media/sonic-advance-still.webp'), []);
 });
 
 test('every game\'s entry names a console the map knows', () => {
@@ -89,13 +95,16 @@ test('what every kit in C is built on starts each test that builds a game in C, 
   for (const run of ['npm run build', 'npm run test:c-kit', 'npm run test:n64-kit', 'npm run test:ps1-kit', 'npm run test:snes-kit -- --half 2', 'npm run test:real-gb', 'npm run test:twin', 'npm run test:part-tasks -- nes']) assert.ok(base.includes(run), run);
   // and not the compilers' own tests, which build no game on the kit
   for (const run of ['npm run test:ps1-gcc', 'npm run test:ps1-call']) assert.ok(!base.includes(run), run);
-  assert.deepEqual(workflowsFor(['kit/c/kit.c'], repo, all).sort(), Object.keys(WORKFLOWS).sort());
+  // every console's workflow, once it's on main, and none in the pull request (#2207)
+  assert.deepEqual(merged('kit/c/kit.c').sort(), EVERY);
+  assert.deepEqual(pulled('kit/c/kit.c'), []);
 
   assert.deepEqual(partsOf('kit/snes/c/ppu.c'), ['light', 'site', 'snes', 'snes kit']);
-  assert.deepEqual(workflowsFor(['kit/snes/c/ppu.c'], repo, all), ['snes-n64.yml']);
-  assert.deepEqual(workflowsFor(['kit/gbc/README.md'], repo, all), ['gb.yml']);
+  assert.deepEqual(pulled('kit/snes/c/ppu.c'), ['snes-n64.yml']);
+  assert.deepEqual(merged('kit/snes/c/ppu.c'), ['snes-n64.yml']);
+  assert.deepEqual(pulled('kit/gbc/README.md'), ['gb.yml']);
   assert.deepEqual(partsOf('tools/libretro/snes9x.patch'), ['light', 'site', 'snes', 'snes kit']);
-  assert.deepEqual(workflowsFor(['tools/libretro/pcsx.patch'], repo, all), ['ps1.yml']);
+  assert.deepEqual(pulled('tools/libretro/pcsx.patch'), ['ps1.yml']);
   // a kit for a console the map doesn't know yet
   assert.equal(partsOf('kit/a-new-console/c/kit.c').length, PARTS.length);
 });
@@ -114,8 +123,79 @@ test('what decides the tests, and a file nothing knows, start everything', () =>
   // and so does a pull request whose files nobody knows
   assert.equal(partsFor(null, repo, all).parts.length, PARTS.length);
   // a workflow starts on its own file, and not on another's
-  assert.deepEqual(workflowsFor(['.github/workflows/nes.yml'], repo, all), ['nes.yml']);
-  assert.deepEqual(workflowsFor(['package-lock.json'], repo, all).sort(), Object.keys(WORKFLOWS).sort());
+  assert.deepEqual(pulled('.github/workflows/nes.yml'), ['nes.yml']);
+  assert.deepEqual(merged('.github/workflows/nes.yml'), ['nes.yml']);
+  assert.deepEqual(merged('package-lock.json').sort(), EVERY);
+});
+
+test('a pull request starts a console\'s workflow for the console\'s own files, and main for the shared ones too', () => {
+  // what started all nine on Linux, Mac and Windows in every pull request (#2207)
+  for (const file of ['kit/c/kit.c', 'kit/c/pause.c', 'tools/lib/c.mjs', 'tools/dp.mjs', 'tools/lib/paths.mjs', 'kit/consoles.js', 'package.json', 'package-lock.json', '.node-version']) {
+    assert.deepEqual(pulled(file), [], file);
+    assert.deepEqual(merged(file).sort(), EVERY, file);
+  }
+  // a console's own files start its workflow in the pull request, as before
+  for (const [file, workflow] of [['kit/gba/c/video.c', 'gba.yml'], ['tools/gba/windows.mjs', 'gba.yml'], ['tools/test/nes-twin.mjs', 'nes.yml'], ['kit/gamecube/c/floats.c', 'gamecube.yml'], ['tools/libretro/ppsspp.patch', 'psp.yml'], ['tools/libretro/play.patch', 'mac.yml'], ['tools/libretro/melonds.patch', 'nds.yml'], ['kit/ps1/c/README.md', 'ps1.yml'], ['kit/gbc/c/gb.c', 'gb.yml']]) {
+    assert.ok(repo.files.includes(file), file);
+    assert.deepEqual(pulled(file), [workflow], file);
+    assert.ok(merged(file).includes(workflow), file);
+  }
+  // another console's tools start a workflow that builds on them only on main
+  assert.ok(merged('tools/gba/build.mjs').length > 1);
+  assert.deepEqual(pulled('tools/gba/build.mjs'), ['gba.yml']);
+  // and nothing starts in a pull request that main wouldn't start
+  for (const workflow of all.workflows) for (const file of repo.files) assert.ok(!ownOf(file, workflow, repo) || starts(file, workflow, repo), `${workflow.workflow}: ${file}`);
+});
+
+test('what only a build for a computer reads starts only the tests that build one', () => {
+  for (const file of COMPUTER_ONLY.filter(each => each !== 'kit/c/host.c')) {
+    assert.ok(repo.files.includes(file), file);
+    assert.deepEqual(started(file), ['light: check', 'site: build', 'consoles: test:c-kit'], file);
+    assert.deepEqual(pulled(file), [], file);
+  }
+  // the file that will hold a computer's side, when it's made
+  assert.deepEqual(started('kit/c/host.c'), ['light: check', 'site: build', 'consoles: test:c-kit']);
+  // each test they start builds a game for a computer, and no workflow that builds none starts on main
+  const builds = target => [...target.reaches].some(file => file !== 'tools/lib/c.mjs' && (repo.text(file) ?? '').includes('buildNative('));
+  assert.ok(builds(all.commands.find(({ run }) => run === 'npm run test:c-kit')));
+  for (const workflow of all.workflows) assert.equal(starts('kit/c/native.c', workflow, repo), builds(workflow), workflow.workflow);
+  assert.ok(merged('kit/c/native.c').length < EVERY.length);
+  // what a game as WebAssembly is built from still starts every emulator's tests
+  for (const file of ['kit/c/pause.c', 'kit/c/console.c', 'kit/c/disc.c', 'kit/c/kit.h', 'kit/c/game.js']) {
+    assert.ok(repo.files.includes(file), file);
+    for (const part of ['site', 'n64 kit', 'consoles', 'snes', 'snes kit', 'functions', 'ps1 kit', 'part tasks', 'ps2', 'game boy']) assert.ok(partsOf(file).includes(part), `${file}: ${part}`);
+  }
+});
+
+test('a folder stands for its files beside its docs, so a new file changes no workflow', () => {
+  const files = {
+    'package.json': '{"scripts":{"test:one":"node tools/test/one.mjs"}}',
+    '.github/workflows/gba.yml': 'jobs:\n  one:\n    steps:\n      - run: npm run test:one\n',
+    '.github/workflows/check.yml': '',
+    'tools/test/one.mjs': 'import \'../lib/c.mjs\';',
+    'tools/lib/c.mjs': 'export function buildNative() {}',
+    'kit/c/kit.c': '', 'kit/c/kit.h': '', 'kit/c/native.c': '', 'kit/c/README.md': '', 'kit/c/LICENSE': '',
+    'kit/gba/c/video.c': '', 'kit/gba/README.md': '',
+  };
+  const workflow = repository => targets(repository).workflows.find(each => each.workflow === 'gba.yml');
+  const first = made(files);
+  const paths = pathsOf(workflow(first), first);
+  assert.ok(paths.includes('kit/c/**') && !paths.includes('kit/c/kit.c'), paths.join(' '));
+  // the docs and the license are left out again, and what only a computer's build reads, as this test builds none
+  assert.deepEqual(paths.filter(path => path.startsWith('!')), ['!kit/c/**/*.md', '!kit/c/**/LICENSE', '!kit/c/native.c']);
+  assert.ok(paths.indexOf('kit/c/**') < paths.indexOf('!kit/c/**/*.md'), 'GitHub reads the last path a file matches');
+  for (const [file, covered] of [['kit/c/kit.c', true], ['kit/c/README.md', false], ['kit/c/LICENSE', false], ['kit/c/native.c', false], ['kit/c/deep/notes.md', false], ['kit/gba/README.md', true], ['docs/HISTORY.md', false]]) assert.equal(covers(paths, file), covered, file);
+  // a new header or C file is under the folder already, so the paths are the same
+  const second = made({ ...files, 'kit/c/new.h': '', 'kit/c/new.c': '', 'kit/c/NOTES.md': '' });
+  assert.deepEqual(pathsOf(workflow(second), second), paths);
+  assert.ok(covers(paths, 'kit/c/new.h') && !covers(paths, 'kit/c/NOTES.md'));
+  // a pull request's paths are the console's own alone
+  assert.deepEqual(pathsOf(workflow(first), first, ownOf), ['.github/workflows/gba.yml', 'kit/gba/**']);
+  // and here, where every workflow had each file of kit/c/ by name
+  for (const each of all.workflows) {
+    const main = pathsOf(each, repo);
+    assert.ok(main.includes('kit/c/**') && !main.some(path => /^kit\/c\/[^*]/.test(path)), each.workflow);
+  }
 });
 
 test('the light part is in every answer, so Check always has a job to wait for', () => {
@@ -209,31 +289,46 @@ test('every console workflow has the paths the map gives it', () => {
   const stale = stalePaths(repo, all).map(({ file }) => file);
   assert.deepEqual(stale, [], `node .github/checks/checks.mjs --write writes them: ${stale.join(', ')}`);
   for (const workflow of all.workflows) {
-    const text = repo.text(`.github/workflows/${workflow.workflow}`);
-    const on = parse(text).on;
-    const paths = pathsOf(workflow, repo);
-    // on a pull request and on main alike, and nothing that leaves a path out again
-    assert.deepEqual(on.pull_request.paths, paths, workflow.workflow);
-    assert.deepEqual(on.push.paths, paths, workflow.workflow);
-    assert.ok(paths.includes(`.github/workflows/${workflow.workflow}`) && paths.includes('package.json'));
-    assert.ok(paths.every(path => !path.startsWith('!') && !path.startsWith('games/') && !path.endsWith('.test.mjs')), workflow.workflow);
-    assert.ok(!paths.includes('tools/**') && !paths.includes('tools/lib/**') && !paths.includes('tools/readme.mjs'), workflow.workflow);
-    // every file that starts it is under one of them
-    const covered = file => paths.some(path => (path.endsWith('/**') ? file.startsWith(path.slice(0, -2)) : file === path));
-    for (const file of repo.files) assert.equal(covered(file), starts(file, workflow, repo), `${workflow.workflow}: ${file}`);
+    const file = `.github/workflows/${workflow.workflow}`;
+    const on = parse(repo.text(file)).on;
+    const main = pathsOf(workflow, repo), pull = pathsOf(workflow, repo, ownOf);
+    // the console's own files on a pull request, and everything it reaches on main (#2207)
+    assert.deepEqual(on.pull_request.paths, pull, workflow.workflow);
+    assert.deepEqual(on.push.paths, main, workflow.workflow);
+    assert.deepEqual(on.push.branches, ['main'], workflow.workflow);
+    // and it still runs every week and by hand, which nothing here narrows
+    assert.ok(on.schedule?.length && 'workflow_dispatch' in on, workflow.workflow);
+    assert.ok(main.includes(file) && main.includes('package.json') && pull.includes(file));
+    for (const shared of ['package.json', 'package-lock.json', 'kit/c/**', 'kit/consoles.js', 'tools/dp.mjs', 'tools/lib/c.mjs', 'tools/lib/paths.mjs']) assert.ok(!pull.includes(shared), `${workflow.workflow}: ${shared}`);
+    assert.ok(pull.every(path => !path.startsWith('!') && !path.startsWith('kit/c/') && !path.startsWith('tools/lib/')), workflow.workflow);
+    assert.ok(pull.length < main.length, workflow.workflow);
+    for (const paths of [main, pull]) {
+      assert.ok(paths.every(path => !path.startsWith('games/') && !path.endsWith('.test.mjs')), workflow.workflow);
+      assert.ok(!paths.includes('tools/**') && !paths.includes('tools/lib/**') && !paths.includes('tools/readme.mjs'), workflow.workflow);
+      // a path that leaves files out again comes after every path that takes them in
+      assert.ok(paths.findLastIndex(path => !path.startsWith('!')) < (paths.findIndex(path => path.startsWith('!')) + 1 || paths.length), workflow.workflow);
+    }
+    // every file that starts it is under its paths, and no other
+    for (const each of repo.files) {
+      assert.equal(covers(main, each), starts(each, workflow, repo), `${workflow.workflow} on main: ${each}`);
+      assert.equal(covers(pull, each), ownOf(each, workflow, repo), `${workflow.workflow} on a pull request: ${each}`);
+    }
   }
   // every workflow that tests on Mac or Windows is in the map
   const heavy = readdirSync(`${ROOT}.github/workflows`).filter(name => /runs-on: .*(macos|windows|matrix)/.test(readFileSync(`${ROOT}.github/workflows/${name}`, 'utf8')));
   assert.deepEqual(heavy.filter(name => !WORKFLOWS[name]), []);
 });
 
-test('a workflow\'s paths are written where they were, on a pull request and on main', () => {
+test('a workflow\'s paths are written where they were, a pull request\'s and main\'s each in its place', () => {
   const text = 'on:\n  pull_request:\n    paths:\n      - \'tools/**\'\n      - \'!tools/**/*.md\'\n  push:\n    branches: [main]\n    paths:\n      - \'tools/**\'\n  schedule:\n    - cron: \'1 2 * * 3\'\njobs:\n  one:\n    steps:\n      - run: echo\n';
-  const fresh = withPaths(text, ['kit/gba/**', 'tools/twin.mjs']);
-  assert.deepEqual(parse(fresh).on.pull_request.paths, ['kit/gba/**', 'tools/twin.mjs']);
-  assert.deepEqual(parse(fresh).on.push, { branches: ['main'], paths: ['kit/gba/**', 'tools/twin.mjs'] });
+  const fresh = withPaths(text, ['kit/gba/**'], ['kit/c/**', 'kit/gba/**', 'tools/twin.mjs', '!kit/c/**/*.md']);
+  assert.deepEqual(parse(fresh).on.pull_request.paths, ['kit/gba/**']);
+  assert.deepEqual(parse(fresh).on.push, { branches: ['main'], paths: ['kit/c/**', 'kit/gba/**', 'tools/twin.mjs', '!kit/c/**/*.md'] });
+  assert.deepEqual(parse(fresh).on.schedule, parse(text).on.schedule);
   assert.deepEqual(parse(fresh).jobs, parse(text).jobs);
-  assert.equal(withPaths(fresh, ['kit/gba/**', 'tools/twin.mjs']), fresh);
+  assert.equal(withPaths(fresh, ['kit/gba/**'], ['kit/c/**', 'kit/gba/**', 'tools/twin.mjs', '!kit/c/**/*.md']), fresh);
+  // one list alone goes to both
+  assert.deepEqual(parse(withPaths(text, ['a.mjs'])).on.push.paths, parse(withPaths(text, ['a.mjs'])).on.pull_request.paths);
 });
 
 test('Check takes its parts from the map, after Stack, and its last job waits for them', () => {
