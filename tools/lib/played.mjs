@@ -410,7 +410,8 @@ export function contentCells(codeMap, rom) {
  * `content` are stretches of the cartridge, each its first and last address in hexadecimal, with why nothing reaches
  * it, such as code left from the game's making that nothing calls. `ways` are branches one way of which can't happen,
  * "taken" or "not taken", as the code itself decides them (lib/decided.mjs). A person reads each before it goes in, as
- * it takes something out of what gameplay proven counts, while it stays unplayed. Returns { code, content }, each a
+ * it takes something out of what gameplay proven counts, while it stays unplayed, but the ways in the tools' own words,
+ * which ready works out again (decided-list.mjs). Returns { code, content }, each a
  * list of [from, to] as numbers, and `ways`, a Map from a branch's address to TAKEN or NOT_TAKEN.
  */
 export function readUnreachable(game) {

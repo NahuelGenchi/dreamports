@@ -74,6 +74,8 @@ NAMED.set('gSlot', 0x030000E4).set('gHold', 0x030000E8).set('gNear', 0x030000F0)
 // and the place and the view, in a file of their own (wrapped.c)
 export const WRAPPED = { Wrap: 0x08001180 };
 NAMED.set('gSpot', 0x030000F4).set('gView', 0x030000F6);
+// a function that reads a register of the hardware through a pointer, in a file of its own (shown.c)
+export const SHOWN = { Peer: 0x08001380 };
 // a function that tests a word with bits set, turned round and cleared, in a file of its own (stamped.c)
 export const STAMPED = { Stamp: 0x08001200 };
 // a function that acts on what another gives back, which needs two values that fit each other, and that one, in a file
@@ -193,6 +195,13 @@ export function withWrapped(rom, assembly) {
   const wrapped = Buffer.from(rom);
   place(wrapped, assembly, WRAPPED);
   return wrapped;
+}
+
+// The same cartridge with the function of twin/shown.c, which reads a register through a pointer.
+export function withShown(rom, assembly) {
+  const shown = Buffer.from(rom);
+  place(shown, assembly, SHOWN);
+  return shown;
 }
 
 // The same cartridge with the functions of twin/answered.c, one of which acts on what the other gives back.
