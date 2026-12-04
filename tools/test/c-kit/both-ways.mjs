@@ -518,6 +518,15 @@ export async function bothWaysChecks({ work, check, exe }) {
     const { firsts } = await bothWays({ what: `the ${machine.name} starting point`, name: `start-${id}`, source: start, kit: GB, machine, cartridge: rom, words: 'proof', held });
     const wrong = held.findIndex((buttons, n) => firsts[n] !== (buttons ? pressed : plain));
     check(wrong < 0, `the ${machine.name} starting point: ${colour ? 'blue, and green' : 'light, and dark'} while a button is held${wrong < 0 ? '' : `, but not frame ${wrong}`}`);
+    // the made-up program built for the computer from its own module, as a game of twins on the Game Boy is (lib/c.mjs)
+    await bothWays({ what: `the made-up ${machine.name} program, from its module`, name: `made-up-${id}-module`, source: program, kit: GB, machine, cartridge: rom, words: 'proof', held, module: true });
+    // the same program with its sprite moved two pixels a step and its first square a step quieter, on the computer
+    // only: found in the picture and in the sound
+    const loud = 'w(T_nr12, 0xFF12, 0xF3);', text = readFileSync(program, 'utf8');
+    check(text.includes(loud), `the made-up ${machine.name} program has the line the test writes another way`);
+    const other = join(work, `made-up-${id}-other.c`), moved = { ...numbers, MOVED: 2 };
+    writeFileSync(other, readFileSync(fileURLToPath(new URL('../made-up-gb.c', import.meta.url)), 'utf8').replace(/@([A-Z_]+)@/g, (_, key) => moved[key]).replace(loud, 'w(T_nr12, 0xFF12, 0xE3);'));
+    await bothWays({ what: `the made-up ${machine.name} program written another way on the computer`, name: `made-up-${id}-other`, source: program, forComputer: other, kit: GB, machine, cartridge: rom, words: 'proof', held, differs: true });
   }
 
   // The player's disc from a file (kit/c/host-disc.c), next to the page's own reader (kit/copy/disc.js): a small
