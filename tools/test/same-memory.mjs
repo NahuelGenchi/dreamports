@@ -19,7 +19,7 @@
 
 import { spawnSync, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { LOCAL, REPO, gameFolder, proofFolder, resultFolder } from '../lib/paths.mjs';
@@ -28,6 +28,7 @@ import { withBuildTools } from '../gba/build.mjs';
 import { buildCompilers, isCompilerBuilt } from '../gba/agbcc.mjs';
 import { CARTRIDGE, COMPILER, DATA, compile, link } from './same-memory/cartridge.mjs';
 import { buildGame, buildGameNative, nativeWayOf } from '../lib/c.mjs';
+import { KEY, firstDifferences, playPage, playProgram } from './c-kit/gba.mjs';
 
 const HERE = fileURLToPath(new URL('./same-memory/', import.meta.url));
 const GAME = 'test-same-memory', C_GAME = `${GAME}/c`;
@@ -61,20 +62,7 @@ function tidy() {
     join(PROGRESS, `${GAME}.svg`), join(PROGRESS, `${GAME}-c.svg`), ...kept]) rmSync(path, { recursive: true, force: true });
 }
 
-// The program built for a computer and as WebAssembly, played the same way: each frame's picture, its sound as the
-// proof tools hear it, and the work memory after it, each kept as its SHA-1, as 600 frames of them take 270 MB
-const PICTURE = 240 * 160 * 4, MEMORY = 0x40000 + 0x8000;
-const sha1 = bytes => createHash('sha1').update(bytes).digest('hex');
-// the samples a frame's time holds, 1097.25 of them, as kit/gba/c/native.c and proof.js count them
-const samplesOf = frame => Number((BigInt(frame) + 1n) * 109725n / 100n - BigInt(frame) * 109725n / 100n);
-// a sample as kit/gba/c/native.c writes it, in its 10-bit steps, rounded as C rounds it in a float
-const step = sample => {
-  const v = Math.fround(sample * 512);
-  return Math.trunc(Math.fround(v < 0 ? v - 0.5 : v + 0.5));
-};
-// each frame's buttons, as KEYINPUT has them (kit/gba/input.js KEY, a page's file that can't be read outside one), from
-// a recording's list of what's held from which frame
-const KEY = { A: 0x1, B: 0x2, SELECT: 0x4, START: 0x8, RIGHT: 0x10, LEFT: 0x20, UP: 0x40, DOWN: 0x80, R: 0x100, L: 0x200 };
+// each frame's buttons, as KEYINPUT has them, from a recording's list of what's held from which frame
 function keysOf({ frames, held }) {
   const keys = [];
   for (let f = 0, i = 0, now = 0; f < frames; f++) {
@@ -83,76 +71,14 @@ function keysOf({ frames, held }) {
   }
   return keys;
 }
-
-// The module as the page runs it, in Node, a frame at a time as the program for a computer runs it: the buttons the
-// next frame's V-blank finds held said first, the frame, its sound, its picture, then the work memory. A call into the
-// page for a function with no C stops it, as the page does. Gives each frame's SHA-1s and where it stopped, if it did.
-function playModule(module, rom, keys) {
-  const { exports: game } = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(module)), {
-    env: new Proxy({}, { get: (_, name) => () => { throw new Error(`The game called ${String(name)}, which has no code in it yet.`); } }),
-    dreamports: { save_read() {}, save_write() {} },
-  });
-  const bytes = (at, n) => new Uint8Array(game.memory.buffer, at, n);
-  bytes(game.dp_rom(rom.length), rom.length).set(rom);
-  game.dp_start_point(0);
-  game.dp_sound_output(65536, 1);
-  game.dp_start();
-  const hashes = { picture: [], sound: [], memory: [] };
-  let stoppedAt = null, why = null;
-  for (let f = 0; f < keys.length; f++) {
-    try {
-      if (f + 1 < keys.length) game.dp_vblank_keys(keys[f + 1]);
-      game.dp_step(keys[f]);
-      const count = samplesOf(f), max = game.dp_sound_render_max(), at = game.dp_sound_render(count) / 4, floats = new Float32Array(game.memory.buffer);
-      const heard = Buffer.alloc(count * 4);
-      for (let i = 0; i < count; i++) for (const side of [0, 1]) heard.writeInt16LE(step(floats[at + side * max + i]), i * 4 + side * 2);
-      hashes.sound.push(sha1(heard));
-      hashes.picture.push(sha1(bytes(game.dp_draw(), PICTURE)));
-      hashes.memory.push(sha1(Buffer.concat([bytes(0x02000000, 0x40000), bytes(0x03000000, 0x8000)])));
-    } catch (error) {
-      stoppedAt = f;
-      why = error.message;
-      break;
-    }
-  }
-  return { hashes, stoppedAt, why };
-}
-
-// each frame's SHA-1 of a file the program wrote, its frames `size(frame)` bytes each, read a frame at a time
-function hashesIn(path, size) {
-  const hashes = [];
-  if (!existsSync(path)) return hashes;
-  const file = openSync(path, 'r'), total = statSync(path).size;
-  for (let at = 0, f = 0; at < total; f++) {
-    const bytes = Buffer.alloc(Math.min(size(f), total - at));
-    readSync(file, bytes, 0, bytes.length, at);
-    hashes.push(sha1(bytes));
-    at += bytes.length;
-  }
-  closeSync(file);
-  rmSync(path, { force: true });
-  return hashes;
-}
+// The module as the page runs it, in Node, a frame at a time as the program for a computer runs it, with the work
+// memory after each frame (c-kit/gba.mjs)
+const playModule = (module, rom, keys) => playPage(module, rom, keys, { memory: true });
 // The game in `folder` built for this computer as buildGameNative builds it, played by its kit's program for a computer
 // with the same buttons, writing every frame's picture, sound and work memory
 async function nativeRun(folder, copy, keys, name) {
   const program = await buildGameNative(folder, join(WORK, name));
-  writeFileSync(join(WORK, `${name}-buttons`), `${keys.join('\n')}\n`);
-  const out = join(WORK, `${name}.out`), heard = join(WORK, `${name}.sound`), kept = join(WORK, `${name}.memory`);
-  const ran = spawnSync(program, [copy, join(WORK, `${name}-buttons`), out, '', heard, kept], { encoding: 'utf8' });
-  const hashes = { picture: hashesIn(out, () => PICTURE), sound: hashesIn(heard, f => samplesOf(f) * 4), memory: hashesIn(kept, () => MEMORY) };
-  return { status: ran.status, frames: hashes.picture.length, said: `${ran.stdout}${ran.stderr}`.trim(), hashes };
-}
-// the first frame where two plays differ, for each of picture, sound and memory, or null where none does
-function firstDifferences(ours, theirs) {
-  const first = {};
-  for (const part of ['picture', 'sound', 'memory']) {
-    const a = ours.hashes[part], b = theirs.hashes[part];
-    let f = 0;
-    while (f < a.length && f < b.length && a[f] === b[f]) f++;
-    first[part] = f === a.length && f === b.length ? null : f;
-  }
-  return first;
+  return playProgram(program, copy, keys, { work: WORK, name, memory: true });
 }
 
 // the Dreamport's copy of the program's C, with one line written another way

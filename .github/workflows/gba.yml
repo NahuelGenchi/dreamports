@@ -94,6 +94,8 @@ on:
       - 'tools/tasks.mjs'
       - 'tools/test/c-kit-computer.mjs'
       - 'tools/test/c-kit/both-ways.mjs'
+      - 'tools/test/c-kit/gba.mjs'
+      - 'tools/test/c-kit/songs.mjs'
       - 'tools/test/function-tasks.mjs'
       - 'tools/test/gba-same.mjs'
       - 'tools/test/libraries.mjs'
