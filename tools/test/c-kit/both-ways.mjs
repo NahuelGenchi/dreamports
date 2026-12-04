@@ -1,8 +1,8 @@
 // The kit in C built for the computer it's on, next to the same C as WebAssembly: a game on a console with no kit of
 // its own, a game that waits from inside its functions, sums of products to their last bits, a game that overruns its
-// stack, and the NES's and the Game Boy's kits, every frame's picture and every sound sample the same. test:c-kit runs
-// these among its other checks, and test:c-kit-computer runs them by themselves, with no browser, on the chips Check
-// doesn't have (../c-kit-computer.mjs). Everything played is made up: nothing from any game is in it.
+// stack, and the Game Boy Advance's, the NES's and the Game Boy's kits, every frame's picture and every sound sample the
+// same. test:c-kit runs these among its other checks, and test:c-kit-computer runs them by themselves, with no browser,
+// on the chips Check doesn't have (../c-kit-computer.mjs). Everything played is made up: nothing from any game is in it.
 
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -15,6 +15,9 @@ import { startingFiles } from '../../lib/new-game.mjs';
 import { CONSOLES } from '../../../kit/consoles.js';
 import { PALETTE_AT, RAM, START as NES_START, TIMER, madeUpNes } from '../made-up-nes.mjs';
 import { madeUpGb, numbersFor } from '../made-up-gb.mjs';
+import { madeUpGame } from '../made-up-game.mjs';
+import { firstDifferences, playPage, playProgram, samplesOf } from './gba.mjs';
+import { SONIC_ADVANCE_TIMING, madeUpSongs, randomCall, randomTimedCall, songsGame } from './songs.mjs';
 import { cdFrames, madeUpPs2Disc, madeUpSound, toRaw, writeChd, writeChdV4, writeCso } from '../made-up-disc.mjs';
 import { CD, CD_SOUND, cdScript, cdSoundScript, madeUpCdDisc, madeUpCdSoundDisc } from '../made-up-ps1.mjs';
 
@@ -335,6 +338,72 @@ export async function bothWaysChecks({ work, check, exe }) {
     const stopped = spawnSync(deep, [join(work, 'waits.copy'), join(work, 'deep-buttons'), join(work, 'deep.out')], { encoding: 'utf8' });
     // the system's word for it: SIGSEGV on Linux, SIGBUS on a Mac
     check(process.platform === 'win32' ? stopped.status !== 0 : ['SIGSEGV', 'SIGBUS'].includes(stopped.signal), `a game that goes deeper than its stack is stopped by the system there: ${stopped.signal ?? `status ${stopped.status}`}`);
+  }
+
+  // the Game Boy Advance kit in C (kit/gba/c/), played by its own program for a computer (kit/gba/c/native.c) and as
+  // WebAssembly as that program plays it (gba.mjs): a new game's starting point; the games that read the start point's
+  // words and keep a save (c-kit.mjs); the game that is its own sound engine (test:sound-console); made-up songs on the
+  // kit's sound engine with a game's calls between frames, as a plain game makes them and timed as Sonic Advance's
+  // (songs.mjs); and a game that waits from inside its functions as it draws with every part of the video hardware it
+  // uses. Every frame's picture and every sound sample has to be the same, and a colour and a call written another way
+  // on the computer only have to be found.
+  console.log('\nThe Game Boy Advance kit in C');
+  {
+    const GBA = cKit('gba'), here = path => fileURLToPath(new URL(path, import.meta.url));
+    const sampled = keys => keys.reduce((sum, _, f) => sum + samplesOf(f), 0);
+    async function gbaBothWays({ what, name, source, forComputer = source, cartridge, words = '', keys, differs = false }) {
+      const copy = join(work, `${name}.gba`);
+      writeFileSync(copy, cartridge);
+      const wasm = await buildWasm([source, ...GBA.sources], join(work, `${name}.wasm`), GBA);
+      const program = buildNative([forComputer, ...GBA.native], exe(name), GBA);
+      const ours = playProgram(program, copy, keys, { work, name, words }), theirs = playPage(wasm, cartridge, keys, { words });
+      const first = firstDifferences(ours, theirs);
+      if (!differs) {
+        check(ours.status === 0 && ours.frames === keys.length && first.picture === null, `${what}: its ${keys.length} frames are the same built for this computer and as WebAssembly${first.picture === null ? '' : `, but not frame ${first.picture}`}${ours.status ? `: ${ours.said}` : ''}`);
+        check(first.sound === null, `${what}: and so is every sound sample, ${sampled(keys)} of them${first.sound === null ? '' : `, but not at frame ${first.sound}`}`);
+      }
+      return { first, pictures: new Set(theirs.hashes.picture).size, loudest: theirs.loudest };
+    }
+    const r = random(SEED + 9);
+    const keys = Array.from({ length: 240 }, () => (r.chance(0.5) ? 0 : 1 << r.int(10)));
+    const { rom } = madeUpGame({ size: 1 << 20 });
+    const start = join(work, 'start-gba.c');
+    writeFileSync(start, startingFiles('test-gba', { console: 'gba', name: 'Test (World)', title: 'TEST', code: 'TEST', sha1: '' }, { language: 'c' })['src/main.c']);
+    const started = await gbaBothWays({ what: 'the Game Boy Advance starting point', name: 'start-gba', source: start, cartridge: rom, words: 'proof', keys });
+    check(started.pictures === 2, `the Game Boy Advance starting point: blue, and green while a button is held, ${started.pictures} pictures`);
+    // a green a step off on the computer only, found where a button is first held
+    const off = join(work, 'start-gba-off.c');
+    writeFileSync(off, readFileSync(start, 'utf8').replace('0x03E0', '0x03E1'));
+    const offAt = (await gbaBothWays({ what: 'a colour written another way', name: 'start-gba-off', source: start, forComputer: off, cartridge: rom, words: 'proof', keys, differs: true })).first;
+    check(offAt.picture === keys.findIndex(held => held) && offAt.sound === null, `a colour a step off on the computer only: found at frame ${offAt.picture}, where a button is first held, and not in the sound`);
+    const WORDS = 'proof&unlocked=1&level=-3&name=a%20b+c%C3%A9&x=0x1F&d=5&d=6&f=2.9&bad=abc&empty=&pct=%zz%4';
+    await gbaBothWays({ what: 'a game that reads the start point\'s words', name: 'start-words-gba', source: here('./start.c'), cartridge: rom, words: WORDS, keys: keys.slice(0, 60) });
+    await gbaBothWays({ what: 'a game that keeps a save', name: 'saves-gba', source: here('./saves.c'), cartridge: rom, keys: keys.slice(0, 60) });
+    const sounding = await gbaBothWays({ what: 'a game that is its own sound engine', name: 'sound-console-gba', source: here('../sound-console/game.c'), cartridge: rom, keys: keys.slice(0, 60) });
+    check(sounding.loudest > 20, `a game that is its own sound engine: heard, as loud as ${sounding.loudest} of the proof tools' steps`);
+    // made-up songs, started and changed by a game's calls between its frames, on the kit's engine (sound.c, m4a.c)
+    const { rom: songs, layout } = madeUpSongs(random(SEED + 99));
+    const songKeys = Array.from({ length: 600 }, () => 0);
+    for (const [kind, callOf, timing] of [['as a plain game makes them', randomCall, null], ['timed as Sonic Advance\'s', randomTimedCall, SONIC_ADVANCE_TIMING]]) {
+      const calls = random(SEED + 400 + (timing ? 1 : 0));
+      const made = Array.from({ length: songKeys.length }, (_, f) => (f === 0 ? [['songStart', 0]] : calls.chance(0.04) ? [callOf(calls, layout)] : []));
+      const game = join(work, `songs-gba-${timing ? 'timed' : 'plain'}.c`);
+      writeFileSync(game, songsGame(layout, songKeys.length, f => made[f], timing));
+      const played = await gbaBothWays({ what: `made-up songs with a game's calls ${kind}`, name: `songs-gba-${timing ? 'timed' : 'plain'}`, source: game, cartridge: Buffer.from(songs), keys: songKeys });
+      check(played.loudest > 20, `made-up songs with a game's calls ${kind}: heard, as loud as ${played.loudest} of the proof tools' steps`);
+      if (timing) continue;
+      // every song stopped at frame 300 on the computer only, found in the sound of the next frame the engine mixes, and
+      // not in the picture
+      const stopped = join(work, 'songs-gba-stopped.c');
+      writeFileSync(stopped, songsGame(layout, songKeys.length, f => (f === 300 ? [...made[f], ['allStop']] : made[f])));
+      const stopAt = (await gbaBothWays({ what: 'a call made another way', name: 'songs-gba-stopped', source: game, forComputer: stopped, cartridge: Buffer.from(songs), keys: songKeys, differs: true })).first;
+      check(stopAt.sound === 301 && stopAt.picture === null, `the songs stopped at frame 300 on the computer only: found in the sound at frame ${stopAt.sound}, the first the engine mixes after the call, and not in the picture`);
+    }
+    // waits from inside its functions as it draws, with A held a while at a time
+    let now = 0;
+    const waitKeys = Array.from({ length: 600 }, (_, n) => (n % 29 === 0 ? (now = r.chance(0.5) ? 1 : 1 << r.int(10)) : now));
+    const waited = await gbaBothWays({ what: 'a Game Boy Advance game that waits from inside its functions', name: 'waits-gba', source: here('./gba-waits.c'), cartridge: rom, keys: waitKeys });
+    check(waited.pictures > 100, `a Game Boy Advance game that waits from inside its functions: its picture changes as it plays, ${waited.pictures} pictures over ${waitKeys.length} frames`);
   }
 
   // the NES kit in C (kit/nes/c/): the made-up NES program's Dreamport (made-up-nes.c), which test:real-console proves on
