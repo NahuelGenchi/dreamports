@@ -146,6 +146,8 @@ test('a label is moved as the game\'s names.json says, and a name finds its addr
   });
   assert.deepEqual(['gThings', 'Helper', 'Listed', 'Twin', 'Twice', 'sub_8000900', 'gUnknown_08000A00', 'gUnknown_03000040', 'Missing'].map(find),
     [0x03000100, 0x08000301, 0x08000700, 0x08000401, null, 0x08000901, 0x08000A00, 0x03000040, null]);
+  // a table of bytes at an odd place keeps its odd address, where no function starts (#2249)
+  assert.deepEqual(['gUnknown_08000A0B', 'gUnknown_0300004F', 'sub_8000901'].map(find), [0x08000A0B, 0x0300004F, 0x08000901]);
 });
 
 test('a game says which compiler and how, with no flag that names a file', () => {

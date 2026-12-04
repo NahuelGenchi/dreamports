@@ -947,18 +947,22 @@ void *kit_no_twin(uint32_t address);
 #define TWIN_KEEPS_NUMBERS
 #endif
 /** Defines kit_twin: write it once, in a file that declares every twin. A small number is a function of the module's
- *  own, as C keeps its pointers. An address with no twin, where the game copied one of the cartridge's functions, is
- *  that function's twin, as the console runs the copy as it would the original. */
+ *  own, as C keeps its pointers. A function of the cartridge is its twin with its Thumb bit or without, as memory keeps
+ *  it odd and a game's names may give it even. An address with no twin in the work memory, where the game copied one
+ *  of the cartridge's functions, is that function's twin, as the console runs the copy as it would the original. One in
+ *  the cartridge is never a copy, however its first bytes look, as a twin's code can be a few bytes long (#2234). */
 #define TWIN_TABLE \\
   TWIN_SAME_CODE \\
   TWIN_KEEPS_NUMBERS void *kit_twin(uint32_t address) { \\
     if (address < 0x10000u) return (void *)(uintptr_t)address; \\
-    switch (address) { TWINS(TWIN_CASE) } \\
-    TWIN_CODE(TWIN_COPY) \\
+    switch (TWIN_THUMB(address)) { TWINS(TWIN_CASE) } \\
+    if (address < 0x08000000u) { TWIN_CODE(TWIN_COPY) } \\
     if (address < 0x02000000u) return (void *)(uintptr_t)address; \\
     TWIN_NONE(address) \\
   }
-#define TWIN_CASE(name) case ADDRESS_##name: return (void *)name;
+/** An address of the cartridge with its Thumb bit, as memory keeps a function's there. */
+#define TWIN_THUMB(address) ((address) >= 0x08000000u ? (address) | 1u : (address))
+#define TWIN_CASE(name) case TWIN_THUMB(ADDRESS_##name): return (void *)name;
 #define TWIN_COPY(name, from, size) if (kit_twin_copy_of(address & ~1u, from, size)) return (void *)name;
 
 #endif
