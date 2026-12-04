@@ -1,7 +1,7 @@
 // The kit in C built for the computer it's on, next to the same C as WebAssembly: a game on a console with no kit of
 // its own, a game that waits from inside its functions, sums of products to their last bits, a game that overruns its
-// stack, and the kits of the Game Boy Advance, the NES, the Game Boy, the Nintendo DS and the PlayStation, every
-// frame's picture and every sound sample the same. test:c-kit runs these among its other checks, and
+// stack, and the kits of the Game Boy Advance, the NES, the Game Boy, the Nintendo DS, the PlayStation and the Super
+// Nintendo, every frame's picture and every sound sample the same. test:c-kit runs these among its other checks, and
 // test:c-kit-computer runs them by themselves, with no browser, on the chips Check doesn't have
 // (../c-kit-computer.mjs). Everything played is made up: nothing from any game is in it.
 
@@ -29,6 +29,7 @@ import { madeUpNdsCart } from '../made-up-nds-cart.mjs';
 import { firstDifferences, playPage, playProgram, samplesOf } from './gba.mjs';
 import { SONIC_ADVANCE_TIMING, madeUpSongs, randomCall, randomTimedCall, songsGame } from './songs.mjs';
 import { cdFrames, madeUpPs2Disc, madeUpSound, toRaw, writeChd, writeChdV4, writeCso } from '../made-up-disc.mjs';
+import { COLOUR, HDMA, HIRES, MODE7, MODES, MUSIC, PICTURE, RASTER, SPRITES, STATUS, madeUpColourCartridge, madeUpHdmaCartridge, madeUpHiresCartridge, madeUpMode7Cartridge, madeUpModesCartridge, madeUpMusicCartridge, madeUpPictureCartridge, madeUpRasterCartridge, madeUpSpriteCartridge, madeUpStatusCartridge } from '../made-up-snes.mjs';
 import { CD_SOUND, SOUND as PS1_SOUND, cdDreamport, cdScript, cdSoundScript, clockDreamport, drawDreamport, gpuDreamport, madeUpCdDisc, madeUpCdSoundDisc, padDreamport, padRecording, soundDreamport } from '../made-up-ps1.mjs';
 
 export const SEED = Number(process.env.SEED || 0x5EED);
@@ -133,6 +134,17 @@ export function random(seed) {
   };
   const int = n => Math.floor(next() * n);
   return { next, int, chance: p => next() < p, pick: list => list[int(list.length)] };
+}
+
+// how many pictures of their own the frames a program for a computer wrote have, each its width, its height and its
+// pixels (kit/c/native.c)
+function pictures(frames) {
+  const seen = new Set();
+  for (let at = 0, size; at < frames.length; at += size) {
+    size = 8 + frames.readUInt32LE(at) * frames.readUInt32LE(at + 4) * 4;
+    seen.add(createHash('sha1').update(frames.subarray(at, at + size)).digest('hex'));
+  }
+  return seen.size;
 }
 
 /** Runs every check here. `work` is a folder to build in, `check(ok, what)` takes each result, and `exe(name)` gives
@@ -814,15 +826,6 @@ export async function bothWaysChecks({ work, check, exe }) {
       writeFileSync(source, text);
       return source;
     };
-    // how many pictures of their own the frames a program for a computer wrote have
-    const pictures = frames => {
-      const seen = new Set();
-      for (let at = 0, size; at < frames.length; at += size) {
-        size = 8 + frames.readUInt32LE(at) * frames.readUInt32LE(at + 4) * 4;
-        seen.add(createHash('sha1').update(frames.subarray(at, at + size)).digest('hex'));
-      }
-      return seen.size;
-    };
     const still = Array.from({ length: FRAMES }, () => 0), pressed = [];
     for (const [from, names] of padRecording(FRAMES).held) pressed[from] = names.reduce((buttons, name) => buttons | 1 << machine.buttons.indexOf(name), 0);
     const buttons = still.map((_, n) => (pressed[n] = pressed[n] ?? pressed[n - 1]));
@@ -885,5 +888,49 @@ export async function bothWaysChecks({ work, check, exe }) {
       if (name === 'made-up-cd-sound') check(played.loudest > 50, `${what}: its sound is heard, as loud as ${played.loudest} of the proof tools' steps`);
       else check(new Set(played.firsts).size > 1, `${what}: its picture changes as the drive answers`);
     }
+  }
+
+  // The Super Nintendo's kit, built for the computer from each game's module, as a game on the Super Nintendo is
+  // (lib/c.mjs, FROM_MODULE): the ten programs test:snes-kit proves against Snes9x, each with its made-up cartridge and
+  // the same Dreamport in C (../snes-kit/), the picture, sprites, colour maths, modes 0 to 4, mode 7, HDMA, splits from
+  // the IRQ, high resolution, the picture unit's status, and music from the sound processor. Every frame's picture and
+  // every sample of sound has to be the same, and the music program written another way on the computer found, in its
+  // picture and its sound
+  console.log('\nThe Super Nintendo\'s kit, from its module, on a computer and as WebAssembly');
+  {
+    // built as a game is, its own values above the console's 16 MB, as its C keeps the console's at their own addresses
+    const kit = cKit('snes'), SNES = { ...kit, flags: kit.gameFlags }, machine = CONSOLES.snes, held = Array.from({ length: 300 }, () => 0);
+    // a Dreamport with its program's numbers where the @ signs are, as test:snes-kit writes it, and `changes`
+    const written = (name, file, data, changes = []) => {
+      const source = join(work, `${name}.c`);
+      let code = readFileSync(fileURLToPath(new URL(`../snes-kit/${file}`, import.meta.url)), 'utf8').replace(/@([A-Z_]+)@/g, (_, key) => `0x${data[key].toString(16).toUpperCase()}`);
+      for (const [from, to] of changes) {
+        check(code.includes(from), `snes-kit/${file} has the line the test writes another way, ${from}`);
+        code = code.replace(from, to);
+      }
+      writeFileSync(source, code);
+      return source;
+    };
+    for (const [what, file, data, made] of [
+      ['two backgrounds scrolled, filled by DMA, the brightness stepped', 'main.c', PICTURE, madeUpPictureCartridge],
+      ['128 sprites, every size, flipped, in front and behind', 'sprites.c', SPRITES, madeUpSpriteCartridge],
+      ['windows and colour maths, the sub screen and the fixed colour', 'colour.c', COLOUR, madeUpColourCartridge],
+      ['modes 0 to 4, offsets for each column, direct colours and mosaic', 'modes.c', MODES, madeUpModesCartridge],
+      ['mode 7 turned a step each frame, its product read back', 'mode7.c', MODE7, madeUpMode7Cartridge],
+      ['seven channels of HDMA at once', 'hdma.c', HDMA, madeUpHdmaCartridge],
+      ['registers changed partway down the frame from the IRQ', 'raster.c', RASTER, madeUpRasterCartridge],
+      ['modes 5 and 6, pseudo high resolution and interlace', 'hires.c', HIRES, madeUpHiresCartridge],
+      ['the picture unit\'s status read back', 'status.c', STATUS, madeUpStatusCartridge],
+      ['music from the sound processor, its program sent through the ports', 'sound.c', MUSIC, madeUpMusicCartridge],
+    ]) {
+      const name = `snes-${file.replace('.c', '')}`, cartridge = made().rom;
+      const played = await bothWays({ what: `${what}, from its module`, name, source: written(name, file, data), kit: SNES, machine, cartridge, words: 'proof', held, anySize: true, module: true });
+      if (file === 'sound.c') check(played.loudest > 50, `${what}: heard, as loud as ${played.loudest} of the proof tools' steps`);
+      else check(pictures(played.frames) > 1, `${what}: its picture changes as it plays, ${pictures(played.frames)} pictures of its own`);
+    }
+    // the noise slower and the backdrop a shade off, on the computer only
+    const other = written('snes-sound-other', 'sound.c', MUSIC, [['(uint8_t)((count >> 1 & 0x1F) | 0x1C)', '(uint8_t)((count >> 1 & 0x1F) | 0x0C)'], ['snes_write(0x2122, 0x6B);', 'snes_write(0x2122, 0x6C);']]);
+    const found = await bothWays({ what: 'the music program written another way on the computer, from its module', name: 'snes-sound-other', source: join(work, 'snes-sound.c'), forComputer: other, kit: SNES, machine, cartridge: madeUpMusicCartridge().rom, words: 'proof', held, anySize: true, module: true, differs: true });
+    check(found.wrongFrame === 0, `the music program written another way: found at once in the picture, and in its sound from frame ${found.wrongSound}`);
   }
 }

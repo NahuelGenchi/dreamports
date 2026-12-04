@@ -116,6 +116,7 @@ on:
       - 'tools/test/made-up-nes.c'
       - 'tools/test/made-up-nes.mjs'
       - 'tools/test/made-up-ps1.mjs'
+      - 'tools/test/made-up-snes.mjs'
       - 'tools/test/match.mjs'
       - 'tools/test/match/**'
       - 'tools/test/part-tasks.mjs'
