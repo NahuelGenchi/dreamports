@@ -1,0 +1,298 @@
+// A game's own WebAssembly module, turned into C by wasm2c, on a computer (host-module.h): each of the few functions the
+// page calls a game by goes into the module, its addresses turned into pointers into the module's memory, each
+// checked to be inside it. What WebAssembly stops a game for, a read or write outside its memory, a function of the
+// original with no C yet, stops it here too, by the runtime's own unwinding (wasm_rt_impl_try), and kit_host_problem()
+// says why, as the page says it; nothing of the game runs after. Built only for a computer, with what the build made
+// beside the module's C (module-names.h), and never with the game's own C or the kit's, which are in the module.
+
+// the system's own sigsetjmp, which the runtime unwinds a stopped game with, and plain C11 leaves out
+#if defined(__APPLE__)
+#define _DARWIN_C_SOURCE 1
+#elif !defined(_WIN32)
+#define _POSIX_C_SOURCE 200809L
+#endif
+
+#include "host-module.h"
+#include "host.h"
+#include "page.h"
+#include "module-names.h"
+#include "wasm-rt-exceptions.h"
+#include "wasm-rt-impl.h"
+
+#include <stdio.h>
+#include <string.h>
+
+static MODULE_INSTANCE game;
+// not started yet, running, or stopped for good
+static enum { WAITING, RUNNING, STOPPED } state;
+// the function of the original the game last called with no C for it, if that's why it stopped
+static char missing[256];
+
+static void stop(wasm_rt_trap_t trap) {
+  state = STOPPED;
+  if (missing[0]) {
+    char what[sizeof missing + 64];
+    snprintf(what, sizeof what, "The game called %s, which has no code in it yet", missing);
+    kit_host_said(what, "", 0);
+  } else kit_host_said("The game stopped", wasm_rt_strerror(trap), 0);
+}
+static void unsupported(const char *name) {
+  state = STOPPED;
+  kit_host_said("The game's module has nothing the program can call it by", name, 0);
+}
+
+int kit_module_stopped(void) { return state == STOPPED; }
+
+// the runtime and the module, made ready the first time a function is called
+static int ready(void) {
+  if (state != WAITING) return state == RUNNING;
+  wasm_rt_init();
+  wasm_rt_trap_t trap = wasm_rt_impl_try();
+  if (trap) {
+    stop(trap);
+    return 0;
+  }
+  MODULE_INSTANTIATE(&game);
+  state = RUNNING;
+  return 1;
+}
+
+// Where every call into the module starts: a game that stopped does nothing more, and one that stops in this call comes
+// back here, with `fallback` given back to the caller. The runtime's unwinding comes back to the function this is in,
+// so each function has its own.
+#define ENTER(fallback)                         \
+  if (!ready()) return fallback;                \
+  wasm_rt_trap_t trap = wasm_rt_impl_try();     \
+  if (trap) {                                   \
+    stop(trap);                                 \
+    return fallback;                            \
+  }
+
+// `bytes` of the module's memory from address `at`, or NULL with the game stopped when they aren't all inside it
+static uint8_t *inside(uint32_t at, uint64_t bytes) {
+  wasm_rt_memory_t *memory = MODULE_MEMORY(&game);
+  if ((uint64_t)at > memory->size || bytes > memory->size - at) {
+    stop(WASM_RT_TRAP_OOB);
+    return NULL;
+  }
+  return memory->data + at;
+}
+
+const uint8_t *kit_module_memory(uint32_t at, uint32_t size) {
+  if (state == WAITING || (uint64_t)at > MODULE_MEMORY(&game)->size || size > MODULE_MEMORY(&game)->size - at) return NULL;
+  return MODULE_MEMORY(&game)->data + at;
+}
+
+void kit_module_missing(const char *name) {
+  snprintf(missing, sizeof missing, "%s", name);
+  wasm_rt_trap(WASM_RT_TRAP_UNREACHABLE);
+}
+// the save memory, read and kept by the host as the page keeps it (page.h), from the module's memory
+void kit_module_save_read(uint32_t at, uint32_t size) {
+  wasm_rt_memory_t *memory = MODULE_MEMORY(&game);
+  if ((uint64_t)at + size > memory->size) wasm_rt_trap(WASM_RT_TRAP_OOB);
+  host_save_read(memory->data + at, size);
+}
+void kit_module_save_write(uint32_t at, uint32_t size) {
+  wasm_rt_memory_t *memory = MODULE_MEMORY(&game);
+  if ((uint64_t)at + size > memory->size) wasm_rt_trap(WASM_RT_TRAP_OOB);
+  host_save_write(memory->data + at, size);
+}
+
+// --- what the page calls, each into the module, or saying the module has no such function ----------------------------
+
+uint8_t *dp_rom(uint32_t size) {
+#ifdef MODULE_dp_rom
+  ENTER(NULL)
+  return inside(MODULE_dp_rom(&game, size), size);
+#else
+  unsupported("dp_rom");
+  return NULL;
+#endif
+}
+
+char *dp_start_point(uint32_t size) {
+#ifdef MODULE_dp_start_point
+  ENTER(NULL)
+  return (char *)inside(MODULE_dp_start_point(&game, size), size);
+#else
+  unsupported("dp_start_point");
+  return NULL;
+#endif
+}
+
+void dp_start(void) {
+#ifdef MODULE_dp_start
+  ENTER()
+  MODULE_dp_start(&game);
+#else
+  unsupported("dp_start");
+#endif
+}
+
+void dp_step(uint32_t buttons) {
+#ifdef MODULE_dp_step
+  ENTER()
+  MODULE_dp_step(&game, buttons);
+#else
+  (void)buttons;
+  unsupported("dp_step");
+#endif
+}
+
+int dp_width(void) {
+#ifdef MODULE_dp_width
+  ENTER(0)
+  return (int)MODULE_dp_width(&game);
+#else
+  unsupported("dp_width");
+  return 0;
+#endif
+}
+
+int dp_height(void) {
+#ifdef MODULE_dp_height
+  ENTER(0)
+  return (int)MODULE_dp_height(&game);
+#else
+  unsupported("dp_height");
+  return 0;
+#endif
+}
+
+uint32_t *dp_draw(void) {
+#if defined(MODULE_dp_draw) && defined(MODULE_dp_width) && defined(MODULE_dp_height)
+  ENTER(NULL)
+  uint32_t at = MODULE_dp_draw(&game);
+  uint64_t words = (uint64_t)MODULE_dp_width(&game) * MODULE_dp_height(&game);
+  return (uint32_t *)inside(at, words * 4);
+#else
+  unsupported("dp_draw");
+  return NULL;
+#endif
+}
+
+int dp_sound_render_max(void) {
+#ifdef MODULE_dp_sound_render_max
+  ENTER(0)
+  return (int)MODULE_dp_sound_render_max(&game);
+#else
+  unsupported("dp_sound_render_max");
+  return 0;
+#endif
+}
+
+float *dp_sound_render(int count) {
+#if defined(MODULE_dp_sound_render) && defined(MODULE_dp_sound_render_max)
+  ENTER(NULL)
+  uint32_t at = MODULE_dp_sound_render(&game, (uint32_t)count);
+  // the left samples, then the right ones as many words on as the most one call makes
+  return (float *)inside(at, (uint64_t)MODULE_dp_sound_render_max(&game) * 2 * sizeof(float));
+#else
+  (void)count;
+  unsupported("dp_sound_render");
+  return NULL;
+#endif
+}
+
+// the Game Boy Advance's: the buttons the next frame's V-blank finds held, and how its sound is mixed
+void dp_vblank_keys(uint32_t keys) {
+#ifdef MODULE_dp_vblank_keys
+  ENTER()
+  MODULE_dp_vblank_keys(&game, keys);
+#else
+  (void)keys;
+  unsupported("dp_vblank_keys");
+#endif
+}
+
+void dp_sound_output(int rate, int raw) {
+#ifdef MODULE_dp_sound_output
+  ENTER()
+  MODULE_dp_sound_output(&game, (uint32_t)rate, (uint32_t)raw);
+#else
+  (void)rate;
+  (void)raw;
+  unsupported("dp_sound_output");
+#endif
+}
+
+// a console whose games come on discs: what the host tells the game of its disc, and gives it of its sectors
+// (host-disc.c, disc.c)
+void dp_disc(int kind, uint32_t count, uint32_t second_layer) {
+#ifdef MODULE_dp_disc
+  ENTER()
+  MODULE_dp_disc(&game, (uint32_t)kind, count, second_layer);
+#else
+  (void)kind;
+  (void)count;
+  (void)second_layer;
+  unsupported("dp_disc");
+#endif
+}
+
+void dp_disc_track(int number, int type, uint32_t first, uint32_t pregap, uint32_t count) {
+#ifdef MODULE_dp_disc_track
+  ENTER()
+  MODULE_dp_disc_track(&game, (uint32_t)number, (uint32_t)type, first, pregap, count);
+#else
+  (void)number;
+  (void)type;
+  (void)first;
+  (void)pregap;
+  (void)count;
+  unsupported("dp_disc_track");
+#endif
+}
+
+uint32_t dp_disc_wanted(void) {
+#ifdef MODULE_dp_disc_wanted
+  ENTER(0)
+  return MODULE_dp_disc_wanted(&game);
+#else
+  unsupported("dp_disc_wanted");
+  return 0;
+#endif
+}
+
+uint32_t dp_disc_wanted_lba(void) {
+#ifdef MODULE_dp_disc_wanted_lba
+  ENTER(0)
+  return MODULE_dp_disc_wanted_lba(&game);
+#else
+  unsupported("dp_disc_wanted_lba");
+  return 0;
+#endif
+}
+
+uint8_t *dp_disc_buffer(void) {
+#if defined(MODULE_dp_disc_buffer) && defined(MODULE_dp_disc_wanted)
+  ENTER(NULL)
+  // room for what's wanted, a CD's whole sectors at most
+  uint64_t bytes = (uint64_t)MODULE_dp_disc_wanted(&game) * 2352;
+  return inside(MODULE_dp_disc_buffer(&game), bytes);
+#else
+  unsupported("dp_disc_buffer");
+  return NULL;
+#endif
+}
+
+void dp_disc_have(void) {
+#ifdef MODULE_dp_disc_have
+  ENTER()
+  MODULE_dp_disc_have(&game);
+#else
+  unsupported("dp_disc_have");
+#endif
+}
+
+// whether the game is paused partway through its frame, by the function the module says it with, dp_paused unless the
+// build was told another (MODULE_PAUSED); a module with none never pauses
+int kit_frame_paused(void) {
+#ifdef MODULE_PAUSED
+  ENTER(0)
+  return MODULE_PAUSED(&game) != 0;
+#else
+  return 0;
+#endif
+}

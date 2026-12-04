@@ -22,6 +22,7 @@ import { CONSOLES } from '../../kit/consoles.js';
 import { LOCAL, REPO } from './paths.mjs';
 import { librariesFile, versionLibraries } from './libraries.mjs';
 import { BINARYEN_VERSION, binaryen } from './binaryen.mjs';
+import { WASM2C_RUNTIME, runtimeSources, wasm2c } from './wasm2c.mjs';
 import { readOriginal } from './proof-files.mjs';
 
 // a version's original.json as it reads it, or null for one that has none
@@ -150,6 +151,13 @@ void game_sound(float *left, float *right, int count);
  *  the console has a kit of its own, and `twinFlags`, what the compiler is also asked for C written as the console's
  *  own compiler reads it, a game's twins: by the build, for a game that includes "twins.h", and by the function check. */
 export function cKit(id) {
+  const kit = kitOf(id);
+  // a program built from the game's own module (buildNative's `module`), `forModule`, has the computer's side alone: the host, the
+  // kit's program for a computer, and what calls the module (host-module.c), as the game and its kit are in the module
+  return { ...kit, forModule: [...kit.native.filter(file => /[\\/](host[^\\/]*|native)\.c$/.test(file)), join(C_BASE, 'host-module.c')] };
+}
+
+function kitOf(id) {
   if (!CONSOLES[id]) throw new Error(`There's no console called ${id} in kit/consoles.js, so there's no kit in C for it.`);
   const own = OWN[id];
   const base = name => join(C_BASE, name);
@@ -674,14 +682,104 @@ export async function withWaits(module, neverWait = []) {
 export const COMPUTER_FLAGS = ['-ffp-contract=off'];
 
 /** Builds `sources` (paths of .c files) to the program `out` for this computer, with its C compiler ($CC, or cc), with
- *  the kit's `folders` to include it from, and what else the kit asks of such a build, `computerFlags` (cKit). */
-export function buildNative(sources, out, { folders, computerFlags = [] }) {
+ *  the kit's `folders` to include it from, and what else the kit asks of such a build, `computerFlags` (cKit). With
+ *  `module`, the path of a game's module, the program is built from that module turned into C instead (fromModule),
+ *  `sources` are the computer's side alone (cKit's `forModule`), and it gives a promise. */
+export function buildNative(sources, out, { folders, computerFlags = [], module = null, paused = 'dp_paused' }) {
+  if (module) return fromModule(module, sources, out, { folders, computerFlags, paused });
+  compile([...FLAGS, ...COMPUTER_FLAGS, ...computerFlags, ...folders.flatMap(folder => ['-I', folder]), '-o', out, ...sources]);
+  return out;
+}
+
+function compile(args) {
   const compiler = process.env.CC || (process.platform === 'win32' ? 'gcc' : 'cc');
-  const result = spawnSync(compiler, [...FLAGS, ...COMPUTER_FLAGS, ...computerFlags, ...folders.flatMap(folder => ['-I', folder]), '-o', out, ...sources], { encoding: 'utf8' });
+  const result = spawnSync(compiler, args, { encoding: 'utf8', maxBuffer: 1 << 26 });
   if (result.error?.code === 'ENOENT') throw new Error(`There's no C compiler here (${compiler}): tools/README.md says how to get one.`);
   if (result.status !== 0) throw new Error(`The C didn't build: ${(result.stderr || '').trim()}`);
   if (result.stderr.trim()) console.log(result.stderr.trim());
+}
+
+// A game's own WebAssembly module, the one the page runs, built for this computer (buildNative's `module`): wasm2c
+// turns it into C (wasm2c.mjs), which is built as wasm2c's own guide builds it, with nothing said of how it's
+// written as it isn't the project's, beside its runtime, whose default is a read or write outside the module's memory
+// stopping the game, as in the browser: 4 GB of addresses kept for it with nothing behind them, on a 64-bit computer.
+// Then the computer's side, `sources` (cKit's `forModule`), with the project's own flags and warnings, and what the build
+// says of the module (moduleNames). It needs no coroutine: a module that waits carries the Asyncify pass's own way of
+// stopping and going on (#2196). `paused` is the module's function that says the game is paused partway through its
+// frame. Its files are made in a folder beside `out`.
+async function fromModule(module, sources, out, { folders, computerFlags, paused }) {
+  const work = `${out}.module`;
+  rmSync(work, { recursive: true, force: true });
+  mkdirSync(work, { recursive: true });
+  await wasm2c(module, join(work, 'game.c'));
+  writeFileSync(join(work, 'module-names.h'), moduleNames(readFileSync(join(work, 'game.h'), 'utf8'), { paused }));
+  const objects = [join(work, 'game.c'), ...runtimeSources()].map(source => {
+    const object = join(work, `${basename(source, '.c')}.o`);
+    compile([...SAME_FLAGS, ...COMPUTER_FLAGS, '-w', '-I', WASM2C_RUNTIME, '-I', work, '-c', source, '-o', object]);
+    return object;
+  });
+  compile([...FLAGS, ...COMPUTER_FLAGS, ...computerFlags, '-DKIT_MODULE', ...folders.flatMap(folder => ['-I', folder]), '-isystem', WASM2C_RUNTIME, '-isystem', work,
+    '-o', out, ...sources, ...objects, '-lm']);
   return out;
+}
+
+/**
+ * What host-module.c needs to know of a module, from the header wasm2c made of it (`header`): the names wasm2c gave its
+ * functions, as MODULE_<name>, how to make it ready, `paused`'s function as MODULE_PAUSED, and a function for each the
+ * module asks the page for: the save memory's two, and a stand-in for each function of the original with no C yet,
+ * which stops the game naming it, as the page's does (kit/c/game.js). A module that asks for anything else isn't one a
+ * computer can run, and says what.
+ */
+export function moduleNames(header, { paused = 'dp_paused' } = {}) {
+  const lines = header.split('\n'), out = ['// What this game\'s module has, as wasm2c named it, made by the build for host-module.c (tools/lib/c.mjs).', '#include <stddef.h>', '#include "game.h"', ''];
+  const exports = new Map(), imports = [];
+  lines.forEach((line, i) => {
+    const exported = /^\/\* export: '([^']*)' \*\/$/.exec(line), imported = /^\/\* import: '([^']*)' '([^']*)' \*\/$/.exec(line);
+    const declared = /^(\w[\w ]*?\*?)\s*(\w+)\(([^)]*)\);$/.exec(lines[i + 1] ?? '');
+    if (exported && declared) exports.set(exported[1], declared[2]);
+    if (imported) {
+      if (!declared) throw new Error(`The game's module asks the page for ${imported[1]}.${imported[2]}, which isn't a function, and a computer gives none.`);
+      imports.push({ module: imported[1], name: imported[2], type: declared[1].trim(), symbol: declared[2], params: declared[3].split(',').map(part => part.trim()) });
+    }
+  });
+  const instance = /^typedef struct (\w+) \{/m.exec(header)?.[1], ready = /^void (wasm2c_\w+_instantiate)\(([^)]*)\);$/m.exec(header);
+  if (!instance || !ready || !exports.has('memory')) throw new Error('What wasm2c made of the game\'s module isn\'t what host-module.c can call.');
+  out.push(`#define MODULE_INSTANCE ${instance}`, `#define MODULE_MEMORY(instance) ${exports.get('memory')}(instance)`);
+  out.push(`#define MODULE_INSTANTIATE(instance) ${ready[1]}(${['instance', ...ready[2].split(',').slice(1).map(() => 'NULL')].join(', ')})`);
+  for (const [name, symbol] of exports) if (name !== 'memory' && /^[A-Za-z_]\w*$/.test(name)) out.push(`#define MODULE_${name} ${symbol}`);
+  if (exports.has(paused)) out.push(`#define MODULE_PAUSED ${exports.get(paused)}`);
+  out.push('', 'void kit_module_save_read(uint32_t at, uint32_t size);', 'void kit_module_save_write(uint32_t at, uint32_t size);', 'void kit_module_missing(const char *name);', '');
+  const unknown = imports.filter(each => each.module !== 'env' && !(each.module === 'dreamports' && ['save_read', 'save_write'].includes(each.name)));
+  if (unknown.length) throw new Error(`The game's module asks the page for ${unknown.map(each => `${each.module}.${each.name}`).join(', ')}, which a computer doesn't give.`);
+  for (const each of imports) {
+    const params = each.params.map((type, n) => (n ? `${type} a${n}` : `${type} with`));
+    const unused = params.map((_, n) => (n ? `(void)a${n};` : '(void)with;')).join(' ');
+    const body = each.module === 'dreamports' ? `kit_module_${each.name}(a1, a2);` : `kit_module_missing(${JSON.stringify(each.name)});${each.type === 'void' ? '' : ' return 0;'}`;
+    out.push(`${each.type} ${each.symbol}(${params.join(', ')}) { ${each.module === 'dreamports' ? '(void)with;' : unused} ${body} }`);
+  }
+  return `${out.join('\n')}\n`;
+}
+
+/** The consoles whose games are built for a computer from their module: each keeps a game's values at the console's own
+ *  addresses or above its memory (gameFlags), as only a module of 32-bit addresses can. */
+export const FROM_MODULE = ['ps1', 'n64', 'ps2', 'psp', 'gamecube', 'snes'];
+
+/** How the game in `folder` is built for a computer: 'module', from its own module turned into C, for a game of twins,
+ *  whose pointers are 32 bits and whose values are at the console's addresses, and on a console in FROM_MODULE;
+ *  'direct' from its C for any other. */
+export async function nativeWayOf(folder) {
+  const { kit, twins } = await partsOf(folder);
+  return twins || FROM_MODULE.includes(kit.id) ? 'module' : 'direct';
+}
+
+/** Builds the game in `folder` for this computer, as the program `out`, the way nativeWayOf says unless `way` says
+ *  another, with the kit's program for a computer (native.c). From its module, the module is the one the page runs,
+ *  built first if it isn't. */
+export async function buildGameNative(folder, out, { way = null } = {}) {
+  const parts = await partsOf(folder), chosen = way ?? (parts.twins || FROM_MODULE.includes(parts.kit.id) ? 'module' : 'direct');
+  if (chosen === 'module') return buildNative(parts.kit.forModule, out, { ...parts.kit, module: await buildGame(folder) });
+  const defines = parts.flags.filter(flag => flag.startsWith('-D'));
+  return buildNative([...parts.own, ...parts.libraries.flatMap(library => library.files), ...parts.kit.native], out, { ...parts.kit, folders: parts.folders, computerFlags: [...(parts.kit.computerFlags ?? []), ...defines] });
 }
 
 /** The console of the game whose folder, or whose version's, such as games/<game>/c/, is `folder`, from the game's

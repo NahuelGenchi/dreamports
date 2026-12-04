@@ -122,6 +122,11 @@ jobs:
           path: .dreamports/binaryen/
           key: binaryen-${{ hashFiles('tools/lib/binaryen.mjs') }}
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: matrix.part != 'light' && matrix.part != 'gamecube'
+        with:
+          path: .dreamports/wasm2c/
+          key: wasm2c-${{ hashFiles('tools/lib/wasm2c.mjs') }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: contains(matrix.run, 'npm run build') || contains(matrix.run, 'test:part-tasks') || contains(matrix.run, 'test:c-kit') || contains(matrix.run, 'test:snes-kit') || contains(matrix.run, 'test:n64-kit') || contains(matrix.run, 'test:ps1-kit') || contains(matrix.run, 'test:real-gb') || contains(matrix.run, 'test:same-memory')
         with:
           path: .dreamports/c/modules/
