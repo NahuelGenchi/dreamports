@@ -26,11 +26,16 @@ export const KEY = { A: 0x1, B: 0x2, SELECT: 0x4, START: 0x8, RIGHT: 0x10, LEFT:
  * The module in the file `module` as the program for a computer plays it, in Node: the copy `rom` and the start point's
  * `words` given, the sound mixed as the proof tools hear it, then each frame with `keys[f]` held, the buttons the next
  * frame's V-blank finds held said first, then its sound, its picture, and with `memory` the work memory. A call into the
- * page for a function with no C stops it, as the page does. Gives each frame's SHA-1s and where it stopped, if it did.
+ * page for a function with no C, or for an address with no twin, stops it, naming it as the page does (kit/c/game.js).
+ * Gives each frame's SHA-1s and where it stopped, if it did.
  */
 export function playPage(module, rom, keys, { words = '', memory = false } = {}) {
   const { exports: game } = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(module)), {
-    env: new Proxy({}, { get: (_, name) => () => { throw new Error(`The game called ${String(name)}, which has no code in it yet.`); } }),
+    env: new Proxy({}, {
+      get: (_, name) => (name === 'kit_no_twin'
+        ? address => { throw new Error(`The game called 0x${(address >>> 0).toString(16).toUpperCase().padStart(8, '0')}, which has no code in it yet.`); }
+        : () => { throw new Error(`The game called ${String(name)}, which has no code in it yet.`); }),
+    }),
     dreamports: { save_read() {}, save_write() {} },
   });
   const bytes = (at, n) => new Uint8Array(game.memory.buffer, at, n);

@@ -137,7 +137,7 @@ async function main() {
   check(run.out.includes('bytes of work memory after each'), `prove says so: ${run.out.trim().split('\n').find(line => line.includes('work memory'))?.trim()}`);
   if (run.status) console.log(run.out);
   const module = new WebAssembly.Module(readFileSync(join(gameFolder(C_GAME), 'src', 'game.wasm')));
-  check(WebAssembly.Module.imports(module).every(each => each.module === 'dreamports'), 'the pass that lets it wait leaves nothing for the page to give it');
+  check(WebAssembly.Module.imports(module).every(each => each.module === 'dreamports' || (each.module === 'env' && each.name === 'kit_no_twin')), 'the pass that lets it wait leaves nothing for the page to give it but the stop at an address with no twin');
   check(existsSync(join(proofFolder(C_GAME), 'played.json')), 'a version with no proof folder yet gets one');
   const { twinsFolder } = await import('../lib/c.mjs');
   const built = await twinsFolder(gameFolder(C_GAME));
@@ -171,6 +171,10 @@ async function main() {
     writeProgram({ from: '    Flash();', to: '    { void sub_8000800(void); sub_8000800(); }' });
     const called = await nativeRun(folder, copy, keys, 'native-missing'), unwritten = playModule(module, rom, keys);
     check(called.status === 1 && /sub_8000800, which has no code in it yet/.test(called.said) && called.frames === unwritten.stoppedAt, `a call to a function of the cartridge with no C yet stops it at frame ${called.frames}, as WebAssembly at ${unwritten.stoppedAt}, naming it: ${called.said}`);
+    // and so does a call through an address kept in memory that has no twin, naming the address (#2244)
+    writeProgram({ from: '    Flash();', to: '    CALL((void (*)(void))0x08000901)();' });
+    const through = await nativeRun(folder, copy, keys, 'native-no-twin'), untwinned = playModule(module, rom, keys);
+    check(through.status === 1 && /0x08000901, which has no code in it yet/.test(through.said) && /0x08000901, which has no code in it yet/.test(untwinned.why ?? '') && through.frames === untwinned.stoppedAt, `a call through an address with no twin stops it at frame ${through.frames}, as WebAssembly at ${untwinned.stoppedAt}, naming the address: ${through.said} / ${untwinned.why}`);
     writeProgram();
     await buildGame(folder);
   }
@@ -198,6 +202,9 @@ async function main() {
   await wrong('a call to a function of the cartridge with no C yet stops the Dreamport there and names it, at frame 340',
     { from: '    Flash();', to: '    { void sub_8000800(void); sub_8000800(); }' },
     r => r.firstDifference?.frame === 340 && /sub_8000800/.test(r.stopped?.error ?? '') && /no code in it yet/.test(r.stopped?.error ?? ''));
+  await wrong('a call through an address with no twin stops the Dreamport there and names the address, at frame 340 (#2244)',
+    { from: '    Flash();', to: '    CALL((void (*)(void))0x08000901)();' },
+    r => r.firstDifference?.frame === 340 && /0x08000901, which has no code in it yet/.test(r.stopped?.error ?? ''));
 
   console.log('A function kept and called as plain C');
   writeProgram({ from: '#define CODE(function) TWIN_ADDRESS(function)\n#define CALL(pointer) TWIN(pointer)', to: '#define CODE(function) function\n#define CALL(pointer) pointer', inHeader: true });

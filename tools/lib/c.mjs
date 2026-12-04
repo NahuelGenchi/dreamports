@@ -323,8 +323,9 @@ async function build(sources, out, { folders, flags = [], addressOf = null, code
     // with addresses to place, the linker leaves what says where each one goes, and a name nothing defines for them
     ...folders.flatMap(folder => ['-I', inRepo(folder)]), '-Wl,--no-entry', '-Wl,-z,stack-size=1048576', ...(addressOf ? ['-Wl,--emit-relocs', '-Wl,--allow-undefined'] : ['-Wl,--strip-all'])];
   const args = [...linkArgs, '-o', name, ...sources.map(inRepo)];
-  // canonical cache args independent of output path/filename so site/share/temp builds reuse cached modules
-  const cacheArgs = [...linkArgs, '-o', 'game.wasm', ...sources.map(inRepo), ...(addressOf ? ['--twins', cacheKey ?? ''] : []), ...(neverWait.length ? ['--never-wait', ...neverWait.map(inRepo)] : []), '--binaryen', BINARYEN_VERSION];
+  // canonical cache args independent of output path/filename so site/share/temp builds reuse cached modules, and how
+  // the wait pass takes the page's imports, which a module built before #2244 took as able to wait (withWaits)
+  const cacheArgs = [...linkArgs, '-o', 'game.wasm', ...sources.map(inRepo), ...(addressOf ? ['--twins', cacheKey ?? ''] : []), ...(neverWait.length ? ['--never-wait', ...neverWait.map(inRepo)] : []), '--binaryen', BINARYEN_VERSION, '--imports-never-wait'];
   // only what's built inside the repository is remembered: anywhere else, such as a test's own folder, it's built each time
   const key = relative(REPO, out).split(sep).join('/'), compiler = compilerVersion();
   const from = compiler && !key.startsWith('../') && !isAbsolute(key) ? buildFingerprint(files, cacheArgs, compiler) : null;
@@ -418,14 +419,18 @@ async function build(sources, out, { folders, flags = [], addressOf = null, code
 // A module whose C names values it doesn't define, each put where the console keeps it, as the function check puts
 // them (wasm-addresses.mjs): so a twin names a value of the console's memory as plain C does, with `extern`, in the
 // game's build too. A name with no address stops the build, as a linker would.
+// what a game's twins.h calls for an address with no twin, which the page gives (kit/c/game.js) and a computer's
+// program too (moduleNames): it stops the game, naming the address
+const NO_TWIN = 'kit_no_twin';
+
 async function atAddresses(module, addressOf, codeOf = null) {
   const { placeAddresses } = await import('./wasm-addresses.mjs');
   // a game of twins keeps a function's address as the original's and calls through it to the twin, through its table
   // (twins.h's TWIN_TABLE), as the function check does: so the same C keeps the same memory in the game too
   const placed = placeAddresses({ module, addressOf, ...(codeOf ? { codeOf, translate: 'kit_twin', own: name => name === 'kit_twin' } : {}) });
   // a function of the original the C calls and doesn't define yet is left for the page, which stops the game if it's
-  // ever called (kit/c/game.js), as a call to an address with no twin does
-  const called = WebAssembly.Module.imports(new WebAssembly.Module(placed.module)).filter(each => each.module === 'env' && addressOf(each.name) === null).map(each => each.name);
+  // ever called (kit/c/game.js), as it does for an address with no twin, through kit_no_twin (twins.h)
+  const called = WebAssembly.Module.imports(new WebAssembly.Module(placed.module)).filter(each => each.module === 'env' && each.name !== NO_TWIN && addressOf(each.name) === null).map(each => each.name);
   if (placed.missing.length || called.length) {
     throw new Error(`The C didn't build to WebAssembly: nothing defines ${[...placed.missing, ...called].join(', ')}${placed.missing.length ? ', and the game\'s proof/addresses.json gives no address for a value of that name' : ''}.`);
   }
@@ -665,8 +670,11 @@ export async function withWaits(module, neverWait = []) {
     parsed.setFeatures(tools.Features.MutableGlobals | tools.Features.BulkMemory | tools.Features.BulkMemoryOpt | tools.Features.SignExt | tools.Features.NontrappingFPToInt);
     tools.setOptimizeLevel(2);
     tools.setShrinkLevel(0);
-    // only the kit's wait ends a frame: nothing the page gives the game, such as its save memory, does
-    tools.setPassArgument('asyncify-ignore-imports', '');
+    // only the kit's wait ends a frame: nothing the page gives the game, such as its save memory or the stop at an
+    // address with no twin (kit_no_twin), does. The pass asks only whether the argument is there, and Binaryen's
+    // JavaScript drops one whose value is empty, so it has one: with none, kit_twin, which the kit's frame calls
+    // while a game comes back from a wait, would put its values away as if it could wait, and read the game's (#2244)
+    tools.setPassArgument('asyncify-ignore-imports', 'true');
     tools.setPassArgument('asyncify-removelist', neverWait.length ? neverWait.join(',') : null);
     parsed.runPasses(['asyncify']);
     // the pass leaves a lot to tidy, which is most of what it would cost a game otherwise
@@ -751,13 +759,16 @@ export function moduleNames(header, { paused = 'dp_paused' } = {}) {
   out.push(`#define MODULE_INSTANTIATE(instance) ${ready[1]}(${['instance', ...ready[2].split(',').slice(1).map(() => 'NULL')].join(', ')})`);
   for (const [name, symbol] of exports) if (name !== 'memory' && /^[A-Za-z_]\w*$/.test(name)) out.push(`#define MODULE_${name} ${symbol}`);
   if (exports.has(paused)) out.push(`#define MODULE_PAUSED ${exports.get(paused)}`);
+  out.splice(1, 0, '#include <stdio.h>');
   out.push('', 'void kit_module_save_read(uint32_t at, uint32_t size);', 'void kit_module_save_write(uint32_t at, uint32_t size);', 'void kit_module_missing(const char *name);', '');
   const unknown = imports.filter(each => each.module !== 'env' && !(each.module === 'dreamports' && ['save_read', 'save_write'].includes(each.name)));
   if (unknown.length) throw new Error(`The game's module asks the page for ${unknown.map(each => `${each.module}.${each.name}`).join(', ')}, which a computer doesn't give.`);
   for (const each of imports) {
     const params = each.params.map((type, n) => (n ? `${type} a${n}` : `${type} with`));
     const unused = params.map((_, n) => (n ? `(void)a${n};` : '(void)with;')).join(' ');
-    const body = each.module === 'dreamports' ? `kit_module_${each.name}(a1, a2);` : `kit_module_missing(${JSON.stringify(each.name)});${each.type === 'void' ? '' : ' return 0;'}`;
+    // an address with no twin is named by its number, as the page names it
+    const missing = each.name === NO_TWIN ? '{ char name[16]; snprintf(name, sizeof name, "0x%08X", (unsigned)a1); kit_module_missing(name); }' : `kit_module_missing(${JSON.stringify(each.name)});`;
+    const body = each.module === 'dreamports' ? `kit_module_${each.name}(a1, a2);` : `${missing}${each.type === 'void' ? '' : ' return 0;'}`;
     out.push(`${each.type} ${each.symbol}(${params.join(', ')}) { ${each.module === 'dreamports' ? '(void)with;' : unused} ${body} }`);
   }
   return `${out.join('\n')}\n`;
@@ -922,7 +933,10 @@ void *kit_twin(uint32_t address);
 void *__twin_no_code(uint32_t address);
 #define TWIN_NONE(address) return __twin_no_code(address);
 #else
-#define TWIN_NONE(address) __builtin_trap();
+/** In the game, an address with no twin stops it naming the address, as a function with no C stops it naming the
+ *  function: the page gives kit_no_twin, and it throws (kit/c/game.js), as a computer's does (host-module.c). */
+void *kit_no_twin(uint32_t address);
+#define TWIN_NONE(address) return kit_no_twin(address);
 #endif
 /** How kit_twin is built: with nothing of clang's optimizer, which turns a switch whose cases sit evenly apart, as
  *  twins at addresses 0x40 apart do, into a table of the functions in the module's data, where the build gives each
