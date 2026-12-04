@@ -1,7 +1,7 @@
 // The Dreamport in C of the drawing program of the PlayStation's kit test (../made-up-ps1.mjs, madeUpDrawExe), written
-// as a game's C on the kit is: it sends the GPU the program's words, which ps1-kit.mjs fills in where the @ signs are,
-// textures once and a frame's every frame, after the drawing offset the frame's count gives. The program waits for
-// the V-blank where this one's frame starts.
+// as a game's C on the kit is: it sends the GPU the program's words, which made-up-ps1.mjs fills in where the @ signs
+// are, textures once and a frame's every frame, after the drawing offset the frame's count gives. The program waits
+// for the V-blank where this one's frame starts.
 
 #include "ps1.h"
 
