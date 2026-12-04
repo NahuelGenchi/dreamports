@@ -20,6 +20,8 @@
 // and after the program's values:
 //   shine      reached only through the table of functions, with a stack of its own
 
+import { readFileSync } from 'node:fs';
+
 /** Where the program loads and starts, and where its values and its table of functions are. */
 export const LOAD = 0x80010000;
 export const STACK = 0x801FFF00;
@@ -1445,4 +1447,52 @@ export async function madeUpCdSoundDisc(name) {
   const msf = frames => [Math.floor(frames / 4500), Math.floor(frames / 75) % 60, frames % 75].map(v => String(v).padStart(2, '0')).join(':');
   const cue = `FILE "${name}.bin" BINARY\r\n  TRACK 01 MODE2/2352\r\n    INDEX 01 00:00:00\r\n  TRACK 02 AUDIO\r\n    INDEX 00 ${msf(sectors)}\r\n    INDEX 01 ${msf(sectors + PREGAP)}\r\n`;
   return { bin, cue };
+}
+
+// --- Their Dreamports in C (ps1-kit/), each with its program's numbers where the @ signs are ---------------------------
+// test:ps1-kit proves each against the console's emulator, and test:c-kit-computer holds each, built for a computer, to
+// the same C as WebAssembly (c-kit/both-ways.mjs). `changes`, where a Dreamport takes them, are each [what's there, what
+// goes there instead], made after its numbers are in.
+
+const hex = value => `0x${value.toString(16).toUpperCase()}`;
+const listed = list => list.map(hex).join(', ');
+const changed = (code, changes) => changes.reduce((made, [from, to]) => made.replace(from, to), code);
+const dreamport = name => readFileSync(new URL(`./ps1-kit/${name}.c`, import.meta.url), 'utf8');
+
+/** The GPU program's Dreamport in C (ps1-kit/main.c). */
+export const gpuDreamport = (changes = []) => changed(dreamport('main').replace(/@([A-Z_]+)@/g, (_, key) => hex(GPU[key])), changes);
+
+/** The drawing program's Dreamport in C (ps1-kit/draw.c), with its words. */
+export function drawDreamport(changes = []) {
+  const { setup, frame } = drawList();
+  return changed(dreamport('draw').replace('@SETUP@', listed(setup)).replace('@FRAME@', listed(frame)), changes);
+}
+
+/** The sound program's Dreamport in C (ps1-kit/sound.c), with its sounds, its script and its numbers. */
+export function soundDreamport(changes = []) {
+  const { loops, click, script } = soundList();
+  const code = dreamport('sound').replace('@LOOPS@', listed(loops)).replace('@CLICK@', listed(click)).replace('@SCRIPT@', listed(script));
+  return changed(code.replace(/@([A-Z_]+)@/g, (_, key) => hex(SOUND[key])), changes);
+}
+
+/** The pad program's Dreamport in C (ps1-kit/pad.c), reading the port `select` says, 0x1003 the first and 0x3003 the
+ *  second. */
+export const padDreamport = (select = 0x1003) => dreamport('pad').replace('@PORT@', hex(select)).replace(/@([A-Z_]+)@/g, (_, key) => hex(PAD[key]));
+
+/** The clock program's Dreamport in C (ps1-kit/clock.c), with counter 0's target `target`. */
+export function clockDreamport(target = CLOCK.TARGET_0) {
+  const code = dreamport('clock').replace('@TARGET_0@', hex(target)).replace('@TARGET_2@', hex(CLOCK.TARGET_2));
+  return code.replace('@BACKGROUND@', hex(CLOCK.BACKGROUND)).replace(/@BAR_(\d)@/g, (_, n) => hex(CLOCK.BARS[n]));
+}
+
+/** The CD programs' Dreamport in C (ps1-kit/cd.c), with its script, `script`, and numbers; the parameters of what its
+ *  script gives at frame `frame`, if it's given, put as `parameters` instead, or what it gives there put at frame `to`. */
+export function cdDreamport({ script = cdScript(), frame = -1, parameters = [], to = null } = {}) {
+  script = [...script];
+  for (let at = 0; at < script.length; at += 8) {
+    if ((script[at] | script[at + 1] << 8) !== frame) continue;
+    script.splice(at + 4, parameters.length, ...parameters);
+    if (to !== null) [script[at], script[at + 1]] = [to & 0xFF, to >> 8];
+  }
+  return dreamport('cd').replace('@SCRIPT@', listed(script)).replace(/@([A-Z_]+)@/g, (_, key) => hex(CD[key]));
 }

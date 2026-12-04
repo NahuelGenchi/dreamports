@@ -1,7 +1,7 @@
 // The Dreamport in C of the clock program of the PlayStation's kit test (../made-up-ps1.mjs, madeUpClockExe), written
 // as a game's C on the kit is: it starts the root counters and lets in their interrupts and the V-blank's as the
 // program does, counts each in its handler, the twin of the program's, and each frame draws the counts as bars.
-// ps1-kit.mjs fills in its numbers where the @ signs are.
+// made-up-ps1.mjs fills in its numbers where the @ signs are.
 
 #include "ps1.h"
 

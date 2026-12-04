@@ -3,7 +3,7 @@
 // each frame just after the V-blank, or its volumes for the CD's sound, and in its interrupt handler, as the program's
 // does, logs each of the drive's interrupts, its answer, a sector's first bytes taken one at a time and the sum of its
 // words moved by DMA, and each frame draws the last 1,024 bytes of its log and how long the BIOS took to hand it over.
-// ps1-kit.mjs fills in the script and the numbers.
+// made-up-ps1.mjs fills in the script and the numbers.
 
 #include "ps1.h"
 
