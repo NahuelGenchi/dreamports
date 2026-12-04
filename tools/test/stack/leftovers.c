@@ -31,6 +31,8 @@ extern struct Slot gSlotOwn, *gSlot;
 extern int gSlotSeen, gSlotLeft[6];
 // the field through a macro, as a game reads a task's through one
 #define DATA_OF(slot) ((slot)->data)
+// what Within saw of the field its test read, and what it left (#2241)
+extern int gWithinSeen, gWithinLeft[6];
 // what Probe gives back, and what Sense left on the stack, as Low finds it (#2224)
 extern int gProbe, gSenseLeft[6];
 typedef int (*Probe_)(int pos, int other, int layer, unsigned char *out);
@@ -285,6 +287,18 @@ void Data(void) {
   gSlotSeen = data;
 }
 
+/** Within, 0x08001140: whether the field of the slot it's handed is from top to eight past it. The compiler loads the
+ *  field for the test straight into a register Deep saves and keeps it there for the local it sets after, which the
+ *  test's read already gave, so only the test says what the register holds at the call (#2241). */
+int Within(struct Slot *slot, int top) {
+  unsigned short seen;
+  if (!(top <= slot->data && slot->data <= top + 8)) return 0;
+  seen = slot->data;
+  Deep();
+  gWithinSeen = seen;
+  return 1;
+}
+
 /** Probe, 0x08000E00: gProbe, with a number where it's handed a place for one. */
 int Probe(int pos, int other, int layer, unsigned char *out) {
   *out = 1;
@@ -353,13 +367,17 @@ void Senses(void) {
   Low(gSenseLeft);
 }
 
-/** Slots, 0x08000D80: sets the program's own slot's field and the pointer to it in memory, then Data, followed by a
- *  look at what it left, and Senses, for Params, which has no room for more. */
+/** Slots, 0x08000D80: sets the program's own slot's field and the pointer to it in memory, then Data, and with the
+ *  field set again Within, each followed by a look at what it left, and Senses, for Params, which has no room for
+ *  more. */
 void Slots(void) {
   gSlotOwn.data = 0x2218;
   gSlot = &gSlotOwn;
   Data();
   Look(gSlotLeft);
+  gSlotOwn.data = 0x2241;
+  Within(&gSlotOwn, 0x2240);
+  Look(gWithinLeft);
   Senses();
 }
 
