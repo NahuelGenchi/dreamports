@@ -8,9 +8,10 @@
 // play it a frame at a time as they play the JavaScript starting point, and fails on any frame whose picture or video
 // hardware differs. It checks that a game in C reads a recording's start point, the words of the page's address, as
 // the page's URLSearchParams and Number read them. It needs nothing from any game and no account, so it runs on any
-// pull request. Last it builds a game for the made-up console (made-up-game.c) and the starting point there, and on the
-// NES kit in C the made-up NES program's Dreamport (made-up-nes.c) and the NES's starting point, for this computer and as
-// WebAssembly, and fails on any frame or sound sample that differs between the two.
+// pull request. Last it builds a game for the made-up console (made-up-game.c) and the starting point there, the Game
+// Boy Advance kit's own test games, and on the NES kit in C the made-up NES program's Dreamport (made-up-nes.c) and the
+// NES's starting point, for this computer and as WebAssembly, and fails on any frame or sound sample that differs
+// between the two (c-kit/both-ways.mjs).
 
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';

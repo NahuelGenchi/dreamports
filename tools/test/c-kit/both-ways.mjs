@@ -1,8 +1,8 @@
 // The kit in C built for the computer it's on, next to the same C as WebAssembly: a game on a console with no kit of
 // its own, a game that waits from inside its functions, sums of products to their last bits, a game that overruns its
-// stack, and the NES's and the Game Boy's kits, every frame's picture and every sound sample the same. test:c-kit runs
-// these among its other checks, and test:c-kit-computer runs them by themselves, with no browser, on the chips Check
-// doesn't have (../c-kit-computer.mjs). Everything played is made up: nothing from any game is in it.
+// stack, and the Game Boy Advance's, the NES's and the Game Boy's kits, every frame's picture and every sound sample the
+// same. test:c-kit runs these among its other checks, and test:c-kit-computer runs them by themselves, with no browser,
+// on the chips Check doesn't have (../c-kit-computer.mjs). Everything played is made up: nothing from any game is in it.
 
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -15,6 +15,9 @@ import { startingFiles } from '../../lib/new-game.mjs';
 import { CONSOLES } from '../../../kit/consoles.js';
 import { PALETTE_AT, RAM, START as NES_START, TIMER, madeUpNes } from '../made-up-nes.mjs';
 import { madeUpGb, numbersFor } from '../made-up-gb.mjs';
+import { madeUpGame } from '../made-up-game.mjs';
+import { firstDifferences, playPage, playProgram, samplesOf } from './gba.mjs';
+import { SONIC_ADVANCE_TIMING, madeUpSongs, randomCall, randomTimedCall, songsGame } from './songs.mjs';
 import { cdFrames, madeUpPs2Disc, madeUpSound, toRaw, writeChd, writeChdV4, writeCso } from '../made-up-disc.mjs';
 import { CD, CD_SOUND, cdScript, cdSoundScript, madeUpCdDisc, madeUpCdSoundDisc } from '../made-up-ps1.mjs';
 
@@ -130,18 +133,24 @@ export async function bothWaysChecks({ work, check, exe }) {
   // With `disc`, a file's path, the game is given that disc in place of a copy: the program for the computer reads it
   // itself (kit/c/host-disc.c), and the WebAssembly is given its sectors as the page gives them (kit/c/game.js discOf),
   // from the page's own reader (kit/copy/disc.js)
-  async function bothWays({ what, name, source, kit, machine, cartridge, words, held, forComputer = source, differs = false, disc = null, anySize = false }) {
+  // With `module`, the program for the computer is built from the same module turned into C by wasm2c (lib/c.mjs,
+  // buildNative's `module`), the game's own C left out, and `pausedBy` names the module's function that says a frame is
+  // paused partway through
+  async function bothWays({ what, name, source, kit, machine, cartridge, words, held, forComputer = source, differs = false, disc = null, anySize = false, module = false, pausedBy }) {
     const step = machine.sound * (machine.frame[0] / machine.frame[1]);
     if (!disc) writeFileSync(join(work, `${name}.copy`), cartridge);
     writeFileSync(join(work, `${name}-buttons`), `${held.join('\n')}\n`);
-    const program = buildNative([forComputer, ...kit.native], exe(name), kit);
+    const wasmFile = await buildWasm([source, ...kit.sources], join(work, `${name}.wasm`), kit);
+    // from the module of the C the computer's program is to be, which is another C only to find a difference
+    const computerModule = forComputer === source ? wasmFile : module ? await buildWasm([forComputer, ...kit.sources], join(work, `${name}-computer.wasm`), kit) : null;
+    const program = module ? await buildNative(kit.forModule, exe(name), { ...kit, module: computerModule, ...(pausedBy ? { paused: pausedBy } : {}) }) : buildNative([forComputer, ...kit.native], exe(name), kit);
     // what the program says of its host as it ends (kit/c/native.c): frames that went on after a pause, and saves kept
     const said = execFileSync(program, [disc ?? join(work, `${name}.copy`), join(work, `${name}-buttons`), join(work, `${name}.out`), words, join(work, `${name}.sound`)], { encoding: 'utf8' });
     const went = Number(/^(\d+) frames went on after a pause/m.exec(said)?.[1] ?? NaN);
     const frames = readFileSync(join(work, `${name}.out`)), heard = readFileSync(join(work, `${name}.sound`));
-    const module = new WebAssembly.Module(readFileSync(await buildWasm([source, ...kit.sources], join(work, `${name}.wasm`), kit)));
+    const compiled = new WebAssembly.Module(readFileSync(wasmFile));
     const nothing = () => {};
-    const { exports: wasm } = new WebAssembly.Instance(module, { dreamports: { save_read: nothing, save_write: nothing } });
+    const { exports: wasm } = new WebAssembly.Instance(compiled, { dreamports: { save_read: nothing, save_write: nothing } });
     const theirDisc = disc && await pageDisc(disc);
     // every run of sectors the game has asked for, read and handed over, until it asks for no more
     let served = 0;
@@ -236,6 +245,28 @@ export async function bothWaysChecks({ work, check, exe }) {
     }
   }
 
+  // The same games built for the computer from their own module, turned into C by wasm2c (lib/c.mjs, buildNative's
+  // `module`), as a game of twins is and every game on a console whose values are at the console's addresses: the
+  // made-up console's test game, the sums of products to their last bits, and the game that waits, pauses partway and
+  // runs a second program beside itself, which the module does by the Asyncify pass's own code, with no coroutine on
+  // top. Every frame and sample has to be the same as the module's as WebAssembly, and a wait a frame short found
+  console.log('\nGames built for the computer from their own module, turned into C by wasm2c');
+  {
+    const MADE_UP = cKit('made-up'), machine = CONSOLES['made-up'], A = 1 << machine.buttons.indexOf('A'), r = random(SEED + 11);
+    let now = 0;
+    const held = Array.from({ length: 600 }, (_, n) => (n % 23 === 0 ? (now = r.chance(0.5) ? A : 1 << r.int(machine.buttons.length)) : now));
+    const cartridge = Buffer.concat([Buffer.from('MADEUP'), Buffer.from(new Uint16Array([0x001F, 0x07E0, 0xF800, 0xFFFF, 0x0000, 0, 0, 0]).buffer)]);
+    const here = name => fileURLToPath(new URL(name, import.meta.url));
+    await bothWays({ what: 'the made-up console\'s test game, from its module', name: 'module-made-up', source: here('../made-up-game.c'), kit: MADE_UP, machine, cartridge, words: 'proof&later=37', held, module: true });
+    await bothWays({ what: 'sums of products to their last bits, from their module', name: 'module-floats', source: here('./floats.c'), kit: MADE_UP, machine, cartridge: Buffer.from('FLOATS'), words: '', held, module: true });
+    const waits = await bothWays({ what: 'the game that waits, from its module', name: 'module-waits', source: here('./waits.c'), kit: MADE_UP, machine, cartridge: Buffer.from('WAITS'), words: '', held, module: true, pausedBy: 'waits_paused' });
+    check(waits.again > 0 && waits.went === waits.again, `the game that waits, from its module: paused partway through a frame ${waits.again} times as WebAssembly and ${waits.went} times on the computer, each answered by the host and gone on from by the module's own Asyncify`);
+    const text = readFileSync(here('./waits.c'), 'utf8'), from = '    wait(3);\n  }\n}', short = join(work, 'module-waits-short.c');
+    check(text.includes(from), 'the game has the wait the test shortens');
+    writeFileSync(short, text.replace(from, '    wait(2);\n  }\n}'));
+    await bothWays({ what: 'a wait a frame short in the module on the computer', name: 'module-waits-short', source: here('./waits.c'), forComputer: short, kit: MADE_UP, machine, cartridge: Buffer.from('WAITS'), words: '', held, differs: true, module: true, pausedBy: 'waits_paused' });
+  }
+
   // a game that waits from inside its functions (c-kit/waits.c): as WebAssembly the Asyncify pass makes its waits work,
   // and on a computer the game runs on a stack of its own (kit/c/pause.c), and both have to give the same frames
   console.log('\nA game that waits from inside its functions, on a computer and as WebAssembly');
@@ -307,6 +338,72 @@ export async function bothWaysChecks({ work, check, exe }) {
     const stopped = spawnSync(deep, [join(work, 'waits.copy'), join(work, 'deep-buttons'), join(work, 'deep.out')], { encoding: 'utf8' });
     // the system's word for it: SIGSEGV on Linux, SIGBUS on a Mac
     check(process.platform === 'win32' ? stopped.status !== 0 : ['SIGSEGV', 'SIGBUS'].includes(stopped.signal), `a game that goes deeper than its stack is stopped by the system there: ${stopped.signal ?? `status ${stopped.status}`}`);
+  }
+
+  // the Game Boy Advance kit in C (kit/gba/c/), played by its own program for a computer (kit/gba/c/native.c) and as
+  // WebAssembly as that program plays it (gba.mjs): a new game's starting point; the games that read the start point's
+  // words and keep a save (c-kit.mjs); the game that is its own sound engine (test:sound-console); made-up songs on the
+  // kit's sound engine with a game's calls between frames, as a plain game makes them and timed as Sonic Advance's
+  // (songs.mjs); and a game that waits from inside its functions as it draws with every part of the video hardware it
+  // uses. Every frame's picture and every sound sample has to be the same, and a colour and a call written another way
+  // on the computer only have to be found.
+  console.log('\nThe Game Boy Advance kit in C');
+  {
+    const GBA = cKit('gba'), here = path => fileURLToPath(new URL(path, import.meta.url));
+    const sampled = keys => keys.reduce((sum, _, f) => sum + samplesOf(f), 0);
+    async function gbaBothWays({ what, name, source, forComputer = source, cartridge, words = '', keys, differs = false }) {
+      const copy = join(work, `${name}.gba`);
+      writeFileSync(copy, cartridge);
+      const wasm = await buildWasm([source, ...GBA.sources], join(work, `${name}.wasm`), GBA);
+      const program = buildNative([forComputer, ...GBA.native], exe(name), GBA);
+      const ours = playProgram(program, copy, keys, { work, name, words }), theirs = playPage(wasm, cartridge, keys, { words });
+      const first = firstDifferences(ours, theirs);
+      if (!differs) {
+        check(ours.status === 0 && ours.frames === keys.length && first.picture === null, `${what}: its ${keys.length} frames are the same built for this computer and as WebAssembly${first.picture === null ? '' : `, but not frame ${first.picture}`}${ours.status ? `: ${ours.said}` : ''}`);
+        check(first.sound === null, `${what}: and so is every sound sample, ${sampled(keys)} of them${first.sound === null ? '' : `, but not at frame ${first.sound}`}`);
+      }
+      return { first, pictures: new Set(theirs.hashes.picture).size, loudest: theirs.loudest };
+    }
+    const r = random(SEED + 9);
+    const keys = Array.from({ length: 240 }, () => (r.chance(0.5) ? 0 : 1 << r.int(10)));
+    const { rom } = madeUpGame({ size: 1 << 20 });
+    const start = join(work, 'start-gba.c');
+    writeFileSync(start, startingFiles('test-gba', { console: 'gba', name: 'Test (World)', title: 'TEST', code: 'TEST', sha1: '' }, { language: 'c' })['src/main.c']);
+    const started = await gbaBothWays({ what: 'the Game Boy Advance starting point', name: 'start-gba', source: start, cartridge: rom, words: 'proof', keys });
+    check(started.pictures === 2, `the Game Boy Advance starting point: blue, and green while a button is held, ${started.pictures} pictures`);
+    // a green a step off on the computer only, found where a button is first held
+    const off = join(work, 'start-gba-off.c');
+    writeFileSync(off, readFileSync(start, 'utf8').replace('0x03E0', '0x03E1'));
+    const offAt = (await gbaBothWays({ what: 'a colour written another way', name: 'start-gba-off', source: start, forComputer: off, cartridge: rom, words: 'proof', keys, differs: true })).first;
+    check(offAt.picture === keys.findIndex(held => held) && offAt.sound === null, `a colour a step off on the computer only: found at frame ${offAt.picture}, where a button is first held, and not in the sound`);
+    const WORDS = 'proof&unlocked=1&level=-3&name=a%20b+c%C3%A9&x=0x1F&d=5&d=6&f=2.9&bad=abc&empty=&pct=%zz%4';
+    await gbaBothWays({ what: 'a game that reads the start point\'s words', name: 'start-words-gba', source: here('./start.c'), cartridge: rom, words: WORDS, keys: keys.slice(0, 60) });
+    await gbaBothWays({ what: 'a game that keeps a save', name: 'saves-gba', source: here('./saves.c'), cartridge: rom, keys: keys.slice(0, 60) });
+    const sounding = await gbaBothWays({ what: 'a game that is its own sound engine', name: 'sound-console-gba', source: here('../sound-console/game.c'), cartridge: rom, keys: keys.slice(0, 60) });
+    check(sounding.loudest > 20, `a game that is its own sound engine: heard, as loud as ${sounding.loudest} of the proof tools' steps`);
+    // made-up songs, started and changed by a game's calls between its frames, on the kit's engine (sound.c, m4a.c)
+    const { rom: songs, layout } = madeUpSongs(random(SEED + 99));
+    const songKeys = Array.from({ length: 600 }, () => 0);
+    for (const [kind, callOf, timing] of [['as a plain game makes them', randomCall, null], ['timed as Sonic Advance\'s', randomTimedCall, SONIC_ADVANCE_TIMING]]) {
+      const calls = random(SEED + 400 + (timing ? 1 : 0));
+      const made = Array.from({ length: songKeys.length }, (_, f) => (f === 0 ? [['songStart', 0]] : calls.chance(0.04) ? [callOf(calls, layout)] : []));
+      const game = join(work, `songs-gba-${timing ? 'timed' : 'plain'}.c`);
+      writeFileSync(game, songsGame(layout, songKeys.length, f => made[f], timing));
+      const played = await gbaBothWays({ what: `made-up songs with a game's calls ${kind}`, name: `songs-gba-${timing ? 'timed' : 'plain'}`, source: game, cartridge: Buffer.from(songs), keys: songKeys });
+      check(played.loudest > 20, `made-up songs with a game's calls ${kind}: heard, as loud as ${played.loudest} of the proof tools' steps`);
+      if (timing) continue;
+      // every song stopped at frame 300 on the computer only, found in the sound of the next frame the engine mixes, and
+      // not in the picture
+      const stopped = join(work, 'songs-gba-stopped.c');
+      writeFileSync(stopped, songsGame(layout, songKeys.length, f => (f === 300 ? [...made[f], ['allStop']] : made[f])));
+      const stopAt = (await gbaBothWays({ what: 'a call made another way', name: 'songs-gba-stopped', source: game, forComputer: stopped, cartridge: Buffer.from(songs), keys: songKeys, differs: true })).first;
+      check(stopAt.sound === 301 && stopAt.picture === null, `the songs stopped at frame 300 on the computer only: found in the sound at frame ${stopAt.sound}, the first the engine mixes after the call, and not in the picture`);
+    }
+    // waits from inside its functions as it draws, with A held a while at a time
+    let now = 0;
+    const waitKeys = Array.from({ length: 600 }, (_, n) => (n % 29 === 0 ? (now = r.chance(0.5) ? 1 : 1 << r.int(10)) : now));
+    const waited = await gbaBothWays({ what: 'a Game Boy Advance game that waits from inside its functions', name: 'waits-gba', source: here('./gba-waits.c'), cartridge: rom, keys: waitKeys });
+    check(waited.pictures > 100, `a Game Boy Advance game that waits from inside its functions: its picture changes as it plays, ${waited.pictures} pictures over ${waitKeys.length} frames`);
   }
 
   // the NES kit in C (kit/nes/c/): the made-up NES program's Dreamport (made-up-nes.c), which test:real-console proves on
@@ -646,14 +743,17 @@ export async function bothWaysChecks({ work, check, exe }) {
     const soundChd = writeChd(soundCd.data, { metadata: soundCd.metadata });
     writeFileSync(join(discs, 'made-up-cd-sound.chd'), soundChd);
     check(['cdfl', 'cdlz', 'cdzl'].every(codec => soundChd.used[codec]), `the disc with XA sound as a CHD packs hunks with every CD codec: ${JSON.stringify(soundChd.used)}`);
-    for (const [what, name, script, file] of [
+    for (const [what, name, script, file, module = false] of [
       ['the PlayStation test\'s disc', 'made-up-cd', cdScript(), 'made-up-cd.cue'],
       ['the PlayStation test\'s disc with XA sound and a track of audio', 'made-up-cd-sound', cdSoundScript(), 'made-up-cd-sound.cue'],
       ['the PlayStation test\'s disc as a CSO', 'made-up-cd', cdScript(), 'made-up-cd.cso'],
       ['the PlayStation test\'s disc as a ZSO', 'made-up-cd', cdScript(), 'made-up-cd.zso'],
       ['the PlayStation test\'s disc with XA sound and a track of audio, as a CHD', 'made-up-cd-sound', cdSoundScript(), 'made-up-cd-sound.chd'],
+      // as a game on the PlayStation is built for a computer from its module (lib/c.mjs, FROM_MODULE), with its kit
+      // and its disc's pauses in it, and the host reading the disc for it
+      ['the same, built for the computer from its module, turned into C by wasm2c', 'made-up-cd-sound', cdSoundScript(), 'made-up-cd-sound.chd', true],
     ]) {
-      const played = await bothWays({ what, name: `disc-${file.replace(/\W/g, '-')}`, source: written(`disc-${name}`, script), kit: PS1, machine, words: 'proof', held, disc: join(discs, file), anySize: true });
+      const played = await bothWays({ what, name: `disc-${file.replace(/\W/g, '-')}${module ? '-module' : ''}`, source: written(`disc-${name}`, script), kit: PS1, machine, words: 'proof', held, disc: join(discs, file), anySize: true, module });
       check(played.served > 0 && played.again > 0 && played.went === played.again, `${what}: the game asked for ${played.served} sectors, paused partway through a frame ${played.again} times as WebAssembly until the page gave them, and ${played.went} times on the computer, where they come from the file`);
       if (name === 'made-up-cd-sound') check(played.loudest > 50, `${what}: its sound is heard, as loud as ${played.loudest} of the proof tools' steps`);
       else check(new Set(played.firsts).size > 1, `${what}: its picture changes as the drive answers`);

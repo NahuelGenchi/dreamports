@@ -72,7 +72,12 @@ int kit_host_copy(const char *path) {
     fclose(file);
     return went_wrong("The copy is more than 4 GB, which only a disc is, and a disc is read as the game asks for it", path, 0);
   }
+  // a game built from its module that has stopped gives no room, and has said why (host-module.c)
   uint8_t *bytes = dp_rom((uint32_t)size);
+  if (!bytes) {
+    fclose(file);
+    return 0;
+  }
   size_t got = size ? fread(bytes, 1, (size_t)size, file) : 0;
   // and nothing after it: a file that grew or shrank while it was read isn't the copy that was asked for
   int more = fgetc(file) != EOF, reason = ferror(file) ? errno : 0;
@@ -87,7 +92,8 @@ int kit_host_copy(const char *path) {
 
 void kit_host_start_point(const char *words) {
   size_t length = strlen(words);
-  memcpy(dp_start_point((uint32_t)length), words, length);
+  char *to = dp_start_point((uint32_t)length);
+  if (to) memcpy(to, words, length);
 }
 
 static char save_path[PATH_MOST], save_new[PATH_MOST + 8];

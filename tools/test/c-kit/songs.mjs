@@ -141,6 +141,43 @@ function randomCallOf(random, layout, timed) {
 }
 
 /**
+ * A game in C that makes playBoth's calls on the C kit's sound itself, by the function the page calls them by: the setup
+ * as it starts, and `calls(frame)` as each of its `frames` frames starts, with SONIC_ADVANCE_TIMING's as its first frame
+ * starts when `timing` is given. Its backdrop is its frame's number, so a frame out of step shows. A test plays it as a
+ * game, on a computer and as WebAssembly (both-ways.mjs).
+ */
+export function songsGame(layout, frames, calls, timing = null) {
+  const library = timing?.library ?? 0, m = layout.mode;
+  const first = timing ? [['psgAt', timing.psgAt], ['dmaAt', timing.fifoAt, timing.fifoCost, timing.hblankAt], ['chipClock', timing.powerOnBefore]] : [];
+  const rows = [];
+  for (let f = 0; f < frames; f++) {
+    for (const [name, ...args] of [...(f === 0 ? first : []), ...calls(f)]) rows.push(`  { ${f}, ${OPS[name]}, ${args[0] ?? 0}, ${args[1] ?? 0}, ${args[2] ?? 0} },`);
+  }
+  const setup = [layout.playerTable, layout.players | m.channels << 8 | m.volume << 16 | (m.reverb ?? 0) << 24, m.rate | (layout.voicesEndOnChip ? 1 << 16 : 0) | library << 17, layout.soundMainAt ?? 0];
+  return [
+    '// Made up by tools/test/c-kit/songs.mjs: the calls a game makes on its songs, each on its frame.',
+    '#include "gba.h"',
+    '',
+    'void dp_sound_call(int op, int a, int b, int c, int d);',
+    '',
+    'static const struct { int frame, op, a, b, c; } CALLS[] = {',
+    ...rows,
+    '};',
+    'static int frame, next;',
+    '',
+    `void game_start(void) { dp_sound_call(${OP_SETUP}, ${setup.map(n => n | 0).join(', ')}); }`,
+    '',
+    'void game_step(uint16_t keys) {',
+    '  (void)keys;',
+    '  for (; next < (int)(sizeof CALLS / sizeof CALLS[0]) && CALLS[next].frame == frame; next++) dp_sound_call(CALLS[next].op, CALLS[next].a, CALLS[next].b, CALLS[next].c, 0);',
+    '  gba_pal[0] = (uint16_t)(frame & 0x7FFF);',
+    '  frame++;',
+    '}',
+    '',
+  ].join('\n');
+}
+
+/**
  * Plays the same on both engines, a frame of the console's at a time, `frames` frames, with `calls(frame)` giving the
  * calls made before each frame, and returns the first frame whose samples differ, or -1. `c` is the C kit's sound as
  * WebAssembly, with the copy in its memory. With `timing` (SONIC_ADVANCE_TIMING), both play as that game's version of
