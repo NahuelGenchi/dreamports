@@ -31,6 +31,9 @@ extern struct Slot gSlotOwn, *gSlot;
 extern int gSlotSeen, gSlotLeft[6];
 // the field through a macro, as a game reads a task's through one
 #define DATA_OF(slot) ((slot)->data)
+// what Within saw of the field its test read, and what it left; the numbers Heavy keeps and Beside works out, and what
+// Heavy left under Beside (#2241)
+extern int gWithinSeen, gWithinLeft[6], gHeavy[6], gBesideLeft[6];
 // what Probe gives back, and what Sense left on the stack, as Low finds it (#2224)
 extern int gProbe, gSenseLeft[6];
 typedef int (*Probe_)(int pos, int other, int layer, unsigned char *out);
@@ -285,6 +288,43 @@ void Data(void) {
   gSlotSeen = data;
 }
 
+/** Within, 0x08001140: whether the field of the slot it's handed is from top to eight past it. The compiler loads the
+ *  field for the test straight into a register Deep saves and keeps it there for the local it sets after, which the
+ *  test's read already gave, so only the test says what the register holds at the call (#2241). */
+int Within(struct Slot *slot, int top) {
+  unsigned short seen;
+  if (!(top <= slot->data && slot->data <= top + 8)) return 0;
+  seen = slot->data;
+  Deep();
+  gWithinSeen = seen;
+  return 1;
+}
+
+/** Heavy, 0x08001180: keeps five numbers across its call, so it saves three of its caller's high registers too. */
+void Heavy(void) {
+  int a = gHeavy[0], b = gHeavy[1], c = gHeavy[2], d = gHeavy[3], e = gSeed;
+  Inner();
+  gHeavy[5] = a + b + c + d + e;
+}
+
+/** Beside, 0x08001200: Within's test with seven numbers kept across its call of Heavy, so the compiler loads the field
+ *  into a low register and moves it to r10, which no load writes, for the local it sets after; then a look at what
+ *  Heavy left, which saved r10 (#2241). */
+int Beside(struct Slot *slot, int top, int *out, int more) {
+  int a = gSeed, b = gProbe, c = gSlotSeen;
+  unsigned short seen;
+  if (!(top <= slot->data && slot->data <= top + 8)) return 0;
+  seen = slot->data;
+  Heavy();
+  Look(gBesideLeft);
+  out[0] = a + more + top + b + c;
+  out[1] = b + top + more + a * c;
+  out[2] = a * b + more * c + top;
+  out[3] = top - a - b - c - more;
+  gWithinSeen = seen;
+  return 1;
+}
+
 /** Probe, 0x08000E00: gProbe, with a number where it's handed a place for one. */
 int Probe(int pos, int other, int layer, unsigned char *out) {
   *out = 1;
@@ -343,9 +383,10 @@ void Low(int *out) {
   Take((struct Left *)&low.word[0], out);
 }
 
-/** Senses, 0x080010C0: Sense the way that stores offset in its frame, then the way that keeps it in a register,
- *  followed by a look at what they left, where the first one's offset is still there. */
+/** Senses, 0x080010C0: Beside, then Sense the way that stores offset in its frame, then the way that keeps it in a
+ *  register, followed by a look at what they left, where the first one's offset is still there. */
 void Senses(void) {
+  Beside(&gSlotOwn, 0x2240, gHeavy, 3);
   gProbe = 8;
   Sense(1, 2, 3, 5, (unsigned char *)0, Probe);
   gProbe = 0;
@@ -353,13 +394,17 @@ void Senses(void) {
   Low(gSenseLeft);
 }
 
-/** Slots, 0x08000D80: sets the program's own slot's field and the pointer to it in memory, then Data, followed by a
- *  look at what it left, and Senses, for Params, which has no room for more. */
+/** Slots, 0x08000D80: sets the program's own slot's field and the pointer to it in memory, then Data, and with the
+ *  field set again Within, each followed by a look at what it left, and Senses, for Params, which has no room for
+ *  more. */
 void Slots(void) {
   gSlotOwn.data = 0x2218;
   gSlot = &gSlotOwn;
   Data();
   Look(gSlotLeft);
+  gSlotOwn.data = 0x2241;
+  Within(&gSlotOwn, 0x2240);
+  Look(gWithinLeft);
   Senses();
 }
 
