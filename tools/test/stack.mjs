@@ -150,6 +150,10 @@ const args = [...WASM_FLAGS, '-std=c11', '-O2', '-funsigned-char', ...kit.flatMa
 const text = readFileSync(PROGRAM, 'utf8');
 const files = { tools: { test: { stack: { 'leftovers.c': Buffer.from(text) } } }, kit: { c: {}, gba: { c: { 'stack.h': readFileSync(join(REPO, 'kit', 'gba', 'c', 'stack.h')) } } } };
 const tree = await syntaxOf(PROGRAM, REPO, args, files);
+// a file clang can't read says what clang said of it, where it once said only that clang stopped (#2240)
+const unread = { tools: { test: { stack: { 'unread.c': Buffer.from('int Unread(void) { return Undeclared(); }\n') } } } };
+const unreadSaid = await syntaxOf(join(HERE, 'unread.c'), REPO, args, unread).then(() => '', error => error.message);
+check(unreadSaid.startsWith('Clang didn\'t read unread.c:\n') && /Undeclared/.test(unreadSaid), `a file clang can't read stops with what clang said of it: ${unreadSaid.split('\n').slice(0, 2).join(' ')}`);
 const addressOf = name => (FUNCTIONS[name] ? FUNCTIONS[name] + 1 : null);
 const table = routineMap(routines).routines;
 const stacked_ = async (options = {}) => withStack({ file: inRepo(PROGRAM), text, tree: await syntaxOf(PROGRAM, REPO, args, files), map, matched: COMPILED, addressOf, routines: table, keeps, ...options });
