@@ -432,6 +432,15 @@ export async function bothWaysChecks({ work, check, exe }) {
     const { firsts } = await bothWays({ what: 'the NES starting point', name: 'start-nes', source: start, kit: NES, machine, cartridge: rom, words: 'proof', held });
     const wrong = held.findIndex((buttons, n) => firsts[n] !== (n === 0 ? GREY : buttons ? GREEN : BLUE));
     check(wrong < 0, `the NES starting point: grey as the PPU warms up, then blue, and green while a button is held${wrong < 0 ? '' : `, but not frame ${wrong}`}`);
+    // the made-up program built for the computer from its own module, as a game of twins on the NES is (lib/c.mjs)
+    await bothWays({ what: 'the made-up NES program, from its module', name: 'made-up-nes-module', source: program, kit: NES, machine, cartridge: rom, words: 'proof', held, module: true });
+    // the same program with the sprite moved two pixels a step and the first pulse a step quieter with A held, on the
+    // computer only: found in the picture and in the sound
+    const text = readFileSync(program, 'utf8'), changes = [['static int moved = 1;', 'static int moved = 2;'], ['(buttons & BUTTON_A) ? 0xBF : 0xB0', '(buttons & BUTTON_A) ? 0xBE : 0xB0']];
+    check(changes.every(([from]) => text.includes(from)), 'the made-up NES program has the lines the test writes another way');
+    const other = join(work, 'made-up-nes-other.c');
+    writeFileSync(other, changes.reduce((made, [from, to]) => made.replace(from, to), text));
+    await bothWays({ what: 'the made-up NES program written another way on the computer', name: 'made-up-nes-other', source: program, forComputer: other, kit: NES, machine, cartridge: rom, words: 'proof', held, differs: true });
 
     // reset reuse and the second controller ($4017)
     const pad2Source = join(work, 'nes-pad2.c');
@@ -475,6 +484,12 @@ export async function bothWaysChecks({ work, check, exe }) {
     pad2.dp_step(0xA55A);
     const pad2Color = new Uint32Array(pad2.memory.buffer, pad2.dp_draw(), 1)[0];
     check(pad2Color === GREEN, 'the NES second controller ($4017) shifts bits 8-15 and then 0x41');
+    // and the same both ways, with both controllers' buttons from a seed and the pair the program looks for now and then,
+    // on a cartridge with eight banks of CHR-ROM
+    const pads = random(SEED + 8), A55A = 0xA55A;
+    const padsHeld = Array.from({ length: 120 }, () => (pads.chance(0.3) ? A55A : pads.int(0x10000)));
+    const padded = await bothWays({ what: 'the NES with both controllers', name: 'nes-pad2', source: pad2Source, kit: NES, machine, cartridge: bigChrRom, words: 'proof&scroll=12', held: padsHeld });
+    check(padded.firsts.some(first => first === GREEN) && padded.firsts.some(first => first !== GREEN), 'the NES with both controllers: green where the second controller gives its pair, and not elsewhere');
   }
 
   // the Game Boy kit in C (kit/gbc/c/), for the Game Boy and the Game Boy Color: the made-up program's Dreamport
