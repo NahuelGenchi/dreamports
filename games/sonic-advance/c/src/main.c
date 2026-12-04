@@ -176,6 +176,7 @@ void PlayerMoveRight(struct StagePlayer *p);
 s32 GetTileWidthAndRotation(s32 x, s32 y, u32 layerAndFlags, u8 *outRotation);
 s32 PlayerCastWallSensor(u8 angle, struct StagePlayer *p);
 void TransformSprite(struct Sprite *s, struct PlayerSpriteInfo *transform);
+void SetAffineParams(u16 angle, s16 scaleX, s16 scaleY, u16 set);
 s32 PlayerCastCeilingSensor(u8 angle, struct StagePlayer *p);
 s32 PlayerSensorPairDown(struct StagePlayer *p, u8 *rot, s32 *out);
 s32 PlayerSensorPairLeft(struct StagePlayer *p, u8 *rot, s32 *out);

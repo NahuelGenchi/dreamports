@@ -46,6 +46,26 @@ s32 Div(s32 num, s32 denom);
 /** The halfword of the turn and stretch values `which` (0 to 3) of set `set` in the OAM buffer. */
 #define AFFINE_PARAM(set, which) (*(s16 *)&gOamBuffer[(set) * 4 + (which)].fractional)
 
+/** SetAffineParams, 0x08003710, Sonic Advance 2's sub_80047A0 as the decompilation names it: the console's turn and
+ *  stretch values of set `set`, for a turn of `angle`, of the sine table's 1024, and the stretches `scaleX` and
+ *  `scaleY`, in 256ths. */
+void SetAffineParams(u16 angle, s16 scaleX, s16 scaleY, u16 set) {
+  s16 *param = &AFFINE_PARAM(set, 0);
+  s16 res;
+
+  res = Div(0x10000, scaleX);
+  param[0 * 4] = ((gSineTable[angle + 256] >> 6) * res) >> 8;
+
+  res = Div(0x10000, scaleX);
+  param[1 * 4] = ((gSineTable[angle] >> 6) * res) >> 8;
+
+  res = Div(0x10000, scaleY);
+  param[2 * 4] = ((-gSineTable[angle] >> 6) * res) >> 8;
+
+  res = Div(0x10000, scaleY);
+  param[3 * 4] = ((gSineTable[angle + 256] >> 6) * res) >> 8;
+}
+
 /** TransformSprite, 0x080037D0: a sprite turned by its rotation and stretched by its two scales, its set of the
  *  console's turn and stretch values worked out, and its place moved so it turns about its frame's own offset. */
 void TransformSprite(struct Sprite *s, struct SpriteTransform *transform) {

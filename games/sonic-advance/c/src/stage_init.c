@@ -53,6 +53,21 @@ void sub_803DC98(void) {
   m4aSongNumStart(12);
 }
 
+/** StageInit_Zone1Act2, 0x0803DCCC: Neo Green Hill act 2's own start: its four background animations, the camera
+ *  stopped 768 pixels short of the act's right end in a game of one player, and its song. */
+void StageInit_Zone1Act2(void) {
+  sub_800CF04(0x2000, 0x32E, 0, NULL);
+  sub_800CF04(0x2000, 0x32F, 0, NULL);
+  sub_800CF04(0x2000, 0x334, 1, NULL);
+  sub_800CF04(0x2000, 0x334, 0, NULL);
+
+  if (gGameMode <= 1) {
+    gStageCamera.maxX = gRefCollision->pxWidth - 768;
+  }
+
+  m4aSongNumStart(13);
+}
+
 /** StageInit_Zone2Act1, 0x0803DD44: Secret Base act 1's own start: its three background animations, and its song. */
 void StageInit_Zone2Act1(void) {
   sub_800CF04(0x2000, 0x333, 0, NULL);
@@ -168,6 +183,30 @@ void Task_803F690(void) {
     gDispCnt &= ~0x2000;
   }
   gCurTask->main = CODE(Task_803F6CC);
+}
+
+// the Moon's own V-count interrupt in place of the game's
+#define FLAGS_40 0x40
+#define LEVEL_MOON 13
+#define INTR_INDEX_VCOUNT 3
+
+/** TaskDestructor_803F628, 0x0803F628: the camera's task gone, the backgrounds' scrolling is put back to none, the
+ *  Moon's V-count interrupt gives way to the game's own, and the H-blank's copy stops. */
+void TaskDestructor_803F628(struct Task *t) {
+  s32 i;
+
+  gStageCamera.movementTask = NULL;
+  for (i = 0; i < 4; i++) {
+    gBgScrollRegs[i][0] = 0;
+    gBgScrollRegs[i][1] = 0;
+  }
+
+  if (gCurrentLevel == LEVEL_MOON && (gFlags & FLAGS_40)) {
+    gIntrTable[INTR_INDEX_VCOUNT] = gIntrTableTemplate[INTR_INDEX_VCOUNT];
+    gFlags &= ~FLAGS_40;
+  }
+
+  gFlags &= ~FLAGS_EXECUTE_HBLANK_COPY;
 }
 
 /** sub_803CB18, 0x0803CB18: creates the stage palette/fade control task and clears its 5 state bytes. */

@@ -17,6 +17,7 @@ extern const u32 *gUnknown_0203300C;
 
 void Task_RingsScatterMulti(void);
 void TaskDestructor_RingsScatter(struct Task *t);
+void EwramFree(void *p);
 void Task_RingsManager(void);
 void TaskDestructor_RingsManager(struct Task *t);
 void Task_EntitiesManager(void);
@@ -289,4 +290,25 @@ void CreateEntitiesManager(void) {
   em->prevCamY = gStageCamera.y;
   em->unk10 = 1;
   gEntitiesManagerTask = t;
+}
+
+/** TaskDestructor_EntitiesManager, 0x08009684: the entities manager gone, its three layouts give back their memory
+ *  and none is kept. */
+void TaskDestructor_EntitiesManager(struct Task *t) {
+  struct EntitiesManager *em = TASK_DATA(t);
+
+  EwramFree(em->IA);
+  EwramFree(em->items);
+  EwramFree(em->enemies);
+  gEntitiesManagerTask = NULL;
+}
+
+/** TaskDestructor_RingsManager, 0x0800876C: the rings manager gone, its rings' layout gives back its memory. */
+void TaskDestructor_RingsManager(struct Task *t) {
+  EwramFree(*(void **)((u8 *)TASK_DATA(t) + 0x30));
+}
+
+/** TaskDestructor_RingsScatter, 0x08041FEC: the scattered rings' task gone, none is kept. */
+void TaskDestructor_RingsScatter(struct Task *t) {
+  gRingsScatterTask = NULL;
 }

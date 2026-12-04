@@ -12,6 +12,9 @@ void TaskDestructor_Player(struct Task *t);
 void PlayerResetSpriteBuffers(struct StagePlayer *player);
 void CreateRingsScatterTask(void);
 void InputRecorderReset(void);
+void VramFree(void *addr);
+
+#define CHARACTER_TAILS 1
 void InitMoonZonePlayer(struct StagePlayer *player);
 
 void Task_BrakingDustEffect(void);
@@ -109,6 +112,11 @@ void CreateBrakingDustTask(void) {
   }
 }
 
+/** TaskDestructor_BrakingDust, 0x08040604: the braking dust's task gone, none is kept. */
+void TaskDestructor_BrakingDust(struct Task *t) {
+  gStageBrakingDust.t = NULL;
+}
+
 /** Task_BrakingDustDummy, 0x08040610: idle task body for braking dust. */
 void Task_BrakingDustDummy(void) {}
 
@@ -164,6 +172,29 @@ void InitPlayerSprite(s32 character, s32 level, struct StagePlayer *player) {
   InitPlayerTailSprite(player, player->tailSprite);
   if (level == 13) {
     InitMoonZonePlayer(player);
+  }
+}
+
+/** TaskDestructor_Player, 0x08047320: a player's task gone, its player keeps none, and the partner's body and Tails's
+ *  tails give back their tiles. */
+void TaskDestructor_Player(struct Task *t) {
+  struct PlayerSpriteTaskData *data = TASK_DATA(t);
+  struct StagePlayer *p;
+
+  if ((s8)data->id != 0) {
+    p = &gStagePartner;
+  } else {
+    p = &gStagePlayer;
+  }
+
+  p->spriteTask = NULL;
+
+  if (p->playerId != 0) {
+    VramFree(p->bodySprite->s.graphics.dest);
+  }
+
+  if (p->character == CHARACTER_TAILS) {
+    VramFree(p->tailSprite->s.graphics.dest);
   }
 }
 
