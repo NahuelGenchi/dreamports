@@ -205,6 +205,8 @@ test('a folder stands for its files beside its docs, so a new file changes no wo
 test('the light part is in every answer, so Check always has a job to wait for', () => {
   for (const changed of [[], ['docs/STATUS.md'], ['kit/c/kit.c'], null]) assert.deepEqual(partsFor(changed, repo, all).parts[0], { part: 'light', run: 'npm run check' });
   assert.deepEqual(partsFor(['kit/gba/c/clock.c'], repo, all).parts.find(({ part }) => part === 'part tasks'), { part: 'part tasks', minutes: 30, run: 'npm run test:part-tasks -- gba' });
+  // the consoles part's commands one after another take near 15 minutes since the kits' programs for a computer (#2246)
+  assert.equal(partsFor(['kit/gba/c/clock.c'], repo, all).parts.find(({ part }) => part === 'consoles').minutes, 25);
 });
 
 test('nothing a test\'s script reaches escapes that test', () => {
