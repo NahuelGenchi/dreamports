@@ -13,6 +13,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync
 import { join } from 'node:path';
 import { LOCAL, REPO, gameFolder, proofFolder, resultFolder } from '../lib/paths.mjs';
 import { startingEntry, startingFiles } from '../lib/new-game.mjs';
+import { mutexDreamport } from './made-up-psp-dreamports.mjs';
 import * as PROGRAM from './made-up-psp-mutex.mjs';
 
 const GAME = 'test-psp-mutex', VERSION = `${GAME}/c`;
@@ -42,26 +43,8 @@ function tidy() {
   for (const path of [gameFolder(GAME), join(LOCAL, 'results', GAME), join(LOCAL, 'captures', GAME), join(REPO, '.github', 'readme', 'progress', `${GAME}.svg`), WORK, ...kept]) rmSync(path, { recursive: true, force: true });
 }
 
-const hexWords = words => [...words].map(word => `0x${word.toString(16).toUpperCase()}u`).join(', ');
-// the Dreamport in C, with the program's numbers and list, and `changes`, each [what's there, what goes there instead]
-function writeGame(program, changes = []) {
-  const numbers = {
-    ...PROGRAM, BARS_AT: program.at['bars list'], IDS_AT: program.at.ids, FRAME_AT: program.at['frame number'], TIMEOUTS_AT: program.at.timeouts, RESULTS_AT: program.at.results, AREA_AT: program.at['lw area'],
-    ...Object.fromEntries(Array.from({ length: PROGRAM.BARS }, (_, index) => [`BAR${index}`, PROGRAM.barEdge(index)])),
-    ...Object.fromEntries(Object.entries(PROGRAM.CYCLES).map(([name, cycles]) => [`C_${name}`, cycles])),
-  };
-  const words = { BARS_WORDS: PROGRAM.barsList().words };
-  let code = readFileSync(join(REPO, 'tools', 'test', 'psp-mutex', 'main.c'), 'utf8').replace(/@([A-Z_0-9]+)@/g, (_, key) => {
-    if (words[key]) return hexWords(words[key]);
-    if (typeof numbers[key] !== 'number') throw new Error(`The program has no ${key}.`);
-    return `0x${numbers[key].toString(16).toUpperCase()}`;
-  });
-  for (const [from, to] of changes) {
-    if (!code.includes(from)) throw new Error(`The Dreamport has no "${from}" for the test to change.`);
-    code = code.split(from).join(to);
-  }
-  writeFileSync(join(gameFolder(VERSION), 'src', 'main.c'), code);
-}
+// the Dreamport in C, with the program's numbers, and `changes`, as made-up-psp-dreamports.mjs takes them
+const writeGame = (program, changes) => writeFileSync(join(gameFolder(VERSION), 'src', 'main.c'), mutexDreamport(program, changes));
 
 async function main() {
   const before = tracked(), copies = existsSync(COPIES) ? readFileSync(COPIES) : null;
