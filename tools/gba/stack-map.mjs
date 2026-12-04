@@ -46,7 +46,8 @@ const AT = { location: 0x02, name: 0x03, byteSize: 0x0b, bitSize: 0x0d, lowPc: 0
  *   path to it, and writers, for each of those, the lines of the instructions that can have written it last ([{ line,
  *   file }], with { entry: true } for a path on which nothing has); args are r0 to r3; sp is the sp at the call from
  *   the frame base. loads has, for each of r4 to r11 the arithmetic can't follow whose last writer on every path is
- *   one load from a register's address with a number added, that load: { bytes, signed, offset, line, file, base },
+ *   one load from a register's address with a number added, or a copy of a register that load wrote, as agbcc keeps
+ *   what it loads in r8 to r11 (#2241), that load: { bytes, signed, offset, line, file, base },
  *   base the register it read through as it was then, { reg, value, writers, loaded? }, loaded where one load of a
  *   word from a name's own address, { symbol, add }, wrote it last on every path, as a pointer kept in memory is read
  *   (#2218).
@@ -1122,8 +1123,27 @@ function mapFunction(fn, made, words, info, rowAt, keeps = new Map()) {
   // reads, its line, and the register it read through as it was then: its value, the lines of the instructions that can
   // have written it last, and, where that was one load of a word from a name's own address, as a pointer kept in memory
   // is read, that name.
+  // The register instruction k only copies into its first, as `mov r10, r1` or `add r4, r1, #0` does, or null.
+  const copiedFrom = k => {
+    const { op, args } = fn.instrs[k], from = REGISTERS[args[1]?.trim().toLowerCase()];
+    if (from === undefined || from > 12) return null;
+    if (op === 'mov' && args.length === 2) return from;
+    return op === 'add' && args.length === 3 && isImmediate(args[2]) && immediate(args[2]) === 0 ? from : null;
+  };
+  // The instruction that wrote what instruction k leaves in its first register: k, or where k only copies a register,
+  // the one instruction that wrote that register last on every path to k, as agbcc keeps what it loads in r8 to r11
+  // through a move, which no load writes (#2241); or -1 where more than one did.
+  const sourceOf = k => {
+    for (let copies = 0; copies < 8; copies++) {
+      const from = copiedFrom(k), writers = from === null ? null : states[k]?.d[from];
+      if (from === null) return k;
+      if (writers?.length !== 1 || writers[0] < 0) return -1;
+      k = writers[0];
+    }
+    return -1;
+  };
   const loadOf = k => {
-    const at = loadAt(k);
+    const at = k < 0 ? null : loadAt(k);
     if (!at) return null;
     const writers = at.state.d[at.b];
     const load = { bytes: at.bytes, signed: at.signed, offset: at.added, ...lineOf(k), base: { reg: nameOf(at.b), value: exported(at.state.r[at.b], base, params), writers: writers.map(j => (j < 0 ? { entry: true } : lineOf(j))) } };
@@ -1143,7 +1163,7 @@ function mapFunction(fn, made, words, info, rowAt, keeps = new Map()) {
         if (same(event.r[n], caller(nameOf(n)))) continue;
         regs[nameOf(n)] = exported(event.r[n], base, params);
         writers[nameOf(n)] = event.d[n].map(k => (k < 0 ? { entry: true } : lineOf(k)));
-        const load = event.d[n].length === 1 && event.d[n][0] >= 0 && !isKnown(event.r[n]) && !('caller' in event.r[n]) ? loadOf(event.d[n][0]) : null;
+        const load = event.d[n].length === 1 && event.d[n][0] >= 0 && !isKnown(event.r[n]) && !('caller' in event.r[n]) ? loadOf(sourceOf(event.d[n][0])) : null;
         if (load) loads[nameOf(n)] = load;
       }
       for (let n = 0; n < 4; n++) args[nameOf(n)] = exported(event.r[n], base, params);
