@@ -17,6 +17,13 @@
 #include <stdlib.h>
 #include "console.h"
 #include "host.h"
+#ifdef KIT_MODULE
+#include "host-module.h"
+// a game built from its own module stops where WebAssembly would stop it, and the program then says why and ends
+#define STOPPED() kit_module_stopped()
+#else
+#define STOPPED() 0
+#endif
 #ifdef KIT_DISC
 #include "host-disc.h"
 #endif
@@ -80,6 +87,7 @@ int main(int argc, char **argv) {
   FILE *heard = argc == 6 ? fopen(argv[5], "wb") : NULL;
   if (argc == 6 && !heard) fail("Can't write the sound", argv[5]);
   dp_start();
+  if (STOPPED()) stop();
   // what the game asked of its disc as it started, before its first frame, as the page gives it (kit/c/game.js)
   if (!sectors()) stop();
   // the samples a frame holds, as proof.js counts them
@@ -91,7 +99,7 @@ int main(int argc, char **argv) {
     // a game paused partway through its frame has what it waited for at once here: the same frame goes on (host.h)
     // or, with a disc, once its sectors have been read from the file
     int went = kit_host_frame((uint32_t)held, disc ? answer : NULL, NULL);
-    if (went < 0 || !sectors()) stop();
+    if (went < 0 || !sectors() || STOPPED()) stop();
     again += went;
     if (heard) {
       int count = (int)(floor_of((double)(played + 1) * step) - floor_of((double)played * step)), max = dp_sound_render_max();
@@ -99,6 +107,7 @@ int main(int argc, char **argv) {
       for (int done = 0; done < count;) {
         int now = count - done < max ? count - done : max;
         const float *s = dp_sound_render(now);
+        if (STOPPED()) stop();
         for (int i = 0; i < now; i++) {
           for (int side = 0; side < 2; side++) {
             int n = (int)floor_of((double)s[side * max + i] * 512 + 0.5);
@@ -110,6 +119,7 @@ int main(int argc, char **argv) {
       }
     }
     const uint32_t *frame = dp_draw();
+    if (STOPPED()) stop();
     int width = dp_width(), height = dp_height();
     put32(out, (uint32_t)width);
     put32(out, (uint32_t)height);

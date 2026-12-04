@@ -341,8 +341,34 @@ void gba_sound_console(void) {
   nextFrame = 0;
 }
 
+// With the console's time (gba_sound_console_fifo), a write to the chip's registers waits for its place in the mix too:
+// the emulator samples the mix up to a write before it takes it (GBAIOWrite8's GBAAudioSample), so the write is heard
+// from the step whose 256 cycles it falls in, as a voice the sound library starts and a track's stop silences later in
+// the same frame sounds between the two.
+#define PSG_WRITES 1024
+static struct psg_write { uint64_t when; uint8_t reg, value; } psgWrites[PSG_WRITES];
+static int psgFirst, psgCount;
+
+static void psg_take(void) {
+  struct psg_write *w = &psgWrites[psgFirst];
+  apu_write(&apu, w->reg, w->value);
+  psgFirst = (psgFirst + 1) % PSG_WRITES;
+  psgCount--;
+}
+
 void gba_sound_console_write(int reg, int value) {
-  if (console && reg >= 0x60 && reg < 0xA0) apu_write(&apu, reg, value & 0xFF);
+  if (!console || reg < 0x60 || reg >= 0xA0) return;
+  if (!fifoClock) { apu_write(&apu, reg, value & 0xFF); return; }
+  if (psgCount == PSG_WRITES) psg_take();
+  struct psg_write *w = &psgWrites[(psgFirst + psgCount++) % PSG_WRITES];
+  w->when = gba_clock_now();
+  w->reg = (uint8_t)reg;
+  w->value = (uint8_t)value;
+}
+
+// the writes heard from the step at `at`: those in its 256 cycles or before
+static void psg_until(uint64_t at) {
+  while (psgCount && psgWrites[psgFirst].when < at + APU_TICK) psg_take();
 }
 
 // With the console's time (gba_sound_console_fifo), each FIFO's samples from the kit's clock instead, each with the
@@ -375,6 +401,7 @@ static int fifo_at(int which, uint64_t at) {
 void gba_sound_console_fifo(uint64_t from) {
   if (!console) return;
   fifoClock = 1;
+  psgFirst = psgCount = 0;
   latchFirst[0] = latchFirst[1] = latchCount[0] = latchCount[1] = 0;
   fifoNow[0] = fifoNow[1] = 0;
   stepAt = from & ~(uint64_t)(APU_TICK - 1);
@@ -427,6 +454,7 @@ static void tick(void) {
   apu_run(&apu, APU_TICK);
   int out[2];
   if (console && fifoClock) {
+    psg_until(stepAt);
     apu_mix(&apu, fifo_at(0, stepAt), fifo_at(1, stepAt), out);
     stepAt += APU_TICK;
   } else apu_mix(&apu, n ? playing[i] : 0, n ? playing[n + i] : 0, out);

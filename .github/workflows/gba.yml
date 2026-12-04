@@ -69,6 +69,7 @@ on:
       - 'tools/lib/taking.mjs'
       - 'tools/lib/twin-calls.mjs'
       - 'tools/lib/twins.mjs'
+      - 'tools/lib/wasm2c.mjs'
       - 'tools/libraries.mjs'
       - 'tools/libretro/build.mjs'
       - 'tools/libretro/calls.h'
@@ -246,6 +247,11 @@ jobs:
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: github.event_name != 'schedule'
         with:
+          path: .dreamports/wasm2c/
+          key: wasm2c-${{ hashFiles('tools/lib/wasm2c.mjs') }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.event_name != 'schedule'
+        with:
           path: .dreamports/c/modules/
           key: c-modules-${{ hashFiles('kit/c/**', 'kit/*/c/**', 'games/*/c/**', 'tools/lib/c.mjs', 'tools/lib/binaryen.mjs', 'package-lock.json') }}
           restore-keys: c-modules-
@@ -352,6 +358,11 @@ jobs:
         with:
           path: .dreamports/binaryen/
           key: binaryen-${{ hashFiles('tools/lib/binaryen.mjs') }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.event_name != 'schedule'
+        with:
+          path: .dreamports/wasm2c/
+          key: wasm2c-${{ hashFiles('tools/lib/wasm2c.mjs') }}
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: github.event_name != 'schedule'
         with:

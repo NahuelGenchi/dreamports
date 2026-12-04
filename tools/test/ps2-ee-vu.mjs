@@ -43,7 +43,7 @@ function runDreamport(source, frames) {
   const kit = cKit('ps2');
   const game = join(WORK, 'game.c'), program = join(WORK, 'game');
   writeFileSync(game, source);
-  const sources = [...kit.native.filter(file => !file.endsWith('native.c')), game, join(REPO, 'tools', 'test', 'ps2-frames.c')];
+  const sources = [...kit.kitAlone, game, join(REPO, 'tools', 'test', 'ps2-frames.c')];
   execFileSync(process.env.CC ?? 'cc', ['-std=c11', ...SAME_FLAGS, '-o', program, ...kit.folders.map(folder => `-I${folder}`), ...sources], { stdio: ['ignore', 'inherit', 'inherit'] });
   const files = { draws: join(WORK, 'draws.bin'), list: join(WORK, 'list.bin'), vu: join(WORK, 'vu.bin') };
   execFileSync(program, [String(frames), files.draws, files.list, files.vu], { stdio: ['ignore', 'inherit', 'inherit'] });

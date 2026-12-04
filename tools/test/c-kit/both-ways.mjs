@@ -130,18 +130,24 @@ export async function bothWaysChecks({ work, check, exe }) {
   // With `disc`, a file's path, the game is given that disc in place of a copy: the program for the computer reads it
   // itself (kit/c/host-disc.c), and the WebAssembly is given its sectors as the page gives them (kit/c/game.js discOf),
   // from the page's own reader (kit/copy/disc.js)
-  async function bothWays({ what, name, source, kit, machine, cartridge, words, held, forComputer = source, differs = false, disc = null, anySize = false }) {
+  // With `module`, the program for the computer is built from the same module turned into C by wasm2c (lib/c.mjs,
+  // buildNative's `module`), the game's own C left out, and `pausedBy` names the module's function that says a frame is
+  // paused partway through
+  async function bothWays({ what, name, source, kit, machine, cartridge, words, held, forComputer = source, differs = false, disc = null, anySize = false, module = false, pausedBy }) {
     const step = machine.sound * (machine.frame[0] / machine.frame[1]);
     if (!disc) writeFileSync(join(work, `${name}.copy`), cartridge);
     writeFileSync(join(work, `${name}-buttons`), `${held.join('\n')}\n`);
-    const program = buildNative([forComputer, ...kit.native], exe(name), kit);
+    const wasmFile = await buildWasm([source, ...kit.sources], join(work, `${name}.wasm`), kit);
+    // from the module of the C the computer's program is to be, which is another C only to find a difference
+    const computerModule = forComputer === source ? wasmFile : module ? await buildWasm([forComputer, ...kit.sources], join(work, `${name}-computer.wasm`), kit) : null;
+    const program = module ? await buildNative(kit.forModule, exe(name), { ...kit, module: computerModule, ...(pausedBy ? { paused: pausedBy } : {}) }) : buildNative([forComputer, ...kit.native], exe(name), kit);
     // what the program says of its host as it ends (kit/c/native.c): frames that went on after a pause, and saves kept
     const said = execFileSync(program, [disc ?? join(work, `${name}.copy`), join(work, `${name}-buttons`), join(work, `${name}.out`), words, join(work, `${name}.sound`)], { encoding: 'utf8' });
     const went = Number(/^(\d+) frames went on after a pause/m.exec(said)?.[1] ?? NaN);
     const frames = readFileSync(join(work, `${name}.out`)), heard = readFileSync(join(work, `${name}.sound`));
-    const module = new WebAssembly.Module(readFileSync(await buildWasm([source, ...kit.sources], join(work, `${name}.wasm`), kit)));
+    const compiled = new WebAssembly.Module(readFileSync(wasmFile));
     const nothing = () => {};
-    const { exports: wasm } = new WebAssembly.Instance(module, { dreamports: { save_read: nothing, save_write: nothing } });
+    const { exports: wasm } = new WebAssembly.Instance(compiled, { dreamports: { save_read: nothing, save_write: nothing } });
     const theirDisc = disc && await pageDisc(disc);
     // every run of sectors the game has asked for, read and handed over, until it asks for no more
     let served = 0;
@@ -234,6 +240,28 @@ export async function bothWaysChecks({ work, check, exe }) {
         check(wrong < 0, `${what}: blue, and green while a button is held${wrong < 0 ? '' : `, but not frame ${wrong}`}`);
       }
     }
+  }
+
+  // The same games built for the computer from their own module, turned into C by wasm2c (lib/c.mjs, buildNative's
+  // `module`), as a game of twins is and every game on a console whose values are at the console's addresses: the
+  // made-up console's test game, the sums of products to their last bits, and the game that waits, pauses partway and
+  // runs a second program beside itself, which the module does by the Asyncify pass's own code, with no coroutine on
+  // top. Every frame and sample has to be the same as the module's as WebAssembly, and a wait a frame short found
+  console.log('\nGames built for the computer from their own module, turned into C by wasm2c');
+  {
+    const MADE_UP = cKit('made-up'), machine = CONSOLES['made-up'], A = 1 << machine.buttons.indexOf('A'), r = random(SEED + 11);
+    let now = 0;
+    const held = Array.from({ length: 600 }, (_, n) => (n % 23 === 0 ? (now = r.chance(0.5) ? A : 1 << r.int(machine.buttons.length)) : now));
+    const cartridge = Buffer.concat([Buffer.from('MADEUP'), Buffer.from(new Uint16Array([0x001F, 0x07E0, 0xF800, 0xFFFF, 0x0000, 0, 0, 0]).buffer)]);
+    const here = name => fileURLToPath(new URL(name, import.meta.url));
+    await bothWays({ what: 'the made-up console\'s test game, from its module', name: 'module-made-up', source: here('../made-up-game.c'), kit: MADE_UP, machine, cartridge, words: 'proof&later=37', held, module: true });
+    await bothWays({ what: 'sums of products to their last bits, from their module', name: 'module-floats', source: here('./floats.c'), kit: MADE_UP, machine, cartridge: Buffer.from('FLOATS'), words: '', held, module: true });
+    const waits = await bothWays({ what: 'the game that waits, from its module', name: 'module-waits', source: here('./waits.c'), kit: MADE_UP, machine, cartridge: Buffer.from('WAITS'), words: '', held, module: true, pausedBy: 'waits_paused' });
+    check(waits.again > 0 && waits.went === waits.again, `the game that waits, from its module: paused partway through a frame ${waits.again} times as WebAssembly and ${waits.went} times on the computer, each answered by the host and gone on from by the module's own Asyncify`);
+    const text = readFileSync(here('./waits.c'), 'utf8'), from = '    wait(3);\n  }\n}', short = join(work, 'module-waits-short.c');
+    check(text.includes(from), 'the game has the wait the test shortens');
+    writeFileSync(short, text.replace(from, '    wait(2);\n  }\n}'));
+    await bothWays({ what: 'a wait a frame short in the module on the computer', name: 'module-waits-short', source: here('./waits.c'), forComputer: short, kit: MADE_UP, machine, cartridge: Buffer.from('WAITS'), words: '', held, differs: true, module: true, pausedBy: 'waits_paused' });
   }
 
   // a game that waits from inside its functions (c-kit/waits.c): as WebAssembly the Asyncify pass makes its waits work,
@@ -646,14 +674,17 @@ export async function bothWaysChecks({ work, check, exe }) {
     const soundChd = writeChd(soundCd.data, { metadata: soundCd.metadata });
     writeFileSync(join(discs, 'made-up-cd-sound.chd'), soundChd);
     check(['cdfl', 'cdlz', 'cdzl'].every(codec => soundChd.used[codec]), `the disc with XA sound as a CHD packs hunks with every CD codec: ${JSON.stringify(soundChd.used)}`);
-    for (const [what, name, script, file] of [
+    for (const [what, name, script, file, module = false] of [
       ['the PlayStation test\'s disc', 'made-up-cd', cdScript(), 'made-up-cd.cue'],
       ['the PlayStation test\'s disc with XA sound and a track of audio', 'made-up-cd-sound', cdSoundScript(), 'made-up-cd-sound.cue'],
       ['the PlayStation test\'s disc as a CSO', 'made-up-cd', cdScript(), 'made-up-cd.cso'],
       ['the PlayStation test\'s disc as a ZSO', 'made-up-cd', cdScript(), 'made-up-cd.zso'],
       ['the PlayStation test\'s disc with XA sound and a track of audio, as a CHD', 'made-up-cd-sound', cdSoundScript(), 'made-up-cd-sound.chd'],
+      // as a game on the PlayStation is built for a computer from its module (lib/c.mjs, FROM_MODULE), with its kit
+      // and its disc's pauses in it, and the host reading the disc for it
+      ['the same, built for the computer from its module, turned into C by wasm2c', 'made-up-cd-sound', cdSoundScript(), 'made-up-cd-sound.chd', true],
     ]) {
-      const played = await bothWays({ what, name: `disc-${file.replace(/\W/g, '-')}`, source: written(`disc-${name}`, script), kit: PS1, machine, words: 'proof', held, disc: join(discs, file), anySize: true });
+      const played = await bothWays({ what, name: `disc-${file.replace(/\W/g, '-')}${module ? '-module' : ''}`, source: written(`disc-${name}`, script), kit: PS1, machine, words: 'proof', held, disc: join(discs, file), anySize: true, module });
       check(played.served > 0 && played.again > 0 && played.went === played.again, `${what}: the game asked for ${played.served} sectors, paused partway through a frame ${played.again} times as WebAssembly until the page gave them, and ${played.went} times on the computer, where they come from the file`);
       if (name === 'made-up-cd-sound') check(played.loudest > 50, `${what}: its sound is heard, as loud as ${played.loudest} of the proof tools' steps`);
       else check(new Set(played.firsts).size > 1, `${what}: its picture changes as the drive answers`);
