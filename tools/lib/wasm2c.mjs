@@ -10,8 +10,10 @@
 // the SHA-256 pinned here, got once, and kept in .dreamports/wasm2c/, which never goes in a commit. `npm run dp --
 // setup` gets it beforehand.
 
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 import { filesIn } from './binaryen.mjs';
 import { fetchChecked } from './download.mjs';
@@ -79,22 +81,14 @@ export async function ensureWasm2c(log = console.log) {
   }
 }
 
-// Node.js runs the program through its WASI, which it still marks as experimental and says so once on the terminal:
-// what a person sees from the tools shouldn't be that, so it's left unsaid
-let wasi = null, program = null;
-async function loaded() {
-  if (!wasi) {
-    const say = process.emitWarning;
-    process.emitWarning = (warning, ...more) => (String(warning?.message ?? warning).includes('WASI') ? undefined : say.call(process, warning, ...more));
-    try {
-      wasi = (await import('node:wasi')).WASI;
-    } finally {
-      process.emitWarning = say;
-    }
-  }
-  program ??= new WebAssembly.Module(readFileSync(join(FOLDER, 'wasm2c.wasm')));
-  return { WASI: wasi, program };
-}
+// Node.js runs the program through its WASI, in a process of its own for each module: this file, run as a program
+// (below). Node.js's WASI can crash the process it's in. While wasm2c writes the C it makes, Node.js tells V8 of the
+// memory it takes for the write, V8 may collect garbage in the middle of that call, and its collector crashes walking
+// the stack: a long test that holds a lot of memory met it in five runs of eight (#2235), as the PlayStation's
+// compiler did (#1661, ps1/compile-child.mjs). Apart, a crash ends only that process, and wasm2c is asked once more in
+// a new one. Node.js still marks its WASI as experimental and says so on the terminal, which isn't what a person
+// should see from the tools, so the process is started with its warnings left unsaid.
+const SELF = fileURLToPath(import.meta.url);
 
 /**
  * Turns the module in the file `module` into C, `out` (a .c file) and its header beside it (.h), named as a module
@@ -103,38 +97,42 @@ async function loaded() {
  */
 export async function wasm2c(module, out, log) {
   await ensureWasm2c(log);
-  const { WASI, program: code } = await loaded();
-  const from = resolve(dirname(module)), to = resolve(dirname(out));
-  mkdirSync(to, { recursive: true });
-  const run = new WASI({
-    version: 'preview1', returnOnExit: true,
-    args: ['wasm2c', `/in/${basename(module)}`, '-o', `/out/${basename(out)}`, '--module-name=game'],
-    preopens: { '/in': from, '/out': to },
-    // what wasm2c says goes to a file of its own, read after, as WASI writes to a file and not to Node's streams
-    stderr: openSaid(to),
-  });
-  const instance = new WebAssembly.Instance(code, run.getImportObject());
-  const status = run.start(instance);
-  const said = readSaid(to);
-  if (status !== 0) throw new Error(`wasm2c couldn't turn ${basename(module)} into C${said ? `: ${said}` : ''}.`);
-  return out;
+  mkdirSync(resolve(dirname(out)), { recursive: true });
+  let stopped;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const { status, signal, said } = await apart(resolve(module), resolve(out));
+    if (status === 0) return out;
+    // one that ended by itself has said why: only one stopped by a signal, as Node.js's crash stops it, is asked again
+    if (!signal) throw new Error(`wasm2c couldn't turn ${basename(module)} into C${said ? `: ${said}` : ''}.`);
+    stopped = signal;
+  }
+  throw new Error(`wasm2c's process stopped twice (${stopped}) before it turned ${basename(module)} into C.`);
 }
 
-// a file for what wasm2c says, as its standard error
-const SAID = 'wasm2c-said.txt';
-let saidFile = null;
-function openSaid(folder) {
-  if (saidFile !== null) closeSync(saidFile);
-  saidFile = openSync(join(folder, SAID), 'w');
-  return saidFile;
-}
-function readSaid(folder) {
-  if (saidFile !== null) closeSync(saidFile);
-  saidFile = null;
-  const text = readFileSync(join(folder, SAID), 'utf8').trim();
-  rmSync(join(folder, SAID), { force: true });
-  return text;
+// wasm2c in a process of its own: its status, or the signal that stopped it, and what it said on its standard error
+function apart(module, out) {
+  return new Promise((done, failed) => {
+    const running = spawn(process.execPath, ['--no-warnings', SELF, module, out], { stdio: ['ignore', 'ignore', 'pipe'] });
+    let said = '';
+    running.stderr.setEncoding('utf8').on('data', text => { said += text; });
+    running.on('error', failed);
+    running.on('close', (status, signal) => done({ status, signal, said: said.trim() }));
+  });
 }
 
 /** WABT's licence, as its repository has it, or null before it's got. */
 export const wasm2cLicence = () => (hasWasm2c() ? readFileSync(join(FOLDER, 'LICENSE'), 'utf8') : null);
+
+// This file run as a program, `node wasm2c.mjs <module> <out>`, as wasm2c() above runs it: turns the one module, with
+// what wasm2c says on the process's own standard error, and ends with wasm2c's status.
+if (process.argv[1] && resolve(process.argv[1]) === SELF) {
+  const [module, out] = process.argv.slice(2);
+  const { WASI } = await import('node:wasi');
+  const run = new WASI({
+    version: 'preview1', returnOnExit: true,
+    args: ['wasm2c', `/in/${basename(module)}`, '-o', `/out/${basename(out)}`, '--module-name=game'],
+    preopens: { '/in': dirname(module), '/out': dirname(out) },
+  });
+  const program = new WebAssembly.Module(readFileSync(join(FOLDER, 'wasm2c.wasm')));
+  process.exitCode = run.start(new WebAssembly.Instance(program, run.getImportObject()));
+}
