@@ -16,6 +16,14 @@ import { CONSOLES } from '../../../kit/consoles.js';
 import { PALETTE_AT, RAM, START as NES_START, TIMER, madeUpNes } from '../made-up-nes.mjs';
 import { madeUpGb, numbersFor } from '../made-up-gb.mjs';
 import { madeUpGame } from '../made-up-game.mjs';
+import { TIMER as NDS_TIMER, madeUpNds } from '../made-up-nds.mjs';
+import { madeUpNdsBackgrounds } from '../made-up-nds-bg.mjs';
+import { madeUpNdsSprites, setupInC } from '../made-up-nds-obj.mjs';
+import { madeUpNdsIpc } from '../made-up-nds-ipc.mjs';
+import { madeUpNdsIrq } from '../made-up-nds-irq.mjs';
+import { madeUpNdsDma } from '../made-up-nds-dma.mjs';
+import { madeUpNdsMath } from '../made-up-nds-math.mjs';
+import { madeUpNdsCart } from '../made-up-nds-cart.mjs';
 import { firstDifferences, playPage, playProgram, samplesOf } from './gba.mjs';
 import { SONIC_ADVANCE_TIMING, madeUpSongs, randomCall, randomTimedCall, songsGame } from './songs.mjs';
 import { cdFrames, madeUpPs2Disc, madeUpSound, toRaw, writeChd, writeChdV4, writeCso } from '../made-up-disc.mjs';
@@ -135,11 +143,12 @@ export async function bothWaysChecks({ work, check, exe }) {
   // from the page's own reader (kit/copy/disc.js)
   // With `module`, the program for the computer is built from the same module turned into C by wasm2c (lib/c.mjs,
   // buildNative's `module`), the game's own C left out, and `pausedBy` names the module's function that says a frame is
-  // paused partway through
-  async function bothWays({ what, name, source, kit, machine, cartridge, words, held, forComputer = source, differs = false, disc = null, anySize = false, module = false, pausedBy }) {
+  // paused partway through. With `touches`, each frame's touch of the console's touched screen, { x, y } or null, is
+  // given both ways too, as the page gives it before each frame
+  async function bothWays({ what, name, source, kit, machine, cartridge, words, held, forComputer = source, differs = false, disc = null, anySize = false, module = false, pausedBy, touches = null }) {
     const step = machine.sound * (machine.frame[0] / machine.frame[1]);
     if (!disc) writeFileSync(join(work, `${name}.copy`), cartridge);
-    writeFileSync(join(work, `${name}-buttons`), `${held.join('\n')}\n`);
+    writeFileSync(join(work, `${name}-buttons`), `${held.map((buttons, n) => (touches?.[n] ? `${buttons} ${touches[n].x} ${touches[n].y}` : buttons)).join('\n')}\n`);
     const wasmFile = await buildWasm([source, ...kit.sources], join(work, `${name}.wasm`), kit);
     // from the module of the C the computer's program is to be, which is another C only to find a difference
     const computerModule = forComputer === source ? wasmFile : module ? await buildWasm([forComputer, ...kit.sources], join(work, `${name}-computer.wasm`), kit) : null;
@@ -182,6 +191,8 @@ export async function bothWaysChecks({ work, check, exe }) {
     for (const [n, buttons] of held.entries()) {
       // a game left paused as it started, for its disc's first sectors, goes on in its first frame
       if (paused()) again++;
+      const touch = touches?.[n];
+      wasm.dp_touch?.(touch ? touch.x : 0, touch ? touch.y : 0, touch ? 1 : 0);
       wasm.dp_step(buttons);
       // a game paused partway through its frame is called again, as the page calls it once it has what the game waits
       // for: at once for a game that waits for nothing, and once its sectors are there for one that reads a disc
@@ -527,6 +538,52 @@ export async function bothWaysChecks({ work, check, exe }) {
     const other = join(work, `made-up-${id}-other.c`), moved = { ...numbers, MOVED: 2 };
     writeFileSync(other, readFileSync(fileURLToPath(new URL('../made-up-gb.c', import.meta.url)), 'utf8').replace(/@([A-Z_]+)@/g, (_, key) => moved[key]).replace(loud, 'w(T_nr12, 0xFF12, 0xE3);'));
     await bothWays({ what: `the made-up ${machine.name} program written another way on the computer`, name: `made-up-${id}-other`, source: program, forComputer: other, kit: GB, machine, cartridge: rom, words: 'proof', held, differs: true });
+  }
+
+  // the Nintendo DS kit in C (kit/nds/c/), its two processors' programs side by side under kit_run: the made-up program
+  // test:real-nds proves on melonDS, with its buttons, touch screen and sound (made-up-nds.c), and the seven programs
+  // test:nds-kit proves there, each with its own made-up cartridge (nds-kit/): the video memory's banks and text
+  // backgrounds, sprites, the processors talking, interrupts and timers, DMA, the divider and square root, and the
+  // cartridge slot. Each is the same both ways with the touched screen touched now and then, the made-up program from
+  // its own module too, and that program with its touch two pixels further and its sound a step higher on the computer
+  // only has to be found.
+  console.log('\nThe Nintendo DS kit in C');
+  {
+    const NDS = cKit('nds'), machine = CONSOLES.nds, here = path => fileURLToPath(new URL(path, import.meta.url));
+    const r = random(SEED + 10);
+    const held = Array.from({ length: 240 }, () => (r.chance(0.5) ? 0 : 1 << r.int(machine.buttons.length)));
+    // the lower screen touched a while at a time, anywhere on it, and let go
+    let now = null;
+    const touches = Array.from({ length: held.length }, (_, n) => (n % 17 === 0 ? (now = r.chance(0.5) ? { x: r.int(256), y: r.int(192) } : null) : now));
+    const written = (name, file, numbers) => {
+      const path = join(work, `${name}.c`);
+      writeFileSync(path, readFileSync(here(file), 'utf8').replace(/@([A-Z_0-9]+)@/g, (_, key) => String(numbers[key])));
+      return path;
+    };
+    const highFirst = '(place >> 24) << 8 | ((place >> 16) & 0xFF) << 16 | ((place >> 8) & 0xFF) << 24';
+    const madeUp = madeUpNds(), program = written('made-up-nds', '../made-up-nds.c', { MOVED: 1, TIMER: NDS_TIMER });
+    const programs = [
+      ['the made-up Nintendo DS program, its buttons, touch screen and sound', 'made-up-nds', program, madeUp],
+      ['text backgrounds from the video memory\'s banks', 'nds-backgrounds', written('nds-backgrounds', '../nds-kit/backgrounds.c', { FLIP: '<< 10', FRONT: '0x0104' }), madeUpNdsBackgrounds()],
+      ['sprites on both engines', 'nds-sprites', written('nds-sprites', '../nds-kit/sprites.c', { SETUP: setupInC(), FLIP: '0x1000', SPRITE1: '0x0801' }), madeUpNdsSprites()],
+      ['the two processors talking', 'nds-ipc', written('nds-ipc', '../nds-kit/ipc.c', { WRAMCNT: '0' }), madeUpNdsIpc()],
+      ['interrupts and timers', 'nds-irq', written('nds-irq', '../nds-kit/interrupts.c', { TIMER0: '0x00C3FC00' }), madeUpNdsIrq()],
+      ['DMA', 'nds-dma', written('nds-dma', '../nds-kit/dma.c', { REVERSE: '0x80200020' }), madeUpNdsDma()],
+      ['the divider and square root', 'nds-math', written('nds-math', '../nds-kit/math.c', { HIGH: 'frames - 100' }), madeUpNdsMath()],
+      ['the cartridge slot', 'nds-cart', written('nds-cart', '../nds-kit/cart.c', { PLACE: highFirst }), madeUpNdsCart()],
+    ];
+    for (const [what, name, source, { rom }] of programs) {
+      const { frames, firsts, loudest } = await bothWays({ what, name, source, kit: NDS, machine, cartridge: rom, words: 'proof', held, touches });
+      if (source !== program) continue;
+      check(new Set(firsts).size > 1, `${what}: its picture changes as it plays`);
+      check(loudest > 20, `${what}: heard, as loud as ${loudest} of the console's steps`);
+      // and the touches reach it both ways: untouched, it draws something else
+      const untouched = await bothWays({ what: `${what}, never touched`, name: `${name}-untouched`, source, kit: NDS, machine, cartridge: rom, words: 'proof', held });
+      check(!untouched.frames.equals(frames), `${what}: the touches change what it draws, so the program for the computer gives them as the page does`);
+    }
+    await bothWays({ what: 'the made-up Nintendo DS program, from its module', name: 'made-up-nds-module', source: program, kit: NDS, machine, cartridge: madeUp.rom, words: 'proof', held, touches, module: true });
+    const other = written('made-up-nds-other', '../made-up-nds.c', { MOVED: 2, TIMER: NDS_TIMER + 8 });
+    await bothWays({ what: 'the made-up Nintendo DS program written another way on the computer', name: 'made-up-nds-other', source: program, forComputer: other, kit: NDS, machine, cartridge: madeUp.rom, words: 'proof', held, touches, differs: true });
   }
 
   // The player's disc from a file (kit/c/host-disc.c), next to the page's own reader (kit/copy/disc.js): a small
