@@ -628,7 +628,12 @@ void Task_8022594(void) {
  *  console's is held too. It says whether the player was sent off. */
 bool32 sub_8022640(struct Sprite *s, struct MapEntity *me, struct Spring *spring, struct StagePlayer *p) {
   bool32 hitWithHammer = FALSE;
+#ifdef MATCHING
+  // the register the original's compiler gave it
+  register bool32 otherHeld asm("r6") = FALSE;
+#else
   bool32 otherHeld = FALSE;
+#endif
   s16 worldX, worldY;
   u8 i;
 
@@ -639,6 +644,24 @@ bool32 sub_8022640(struct Sprite *s, struct MapEntity *me, struct Spring *spring
   s->y = worldY - gStageCamera.y;
 
   if (gGameMode == GAME_MODE_MULTI_PLAYER || gGameMode == GAME_MODE_TEAM_PLAY) {
+#ifdef MATCHING
+    // the same loop as below, with its jump back written out: the console's compiler keeps the table of players in
+    // one register only when it isn't told this is a loop (as in itembox.c)
+    i = 0;
+    if (gMultiplayerPlayerTasks[0] != NULL) {
+      struct Task **tasks = gMultiplayerPlayerTasks;
+    next:
+      if (i != SIO_ID) {
+        struct MultiplayerPlayerState *mpp = TASK_DATA(tasks[i]);
+
+        if (mpp->unk5C & 0x4) {
+          otherHeld = TRUE;
+        }
+      }
+      i++;
+      if (i < 4 && tasks[i] != NULL) goto next;
+    }
+#else
     for (i = 0; i < 4 && gMultiplayerPlayerTasks[i] != NULL; i++) {
       if (i != SIO_ID) {
         struct MultiplayerPlayerState *mpp = TASK_DATA(gMultiplayerPlayerTasks[i]);
@@ -648,6 +671,7 @@ bool32 sub_8022640(struct Sprite *s, struct MapEntity *me, struct Spring *spring
         }
       }
     }
+#endif
   }
 
   if (!(p->moveState & MOVESTATE_IA_OVERRIDE) || otherHeld) {
@@ -683,15 +707,17 @@ bool32 sub_8022640(struct Sprite *s, struct MapEntity *me, struct Spring *spring
       p->speedAirY = speed;
     }
 
+    // the body's animation starts again in both ways, which the console's compiler joins into one
     if ((s8)me->d[0] & 0x1) {
       Player_TransitionCancelFlyingAndBoost(p);
       p->unk40 = CHARSTATE_SPRING_B;
+      p->bodySprite->s.prevVariant = 0xFF;
     } else {
       Player_TransitionCancelFlyingAndBoost(p);
       p->unk40 = CHARSTATE_SPRING;
+      p->bodySprite->s.prevVariant = 0xFF;
     }
 
-    p->bodySprite->s.prevVariant = 0xFF;
     s->variant = VARIANT_UP + 1;
     s->prevVariant = 0xFF;
 
