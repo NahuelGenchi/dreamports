@@ -64,13 +64,20 @@ export async function stackOfFile({ file, root, includes, compiler, work, keeps 
 
 // --- clang's syntax tree of a file, with every place in it as an offset in the file it's in
 
-/** Clang's tree of `file` (a path inside `root`) as JSON, read with `args`, the build's own flags and folders. */
+/** Clang's tree of `file` (a path inside `root`) as JSON, read with `args`, the build's own flags and folders. One
+ *  clang can't read throws what clang said of it (#2240). */
 export async function syntaxOf(file, root, args, filesTree) {
   const { runClang, runLLVM } = await import('@yowasp/clang');
   await runLLVM(null, {}, { fetchProgress: () => {} });
-  let out = '';
+  let out = '', said = '';
   const sink = bytes => { if (bytes) out += Buffer.from(bytes).toString('utf8'); };
-  await runClang(['clang', ...args, '-fsyntax-only', '-Xclang', '-ast-dump=json', relative(root, file).split('\\').join('/')], filesTree, { stdout: sink, stderr: () => {} });
+  const errors = bytes => { if (bytes) said += Buffer.from(bytes).toString('utf8'); };
+  try {
+    await runClang(['clang', ...args, '-fsyntax-only', '-Xclang', '-ast-dump=json', relative(root, file).split('\\').join('/')], filesTree, { stdout: sink, stderr: errors });
+  } catch (error) {
+    // what clang said, which is all that tells a file it can't read from any other
+    throw new Error(`Clang didn't read ${basename(file)}:\n${said.trim() || error.message}`);
+  }
   return JSON.parse(out);
 }
 
