@@ -152,9 +152,12 @@ void game_sound(float *left, float *right, int count);
  *  own compiler reads it, a game's twins: by the build, for a game that includes "twins.h", and by the function check. */
 export function cKit(id) {
   const kit = kitOf(id);
-  // a program built from the game's own module (buildNative's `module`), `forModule`, has the computer's side alone: the host, the
-  // kit's program for a computer, and what calls the module (host-module.c), as the game and its kit are in the module
-  return { ...kit, forModule: [...kit.native.filter(file => /[\\/](host[^\\/]*|native)\.c$/.test(file)), join(C_BASE, 'host-module.c')] };
+  // The computer's side of `native`: the host, which does what the page does, and the kit's program for a computer. A
+  // program built from the game's own module (buildNative's `module`), `forModule`, has that alone, with what calls the
+  // module (host-module.c), as the game and its kit are in the module; a test with its own program and page side takes
+  // the rest, `kitAlone`.
+  const computer = file => /[\\/](host[^\\/]*|native)\.c$/.test(file);
+  return { ...kit, forModule: [...kit.native.filter(computer), join(C_BASE, 'host-module.c')], kitAlone: kit.native.filter(file => !computer(file)) };
 }
 
 function kitOf(id) {
