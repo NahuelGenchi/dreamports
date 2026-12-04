@@ -16,6 +16,7 @@ import { join } from 'node:path';
 import { LOCAL, REPO, gameFolder, proofFolder, resultFolder } from '../lib/paths.mjs';
 import { startingEntry, startingFiles } from '../lib/new-game.mjs';
 import { CONSOLES } from '../../kit/consoles.js';
+import { kitDreamport, padRecording } from './made-up-psp-dreamports.mjs';
 import * as PROGRAM from './made-up-psp.mjs';
 
 const GAME = 'test-psp-kit', VERSION = `${GAME}/c`;
@@ -45,26 +46,8 @@ function tidy() {
   for (const path of [gameFolder(GAME), join(LOCAL, 'results', GAME), join(LOCAL, 'captures', GAME), join(REPO, '.github', 'readme', 'progress', `${GAME}.svg`), WORK, ...kept]) rmSync(path, { recursive: true, force: true });
 }
 
-// the Dreamport in C, with the program's numbers, and `changes`, each [what's there, what goes there instead]
-function writeGame(program, changes = []) {
-  const numbers = { ...PROGRAM, WAVE_AT: program.at.wave, PAD_AT: program.at.pad, ...Object.fromEntries(Object.entries(PROGRAM.CYCLES).map(([name, cycles]) => [`C_${name}`, cycles])) };
-  let code = readFileSync(join(REPO, 'tools', 'test', 'psp-kit', 'main.c'), 'utf8').replace(/@([A-Z_]+)@/g, (_, key) => {
-    if (typeof numbers[key] !== 'number') throw new Error(`The program has no ${key}.`);
-    return `0x${numbers[key].toString(16).toUpperCase()}`;
-  });
-  for (const [from, to] of changes) {
-    if (!code.includes(from)) throw new Error(`The Dreamport has no "${from}" for the test to change.`);
-    code = code.replace(from, to);
-  }
-  writeFileSync(join(gameFolder(VERSION), 'src', 'main.c'), code);
-}
-
-// a recording that holds each of the console's buttons, and each way of its stick, for five frames in turn
-function padRecording() {
-  const held = [[0, []]];
-  CONSOLES.psp.buttons.forEach((button, index) => held.push([20 + index * 10, [button]], [25 + index * 10, []]));
-  return { about: 'Each button and each way of the stick, in turn.', frames: FRAMES, held };
-}
+// the Dreamport in C, with the program's numbers, and `changes`, as made-up-psp-dreamports.mjs takes them
+const writeGame = (program, changes) => writeFileSync(join(gameFolder(VERSION), 'src', 'main.c'), kitDreamport(program, changes));
 
 async function main() {
   const before = tracked(), copies = existsSync(COPIES) ? readFileSync(COPIES) : null;
@@ -89,7 +72,7 @@ async function main() {
       writeFileSync(join(gameFolder(VERSION), file), text);
     }
     writeFileSync(join(proofFolder(GAME), 'recordings', 'still.json'), `${JSON.stringify({ about: 'Nothing held.', frames: FRAMES, held: [[0, []]] }, null, 2)}\n`);
-    writeFileSync(join(proofFolder(GAME), 'recordings', 'buttons.json'), `${JSON.stringify(padRecording(), null, 2)}\n`);
+    writeFileSync(join(proofFolder(GAME), 'recordings', 'buttons.json'), `${JSON.stringify(padRecording(FRAMES), null, 2)}\n`);
 
     console.log('What new writes in C, on the PlayStation Portable\'s kit:');
     run = dp('prove', VERSION, 'still');
