@@ -18,8 +18,9 @@
 // Wrap), and a routine the cartridge has in assembly, whose twin is C (Hand, from stack/routines.s, as a library's
 // table keeps one), and a parameter kept in a register across a call, one the C may set again to an address of its own
 // (Hold) and one with a number added (Field), a register only a branch says the number of (Pick, #2119), and a field
-// the C reads through a pointer in memory into a register (Data, #2218), all under Params. With each rule the stack is
-// mGBA's, and without it it isn't.
+// the C reads through a pointer in memory into a register (Data, #2218), and a local the compiler keeps in the frame on
+// one way and in a register on another, so it stores it there only on the first (Sense, #2224), all under Params. With
+// each rule the stack is mGBA's, and without it it isn't.
 //
 // And the function check (../gba/twin.mjs) builds the same copy for a call of Again, which does what Main's first two
 // calls do in one call: the same memory as the original's with the copy, and not without it. And for a call of Top,
@@ -46,7 +47,7 @@ const HERE = fileURLToPath(new URL('./stack/', import.meta.url));
 const WORK = join(LOCAL, 'tmp', 'stack-test');
 const PROGRAM = join(HERE, 'leftovers.c'), ROUTINES = join(HERE, 'routines.s');
 const compiler = { name: 'agbcc', flags: ['-mthumb-interwork', '-O2', '-fprologue-bugfix'] };
-const FUNCTIONS = { Keep: 0x08000200, Push: 0x08000240, Inner: 0x08000280, Read: 0x080002C0, Copy: 0x08000300, Main: 0x08000740, Deep: 0x08000380, Through: 0x080003C0, Far: 0x08000400, Local: 0x08000440, Pass: 0x08000480, Wrap: 0x080004C0, Take: 0x08000600, Look: 0x08000640, Hand: 0x08000700, Again: 0x08000800, Top: 0x08000880, Hold: 0x08000A00, Field: 0x08000A40, Params: 0x08000C80, Pick: 0x08000AC0, Spare: 0x08000B00, Four: 0x08000B40, Wide: 0x08000B80, Wider: 0x08000C00, Twice: 0x08000D00, Data: 0x08000D40, Slots: 0x08000D80 };
+const FUNCTIONS = { Keep: 0x08000200, Push: 0x08000240, Inner: 0x08000280, Read: 0x080002C0, Copy: 0x08000300, Main: 0x08000740, Deep: 0x08000380, Through: 0x080003C0, Far: 0x08000400, Local: 0x08000440, Pass: 0x08000480, Wrap: 0x080004C0, Take: 0x08000600, Look: 0x08000640, Hand: 0x08000700, Again: 0x08000800, Top: 0x08000880, Hold: 0x08000A00, Field: 0x08000A40, Params: 0x08000C80, Pick: 0x08000AC0, Spare: 0x08000B00, Four: 0x08000B40, Wide: 0x08000B80, Wider: 0x08000C00, Twice: 0x08000D00, Data: 0x08000D40, Slots: 0x08000D80, Probe: 0x08000E00, Sense: 0x08000E40, Low: 0x08001080, Senses: 0x080010C0 };
 // those the cartridge has as the console's compiler builds the C, all but the routine in assembly
 const COMPILED = new Set(Object.keys(FUNCTIONS).filter(name => name !== 'Hand'));
 const NAMED = new Map([['gKept', 0x03000100], ['gOther', 0x03000104], ['gInner', 0x03000108], ['gDone', 0x0300010C], ['gOut', 0x03000110],
@@ -66,6 +67,11 @@ for (const [name, address] of [['gHeld', 0x03000164], ['gHoldLeft', 0x03000260],
 for (const [name, address] of [['gTwiceA', 0x03000300], ['gTwiceB', 0x03000304], ['gTwiceLeft', 0x03000308]]) NAMED.set(name, address);
 // the struct Data reads a field of, the pointer to it in memory, what it saw and what it left (#2218)
 for (const [name, address] of [['gSlotOwn', 0x03000320], ['gSlot', 0x03000328], ['gSlotSeen', 0x0300032C], ['gSlotLeft', 0x03000330]]) NAMED.set(name, address);
+// what Probe gives back and what Sense left (#2224)
+for (const [name, address] of [['gProbe', 0x03000348], ['gSenseLeft', 0x0300034C]]) NAMED.set(name, address);
+// what the compiler calls to call through a pointer in r4 to r7, as Sense does, beside the four the made-up cartridge
+// has: bx r4 to bx r7
+const VIA_HIGH = { _call_via_r4: 0x08000520, _call_via_r5: 0x08000524, _call_via_r6: 0x08000528, _call_via_r7: 0x0800052C };
 const STUBS = { Div: BIOS.Div, CpuSet: 0x08000518 }, SWI_OF = { Div: 6, CpuSet: 11 };
 const BIOS_FILE = join(REPO, 'kit', 'gba', 'c', 'lib', 'bios', 'bios.c');
 const biosCompiler = { name: 'agbcc', flags: ['-mthumb-interwork', '-O2'] };
@@ -78,7 +84,7 @@ const FAR_HERE = 0x03000400, FAR_BYTES = 0x100;
 const START = [0xE59F0008, 0xE1A0E00F, 0xE12FFF10, 0xEAFFFFFE, FUNCTIONS.Main + 1], BACK = 0x080000CC;
 // what's compared: the program's values, and the stack under Main's own frame, whose first push is the start's r4,
 // which no C gives
-const VALUES = { address: 0x03000100, bytes: 0x248 }, STACK = { address: 0x03007E00, bytes: 0xF4 };
+const VALUES = { address: 0x03000100, bytes: 0x264 }, STACK = { address: 0x03007E00, bytes: 0xF4 };
 
 let failed = 0;
 const check = (ok, what) => {
@@ -99,7 +105,7 @@ const built = await compileFile({ file: PROGRAM, compiler, work: join(WORK, 'lef
 if (built.error) throw new Error(built.error);
 const { rom } = madeUpGame({ size: 0x80000 });
 START.forEach((word, i) => rom.writeUInt32LE(word, 0xC0 + 4 * i));
-place(rom, built.assembly, FUNCTIONS, new Map([...NAMED, ...Object.entries(STUBS)]));
+place(rom, built.assembly, FUNCTIONS, new Map([...NAMED, ...Object.entries(STUBS), ...Object.entries(VIA_HIGH)]));
 // no function runs into the next one's place
 {
   const made = [...built.made.symbols].filter(([name, symbol]) => symbol.function && FUNCTIONS[name]).map(([name, symbol]) => ({ name, at: symbol.at })).sort((a, b) => a.at - b.at);
@@ -119,6 +125,7 @@ const routines = readFileSync(ROUTINES, 'utf8');
 place(rom, routines, { Hand: FUNCTIONS.Hand }, new Map(Object.entries(FUNCTIONS).map(([name, address]) => [name, address + 1])));
 // what the compiler calls to call through a pointer: bx r0 to bx r3
 Object.values(VIA).forEach((address, register) => rom.writeUInt16LE(0x4700 | register << 3, address - CARTRIDGE));
+Object.values(VIA_HIGH).forEach((address, k) => rom.writeUInt16LE(0x4700 | (4 + k) << 3, address - CARTRIDGE));
 const cartridge = join(WORK, 'cartridge.gba');
 writeFileSync(cartridge, rom);
 const ran = await runOriginal({ copy: cartridge, frames: 3, buttons: [0, 0, 0], memory: { spec: memorySpec([VALUES, STACK], 2) } });
@@ -169,7 +176,11 @@ void console_cpu_set(const void *src, void *dest, unsigned int control) {
 void console_cpu_fast_set(const void *src, void *dest, unsigned int control) { console_cpu_set(src, dest, control | 0x04000000); }
 void console_vblank_intr_wait(void) {}
 `);
-check(made.gaps.length === 0, `the program's stack has no gaps${made.gaps.length ? `: ${made.gaps.join('; ')}` : ''}`);
+// the one gap the program has: the probe Sense loads again before each call, from where Senses handed it on the stack,
+// which a register holds that neither Probe nor the call through it pushes
+const probeGap = gap => /^Sense line \d+, r\d at its call of a function through a pointer: a load from memory$/.test(gap);
+const otherGaps = made.gaps.filter(gap => !probeGap(gap));
+check(otherGaps.length === 0 && made.gaps.some(probeGap), `the program's stack has no gaps but the probe Sense loads again before each call${otherGaps.length ? `: ${otherGaps.join('; ')}` : ''}`);
 const stacked = join(WORK, 'stacked.c'), plain = join(WORK, 'plain.c'), run = join(WORK, 'run.c');
 writeFileSync(stacked, `${made.header}\n${made.text}`);
 writeFileSync(plain, text);
@@ -204,7 +215,7 @@ check(unproven.gaps.some(gap => gap.startsWith('Push: not proven by the same byt
 const built_ = async (name, options) => {
   const one = await stacked_(options), path = join(WORK, `${name}.c`);
   writeFileSync(path, `${one.header}\n${one.text}`);
-  return { ...(await dreamport(path, name)), gaps: one.gaps };
+  return { ...(await dreamport(path, name)), gaps: one.gaps.filter(gap => !probeGap(gap)) };
 };
 const theirLeft = name => words(theirs, NAMED.get(name) - VALUES.address, 6);
 const sameLeft = (run, name) => run.left(name).every((w, i) => w === theirLeft(name)[i]);
@@ -267,7 +278,7 @@ const holds = map.functions.Hold?.calls.find(c => c.callee === 'Deep'), heldIn =
 check(heldIn && holds?.regs?.[heldIn]?.unknown !== undefined, `the compiler keeps Hold's parameter in ${heldIn}, which its arithmetic can't follow: ${holds?.regs?.[heldIn]?.unknown}`);
 check(theirLeft('gHoldLeft').includes(NAMED.get('gHeld')) && sameLeft(mine, 'gHoldLeft'), `mGBA's stack has the pointer Hold was handed, which Deep saved, and so has the Dreamport's: ${show(theirLeft('gHoldLeft'))}`);
 const noParams = await built_('no-params', { without: new Set(['params']) });
-check(!sameLeft(noParams, 'gHoldLeft') && noParams.gaps.length === 1 && noParams.gaps[0].startsWith('Hold') && sameLeft(noParams, 'gLocalLeft'), `without the parameter a register holds, it's missing, and listed: ${show(noParams.left('gHoldLeft'))}; ${noParams.gaps.join('; ')}`);
+check(!sameLeft(noParams, 'gHoldLeft') && noParams.gaps.filter(gap => !/^Sense line \d+, r7 /.test(gap)).length === 1 && noParams.gaps[0].startsWith('Hold') && sameLeft(noParams, 'gLocalLeft'), `without the parameter a register holds, it's missing, and listed: ${show(noParams.left('gHoldLeft'))}; ${noParams.gaps.join('; ')}`);
 // A local set in two places and kept in a register across a call (#2216): Twice's, the address of one of two words
 // by the seed, which the arithmetic can't say, as the paths to the call disagree
 const twices = map.functions.Twice?.calls.find(c => c.callee === 'Deep');
@@ -285,6 +296,18 @@ check(dataLoad?.bytes === 2 && !dataLoad.signed && dataLoad.offset === 6 && data
 check(theirLeft('gSlotLeft').includes(0x2218) && sameLeft(mine, 'gSlotLeft'), `mGBA's stack has the field Data read, which Deep saved, and so has the Dreamport's: ${show(theirLeft('gSlotLeft'))}`);
 const noFields = await built_('no-fields', { without: new Set(['fields']) });
 check(!sameLeft(noFields, 'gSlotLeft') && noFields.gaps.length === 1 && noFields.gaps[0].startsWith('Data ') && sameLeft(noFields, 'gTwiceLeft'), `without the field the C reads, it's missing, and listed: ${show(noFields.left('gSlotLeft'))}; ${noFields.gaps.join('; ')}`);
+// A local the compiler gives a word of the frame and stores there on one line that sets it and not on another
+// (#2224): Sense's offset, stored where it's set to -step, as it's read after a probe, and kept in a register where
+// it's set to step * 2, read once by the probe that follows. The first Sense stores -5, and the second leaves it
+const senseLine = code => text.split('\n').findIndex(line => line.trim() === code) + 1;
+const senseAt = map.functions.Sense?.locals.find(l => l.name === 'offset');
+const senseStores = (map.functions.Sense?.stores ?? []).filter(s => senseAt && s.fbreg === senseAt.fbreg);
+check(senseAt && senseStores.length === 1 && senseStores[0].line === senseLine('offset = -step;') && senseLine('offset = step * 2;') > 0,
+  `the compiler keeps Sense's offset in a word of its frame, which it stores only on the line that sets it to -step: ${JSON.stringify(senseStores.map(s => s.line))}`);
+const sensed = theirLeft('gSenseLeft').indexOf(-5 >>> 0);
+check(sensed >= 0 && !theirLeft('gSenseLeft').includes(10) && sameLeft(mine, 'gSenseLeft'), `mGBA's stack has the -5 the first Sense stored, which the second left as it was, and so has the Dreamport's: ${show(theirLeft('gSenseLeft'))}`);
+const noStores = await built_('no-stores', { without: new Set(['stores']) });
+check(noStores.left('gSenseLeft')[sensed] === 10 && !sameLeft(noStores, 'gSenseLeft') && sameLeft(noStores, 'gSlotLeft'), `with every line that sets it writing the frame's word, the second Sense's 10 is there instead: ${show(noStores.left('gSenseLeft'))}`);
 const fields = map.functions.Field?.calls.find(c => c.callee === 'Deep');
 const fieldIn = Object.keys(fields?.regs ?? {}).find(reg => fields.regs[reg].param === 'box');
 check(fieldIn && fields.regs[fieldIn].add === 8, `the compiler's assembly says Field holds its parameter with 8 added in ${fieldIn} at its call of Deep: ${JSON.stringify(fields?.regs?.[fieldIn])}`);
