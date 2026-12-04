@@ -111,6 +111,7 @@ on:
       - 'tools/lib/server.mjs'
       - 'tools/lib/sound.mjs'
       - 'tools/lib/taking.mjs'
+      - 'tools/lib/wasm2c.mjs'
       - 'tools/libretro/build.mjs'
       - 'tools/libretro/calls.h'
       - 'tools/libretro/held.h'
