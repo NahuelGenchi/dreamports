@@ -109,3 +109,84 @@ void TransformSprite(struct Sprite *s, struct SpriteTransform *transform) {
   s->x = posX;
   s->y = posY;
 }
+
+/** sa2__sub_8004E14, 0x08003D84: TransformSprite with the whole screen turned and stretched as well: a sprite turned
+ *  by its rotation and the screen's angle, stretched by its scales and the screen's, its set of the console's turn and
+ *  stretch values worked out, and its place, from the middle the screen turns about, moved to where the screen's turn,
+ *  stretch and zoom take it, then so it turns about its frame's own offset. */
+void sa2__sub_8004E14(struct Sprite *s, struct SpriteTransform *transform) {
+  const struct SpriteDimensions *dims = s->dimensions;
+  u16 set;
+  s16 cosine, sine;
+  s16 scaleX, scaleY;
+  s16 m[4];
+  s16 screen[4];
+  s16 inverse;
+  s32 posX, posY;
+  s16 offsetX, offsetY;
+  s32 fromX, fromY;
+  u16 width, height;
+
+  if (dims == (const struct SpriteDimensions *)-1) return;
+
+  set = s->frameFlags & 0x1F;
+  cosine = gSineTable[((transform->rotation + gUnknown_03001204) & 0x3FF) + 256] >> 6;
+  sine = gSineTable[(transform->rotation + gUnknown_03001204) & 0x3FF] >> 6;
+  scaleX = (transform->scaleX * gUnknown_030010B0) >> 8;
+  scaleY = (transform->scaleY * gUnknown_03004C34) >> 8;
+
+  // the console's values undo the stretch: one over each scale, turned
+  inverse = Div(0x10000, scaleX);
+  AFFINE_PARAM(set, 0) = (inverse * cosine) >> 8;
+  inverse = Div(0x10000, scaleX);
+  AFFINE_PARAM(set, 1) = (inverse * sine) >> 8;
+  inverse = Div(0x10000, scaleY);
+  AFFINE_PARAM(set, 2) = (inverse * -sine) >> 8;
+  inverse = Div(0x10000, scaleY);
+  AFFINE_PARAM(set, 3) = (inverse * cosine) >> 8;
+
+  // the sprite's own turn and stretch, by the scales' sizes, to move its place by
+  if (transform->scaleX < 0) scaleX = (-transform->scaleX * gUnknown_030010B0) >> 8;
+  if (transform->scaleY < 0) scaleY = (-transform->scaleY * gUnknown_03004C34) >> 8;
+  m[0] = (scaleX * cosine) >> 8;
+  m[1] = (scaleX * -sine) >> 8;
+  m[2] = (scaleY * sine) >> 8;
+  m[3] = (scaleY * cosine) >> 8;
+
+  // the screen's turn by its angle alone, each row stretched by one of the screen's scales and by its zoom
+  screen[0] = ((s16)((scaleX * (s16)gUnknown_03004C38) >> 8)
+               * (s16)(((gSineTable[gUnknown_03001204 + 256] >> 6) * gUnknown_030010B0) >> 8)) >> 8;
+  screen[1] = ((s16)((scaleX * (s16)gUnknown_03004C38) >> 8)
+               * (s16)((((-gSineTable[gUnknown_03001204]) >> 6) * gUnknown_030010B0) >> 8)) >> 8;
+  screen[2] = ((s16)((scaleY * (s16)gUnknown_03004C38) >> 8)
+               * (s16)(((gSineTable[gUnknown_03001204] >> 6) * gUnknown_03004C34) >> 8)) >> 8;
+  screen[3] = ((s16)((scaleY * (s16)gUnknown_03004C38) >> 8)
+               * (s16)(((gSineTable[gUnknown_03001204 + 256] >> 6) * gUnknown_03004C34) >> 8)) >> 8;
+
+  // its place from the middle the screen turns about, turned, stretched and put back about that middle
+  posX = (transform->x * screen[0] + transform->y * screen[1] + ((s16)gUnknown_0300120C << 8)) >> 8;
+  posY = (transform->x * screen[2] + transform->y * screen[3] + ((s16)gUnknown_030020C0 << 8)) >> 8;
+
+  // the frame's offset, from its other side when it's flipped
+  if (transform->scaleX > 0) {
+    offsetX = dims->offsetX;
+    width = dims->width;
+  } else {
+    offsetX = dims->width - dims->offsetX;
+    width = dims->width;
+  }
+  if (transform->scaleY > 0) {
+    offsetY = dims->offsetY;
+    height = dims->height;
+  } else {
+    offsetY = dims->height - dims->offsetY;
+    height = dims->height;
+  }
+  fromX = offsetX - (width >> 1);
+  fromY = offsetY - (height >> 1);
+
+  posX -= (m[0] * fromX + m[1] * fromY + ((width >> 1) << 8)) >> 8;
+  posY -= (m[2] * fromX + m[3] * fromY + ((height >> 1) << 8)) >> 8;
+  s->x = posX;
+  s->y = posY;
+}

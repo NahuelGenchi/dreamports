@@ -187,7 +187,11 @@ bool32 sub_800CBBC(struct Sprite *s, s32 x, s32 y, struct Box *player, u32 unuse
     return FALSE;
   }
 
-  if (!BOXES_MEET(x, y, s->hitboxes[0], p->x >> 8, p->y >> 8, *player)) {
+  if (!BOXES_MEET_X(x, s->hitboxes[0], p->x >> 8, *player)) {
+    return FALSE;
+  }
+
+  if (!BOXES_MEET_Y(y, s->hitboxes[0], p->y >> 8, *player)) {
     return FALSE;
   }
 
@@ -205,23 +209,26 @@ bool32 sub_800CBBC(struct Sprite *s, s32 x, s32 y, struct Box *player, u32 unuse
 
     *result |= SOLID_AT_LEFT;
 
-    if (!(p->moveState & 2) && (s8)p->unk3E == 0) {
-      if (p->speedAirX > 0) {
-        p->moveState |= SOLID_PUSHED;
-        *result |= SOLID_PUSHED;
-        p->moveState &= ~4;
-        *result &= ~4;
-        p->moveState &= ~1;
-        *result &= ~1;
-        p->speedGroundX = 0;
-        p->speedAirX = 0;
-        PlayerSetHeight(p, 14);
-        p->unkE = 6;
-        p->unkF = 14;
-      }
-    } else {
+    // in the air, or on something, they only stop
+    if ((p->moveState & 2) || (s8)p->unk3E != 0) {
       p->speedAirX = 0;
+      return TRUE;
     }
+
+    if (p->speedAirX > 0) {
+      p->moveState |= SOLID_PUSHED;
+      *result |= SOLID_PUSHED;
+      p->moveState &= ~4;
+      *result &= ~4;
+      p->moveState &= ~1;
+      *result &= ~1;
+      p->speedGroundX = 0;
+      p->speedAirX = 0;
+      PlayerSetHeight(p, 14);
+      p->unkE = 6;
+      p->unkF = 14;
+    }
+    return TRUE;
   } else {
     at = x + s->hitboxes[0].right - player->left + 1;
     if (PlayerSensorCast(at, p->y >> 8, p->unk27, 8, NULL, CODE(GetTileWidthAndRotation)) >= 0) {
@@ -230,13 +237,14 @@ bool32 sub_800CBBC(struct Sprite *s, s32 x, s32 y, struct Box *player, u32 unuse
       p->x = (x + s->hitboxes[0].left - player->right) << 8;
     }
 
-    if (p->speedAirX > 0) {
-      return FALSE;
-    }
+    if (p->speedAirX <= 0) {
+      *result |= SOLID_AT_RIGHT;
 
-    *result |= SOLID_AT_RIGHT;
+      if ((p->moveState & 2) || (s8)p->unk3E != 0) {
+        p->speedAirX = 0;
+        return TRUE;
+      }
 
-    if (!(p->moveState & 2) && (s8)p->unk3E == 0) {
       if (p->speedAirX < 0) {
         p->moveState |= SOLID_PUSHED;
         *result |= SOLID_PUSHED;
@@ -250,12 +258,11 @@ bool32 sub_800CBBC(struct Sprite *s, s32 x, s32 y, struct Box *player, u32 unuse
         p->unkE = 6;
         p->unkF = 14;
       }
-    } else {
-      p->speedAirX = 0;
+      return TRUE;
     }
   }
 
-  return TRUE;
+  return FALSE;
 }
 
 /** sub_80096B0, 0x080096B0: a solid object's sprite at a place against a player who is alive: stood on, when they
@@ -567,6 +574,30 @@ u32 Coll_Player_PlatformCrumbling(struct Sprite *s, s16 x, s16 y, struct StagePl
   }
 
   return result;
+}
+
+/** sub_800C394, 0x0800C394: whether a player who is alive breaks a rock's sprite at a place: coming down on it rolled
+ *  up in the air, with a box a little wider than their body, or touching it with their attack box when not in the
+ *  air. A player coming down bounces back up. */
+u32 sub_800C394(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p) {
+  s8 body[4] = { -(p->unkE + 5), -(p->unkF + 1), p->unkE + 5, p->unkF + 1 };
+
+  if (s->hitboxes[0].index == -1 || (p->moveState & 0x80)) {
+    return FALSE;
+  }
+
+  if (((p->moveState & 6) == 6 && p->speedAirY > 0
+       && BOXES_MEET(x, y, s->hitboxes[0], p->x >> 8, p->y >> 8, *(struct Box *)&body[0]))
+      || (p->bodySprite->s.hitboxes[1].index != -1
+          && BOXES_MEET(x, y, s->hitboxes[0], p->x >> 8, p->y >> 8, p->bodySprite->s.hitboxes[1])
+          && !(p->moveState & 6))) {
+    if (p->speedAirY > 0) {
+      p->speedAirY = -p->speedAirY;
+    }
+    return TRUE;
+  }
+
+  return FALSE;
 }
 
 /** A box around a point: how far each side is from it. */
