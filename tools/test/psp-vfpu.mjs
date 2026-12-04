@@ -12,6 +12,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync
 import { join } from 'node:path';
 import { LOCAL, REPO, gameFolder, proofFolder, resultFolder } from '../lib/paths.mjs';
 import { startingEntry, startingFiles } from '../lib/new-game.mjs';
+import { vfpuDreamport } from './made-up-psp-dreamports.mjs';
 import * as PROGRAM from './made-up-psp-vfpu.mjs';
 
 const GAME = 'test-psp-vfpu', VERSION = `${GAME}/c`;
@@ -42,7 +43,6 @@ function tidy() {
 }
 
 const hex = word => `0x${(word >>> 0).toString(16).toUpperCase()}u`;
-const hexWords = words => [...words].map(hex).join(', ');
 // the reciprocals of C020 into C220, in the program
 const RCP = PROGRAM.SUMS.find(word => (word & 0xFFFF8080) >>> 0 === 0xD0108080);
 // worked out as C divides, in place of the unit's own
@@ -55,26 +55,8 @@ const RCP_IN_C = `else if (word == ${hex(RCP)}) {
       }
     } else psp_vfpu(word);`;
 
-// the Dreamport in C, with the program's numbers, list and instructions, and `changes`, each [what's there, what goes
-// there instead]
-function writeGame(program, changes = []) {
-  const numbers = {
-    ...PROGRAM, BARS_AT: program.at['bars list'], INPUTS_AT: program.at.inputs, RESULTS_AT: program.at.results, FIRST_EDGE: PROGRAM.firstEdge(),
-    VZERO_C700: PROGRAM.vzero('q', 7 << 2),
-    ...Object.fromEntries(Object.entries(PROGRAM.CYCLES).map(([name, cycles]) => [`C_${name}`, cycles])),
-  };
-  const words = { BARS_WORDS: PROGRAM.barsList().words, SUMS_WORDS: PROGRAM.SUMS, OTHER_WORDS: PROGRAM.OTHER };
-  let code = readFileSync(join(REPO, 'tools', 'test', 'psp-vfpu', 'main.c'), 'utf8').replace(/@([A-Z_0-9]+)@/g, (_, key) => {
-    if (words[key]) return hexWords(words[key]);
-    if (typeof numbers[key] !== 'number') throw new Error(`The program has no ${key}.`);
-    return `0x${numbers[key].toString(16).toUpperCase()}`;
-  });
-  for (const [from, to] of changes) {
-    if (!code.includes(from)) throw new Error(`The Dreamport has no "${from}" for the test to change.`);
-    code = code.split(from).join(to);
-  }
-  writeFileSync(join(gameFolder(VERSION), 'src', 'main.c'), code);
-}
+// the Dreamport in C, with the program's numbers, and `changes`, as made-up-psp-dreamports.mjs takes them
+const writeGame = (program, changes) => writeFileSync(join(gameFolder(VERSION), 'src', 'main.c'), vfpuDreamport(program, changes));
 
 async function main() {
   const before = tracked(), copies = existsSync(COPIES) ? readFileSync(COPIES) : null;
