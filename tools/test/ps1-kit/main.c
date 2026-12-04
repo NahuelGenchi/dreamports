@@ -1,6 +1,6 @@
 // The Dreamport in C of the made-up program of the PlayStation's kit test (../made-up-ps1.mjs, madeUpGpuExe), written as
 // a game's C on the kit is: it writes the GPU as the program does, the same words, with the same numbers, which
-// ps1-kit.mjs fills in where the @ signs are. The program waits for the V-blank where this one's frame starts.
+// made-up-ps1.mjs fills in where the @ signs are. The program waits for the V-blank where this one's frame starts.
 
 #include "ps1.h"
 

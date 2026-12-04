@@ -1,10 +1,12 @@
 // The kit in C built for the computer it's on, next to the same C as WebAssembly: a game on a console with no kit of
 // its own, a game that waits from inside its functions, sums of products to their last bits, a game that overruns its
-// stack, and the Game Boy Advance's, the NES's and the Game Boy's kits, every frame's picture and every sound sample the
-// same. test:c-kit runs these among its other checks, and test:c-kit-computer runs them by themselves, with no browser,
-// on the chips Check doesn't have (../c-kit-computer.mjs). Everything played is made up: nothing from any game is in it.
+// stack, and the kits of the Game Boy Advance, the NES, the Game Boy, the Nintendo DS, the PlayStation, the Super
+// Nintendo and the PlayStation Portable, every frame's picture and every sound sample the same. test:c-kit runs these
+// among its other checks, and test:c-kit-computer runs them by themselves, with no browser, on the chips Check doesn't
+// have (../c-kit-computer.mjs). Everything played is made up: nothing from any game is in it.
 
 import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -27,7 +29,14 @@ import { madeUpNdsCart } from '../made-up-nds-cart.mjs';
 import { firstDifferences, playPage, playProgram, samplesOf } from './gba.mjs';
 import { SONIC_ADVANCE_TIMING, madeUpSongs, randomCall, randomTimedCall, songsGame } from './songs.mjs';
 import { cdFrames, madeUpPs2Disc, madeUpSound, toRaw, writeChd, writeChdV4, writeCso } from '../made-up-disc.mjs';
-import { CD, CD_SOUND, cdScript, cdSoundScript, madeUpCdDisc, madeUpCdSoundDisc } from '../made-up-ps1.mjs';
+import { geDreamport, kitDreamport as pspDreamport, mutexDreamport, padRecording as pspPadRecording, syncDreamport, vfpuDreamport } from '../made-up-psp-dreamports.mjs';
+import { madeUpPsp } from '../made-up-psp.mjs';
+import { madeUpPspGe } from '../made-up-psp-ge.mjs';
+import { madeUpPspSync } from '../made-up-psp-sync.mjs';
+import { madeUpPspMutex } from '../made-up-psp-mutex.mjs';
+import { madeUpPspVfpu } from '../made-up-psp-vfpu.mjs';
+import { COLOUR, HDMA, HIRES, MODE7, MODES, MUSIC, PICTURE, RASTER, SPRITES, STATUS, madeUpColourCartridge, madeUpHdmaCartridge, madeUpHiresCartridge, madeUpMode7Cartridge, madeUpModesCartridge, madeUpMusicCartridge, madeUpPictureCartridge, madeUpRasterCartridge, madeUpSpriteCartridge, madeUpStatusCartridge } from '../made-up-snes.mjs';
+import { CD_SOUND, SOUND as PS1_SOUND, cdDreamport, cdScript, cdSoundScript, clockDreamport, drawDreamport, gpuDreamport, madeUpCdDisc, madeUpCdSoundDisc, padDreamport, padRecording, soundDreamport } from '../made-up-ps1.mjs';
 
 export const SEED = Number(process.env.SEED || 0x5EED);
 
@@ -131,6 +140,24 @@ export function random(seed) {
   };
   const int = n => Math.floor(next() * n);
   return { next, int, chance: p => next() < p, pick: list => list[int(list.length)] };
+}
+
+// how many pictures of their own the frames a program for a computer wrote have, each its width, its height and its
+// pixels (kit/c/native.c)
+function pictures(frames) {
+  const seen = new Set();
+  for (let at = 0, size; at < frames.length; at += size) {
+    size = 8 + frames.readUInt32LE(at) * frames.readUInt32LE(at + 4) * 4;
+    seen.add(createHash('sha1').update(frames.subarray(at, at + size)).digest('hex'));
+  }
+  return seen.size;
+}
+
+// each frame's buttons, as the page gives them, from a recording's list of what's held from which frame on
+function heldOf({ held }, machine, frames) {
+  const from = new Map(held.map(([frame, names]) => [frame, names.reduce((buttons, name) => buttons | 1 << machine.buttons.indexOf(name), 0)]));
+  let now = 0;
+  return Array.from({ length: frames }, (_, n) => (now = from.get(n) ?? now));
 }
 
 /** Runs every check here. `work` is a folder to build in, `check(ok, what)` takes each result, and `exe(name)` gives
@@ -798,17 +825,50 @@ export async function bothWaysChecks({ work, check, exe }) {
 
   }
 
+  // The PlayStation's kit, built for the computer from each game's module, as a game on the PlayStation is (lib/c.mjs,
+  // FROM_MODULE), with the kit and the game in the module: five of the programs test:ps1-kit proves against the
+  // console's emulator, with the same Dreamports in C (../ps1-kit/), the GPU's square moving, polygons, lines and
+  // textures moving each frame, the sound chip's voices keyed on and off, each of the pad's buttons held in turn, and
+  // the root counters and the V-blank taken as interrupts. Every frame's picture and every sample of sound has to be
+  // the same, and the sound program written another way on the computer found, in its picture and its sound
+  console.log('\nThe PlayStation\'s kit, from its module, on a computer and as WebAssembly');
+  {
+    const PS1 = cKit('ps1'), machine = CONSOLES.ps1, FRAMES = 300;
+    const written = (name, text) => {
+      const source = join(work, `${name}.c`);
+      writeFileSync(source, text);
+      return source;
+    };
+    const still = Array.from({ length: FRAMES }, () => 0), buttons = heldOf(padRecording(FRAMES), machine, FRAMES);
+    const sound = written('ps1-sound', soundDreamport());
+    for (const [what, name, source, held] of [
+      ['the GPU\'s square, moving each frame', 'ps1-gpu', written('ps1-gpu', gpuDreamport()), still],
+      ['polygons, lines and textures, moving each frame', 'ps1-draw', written('ps1-draw', drawDreamport()), still],
+      ['the sound chip, its voices keyed on and off', 'ps1-sound', sound, still],
+      ['the pad, each button held in turn', 'ps1-pad', written('ps1-pad', padDreamport()), buttons],
+      ['the root counters and the V-blank, taken as interrupts', 'ps1-clock', written('ps1-clock', clockDreamport()), still],
+    ]) {
+      const played = await bothWays({ what: `${what}, from its module`, name, source, kit: PS1, machine, cartridge: Buffer.from('PS1'), words: 'proof', held, anySize: true, module: true });
+      check(pictures(played.frames) > 1, `${what}: its picture changes as it plays, ${pictures(played.frames)} pictures of its own`);
+      if (source === sound) check(played.loudest > 50, `${what}: heard, as loud as ${played.loudest} of the proof tools' steps`);
+    }
+    // the voice of noise never keyed on, and the bar a shade off, on the computer only
+    const bar = `0x60000000 | 0x${PS1_SOUND.BAR.toString(16).toUpperCase()}`, other = written('ps1-sound-other', soundDreamport([['0x641D88, 0x8,', '0x641D88, 0x0,'], [bar, `${bar.slice(0, -1)}8`]]));
+    check(readFileSync(other, 'utf8') !== readFileSync(sound, 'utf8') && !readFileSync(other, 'utf8').includes(bar), 'the sound program has the lines the test writes another way');
+    const found = await bothWays({ what: 'the sound program written another way on the computer, from its module', name: 'ps1-sound-other', source: sound, forComputer: other, kit: PS1, machine, cartridge: Buffer.from('PS1'), words: 'proof', held: still, anySize: true, module: true, differs: true });
+    check(found.wrongFrame === 0 && found.wrongSound >= 98 && found.wrongSound <= 102, `the sound program written another way: found at once in the picture, and where the noise starts in the sound, at frame ${found.wrongSound}`);
+  }
+
   // The PlayStation's kit reading a disc, on a computer and as WebAssembly: the two made-up discs test:ps1-kit proves
   // against the console's emulator, with the same Dreamport (../ps1-kit/cd.c). The first gives the drive a script of
   // commands and draws every answer and each sector's sum; the second streams XA sound and plays a track of audio.
   // Every frame's picture and every sample of sound has to be the same
   console.log('\nA game that reads its disc, on a computer and as WebAssembly');
   {
-    const PS1 = cKit('ps1'), machine = CONSOLES.ps1, hex = value => `0x${value.toString(16).toUpperCase()}`;
-    const game = readFileSync(fileURLToPath(new URL('../ps1-kit/cd.c', import.meta.url)), 'utf8');
+    const PS1 = cKit('ps1'), machine = CONSOLES.ps1;
     const written = (name, script) => {
       const source = join(work, `${name}.c`);
-      writeFileSync(source, game.replace('@SCRIPT@', script.map(hex).join(', ')).replace(/@([A-Z_]+)@/g, (_, key) => hex(CD[key])));
+      writeFileSync(source, cdDreamport({ script }));
       return source;
     };
     const held = Array.from({ length: 300 }, () => 0), discs = join(work, 'discs');
@@ -839,5 +899,82 @@ export async function bothWaysChecks({ work, check, exe }) {
       if (name === 'made-up-cd-sound') check(played.loudest > 50, `${what}: its sound is heard, as loud as ${played.loudest} of the proof tools' steps`);
       else check(new Set(played.firsts).size > 1, `${what}: its picture changes as the drive answers`);
     }
+  }
+
+  // The Super Nintendo's kit, built for the computer from each game's module, as a game on the Super Nintendo is
+  // (lib/c.mjs, FROM_MODULE): the ten programs test:snes-kit proves against Snes9x, each with its made-up cartridge and
+  // the same Dreamport in C (../snes-kit/), the picture, sprites, colour maths, modes 0 to 4, mode 7, HDMA, splits from
+  // the IRQ, high resolution, the picture unit's status, and music from the sound processor. Every frame's picture and
+  // every sample of sound has to be the same, and the music program written another way on the computer found, in its
+  // picture and its sound
+  console.log('\nThe Super Nintendo\'s kit, from its module, on a computer and as WebAssembly');
+  {
+    // built as a game is, its own values above the console's 16 MB, as its C keeps the console's at their own addresses
+    const kit = cKit('snes'), SNES = { ...kit, flags: kit.gameFlags }, machine = CONSOLES.snes, held = Array.from({ length: 300 }, () => 0);
+    // a Dreamport with its program's numbers where the @ signs are, as test:snes-kit writes it, and `changes`
+    const written = (name, file, data, changes = []) => {
+      const source = join(work, `${name}.c`);
+      let code = readFileSync(fileURLToPath(new URL(`../snes-kit/${file}`, import.meta.url)), 'utf8').replace(/@([A-Z_]+)@/g, (_, key) => `0x${data[key].toString(16).toUpperCase()}`);
+      for (const [from, to] of changes) {
+        check(code.includes(from), `snes-kit/${file} has the line the test writes another way, ${from}`);
+        code = code.replace(from, to);
+      }
+      writeFileSync(source, code);
+      return source;
+    };
+    for (const [what, file, data, made] of [
+      ['two backgrounds scrolled, filled by DMA, the brightness stepped', 'main.c', PICTURE, madeUpPictureCartridge],
+      ['128 sprites, every size, flipped, in front and behind', 'sprites.c', SPRITES, madeUpSpriteCartridge],
+      ['windows and colour maths, the sub screen and the fixed colour', 'colour.c', COLOUR, madeUpColourCartridge],
+      ['modes 0 to 4, offsets for each column, direct colours and mosaic', 'modes.c', MODES, madeUpModesCartridge],
+      ['mode 7 turned a step each frame, its product read back', 'mode7.c', MODE7, madeUpMode7Cartridge],
+      ['seven channels of HDMA at once', 'hdma.c', HDMA, madeUpHdmaCartridge],
+      ['registers changed partway down the frame from the IRQ', 'raster.c', RASTER, madeUpRasterCartridge],
+      ['modes 5 and 6, pseudo high resolution and interlace', 'hires.c', HIRES, madeUpHiresCartridge],
+      ['the picture unit\'s status read back', 'status.c', STATUS, madeUpStatusCartridge],
+      ['music from the sound processor, its program sent through the ports', 'sound.c', MUSIC, madeUpMusicCartridge],
+    ]) {
+      const name = `snes-${file.replace('.c', '')}`, cartridge = made().rom;
+      const played = await bothWays({ what: `${what}, from its module`, name, source: written(name, file, data), kit: SNES, machine, cartridge, words: 'proof', held, anySize: true, module: true });
+      if (file === 'sound.c') check(played.loudest > 50, `${what}: heard, as loud as ${played.loudest} of the proof tools' steps`);
+      else check(pictures(played.frames) > 1, `${what}: its picture changes as it plays, ${pictures(played.frames)} pictures of its own`);
+    }
+    // the noise slower and the backdrop a shade off, on the computer only
+    const other = written('snes-sound-other', 'sound.c', MUSIC, [['(uint8_t)((count >> 1 & 0x1F) | 0x1C)', '(uint8_t)((count >> 1 & 0x1F) | 0x0C)'], ['snes_write(0x2122, 0x6B);', 'snes_write(0x2122, 0x6C);']]);
+    const found = await bothWays({ what: 'the music program written another way on the computer, from its module', name: 'snes-sound-other', source: join(work, 'snes-sound.c'), forComputer: other, kit: SNES, machine, cartridge: madeUpMusicCartridge().rom, words: 'proof', held, anySize: true, module: true, differs: true });
+    check(found.wrongFrame === 0, `the music program written another way: found at once in the picture, and in its sound from frame ${found.wrongSound}`);
+  }
+
+  // The PlayStation Portable's kit, built for the computer from each game's module, as a game on the PSP is (lib/c.mjs,
+  // FROM_MODULE), with a game's own flags, its values above the console's memory: the five programs test:psp-kit
+  // proves against PPSSPP, each with its made-up program as the copy and the same Dreamport in C: a square, a sound
+  // thread and the time, with each button and way of the stick held in turn, the graphics chip's lists, two threads
+  // waiting on semaphores and event flags, mutexes and callbacks, and the vector unit's sums on two threads. Every
+  // frame's picture and every sample of sound has to be the same, and the first program written another way on the
+  // computer found, in its picture and its sound
+  console.log('\nThe PlayStation Portable\'s kit, from its module, on a computer and as WebAssembly');
+  {
+    const kit = cKit('psp'), PSP = { ...kit, flags: kit.gameFlags }, machine = CONSOLES.psp, FRAMES = 300;
+    const written = (name, text) => {
+      const source = join(work, `${name}.c`);
+      writeFileSync(source, text);
+      return source;
+    };
+    const still = Array.from({ length: FRAMES }, () => 0), buttons = heldOf(pspPadRecording(FRAMES), machine, FRAMES), first = madeUpPsp();
+    for (const [what, name, program, dreamport, held] of [
+      ['a square, a sound thread and the time, each button and way of the stick held in turn', 'psp-kit', first, pspDreamport, buttons],
+      ['the graphics chip drawing its lists', 'psp-ge', madeUpPspGe(), geDreamport, still],
+      ['two threads waiting for each other on semaphores and event flags', 'psp-sync', madeUpPspSync(), syncDreamport, still],
+      ['mutexes, lightweight mutexes and callbacks', 'psp-mutex', madeUpPspMutex(), mutexDreamport, still],
+      ['the vector unit\'s sums on two threads', 'psp-vfpu', madeUpPspVfpu(), vfpuDreamport, still],
+    ]) {
+      const played = await bothWays({ what: `${what}, from its module`, name, source: written(name, dreamport(program)), kit: PSP, machine, cartridge: program.elf, words: 'proof', held, module: true });
+      check(pictures(played.frames) > 1, `${what}: its picture changes as it plays, ${pictures(played.frames)} pictures of its own`);
+      if (program === first) check(played.loudest > 50, `${what}: heard, as loud as ${played.loudest} of the proof tools' steps`);
+    }
+    // the square a shade off and the sound thread's first block handed over 64 samples' time late, on the computer only
+    const other = written('psp-kit-other', pspDreamport(first, [['#define SQUARE 0x', '#define SQUARE 0x080000 + 0x'], ['  for (;;) {\n    sceAudioOutputBlocking', `  psp_time_pass(${Math.floor(222000000 * 64 / 44100)});\n  for (;;) {\n    sceAudioOutputBlocking`]]));
+    const found = await bothWays({ what: 'the first program written another way on the computer, from its module', name: 'psp-kit-other', source: join(work, 'psp-kit.c'), forComputer: other, kit: PSP, machine, cartridge: first.elf, words: 'proof', held: buttons, module: true, differs: true });
+    check(found.wrongFrame <= 1 && found.wrongSound <= 1, `the first program written another way: found where its square and its sound start, in the picture at frame ${found.wrongFrame} and in the sound at frame ${found.wrongSound}`);
   }
 }
