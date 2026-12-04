@@ -134,3 +134,21 @@ void vu0(vu_vector *values) {
   vu0_macro(0x4BE108A8);
   *at = *vu0_vf(2);
 }
+
+/** 0x00100278: the place of a number's highest bit, counted in a loop that ends with a branch likely */
+int highest(unsigned a) {
+  int place = 0;
+  for (a >>= 1; a != 0; a >>= 1) place++;
+  return place;
+}
+
+/** 0x0010029C: the byte a pointer points at, or 7 when it points at nothing */
+int first(const u8 *at) {
+  return at == 0 ? 7 : *at;
+}
+
+/** 0x001002B0: the words from one place up to another copied, and where the copy ends */
+unsigned *run(const unsigned *from, const unsigned *end, unsigned *to) {
+  while (from != end) *to++ = *from++;
+  return to;
+}

@@ -106,6 +106,7 @@ on:
       - 'tools/twin.mjs'
       - '!kit/c/**/*.md'
       - '!kit/c/**/LICENSE'
+      - '!kit/c/host*'
       - '!kit/c/minicoro.h'
       - '!kit/c/native.c'
   schedule:

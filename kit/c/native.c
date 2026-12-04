@@ -4,48 +4,57 @@
 //
 //   game <copy> <buttons> <frames.out> [<start point> [<sound.out>]]
 //
-// <buttons> holds one line a frame, the frame's buttons as a number, a bit each as console.h has them, and <frames.out>
-// gets each frame's width and height as two 32-bit numbers, then its width × height words, red in the lowest byte. The
-// save memory is kept beside it, in <frames.out>.sav. <start point> is the words the page's address would give the game,
-// such as later=500, which kit_start_point reads, or "" for none. With <sound.out>, it also gets each frame's sound as
-// the proof tools hear it (proof.js `heard`): the samples a frame's time holds at the console's rate, left and right,
-// as 16-bit numbers, 512 for each 1.
+// <copy> is the player's copy, or, on a console whose games come on discs, their disc: an ISO, a BIN, a .cue with its
+// files beside it, a CSO, a ZSO or a CHD.
+// <buttons> holds one line a frame, the frame's buttons as a number, a bit each as console.h has them, and on a console
+// with a touched screen, where it's touched that frame, its x and y after them, or nothing when it isn't: "1 120 80".
+// <frames.out> gets each frame's width and height as two 32-bit numbers, then its width × height words, red in the
+// lowest byte. The save memory is kept beside it, in <frames.out>.sav. <start point> is the words the page's address
+// would give the game, such as later=500, which kit_start_point reads, or "" for none. With <sound.out>, it also gets
+// each frame's sound as the proof tools hear it (proof.js `heard`): the samples a frame's time holds at the console's
+// rate, left and right, as 16-bit numbers, 512 for each 1.
 
 #include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
 #include "console.h"
+#include "host.h"
+#ifdef KIT_MODULE
+#include "host-module.h"
+// a game built from its own module stops where WebAssembly would stop it, and the program then says why and ends
+#define STOPPED() kit_module_stopped()
+#else
+#define STOPPED() 0
+#endif
+#ifdef KIT_DISC
+#include "host-disc.h"
+#endif
 
-uint8_t *dp_rom(uint32_t size);
-char *dp_start_point(uint32_t size);
 void dp_start(void);
-void dp_step(uint32_t buttons);
+void dp_touch(int x, int y, int down);
 uint32_t *dp_draw(void);
 int dp_width(void);
 int dp_height(void);
 float *dp_sound_render(int count);
 int dp_sound_render_max(void);
 
-static char save_path[4096];
-
-void host_save_read(uint8_t *bytes, uint32_t size) {
-  FILE *f = fopen(save_path, "rb");
-  if (!f) return;
-  size_t got = fread(bytes, 1, size, f);
-  (void)got;
-  fclose(f);
-}
-void host_save_write(const uint8_t *bytes, uint32_t size) {
-  FILE *f = fopen(save_path, "wb");
-  if (!f) return;
-  fwrite(bytes, 1, size, f);
-  fclose(f);
-}
-
 static void fail(const char *what, const char *path) {
   fprintf(stderr, "%s: %s\n", what, path);
   exit(1);
 }
+// what the host says went wrong (host.h), and the program ends
+static void stop(void) {
+  fprintf(stderr, "%s\n", kit_host_problem());
+  exit(1);
+}
+
+// the disc's sectors the game has asked for, from the file, and as the answer to a pause for them (host-disc.h)
+#ifdef KIT_DISC
+static int sectors(void) { return kit_host_disc_serve(); }
+static int answer(void *unused) { return kit_host_disc_answer(unused); }
+#else
+static int sectors(void) { return 1; }
+static int answer(void *unused) { (void)unused; return 1; }
+#endif
 
 // little-endian, whatever this computer's order
 static void put32(FILE *out, uint32_t v) {
@@ -63,38 +72,50 @@ int main(int argc, char **argv) {
     fprintf(stderr, "Usage: %s <copy> <buttons> <frames.out> [<start point> [<sound.out>]]\n", argv[0]);
     return 2;
   }
-  snprintf(save_path, sizeof save_path, "%s.sav", argv[3]);
-  FILE *rom = fopen(argv[1], "rb");
-  if (!rom) fail("Can't read the copy", argv[1]);
-  fseek(rom, 0, SEEK_END);
-  long size = ftell(rom);
-  fseek(rom, 0, SEEK_SET);
-  uint8_t *bytes = dp_rom((uint32_t)size);
-  if (size && fread(bytes, 1, (size_t)size, rom) != (size_t)size) fail("Can't read the copy", argv[1]);
-  fclose(rom);
+  char save[4096];
+  if (snprintf(save, sizeof save, "%s.sav", argv[3]) >= (int)sizeof save || !kit_host_save_at(save)) fail("The path is too long", argv[3]);
+  // a disc, on a console whose games come on one, is read as the game asks for it, and anything else is a copy read whole
+  int disc = 0;
+#ifdef KIT_DISC
+  disc = kit_host_disc(argv[1]);
+  if (disc < 0) stop();
+#endif
+  if (!disc && !kit_host_copy(argv[1])) stop();
 
   FILE *buttons = fopen(argv[2], "r"), *out = fopen(argv[3], "wb");
   if (!buttons) fail("Can't read the buttons", argv[2]);
   if (!out) fail("Can't write the frames", argv[3]);
-  const char *words = argc >= 5 ? argv[4] : "";
-  memcpy(dp_start_point((uint32_t)strlen(words)), words, strlen(words));
+  kit_host_start_point(argc >= 5 ? argv[4] : "");
   FILE *heard = argc == 6 ? fopen(argv[5], "wb") : NULL;
   if (argc == 6 && !heard) fail("Can't write the sound", argv[5]);
   dp_start();
+  if (STOPPED()) stop();
+  // what the game asked of its disc as it started, before its first frame, as the page gives it (kit/c/game.js)
+  if (!sectors()) stop();
   // the samples a frame holds, as proof.js counts them
   const double step = CONSOLE_SOUND_RATE * ((double)CONSOLE_FRAME_TICKS / CONSOLE_CLOCK);
   long long played = 0;
   unsigned long held;
-  while (fscanf(buttons, "%lu", &held) == 1) {
-    dp_step((uint32_t)held);
-    // a game paused partway through its frame has what it waited for at once here: the same frame goes on (kit_pause)
-    while (kit_frame_paused()) dp_step((uint32_t)held);
+  long long again = 0;
+  char line[256];
+  while (fgets(line, sizeof line, buttons)) {
+    int x = 0, y = 0, said = sscanf(line, "%lu %d %d", &held, &x, &y);
+    if (said < 1) continue;
+    // where the touched screen is touched, or that it isn't, said before each frame as the page says it (kit/c/game.js)
+    if (said == 3) dp_touch(x, y, 1);
+    else dp_touch(0, 0, 0);
+    // a game paused partway through its frame has what it waited for at once here: the same frame goes on (host.h)
+    // or, with a disc, once its sectors have been read from the file
+    int went = kit_host_frame((uint32_t)held, disc ? answer : NULL, NULL);
+    if (went < 0 || !sectors() || STOPPED()) stop();
+    again += went;
     if (heard) {
       int count = (int)(floor_of((double)(played + 1) * step) - floor_of((double)played * step)), max = dp_sound_render_max();
       played++;
       for (int done = 0; done < count;) {
         int now = count - done < max ? count - done : max;
         const float *s = dp_sound_render(now);
+        if (STOPPED()) stop();
         for (int i = 0; i < now; i++) {
           for (int side = 0; side < 2; side++) {
             int n = (int)floor_of((double)s[side * max + i] * 512 + 0.5);
@@ -106,6 +127,7 @@ int main(int argc, char **argv) {
       }
     }
     const uint32_t *frame = dp_draw();
+    if (STOPPED()) stop();
     int width = dp_width(), height = dp_height();
     put32(out, (uint32_t)width);
     put32(out, (uint32_t)height);
@@ -114,5 +136,9 @@ int main(int argc, char **argv) {
   fclose(buttons);
   fclose(out);
   if (heard) fclose(heard);
+  // what the tests read: how often a frame went on after a pause, and how often the save memory was kept
+  printf("%lld frames went on after a pause, the save was kept %lu times\n", again, (unsigned long)kit_host_saves());
+  // a save that couldn't be kept is said, as nothing a frame shows would say it
+  if (kit_host_problem()) stop();
   return 0;
 }

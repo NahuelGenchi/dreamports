@@ -4,6 +4,7 @@
 
 typedef s32 (*SensorFunc)(s32 pos, s32 other, u32 layer, u8 *outRotation);
 s32 PlayerSensorCast(s32 pos, s32 other, s32 layer, s32 step, u8 *outRotation, SensorFunc func);
+s32 GetTileWidthAndRotation(s32 x, s32 y, u32 layerAndFlags, u8 *outRotation);
 void PlayerFloorCollisionUp(struct StagePlayer *p);
 void PlayerFloorCollisionRight(struct StagePlayer *p);
 void PlayerFloorCollisionLeft(struct StagePlayer *p);
@@ -344,6 +345,265 @@ void PlayerFloorCollisionDown(struct StagePlayer *p) {
       turned = -turned;
       rot = turned >> 24;
       p->unk14 = rot - 64;
+    }
+  }
+}
+
+/** PlayerFloorCollisionUp, 0x08043544: the same with the player turned upside down, on a ceiling: the ceiling over
+ *  its two feet, stood on, turned as it is there, or let go of when it rises away further than the player runs in a
+ *  frame. */
+void PlayerFloorCollisionUp(struct StagePlayer *p) {
+  s32 x = p->x;
+  s32 y = p->y;
+  u32 layer = p->unk27;
+  s32 py = y >> 8;
+  s32 first, second, nearest;
+  // the floor's turn found, and then the player's, in the registers the original's compiler kept them in
+#ifdef MATCHING
+  register u32 found asm("r0");
+  register u32 rot asm("r1");
+#else
+  u32 found;
+  u32 rot;
+#endif
+
+  first = PlayerSensorCast(py - p->unkF, (x >>= 8) + (2 + p->unkE), layer, -8, &p->unk18, CODE(GetTileHeightAndRotation));
+
+  py -= p->unkF;
+  x -= 2;
+  x -= p->unkE;
+  second = PlayerSensorCast(py, x, layer, -8, &p->unk19, CODE(GetTileHeightAndRotation));
+
+  nearest = second;
+  if (second > first) {
+    nearest = first;
+  }
+
+  if (nearest != 0) {
+    if (nearest < 0) {
+      if (nearest < -11) {
+        return;
+      }
+      y -= nearest << 8;
+      if (first < second) {
+        found = p->unk18;
+      } else {
+        found = p->unk19;
+      }
+    } else {
+      s32 speed = p->speedAirX;
+      if (speed < 0) {
+        speed = -speed;
+      }
+      speed = (speed >> 8) + 3;
+      if (speed > 11) {
+        speed = 11;
+      }
+
+      if (nearest <= speed) {
+        y -= nearest << 8;
+        if (first < second) {
+          found = p->unk18;
+        } else {
+          found = p->unk19;
+        }
+      } else {
+        p->moveState |= 2;
+        p->moveState &= ~0x20;
+        return;
+      }
+    }
+  } else {
+    if (first < second) {
+      found = p->unk18;
+    } else {
+      found = p->unk19;
+    }
+  }
+
+  rot = found;
+  p->y = y;
+  if (!(rot & 1)) {
+    p->unk14 = rot;
+    if (gStageFlags & 0x80) {
+      rot = p->unk14;
+      found = (rot + 64) << 24;
+      found = -found;
+      rot = found >> 24;
+      found = rot - 64;
+      p->unk14 = found;
+    }
+  }
+}
+
+/** PlayerFloorCollisionRight, 0x08043654: the same with the player turned onto a wall to its left: the wall at its
+ *  two feet across, stood on, or let go of when it falls away further than the player falls in a frame. */
+void PlayerFloorCollisionRight(struct StagePlayer *p) {
+  s32 x = p->x;
+  s32 y = p->y;
+  u32 layer = p->unk27;
+  s32 px = x >> 8;
+  s32 first, second, nearest;
+  // the floor's turn found, and then the player's, in the registers the original's compiler kept them in
+#ifdef MATCHING
+  register u32 found asm("r0");
+  register u32 rot asm("r1");
+#else
+  u32 found;
+  u32 rot;
+#endif
+
+  first = PlayerSensorCast(px - p->unkF, (y >>= 8) - (2 + p->unkE), layer, -8, &p->unk18, CODE(GetTileWidthAndRotation));
+
+  px -= p->unkF;
+  y += 2;
+  y += p->unkE;
+  second = PlayerSensorCast(px, y, layer, -8, &p->unk19, CODE(GetTileWidthAndRotation));
+
+  nearest = second;
+  if (second > first) {
+    nearest = first;
+  }
+
+  if (nearest != 0) {
+    if (nearest < 0) {
+      if (nearest < -11) {
+        return;
+      }
+      x -= nearest << 8;
+      if (first < second) {
+        found = p->unk18;
+      } else {
+        found = p->unk19;
+      }
+    } else {
+      s32 speed = p->speedAirY;
+      if (speed < 0) {
+        speed = -speed;
+      }
+      speed = (speed >> 8) + 3;
+      if (speed > 11) {
+        speed = 11;
+      }
+
+      if (nearest <= speed) {
+        x -= nearest << 8;
+        if (first < second) {
+          found = p->unk18;
+        } else {
+          found = p->unk19;
+        }
+      } else {
+        p->moveState |= 2;
+        p->moveState &= ~0x20;
+        return;
+      }
+    }
+  } else {
+    if (first < second) {
+      found = p->unk18;
+    } else {
+      found = p->unk19;
+    }
+  }
+
+  rot = found;
+  p->x = x;
+  if (!(rot & 1)) {
+    p->unk14 = rot;
+    if (gStageFlags & 0x80) {
+      rot = p->unk14;
+      found = (rot + 64) << 24;
+      found = -found;
+      rot = found >> 24;
+      found = rot - 64;
+      p->unk14 = found;
+    }
+  }
+}
+
+/** PlayerFloorCollisionLeft, 0x08043764: the same with the player turned onto a wall to its right: the
+ *  wall at its two feet across, stood on, or let go of when it falls away further than the player falls in a frame. */
+void PlayerFloorCollisionLeft(struct StagePlayer *p) {
+  s32 x = p->x;
+  s32 y = p->y;
+  u32 layer = p->unk27;
+  s32 px = x >> 8;
+  s32 first, second, nearest;
+  // the floor's turn found, and then the player's, in the registers the original's compiler kept them in
+#ifdef MATCHING
+  register u32 found asm("r0");
+  register u32 rot asm("r1");
+#else
+  u32 found;
+  u32 rot;
+#endif
+
+  first = PlayerSensorCast(px + p->unkF, (y >>= 8) + (2 + p->unkE), layer, 8, &p->unk18, CODE(GetTileWidthAndRotation));
+
+  px += p->unkF;
+  y -= 2;
+  y -= p->unkE;
+  second = PlayerSensorCast(px, y, layer, 8, &p->unk19, CODE(GetTileWidthAndRotation));
+
+  nearest = second;
+  if (second > first) {
+    nearest = first;
+  }
+
+  if (nearest != 0) {
+    if (nearest < 0) {
+      if (nearest < -11) {
+        return;
+      }
+      x += nearest << 8;
+      if (first < second) {
+        found = p->unk18;
+      } else {
+        found = p->unk19;
+      }
+    } else {
+      s32 speed = p->speedAirY;
+      if (speed < 0) {
+        speed = -speed;
+      }
+      speed = (speed >> 8) + 3;
+      if (speed > 11) {
+        speed = 11;
+      }
+
+      if (nearest <= speed) {
+        x += nearest << 8;
+        if (first < second) {
+          found = p->unk18;
+        } else {
+          found = p->unk19;
+        }
+      } else {
+        p->moveState |= 2;
+        p->moveState &= ~0x20;
+        return;
+      }
+    }
+  } else {
+    if (first < second) {
+      found = p->unk18;
+    } else {
+      found = p->unk19;
+    }
+  }
+
+  rot = found;
+  p->x = x;
+  if (!(rot & 1)) {
+    p->unk14 = rot;
+    if (gStageFlags & 0x80) {
+      rot = p->unk14;
+      found = (rot + 64) << 24;
+      found = -found;
+      rot = found >> 24;
+      found = rot - 64;
+      p->unk14 = found;
     }
   }
 }

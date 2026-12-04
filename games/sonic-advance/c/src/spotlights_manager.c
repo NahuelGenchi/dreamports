@@ -2,6 +2,7 @@
 // go once the player is past them.
 #include "core.h"
 #include "spotlight.h"
+#include "secret_base.h"
 #include "stage.h"
 #include "stage_init.h"
 #include "task.h"
@@ -18,6 +19,48 @@ struct SpotlightsManager {
 };
 
 void Task_801796C(void);
+void Task_SpotlightsManagerMain(void);
+void TaskDestructor_SpotlightsManager(struct Task *t);
+
+/** CreateSpotlightsManager, 0x080177B4: Secret Base act 1's two beams and the dark around them, unless the player
+ *  starts past where they fade, from a checkpoint. It says whether it made them. */
+bool32 CreateSpotlightsManager(void) {
+  if (gStagePlayer.spawnX > SPOTLIGHTS_FADE_X) {
+    return FALSE;
+  } else {
+    struct Task *t = TaskCreate(CODE(Task_SpotlightsManagerMain), sizeof(struct SpotlightsManager), 0x2000, 0,
+                                CODE(TaskDestructor_SpotlightsManager));
+    struct SpotlightsManager *manager = TASK_DATA(t);
+    struct SpotlightBeam *beam;
+
+    manager->qBlend = 0x1000;
+
+    manager->beamA = CreateSpotlightBeamTask();
+    beam = TASK_DATA(manager->beamA);
+    beam->unk6 = 60;
+    beam->unk8 = 200;
+    beam->unk0 = 0;
+    beam->unk2 = 0x40;
+    beam->unk4 = 0x800;
+    beam->bg = 2;
+    beam->unkB = 0x20;
+
+    manager->beamB = CreateSpotlightBeamTask();
+    beam = TASK_DATA(manager->beamB);
+    beam->unk6 = 200;
+    beam->unk8 = 240;
+    beam->unk0 = 0;
+    beam->unk2 = 8;
+    beam->unk4 = 0x400;
+    beam->bg = 3;
+    beam->unkB = 0x10;
+
+    // darken everything but the backdrop where the windows don't light it
+    gBldRegs.bldCnt = 0x3FDF;
+    gBldRegs.bldY = manager->qBlend >> 8;
+  }
+  return TRUE;
+}
 
 /** 0x08017874, Task_SpotlightsManagerMain: the two windows on, lit inside and dark outside, the dark coming in by a
  *  quarter a frame to half, until the player passes the beams, when they fade, or dies or the stage ends them, when

@@ -10,7 +10,7 @@ struct Task *CreateStageUI(void);
 void StageSetupMultiplayerRings(void);
 void CreateStageRingsManager(void);
 void CreateEntitiesManager(void);
-u32 CheckEmeraldFlag(void);
+bool32 CreateSpotlightsManager(void);
 void StageInitCollectRings(void);
 void StageInitMultiplayerA(void);
 void StageInitMultiplayerB(void);
@@ -412,7 +412,7 @@ void StageInit(void) {
 
   if (gGameMode != 6) {
     CALL(gUnknown_084A6A18[gCurrentLevel])();
-    if (gCurrentLevel == 2 && CheckEmeraldFlag() != 0) {
+    if (gCurrentLevel == 2 && CreateSpotlightsManager() != 0) {
       ((u8 *)TASK_DATA(uiTask))[0x27] = 1;
     }
   } else {

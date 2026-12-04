@@ -58,7 +58,7 @@ export async function strictCheck(mainC, frames, work, log = console.log) {
   mkdirSync(work, { recursive: true });
   const kit = cKit('ps2'), program = join(work, 'game'), pictures = join(work, 'pictures.raw'), dump = join(work, 'dump.gs');
   const wrapped = ['gs_write', 'gs_image', 'gs_screen', 'gs_read_image'].map(name => `-Wl,--wrap=${name}`);
-  buildNative([...kit.native.filter(file => !file.endsWith('native.c')), NATIVE, mainC, ...wrapped, '-lm'], program, { folders: kit.folders });
+  buildNative([...kit.kitAlone, NATIVE, mainC, ...wrapped, '-lm'], program, { folders: kit.folders });
   // one frame more than is compared, as the replay saves a frame's picture at the V-blank after it
   const run = spawnSync(program, [String(frames + 1), pictures, dump, join(work, 'screen.raw')], { encoding: 'utf8' });
   if (run.status !== 0) throw new Error(`The Dreamport didn't run here: ${(run.stderr || run.stdout).trim()}`);

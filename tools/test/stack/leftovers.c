@@ -22,6 +22,18 @@ extern int gWider[6], gWide[6], gFour[4];
 extern struct Box gBox;
 // what Top finds from its own frame's start up, and a value it keeps across its call
 extern int gTop, gTopLeft[6];
+// the two words Twice may keep the address of, and what it left (#2216)
+extern int gTwiceA, gTwiceB, gTwiceLeft[6];
+// a struct of the program's own with a 16-bit field 6 bytes in, as a task's own memory is named, the pointer to it the
+// program keeps in memory, what Data saw of the field and what it left (#2218)
+struct Slot { unsigned short parent, prev, next, data; };
+extern struct Slot gSlotOwn, *gSlot;
+extern int gSlotSeen, gSlotLeft[6];
+// the field through a macro, as a game reads a task's through one
+#define DATA_OF(slot) ((slot)->data)
+// what Probe gives back, and what Sense left on the stack, as Low finds it (#2224)
+extern int gProbe, gSenseLeft[6];
+typedef int (*Probe_)(int pos, int other, int layer, unsigned char *out);
 
 void Inner(void);
 void Push(void);
@@ -256,8 +268,103 @@ void Wider(void) {
   gWider[5] = f;
 }
 
-/** Params, 0x08000C80: Hold, Field, Pick, Spare and Wider, each but the last followed by a look at what it left, for
- *  Main, which has no room for more. */
+/** Twice, 0x08000D00: keeps an address it sets in one of two places, by the seed, across its call, in a register Deep
+ *  saves, so the register holds the local wherever every place that can have set it last is one of its = (#2216). */
+void Twice(void) {
+  int *twice = &gTwiceA;
+  if (gSeed & 1) twice = &gTwiceB;
+  Deep();
+  *twice = 4;
+}
+
+/** Data, 0x08000D40: keeps the 16-bit field it reads through the pointer in memory across its call, in a register Deep
+ *  saves, where no local of a word holds it, so only the C's read of the field says what the register holds (#2218). */
+void Data(void) {
+  unsigned short data = DATA_OF(gSlot);
+  Deep();
+  gSlotSeen = data;
+}
+
+/** Probe, 0x08000E00: gProbe, with a number where it's handed a place for one. */
+int Probe(int pos, int other, int layer, unsigned char *out) {
+  *out = 1;
+  return gProbe;
+}
+
+/** Sense, 0x08000E40: up to three probes, each a step further on or back, keeping seven numbers across their calls,
+ *  so the console's compiler has no register left for offset and gives it a word of the frame. It stores it there where
+ *  offset is read after another probe, and where it's read once, by the call that follows, it keeps it in a register
+ *  and leaves the frame's word as it was (#2224). */
+int Sense(int pos, int other, int layer, int step, unsigned char *out, Probe_ probe) {
+  unsigned char box[4];
+  unsigned char *found;
+  int result;
+  int offset;
+  if (out == 0) out = box;
+  found = &box[0];
+  found++;
+  result = probe(pos, other, layer, found);
+  if (result == 0) {
+    result = probe(pos + step, other, layer, found);
+    if (result == 0) {
+      offset = step * 2;
+      result = probe(pos + offset, other, layer, found);
+      *out = *found;
+      out[1] = 0;
+      return step > 0 ? result - pos % 8u : result + pos % 8u;
+    }
+    *out = *found;
+    out[1] = 0;
+    return step > 0 ? result - 8 - pos % 8u : result + 8 + pos % 8u;
+  } else if (result == 8) {
+    *out = *found;
+    offset = -step;
+    result = probe(pos + offset, other, layer, found);
+    if (result == 8) {
+      *out = *found;
+      offset -= step;
+      result = probe(pos + offset, other, layer, found);
+      *out = *found;
+      out[1] = 0;
+      return step > 0 ? result - 16 - pos % 8u : result + 16 + pos % 8u;
+    }
+    *out = *found;
+    out[1] = 0;
+    return step > 0 ? result - 24 - pos % 8u : result + 24 + pos % 8u;
+  }
+  *out = *found;
+  return step > 0 ? result - 32 - pos % 8u : result + 32 + pos % 8u;
+}
+
+/** Low, 0x08001080: six words of its stack with one set, as Look, from further down, where Sense kept its frame. */
+void Low(int *out) {
+  struct { int word[13]; } low;
+  low.word[0] = 5;
+  Take((struct Left *)&low.word[0], out);
+}
+
+/** Senses, 0x080010C0: Sense the way that stores offset in its frame, then the way that keeps it in a register,
+ *  followed by a look at what they left, where the first one's offset is still there. */
+void Senses(void) {
+  gProbe = 8;
+  Sense(1, 2, 3, 5, (unsigned char *)0, Probe);
+  gProbe = 0;
+  Sense(1, 2, 3, 5, (unsigned char *)0, Probe);
+  Low(gSenseLeft);
+}
+
+/** Slots, 0x08000D80: sets the program's own slot's field and the pointer to it in memory, then Data, followed by a
+ *  look at what it left, and Senses, for Params, which has no room for more. */
+void Slots(void) {
+  gSlotOwn.data = 0x2218;
+  gSlot = &gSlotOwn;
+  Data();
+  Look(gSlotLeft);
+  Senses();
+}
+
+/** Params, 0x08000C80: Hold, Field, Pick, Spare, Twice, Slots and Wider, each but the last two followed by a look at
+ *  what it left, for Main, which has no room for more. */
 void Params(void) {
   Hold(&gHeld);
   Look(gHoldLeft);
@@ -267,6 +374,9 @@ void Params(void) {
   Look(gPickLeft);
   Spare(gSeed, 3, &gSpared);
   Look(gSpareLeft);
+  Twice();
+  Look(gTwiceLeft);
+  Slots();
   Wider();
 }
 

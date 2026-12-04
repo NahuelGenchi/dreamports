@@ -22,6 +22,15 @@ int Div(int num, int denom);
 #define MAX_DEFEAT_CHAIN 4
 // how many animals a zone has, freed in turn
 #define ANIMALS_PER_ZONE 3
+// how long a score rises, a pixel a frame, and then how long it stays
+#define DEFEAT_SCORE_RISE 60
+#define DEFEAT_SCORE_HOLD 30
+// a freed animal's fall, the jump it makes from the ground, and how fast a hopping one goes back once it has landed
+#define ANIMAL_GRAVITY 0x30
+#define ANIMAL_JUMP_SPEED 0x400
+#define ANIMAL_HOP_SPEED 0x200
+// how far off the screen a freed animal goes before it's gone
+#define IS_ANIMAL_OUT_OF_CAM_RANGE(x, y) ((x) < -32 || (x) > 240 + 32 || (y) + 32 < 0 || (y) > 160 + 32)
 
 /** An enemy's task, as far as every enemy's is the same: its entity, then its sprite. */
 struct EntityShared {
@@ -29,10 +38,10 @@ struct EntityShared {
   /* 0x0C */ struct Sprite s;
 };
 
-/** The points a beaten enemy shows: their sprite and how long they've been up. */
+/** The points a beaten enemy shows: their sprite and how long they've been up, or how far they've risen. */
 struct DefeatScore {
   /* 0x00 */ struct Sprite s;
-  /* 0x30 */ u16 timer;
+  /* 0x30 */ s16 timer;
 };
 
 // what the table of animals says of each: where its tiles are, in tiles, its animation and variant, and how it leaves
@@ -47,15 +56,16 @@ struct AnimalInit {
   /* 0x10 */ s32 y;
 };
 
-/** An animal that hops away: its sprite, where it is in 1/256 pixels, how fast it goes, and its bounce. */
+/** An animal that hops away: its sprite, where it is in 1/256 pixels, how fast it goes, whether it has landed yet,
+ *  and how many frames it flies before it looks for the ground. */
 struct AnimalHopping {
   /* 0x00 */ struct Sprite s;
   /* 0x30 */ s32 qX;
   /* 0x34 */ s32 qY;
   /* 0x38 */ s16 speedX;
   /* 0x3A */ s16 speedY;
-  /* 0x3C */ u8 landed;
-  /* 0x3D */ u8 gravity;
+  /* 0x3C */ s8 landed;
+  /* 0x3D */ u8 airTime;
 };
 
 /** An animal that flies away: its sprite, where it is in 1/256 pixels, how fast it goes, and which way. */
@@ -67,21 +77,25 @@ struct AnimalFlying {
   /* 0x3A */ u8 rising;
 };
 
-/** An animal that jumps on the spot first: its sprite, where it is in 1/256 pixels, how fast it goes, and its fall. */
+/** An animal that jumps on the spot first: its sprite, where it is in 1/256 pixels, how fast it goes, and how many
+ *  frames it flies before it looks for the ground. */
 struct AnimalJumping {
   /* 0x00 */ struct Sprite s;
   /* 0x30 */ s32 qX;
   /* 0x34 */ s32 qY;
   /* 0x38 */ s16 speedX;
   /* 0x3A */ s16 speedY;
-  /* 0x3C */ u8 gravity;
+  /* 0x3C */ u8 airTime;
 };
 
 extern const s32 gUnknown_08681154[][ANIMALS_PER_ZONE][ANIMAL_VALUES];   // each zone's animals
 extern const u16 gUnknown_080B82BC[];                                   // the points of each enemy in a run
 
+s32 EntitySensorCast(s32 pos, s32 other, s32 layer, s32 step, u8 *outRotation,
+                     s32 (*func)(s32 pos, s32 other, u32 layer, u8 *outRotation));
 void Task_DustCloud(void);
 void Task_DefeatScore(void);
+void Task_CreateEnemyDefeatScore_Hold(void);
 void TaskDestructor_DefeatScore(struct Task *t);
 void Task_AnimalHopping(void);
 void Task_AnimalFlying(void);
@@ -141,6 +155,63 @@ void CreateDefeatScore(s16 x, s16 y) {
   UpdateSpriteAnimation(s);
 }
 
+/** Task_DefeatScore, 0x08012790: a frame of the points rising, a pixel a frame, drawn where they are against the
+ *  camera; after a second they stay where they have risen to. */
+void Task_DefeatScore(void) {
+  struct DefeatScore *score = TASK_DATA(gCurTask);
+  struct Sprite *s = &score->s;
+  s16 x = s->x;
+  s16 y = s->y;
+
+  score->timer++;
+
+  s->x -= gStageCamera.x;
+  s->y -= gStageCamera.y + score->timer;
+
+  if (score->timer >= DEFEAT_SCORE_RISE) {
+    gCurTask->main = CODE(Task_CreateEnemyDefeatScore_Hold);
+
+    DisplaySprite(s);
+    s->x = x;
+    s->y = y - score->timer;
+    score->timer = 0;
+  } else {
+    DisplaySprite(s);
+    s->x = x;
+    s->y = y;
+  }
+}
+
+/** Task_CreateEnemyDefeatScore_Hold, 0x080127FC: a frame of the points staying where they rose to, drawn against the
+ *  camera, gone after half a second. */
+void Task_CreateEnemyDefeatScore_Hold(void) {
+  struct DefeatScore *score = TASK_DATA(gCurTask);
+  struct Sprite *s = &score->s;
+  s16 x = s->x;
+  s16 y = s->y;
+
+  s->x -= gStageCamera.x;
+  s->y -= gStageCamera.y;
+
+  score->timer++;
+
+  if (score->timer > DEFEAT_SCORE_HOLD) {
+    TaskDestroy(gCurTask);
+  } else {
+    s->x = x - gStageCamera.x;
+    s->y = y - gStageCamera.y;
+    DisplaySprite(s);
+    s->x = x;
+    s->y = y;
+  }
+}
+
+/** TaskDestructor_DefeatScore, 0x08012860: the points gone, their tiles given back. */
+void TaskDestructor_DefeatScore(struct Task *t) {
+  struct DefeatScore *score = TASK_DATA(t);
+  VramFree(score->s.graphics.dest);
+}
+
 /** CreateDustCloud, 0x0801FEA0: the cloud a beaten enemy leaves, at a place. */
 void CreateDustCloud(s16 x, s16 y) {
   struct Task *t = TaskCreate(CODE(Task_DustCloud), sizeof(struct Sprite), 0x2000, 0, NULL);
@@ -159,6 +230,29 @@ void CreateDustCloud(s16 x, s16 y) {
   s->animSpeed = SPRITE_ANIM_SPEED_1;
   s->palId = 0;
   s->frameFlags = SPRITE_PRIORITY(2);
+}
+
+/** Task_DustCloud, 0x0801FF40: a frame of the dust cloud, drawn against the camera, gone when its animation ends.
+ *  That frame it's drawn once more after its task is gone, as in the original. */
+void Task_DustCloud(void) {
+  struct Sprite *s = TASK_DATA(gCurTask);
+  s16 x, y;
+
+  x = s->x;
+  y = s->y;
+
+  s->x -= gStageCamera.x;
+  s->y -= gStageCamera.y;
+
+  if (UpdateSpriteAnimation(s) == 0) {
+    DisplaySprite(s);
+    TaskDestroy(gCurTask);
+  }
+
+  DisplaySprite(s);
+
+  s->x = x;
+  s->y = y;
 }
 
 /** CreateAnimalFlying, 0x08054460: a freed animal that flies away, at two and a quarter pixels a frame. */
@@ -198,7 +292,7 @@ void CreateAnimalHopping(struct AnimalInit *init) {
   animal->speedX = 1;
   animal->speedY = -0x400;
   animal->landed = 0;
-  animal->gravity = 42;
+  animal->airTime = 42;
 
   s->x = init->x;
   s->y = init->y;
@@ -215,6 +309,46 @@ void CreateAnimalHopping(struct AnimalInit *init) {
   s->frameFlags = SPRITE_PRIORITY(2);
 }
 
+/** Task_AnimalHopping, 0x080546C4: a frame of a hopping animal: it falls, and once its first frames in the air are
+ *  over, it jumps again from the ground it meets, the first time turning to hop back the other way. Off the screen it
+ *  goes. */
+void Task_AnimalHopping(void) {
+  struct AnimalHopping *animal = TASK_DATA(gCurTask);
+  struct Sprite *s = &animal->s;
+  s32 y;
+
+  animal->speedY += ANIMAL_GRAVITY;
+  y = animal->qY + animal->speedY;
+  animal->qY = y;
+  animal->qX += animal->speedX;
+
+  if (animal->airTime > 0) {
+    animal->airTime--;
+  } else {
+    s32 groundY = y + (EntitySensorCast(animal->qY >> 8, animal->qX >> 8, 1, 8, NULL, CODE(GetTileHeightAndRotation)) << 8);
+
+    if (groundY <= animal->qY) {
+      animal->speedY = -ANIMAL_JUMP_SPEED;
+      animal->qY = groundY;
+      if (animal->landed == FALSE) {
+        animal->speedX = -ANIMAL_HOP_SPEED;
+      }
+      animal->landed = TRUE;
+    }
+  }
+
+  s->x = (animal->qX >> 8) - gStageCamera.x;
+  s->y = (animal->qY >> 8) - gStageCamera.y;
+
+  if (IS_ANIMAL_OUT_OF_CAM_RANGE(s->x, s->y)) {
+    TaskDestroy(gCurTask);
+    return;
+  }
+
+  UpdateSpriteAnimation(s);
+  DisplaySprite(s);
+}
+
 /** CreateAnimalJumping, 0x080547A8: a freed animal that jumps where it is first, thrown up at four pixels a frame. */
 void CreateAnimalJumping(struct AnimalInit *init) {
   struct Task *t = TaskCreate(CODE(Task_AnimalJumping), sizeof(struct AnimalJumping), 0x2000, 0, NULL);
@@ -225,7 +359,7 @@ void CreateAnimalJumping(struct AnimalInit *init) {
   animal->qY = init->y << 8;
   animal->speedX = 0;
   animal->speedY = -0x400;
-  animal->gravity = 42;
+  animal->airTime = 42;
 
   s->x = init->x;
   s->y = init->y;
@@ -240,6 +374,41 @@ void CreateAnimalJumping(struct AnimalInit *init) {
   s->animSpeed = SPRITE_ANIM_SPEED_1;
   s->palId = 0;
   s->frameFlags = SPRITE_PRIORITY(2);
+}
+
+/** Task_AnimalJumping, 0x08054858: a frame of an animal that jumps where it is: it falls, and once its first frames
+ *  in the air are over, it stops on the ground it meets. Off the screen it goes. */
+void Task_AnimalJumping(void) {
+  struct AnimalJumping *animal = TASK_DATA(gCurTask);
+  struct Sprite *s = &animal->s;
+  s32 y;
+
+  animal->speedY += ANIMAL_GRAVITY;
+  y = animal->qY + animal->speedY;
+  animal->qY = y;
+  animal->qX += animal->speedX;
+
+  if (animal->airTime > 0) {
+    animal->airTime--;
+  } else {
+    s32 groundY = y + (EntitySensorCast(animal->qY >> 8, animal->qX >> 8, 1, 8, NULL, CODE(GetTileHeightAndRotation)) << 8);
+
+    if (groundY <= animal->qY) {
+      animal->speedY = 0;
+      animal->qY = groundY;
+    }
+  }
+
+  s->x = (animal->qX >> 8) - gStageCamera.x;
+  s->y = (animal->qY >> 8) - gStageCamera.y;
+
+  if (IS_ANIMAL_OUT_OF_CAM_RANGE(s->x, s->y)) {
+    TaskDestroy(gCurTask);
+    return;
+  }
+
+  UpdateSpriteAnimation(s);
+  DisplaySprite(s);
 }
 
 // the animal that's next in the zone the level is in, two acts to a zone

@@ -70,6 +70,7 @@ on:
       - 'tools/lib/read-copy.mjs'
       - 'tools/lib/taking.mjs'
       - 'tools/lib/wasm-fold.mjs'
+      - 'tools/lib/wasm2c.mjs'
       - 'tools/libretro/build.mjs'
       - 'tools/libretro/calls.h'
       - 'tools/libretro/held.h'
@@ -116,6 +117,7 @@ on:
       - 'tools/twin.mjs'
       - '!kit/c/**/*.md'
       - '!kit/c/**/LICENSE'
+      - '!kit/c/host*'
       - '!kit/c/minicoro.h'
       - '!kit/c/native.c'
   schedule:

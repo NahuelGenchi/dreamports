@@ -1,7 +1,9 @@
 // npm run test:sound-console: the GBA kit as the sound hardware of a game that runs the console's sound engine
 // itself (gba_sound_console, kit/gba/c/sound.c), with a program of the project's own (sound-console/game.c). What comes
 // out has to be what the registers and the FIFOs' samples make: FIFO A's level on both sides while it has samples,
-// silence in a frame with none, a square wave once one is started, and silence with the sound switched off.
+// silence in a frame with none, a square wave once one is started, and silence with the sound switched off. On the
+// kit's clock, each write to the chip's registers is heard from the mix's step its time falls in, so a square wave
+// started and stopped inside one frame sounds between the two writes, and only there.
 
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -56,6 +58,11 @@ const square = frame();
 check(swing(square.left) > 0.1 && swing(square.right) > 0.1, `a square wave the game starts through the chip's registers sounds: a swing of ${swing(square.left).toFixed(3)}`);
 const off = frame();
 check(swing(off.left.slice(8)) === 0 && swing(off.right.slice(8)) === 0, 'and with the sound switched off it stops');
+// the frame's first sample is the mix's step at `from`, and each one after it the next step
+const timed = frame(), on = side => side.slice(400, 700), before = side => side.slice(0, 400), after = side => side.slice(700);
+check(swing(before(timed.left)) === 0 && swing(before(timed.right)) === 0, "on the kit's clock, a square wave started at a step's time is silent before that step");
+check(swing(on(timed.left)) > 0.1 && swing(on(timed.right)) > 0.1, `sounds from it until the step its stop falls in: a swing of ${swing(on(timed.left)).toFixed(3)}`);
+check(swing(after(timed.left)) === 0 && swing(after(timed.right)) === 0, 'and is silent from that step on');
 
 if (failed) {
   console.log(`${failed} failed.`);

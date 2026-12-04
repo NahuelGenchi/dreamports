@@ -42,7 +42,7 @@ const { elf, labels, functions } = madeUpElf();
 const game = readFileSync(GAME, 'utf8');
 const sizes = new Map(functions.map(f => [f.address, f.size]));
 const named = new Map(['values', 'buffer', 'functions', 'mode'].map(name => [name, labels[name]]));
-const TWINS = ['sum', 'fill', 'lookup', 'twice', 'wide', 'scale', 'eight', 'copy16', 'biggest', 'likely', 'pick', 'hardware', 'shine', 'ten', 'moded', 'game_main', 'kernel', 'misaligned', 'vu0'];
+const TWINS = ['sum', 'fill', 'lookup', 'twice', 'wide', 'scale', 'eight', 'copy16', 'biggest', 'likely', 'pick', 'hardware', 'shine', 'ten', 'moded', 'game_main', 'kernel', 'misaligned', 'vu0', 'highest', 'first', 'run'];
 
 console.log('The twins name the program\'s functions:');
 {
@@ -134,6 +134,9 @@ try {
   await wrong('hardware', [['0x12000070', '0x12000074']], 'differs', 'a register of the GS four bytes off', /in the GS's registers/);
   await wrong('shine', [['  return 1;\n}\n\n/** 0x001001F0', '  for (;;) {}\n  return 1;\n}\n\n/** 0x001001F0']], 'never', 'a twin that never comes back is stopped after its second', /was still going after 1 second/);
   await wrong('shine', [['/** 0x001001E8', 'struct pair { int a, b; };\n\n/** 0x001001E8'], ['int shine(int a) {', 'int shine(struct pair a) {']], 'unchecked', 'a twin that takes a struct as it is isn\'t called, and says so', /no register carries/);
+  await wrong('highest', [['a >>= 1) place++;', 'a >>= 1) place = place < 2 ? place + 1 : place;']], 'differs', 'a loop that ends with a branch likely, its count stopped at 2');
+  await wrong('first', [['at == 0 ? 7 : *at', 'at == 0 ? 8 : *at']], 'differs', 'a pointer to nothing given another value', /first\(0x00000000\)/);
+  await wrong('run', [['return to;', 'return (unsigned *)from == to ? to + 1 : to;']], 'differs', 'a run copied onto itself said to end a word later');
   await wrong('twice', [['return sum(a, a);', 'extern int nowhere(int);\n  return nowhere(a);']], 'unchecked', 'a twin that calls what nothing built is the twin of', /nowhere, which nothing built is the twin of/);
 
   console.log('From memories of play:');
@@ -188,10 +191,10 @@ try {
     let run = dp('rom', copy);
     check(run.status === 0 && run.out.includes(NAME), 'rom knows the program\'s copy');
     run = dp('codemap', NAME);
-    check(run.status === 0 && /22 functions/.test(run.out), `its code map is made from the copy: ${run.out.trim().split('\n').at(-1)}`);
-    run = dp('twin', VERSION, '--calls', '200');
-    check(run.status === 0 && /17 of 19 functions left the same memory/.test(run.out) && /16 of those 17 took every path/.test(run.out), `every twin of the version is checked, and it ends with 0: ${run.out.trim().split('\n').slice(-2).join(' ')}`);
-    check((run.out.match(/The same memory/g) ?? []).length === 17 && (run.out.match(/Not checked/g) ?? []).length === 2, 'a line for each twin');
+    check(run.status === 0 && /25 functions/.test(run.out), `its code map is made from the copy: ${run.out.trim().split('\n').at(-1)}`);
+    run = dp('twin', VERSION, '--calls', String(CALLS));
+    check(run.status === 0 && /20 of 22 functions left the same memory/.test(run.out) && /19 of those 20 took every path/.test(run.out), `every twin of the version is checked, and it ends with 0: ${run.out.trim().split('\n').slice(-2).join(' ')}`);
+    check((run.out.match(/The same memory/g) ?? []).length === 20 && (run.out.match(/Not checked/g) ?? []).length === 2, 'a line for each twin');
     run = dp('twin', '--seed', '9', VERSION, 'func_00100158', '--calls', '200');
     check(run.status === 0 && /1 of 1 function left the same memory/.test(run.out), `one function, by its label, with an option before the version: ${run.out.trim().split('\n').at(-1)}`);
     run = dp('twin', NAME, 'lookup', '--calls', '200');
@@ -206,7 +209,7 @@ try {
     run = dp('proofs', VERSION, '--check');
     check(run.status === 0, `and its proof holds, the original's side read from the program twin kept: ${run.out.trim().split('\n').at(-1)}`);
     run = dp('proofs', VERSION);
-    check(run.status === 0 && /1 of 22 functions proven, 0 by the same bytes and 1 by the same memory/.test(run.out), `proofs says where the version stands: ${run.out.trim().split('\n')[0]}`);
+    check(run.status === 0 && /1 of 25 functions proven, 0 by the same bytes and 1 by the same memory/.test(run.out), `proofs says where the version stands: ${run.out.trim().split('\n')[0]}`);
     writeFileSync(join(gameFolder(VERSION), 'src', 'game.c'), game.replace('return a + b;', 'return a - b;'));
     run = dp('proofs', VERSION, '--check');
     check(run.status !== 0 && /sum/.test(run.out) && /changed/.test(run.out), `a twin changed since its proof makes the check fail: ${run.out.trim().split('\n').find(line => /sum/.test(line))}`);

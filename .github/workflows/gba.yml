@@ -14,6 +14,8 @@ name: Mac and Windows (Game Boy Advance)
 # And every computer builds agbcc, the console's compiler, from the same source with its own C compiler, Linux on an
 # Intel and on an ARM chip among them, and writes what it made of every C file it builds (npm run test:gba-same). A
 # last job finds every file the same on all of them: a proof made on one computer has to be one on every other.
+# And the kit in C is built for the computer and held to the same C as WebAssembly, every frame and sample (npm run
+# test:c-kit-computer), on Linux on an ARM chip and on the Mac, as Check holds it on an Intel one (#2199).
 # Nothing from any game's copy is needed, and nothing is sent anywhere.
 #
 # It isn't part of Check, as a Mac and Windows take longer to start and build. It runs on pull requests that touch
@@ -37,6 +39,8 @@ on:
       - '.npmrc'
       - 'kit/c/**'
       - 'kit/consoles.js'
+      - 'kit/copy/cd.js'
+      - 'kit/copy/disc.js'
       - 'kit/gba/**'
       - 'package-lock.json'
       - 'package.json'
@@ -65,6 +69,7 @@ on:
       - 'tools/lib/taking.mjs'
       - 'tools/lib/twin-calls.mjs'
       - 'tools/lib/twins.mjs'
+      - 'tools/lib/wasm2c.mjs'
       - 'tools/libraries.mjs'
       - 'tools/libretro/build.mjs'
       - 'tools/libretro/calls.h'
@@ -80,16 +85,37 @@ on:
       - 'tools/portmap.mjs'
       - 'tools/proofs.mjs'
       - 'tools/prove.mjs'
+      - 'tools/ps1/assemble.mjs'
       - 'tools/ps1/match.mjs'
+      - 'tools/read.mjs'
       - 'tools/ready.mjs'
       - 'tools/rom.mjs'
       - 'tools/setup.mjs'
       - 'tools/tasks.mjs'
+      - 'tools/test/c-kit-computer.mjs'
+      - 'tools/test/c-kit/both-ways.mjs'
+      - 'tools/test/c-kit/gba.mjs'
+      - 'tools/test/c-kit/songs.mjs'
       - 'tools/test/function-tasks.mjs'
       - 'tools/test/gba-same.mjs'
       - 'tools/test/libraries.mjs'
+      - 'tools/test/made-up-disc.mjs'
       - 'tools/test/made-up-game.c'
       - 'tools/test/made-up-game.mjs'
+      - 'tools/test/made-up-gb.c'
+      - 'tools/test/made-up-gb.mjs'
+      - 'tools/test/made-up-nds-bg.mjs'
+      - 'tools/test/made-up-nds-cart.mjs'
+      - 'tools/test/made-up-nds-dma.mjs'
+      - 'tools/test/made-up-nds-ipc.mjs'
+      - 'tools/test/made-up-nds-irq.mjs'
+      - 'tools/test/made-up-nds-math.mjs'
+      - 'tools/test/made-up-nds-obj.mjs'
+      - 'tools/test/made-up-nds.c'
+      - 'tools/test/made-up-nds.mjs'
+      - 'tools/test/made-up-nes.c'
+      - 'tools/test/made-up-nes.mjs'
+      - 'tools/test/made-up-ps1.mjs'
       - 'tools/test/match.mjs'
       - 'tools/test/match/**'
       - 'tools/test/part-tasks.mjs'
@@ -104,8 +130,6 @@ on:
       - 'tools/twin.mjs'
       - '!kit/c/**/*.md'
       - '!kit/c/**/LICENSE'
-      - '!kit/c/minicoro.h'
-      - '!kit/c/native.c'
   schedule:
     - cron: '47 6 * * 1'
   workflow_dispatch:
@@ -185,6 +209,15 @@ jobs:
           name: gba-same-linux-${{ matrix.arch }}
           path: gba-same-linux-${{ matrix.arch }}.json
           retention-days: 7
+      # The kit in C built for this computer, next to the same C as WebAssembly, on an ARM chip (#2199): a game that
+      # waits on a stack of its own, sums of products to their last bits, and the NES's and the Game Boy's kits. Check
+      # runs the same checks on an Intel chip, in test:c-kit.
+      - if: matrix.arch == 'arm64'
+        run: |
+          uname -sm
+          getconf PAGESIZE
+          cc --version | head -1
+          npm run test:c-kit-computer
 
   mac:
     name: Mac (Game Boy Advance)
@@ -222,6 +255,11 @@ jobs:
         with:
           path: .dreamports/binaryen/
           key: binaryen-${{ hashFiles('tools/lib/binaryen.mjs') }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.event_name != 'schedule'
+        with:
+          path: .dreamports/wasm2c/
+          key: wasm2c-${{ hashFiles('tools/lib/wasm2c.mjs') }}
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: github.event_name != 'schedule'
         with:
@@ -296,6 +334,11 @@ jobs:
           path: gba-same-mac-arm64.json
           retention-days: 7
 
+      # the kit in C built for this computer, next to the same C as WebAssembly, on Apple's chip, whose pages of
+      # memory are 16 KB (#2199)
+      - run: |
+          getconf PAGESIZE
+          npm run test:c-kit-computer
       - run: npm run test:match
       - run: npm run test:twin
       - run: npm run test:rebuild
@@ -326,6 +369,11 @@ jobs:
         with:
           path: .dreamports/binaryen/
           key: binaryen-${{ hashFiles('tools/lib/binaryen.mjs') }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.event_name != 'schedule'
+        with:
+          path: .dreamports/wasm2c/
+          key: wasm2c-${{ hashFiles('tools/lib/wasm2c.mjs') }}
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: github.event_name != 'schedule'
         with:
