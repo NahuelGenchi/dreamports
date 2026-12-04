@@ -453,6 +453,8 @@
     "TaskDestructor_DefeatScore": "08012861",
     "Task_AnimalHopping": "080546C5",
     "Task_AnimalFlying": "0805450D",
-    "Task_AnimalJumping": "08054859"
+    "Task_AnimalJumping": "08054859",
+    "Task_801E034": "0801E005",
+    "sa2__Task_8053A38": "0801D651"
   }
 }
