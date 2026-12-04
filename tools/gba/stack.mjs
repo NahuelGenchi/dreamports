@@ -19,7 +19,7 @@
 //   the call on another line (#2216). A local of one or two bytes is none of them: agbcc's debugging records give no
 //   register for it. A register one load from memory wrote last on every path holds the field the C reads on that
 //   load's line through a name, where the load's address is certainly that field's (fieldRead), and the copy reads the
-//   field again right after that statement (#2218).
+//   field again right after that statement (#2218), or after an if that leaves where its test fails (#2241).
 // - A function that isn't proven by the same bytes but starts as the original's does (`match` keeps which, in
 //   proofs.json's "starts") saves what the original's saves, so its pushes are written, and the registers it doesn't
 //   save reach the functions it calls as its caller left them. Its own registers, its locals and where its calls go
@@ -234,17 +234,28 @@ function partlyStored(decl, local, body, info, text, file) {
 // and nothing the statement does can change what the load read.
 const PLAIN = new Set(['DeclStmt', 'VarDecl', 'ImplicitCastExpr', 'CStyleCastExpr', 'ParenExpr', 'DeclRefExpr', 'MemberExpr', 'IntegerLiteral', 'CharacterLiteral', 'ArraySubscriptExpr', 'UnaryExprOrTypeTraitExpr', 'ConstantExpr', 'UnaryOperator', 'BinaryOperator']);
 
+// The return an if with no else holds, alone or in a block of its own, or null: the code after such an if runs only
+// where its test let it through (#2241).
+const leaving = s => {
+  if (s.kind !== 'IfStmt' || s.hasElse || kids(s).length !== 2) return null;
+  const then = kids(s)[1], back = then.kind === 'CompoundStmt' && kids(then).length === 1 ? kids(then)[0] : then;
+  return back.kind === 'ReturnStmt' ? back : null;
+};
+
 /**
  * The C that reads again what a register holds at a call, where the one load that wrote it last on every path
  * (stack-map.mjs, a call's `loads`) is the C's read of a field through a plain name (#2218), as `hookRail =
  * TASK_DATA(t);` reads a task's 16-bit `data`: { at, code, pointer, key }, `code` read where the statement ends, at
  * `at`, or null. Certain only where all of these hold:
- * - the load's line is in one statement, directly in a block, a declaration or `local = ...;`, with nothing else on
- *   its lines, and the statement holds only what PLAIN allows: its load runs each time it does, and it writes no
- *   memory, as the local it sets, if any, never has its address taken;
- * - exactly one of its field reads matches the load: the field, as the console's compiler lays it out, is the load's
- *   size and signedness, not a bit-field, and through a name the statement doesn't set or declare, a global, a
- *   parameter or a local, written in the file itself or as a macro's argument;
+ * - the load's line is in one statement, directly in a block, with nothing else on its lines: a declaration or
+ *   `local = ...;`, or an if with no else that only gives back something (#2241), as `if (!BOXES_MEET_Y(...)) {
+ *   return FALSE; }` reads the player's place, whose code after it runs only where its test let it through;
+ * - the statement holds only what PLAIN allows, and && and || only in an if's test: it writes no memory, as the local
+ *   it sets, if any, never has its address taken;
+ * - one field matches the load, of all the statement reads, or of all an if's test reads: the field, as the console's
+ *   compiler lays it out, is the load's size and signedness, not a bit-field, and through a name the statement doesn't
+ *   set or declare, a global, a parameter or a local, written in the file itself or as a macro's argument, and one read
+ *   of it is in no right side of an && or ||, so it runs each time the statement does;
  * - the load's address is that field's, by the register it read through: a name's address with a number added for a
  *   struct the file names (`.`), a parameter as it arrived with a number added, for one the C never changes (`->`),
  *   or, for a pointer, what one load of the word at the pointer's own address in the same statement gave, or a register
@@ -256,14 +267,14 @@ function fieldRead({ load, fn, body, info, map, tree, text, file, held, lines })
   const value = load?.base.value;
   if (!load || !same(load.file) || !value || value.sp !== undefined || value.const !== undefined) return null;
   const all = [...everything(body)];
-  // the statement the load's line is in, and where it ends, after its semicolon
+  // the statement the load's line is in, and where it ends, after its semicolon or its block
   const found = [];
   for (const block of all.filter(node => node.kind === 'CompoundStmt')) {
     for (const s of kids(block)) {
       const w = s.written;
-      if ((s.kind !== 'DeclStmt' && !(s.kind === 'BinaryOperator' && s.opcode === '=')) || !w || w.file !== file || (w.endsInMacro && !w.closed)) continue;
+      if ((s.kind !== 'DeclStmt' && !(s.kind === 'BinaryOperator' && s.opcode === '=') && !leaving(s)) || !w || w.file !== file || (w.endsInMacro && !w.closed)) continue;
       let end = w.end;
-      if (s.kind === 'BinaryOperator') {
+      if (s.kind === 'BinaryOperator' || (s.kind === 'IfStmt' && kids(s)[1].kind === 'ReturnStmt')) {
         while (/\s/.test(text[end] ?? '')) end++;
         if (text[end++] !== ';') continue;
       }
@@ -281,11 +292,20 @@ function fieldRead({ load, fn, body, info, map, tree, text, file, held, lines })
     if (inside.has(node) || !w || w.file !== file || (w.begin <= begin && w.end >= end)) continue;
     if (w.begin < last && w.end > first) return null;
   }
+  // an if's test, and what it gives back where it leaves, which the code after it never runs
+  const test = s.kind === 'IfStmt' ? new Set(everything(kids(s)[0])) : inside;
+  const shape = s.kind === 'IfStmt' ? new Set([s, kids(s)[1], leaving(s)]) : new Set();
   for (const node of inside) {
+    if (shape.has(node)) continue;
     if (!PLAIN.has(node.kind) || /\bvolatile\b/.test(`${node.type?.qualType ?? ''} ${node.type?.desugaredQualType ?? ''}`)) return null;
-    if ((node.kind === 'UnaryOperator' && ['++', '--'].includes(node.opcode)) || (node.kind === 'BinaryOperator' && (['&&', '||'].includes(node.opcode) || (node.opcode === '=' && node !== s)))) return null;
+    // && and || only in an if's test, where what they skip writes nothing either
+    const logical = node.kind === 'BinaryOperator' && ['&&', '||'].includes(node.opcode);
+    if ((node.kind === 'UnaryOperator' && ['++', '--'].includes(node.opcode)) || (logical && !test.has(node)) || (node.kind === 'BinaryOperator' && node.opcode === '=' && node !== s)) return null;
     if (node.kind === 'VarDecl' && node.storageClass) return null;
   }
+  // what in the test runs only some of the times it does: the right side of an && or ||
+  const sometimes = new Set();
+  for (const node of test) if (node.kind === 'BinaryOperator' && ['&&', '||'].includes(node.opcode)) for (const each of everything(kids(node)[1])) sometimes.add(each);
   const isIt = (node, id) => bare(node)?.kind === 'DeclRefExpr' && bare(node).referencedDecl?.id === id;
   const changes = id => all.some(node => ((node.kind === 'BinaryOperator' && node.opcode === '=') || node.kind === 'CompoundAssignOperator') ? isIt(kids(node)[0], id) : node.kind === 'UnaryOperator' && ['++', '--', '&'].includes(node.opcode) && isIt(kids(node)[0], id));
   // the local it sets, which only it can change, as its address is never taken
@@ -299,7 +319,7 @@ function fieldRead({ load, fn, body, info, map, tree, text, file, held, lines })
   const globals = new Set(kids(tree).filter(node => node.kind === 'VarDecl').map(node => node.id));
   const params = new Set(kids(fn).filter(node => node.kind === 'ParmVarDecl').map(node => node.id));
   const reads = [];
-  for (const node of inside) {
+  for (const node of test) {
     if (node.kind !== 'ImplicitCastExpr' || node.castKind !== 'LValueToRValue') continue;
     let member = kids(node)[0];
     while (member?.kind === 'ParenExpr') member = kids(member)[0];
@@ -326,9 +346,11 @@ function fieldRead({ load, fn, body, info, map, tree, text, file, held, lines })
         && writers.every(w => !w.entry && same(w.file) && l.lines.some(r => w.line >= r.from && w.line <= r.to))).length === 1;
       at = loaded || holds;
     }
-    if (at) reads.push({ member, name: decl.name });
+    if (at) reads.push({ member, name: decl.name, same: `${decl.id} ${member.isArrow ? '->' : '.'}${member.name}`, always: !sometimes.has(node) });
   }
-  if (reads.length !== 1) return null;
+  // reads of one field through one name are one read, as nothing in the statement writes memory between them, and one
+  // of them runs each time the statement does, so the copy's read after it is no read the C doesn't make
+  if (!reads.length || reads.some(read => read.same !== reads[0].same) || !reads.some(read => read.always)) return null;
   const { member, name } = reads[0];
   const code = `(${name})${member.isArrow ? '->' : '.'}${member.name}`;
   return { at: end, code, pointer: isPointer(member), key: `${end} ${code}` };
