@@ -144,13 +144,16 @@ const LABEL = /^[A-Za-z][A-Za-z0-9]*_0?[238][0-9A-Fa-f]{6}$/;
  *  the names a game gives addresses (its proof/addresses.json), which come first; `twins` a Map of each twin's name in
  *  the version's other files to the Set of addresses it's given, used when it's one; and a name that is a label says
  *  its own. A twin is Thumb code, whose address is kept odd, and so is a label where `startsFunction` says a function
- *  of the cartridge starts. */
+ *  of the cartridge starts. Any other label keeps the address it's written with, odd for a table of bytes at an odd
+ *  place, such as gUnknown_0868130B, which addressIn, reading every address as a function's start, makes even. */
 export function addressFinder({ named = new Map(), twins = new Map(), shifts = [], startsFunction = () => false }) {
   return name => {
     if (named.has(name)) return named.get(name);
     if (twins.get(name)?.size === 1) return [...twins.get(name)][0] | 1;
     const label = LABEL.test(name) ? addressIn(name, shifts) : null;
-    return label === null ? null : label | (label >= CARTRIDGE && startsFunction(label) ? 1 : 0);
+    if (label === null) return null;
+    if (label >= CARTRIDGE && startsFunction(label)) return label | 1;
+    return label | (parseInt(name.at(-1), 16) & 1);
   };
 }
 
