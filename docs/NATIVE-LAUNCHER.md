@@ -181,6 +181,7 @@ Each line is one issue, small enough for one pull request, and each ends with a 
    | :--- | :--- | :--- |
    | Game Boy Advance | Directly, and from its module for a game of twins (`test:same-memory`) | Played by its own program for a computer (`kit/gba/c/native.c`): the starting point, games that read the start point and keep a save, the game that is its own sound engine, made-up songs on the kit's engine with a game's calls, plain and timed as Sonic Advance's, and a game that waits from inside its functions as it draws with backgrounds, a sprite and an H-blank |
    | NES | Directly, and from its module | Played by the shared program for a computer (`kit/c/native.c`): the made-up NES program from power-on and from a start point, the starting point, and a program that reads both controllers on a cartridge with eight banks of CHR-ROM |
+   | Game Boy and Game Boy Color | Directly, and from its module | Played by `kit/c/native.c`, on each console: the made-up program, which switches the cartridge's banks and plays all four sound channels, from power-on and from a start point, and the starting point |
 
 9. **`prove` for a computer's build.** A version's proof can be run against the program as well as the page, so "the same as the original" is measured on what players run.
 
