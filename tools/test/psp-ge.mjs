@@ -13,6 +13,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync
 import { join } from 'node:path';
 import { LOCAL, REPO, gameFolder, proofFolder, resultFolder } from '../lib/paths.mjs';
 import { startingEntry, startingFiles } from '../lib/new-game.mjs';
+import { geDreamport, hexWords, word } from './made-up-psp-dreamports.mjs';
 import * as PROGRAM from './made-up-psp-ge.mjs';
 
 const GAME = 'test-psp-ge', VERSION = `${GAME}/c`;
@@ -42,30 +43,8 @@ function tidy() {
   for (const path of [gameFolder(GAME), join(LOCAL, 'results', GAME), join(LOCAL, 'captures', GAME), join(REPO, '.github', 'readme', 'progress', `${GAME}.svg`), WORK, ...kept]) rmSync(path, { recursive: true, force: true });
 }
 
-const hexWords = words => [...words].map(word => `0x${word.toString(16).toUpperCase()}u`).join(', ');
-// the Dreamport in C, with the program's numbers and lists, and `changes`, each [what's there, what goes there instead]
-function writeGame(program, changes = []) {
-  const [left, right] = PROGRAM.squareEdges();
-  const main = PROGRAM.mainList();
-  const numbers = {
-    ...PROGRAM, MAIN_AT: program.at['main list'], MAIN_END: program.at['main end'], BARS_AT: program.at['bars list'], TINY_AT: program.at['tiny list'],
-    SQUARE_LEFT: left, SQUARE_RIGHT: right, ...Object.fromEntries([0, 1, 2, 3].map(index => [`BAR${index}`, PROGRAM.barEdge(index)])),
-    ...Object.fromEntries(Object.entries(PROGRAM.CYCLES).map(([name, cycles]) => [`C_${name}`, cycles])),
-  };
-  const words = { MAIN_WORDS: main.words, BARS_WORDS: PROGRAM.barsList().words, TINY_WORDS: PROGRAM.tinyList().words };
-  let code = readFileSync(join(REPO, 'tools', 'test', 'psp-ge', 'main.c'), 'utf8').replace(/@([A-Z_0-9]+)@/g, (_, key) => {
-    if (words[key]) return hexWords(words[key]);
-    if (typeof numbers[key] !== 'number') throw new Error(`The program has no ${key}.`);
-    return `0x${numbers[key].toString(16).toUpperCase()}`;
-  });
-  for (const [from, to] of changes) {
-    if (!code.includes(from)) throw new Error(`The Dreamport has no "${from}" for the test to change.`);
-    // everywhere it is: a colour is in each of a rectangle's two corners
-    code = code.split(from).join(to);
-  }
-  writeFileSync(join(gameFolder(VERSION), 'src', 'main.c'), code);
-}
-const word = value => `0x${(value >>> 0).toString(16).toUpperCase()}u`;
+// the Dreamport in C, with the program's numbers, and `changes`, as made-up-psp-dreamports.mjs takes them
+const writeGame = (program, changes) => writeFileSync(join(gameFolder(VERSION), 'src', 'main.c'), geDreamport(program, changes));
 
 async function main() {
   const before = tracked(), copies = existsSync(COPIES) ? readFileSync(COPIES) : null;
