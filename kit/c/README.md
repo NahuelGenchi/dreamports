@@ -25,7 +25,7 @@ Like the rest of the kits it's under [GPL-3.0-or-later](LICENSE), and nothing fr
 | `host-disc.h`, `host-disc.c` | The player's disc from a file, on a computer, for a console whose games come on discs: an ISO, a BIN, a .cue with its files beside it, a CSO, a ZSO or a CHD, read as the page's reader reads them ([The disc on a computer](#the-disc-on-a-computer)) |
 | `host-unpack.h`, `host-unpack.c` | What a CSO's, a ZSO's or a CHD's pieces are packed with, undone on a computer as the page's own readers undo them: deflate, LZMA, LZ4, a CHD's Huffman codes and FLAC ([The disc on a computer](#the-disc-on-a-computer)) |
 | `host-module.h`, `host-module.c` | A game's own module turned into C, called on a computer as the page calls it ([A game from its module](#a-game-from-its-module)) |
-| `native.c` | That game on a computer, a small program on the host: it plays a list of button presses, with the words of a start point if it's given them, and writes every frame, and its sound if asked, for tests |
+| `native.c` | That game on a computer, a small program on the host: it plays a list of button presses, and on a console with a touched screen where it's touched, with the words of a start point if it's given them, and writes every frame, and its sound if asked, for tests |
 
 ## A game on a console with no kit of its own
 

@@ -6,12 +6,13 @@
 //
 // <copy> is the player's copy, or, on a console whose games come on discs, their disc: an ISO, a BIN, a .cue with its
 // files beside it, a CSO, a ZSO or a CHD.
-// <buttons> holds one line a frame, the frame's buttons as a number, a bit each as console.h has them, and <frames.out>
-// gets each frame's width and height as two 32-bit numbers, then its width × height words, red in the lowest byte. The
-// save memory is kept beside it, in <frames.out>.sav. <start point> is the words the page's address would give the game,
-// such as later=500, which kit_start_point reads, or "" for none. With <sound.out>, it also gets each frame's sound as
-// the proof tools hear it (proof.js `heard`): the samples a frame's time holds at the console's rate, left and right,
-// as 16-bit numbers, 512 for each 1.
+// <buttons> holds one line a frame, the frame's buttons as a number, a bit each as console.h has them, and on a console
+// with a touched screen, where it's touched that frame, its x and y after them, or nothing when it isn't: "1 120 80".
+// <frames.out> gets each frame's width and height as two 32-bit numbers, then its width × height words, red in the
+// lowest byte. The save memory is kept beside it, in <frames.out>.sav. <start point> is the words the page's address
+// would give the game, such as later=500, which kit_start_point reads, or "" for none. With <sound.out>, it also gets
+// each frame's sound as the proof tools hear it (proof.js `heard`): the samples a frame's time holds at the console's
+// rate, left and right, as 16-bit numbers, 512 for each 1.
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -29,6 +30,7 @@
 #endif
 
 void dp_start(void);
+void dp_touch(int x, int y, int down);
 uint32_t *dp_draw(void);
 int dp_width(void);
 int dp_height(void);
@@ -95,7 +97,13 @@ int main(int argc, char **argv) {
   long long played = 0;
   unsigned long held;
   long long again = 0;
-  while (fscanf(buttons, "%lu", &held) == 1) {
+  char line[256];
+  while (fgets(line, sizeof line, buttons)) {
+    int x = 0, y = 0, said = sscanf(line, "%lu %d %d", &held, &x, &y);
+    if (said < 1) continue;
+    // where the touched screen is touched, or that it isn't, said before each frame as the page says it (kit/c/game.js)
+    if (said == 3) dp_touch(x, y, 1);
+    else dp_touch(0, 0, 0);
     // a game paused partway through its frame has what it waited for at once here: the same frame goes on (host.h)
     // or, with a disc, once its sectors have been read from the file
     int went = kit_host_frame((uint32_t)held, disc ? answer : NULL, NULL);

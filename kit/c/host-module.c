@@ -195,6 +195,18 @@ float *dp_sound_render(int count) {
 #endif
 }
 
+// where the console's touched screen is touched (kit.c), which a module without it takes as nothing, as the page does
+void dp_touch(int x, int y, int down) {
+#ifdef MODULE_dp_touch
+  ENTER()
+  MODULE_dp_touch(&game, (uint32_t)x, (uint32_t)y, (uint32_t)down);
+#else
+  (void)x;
+  (void)y;
+  (void)down;
+#endif
+}
+
 // the Game Boy Advance's: the buttons the next frame's V-blank finds held, and how its sound is mixed
 void dp_vblank_keys(uint32_t keys) {
 #ifdef MODULE_dp_vblank_keys
