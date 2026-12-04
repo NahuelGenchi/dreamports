@@ -191,6 +191,37 @@ function heldLocals(body, info, text, file, fn = null) {
   return held;
 }
 
+// A local the debugging records keep in the frame that the console's compiler stores there only on some of the lines
+// that set it (#2224): where the value it's set to is read once, with no call between, reload keeps it in a register
+// and never writes the frame's word, which keeps what was there before. It's a word or less, never an array or a
+// struct, its address is never taken, it's set only with =, a compound assignment or ++ and -- before it, each in
+// the file's own text, and every store the compiled code makes to its word is on a line of one of those, while one of
+// them has none. Gives the places that set it whose lines have a store and whether its declaration's value is one of
+// them, or null where the frame's word holds it all through, as each place that sets it stores it there.
+function partlyStored(decl, local, body, info, text, file) {
+  const type = decl.type?.desugaredQualType ?? decl.type?.qualType ?? '';
+  if (!local.bytes || local.bytes > 4 || /[[\]]|\b(struct|union)\b/.test(type)) return null;
+  const all = [...everything(body)];
+  const isIt = node => bare(node)?.kind === 'DeclRefExpr' && bare(node).referencedDecl?.id === decl.id;
+  const sets = [];
+  for (const node of all) {
+    if (((node.kind === 'BinaryOperator' && node.opcode === '=') || node.kind === 'CompoundAssignOperator') && isIt(kids(node)[0])) sets.push(node);
+    else if (node.kind === 'UnaryOperator' && isIt(kids(node)[0])) {
+      if (node.opcode === '&' || node.isPostfix) return null;
+      if (['++', '--'].includes(node.opcode)) sets.push(node);
+    }
+  }
+  const declared = kids(decl).length ? all.find(node => node.kind === 'DeclStmt' && kids(node).includes(decl)) : null;
+  const places = [...(declared ? [declared] : []), ...sets];
+  if (places.some(node => !node.place || node.place.file !== file)) return null;
+  const on = (line, node) => line >= lineOf(text, node.place.begin) && line <= lineOf(text, node.place.end);
+  const stores = (info.stores ?? []).filter(s => s.fbreg !== null && s.fbreg < local.fbreg + local.bytes && s.fbreg + s.bytes > local.fbreg);
+  if (stores.some(s => (s.file && s.file.split('/').pop() !== file.split('/').pop()) || !places.some(node => on(s.line, node)))) return null;
+  const stored = node => stores.some(s => on(s.line, node));
+  if (places.every(stored)) return null;
+  return { sets: sets.filter(stored), init: declared ? stored(declared) : false };
+}
+
 // What a statement may hold for the copy to read a field again right after it, as the statement read it: no call, no
 // assignment but its own, nothing that runs only some of the time, so a load in it runs each time the statement does
 // and nothing the statement does can change what the load read.
@@ -407,8 +438,10 @@ export function withStack({ file, text, tree, map, matched, addressOf, starts = 
     };
     // the calls through a pointer, each by its line, to tell one from another
     const through = [...everything(body)].filter(node => node.kind === 'CallExpr' && calleeName(node) === null);
-    // its stack locals, kept where the console keeps them, with every use of each there
-    const moved = new Map();
+    // its stack locals, kept where the console keeps them, with every use of each there, but for one the console's
+    // compiler stores there only on some of the lines that set it, which stays the C's own and is written to the
+    // console's stack on those lines alone (#2224)
+    const moved = new Map(), partly = new Map();
     for (const decl of everything(body)) {
       if (decl.kind !== 'VarDecl' || !decl.name_at || decl.name_at.file !== file) continue;
       const local = info.locals.find(l => l.name === decl.name);
@@ -419,17 +452,26 @@ export function withStack({ file, text, tree, map, matched, addressOf, starts = 
         gaps.push(`${fn.name}: its local ${decl.name} is used in a macro, so it stays off the console's stack`);
         continue;
       }
+      const some = without.has('stores') ? null : partlyStored(decl, local, body, info, text, file);
+      if (some) {
+        partly.set(decl.id, some);
+        for (const set of some.sets) {
+          edits.push({ at: set.place.begin, cut: 0, put: `(*gba_at_${decl.name} = (`, edge: true });
+          edits.push({ at: set.place.end, cut: 0, put: '))', edge: true });
+        }
+        continue;
+      }
       moved.set(decl.id, decl.name);
       edits.push({ at: decl.name_at.offset, cut: decl.name.length, put: `gba_own_${decl.name}` });
     }
     for (const stmt of everything(body)) {
       if (stmt.kind !== 'DeclStmt' || !stmt.place) continue;
-      for (const decl of kids(stmt).filter(d => moved.has(d.id))) {
-        const local = info.locals.find(l => l.name === decl.name);
-        const init = kids(decl).length ? ` __builtin_memcpy(gba_at_${decl.name}, &gba_own_${decl.name}, sizeof gba_own_${decl.name});` : '';
+      for (const decl of kids(stmt).filter(d => moved.has(d.id) || partly.has(d.id))) {
+        const local = info.locals.find(l => l.name === decl.name), own = partly.has(decl.id) ? decl.name : `gba_own_${decl.name}`;
+        const init = !kids(decl).length ? '' : partly.has(decl.id) ? (partly.get(decl.id).init ? ` *gba_at_${decl.name} = ${own};` : '') : ` __builtin_memcpy(gba_at_${decl.name}, &${own}, sizeof ${own});`;
         // the same size as the console's compiler gives it, or the build stops here
-        const size = local.bytes ? ` _Static_assert(sizeof gba_own_${decl.name} == ${local.bytes}, "${decl.name} isn't the size the console's compiler gives it");` : '';
-        edits.push({ at: stmt.place.end, cut: 0, put: `${size} __typeof__(gba_own_${decl.name}) *const gba_at_${decl.name} = gba_stack_local(${local.fbreg});${init}` });
+        const size = local.bytes ? ` _Static_assert(sizeof ${own} == ${local.bytes}, "${decl.name} isn't the size the console's compiler gives it");` : '';
+        edits.push({ at: stmt.place.end, cut: 0, put: `${size} __typeof__(${own}) *const gba_at_${decl.name} = gba_stack_local(${local.fbreg});${init}` });
       }
     }
     for (const ref of everything(body)) {
@@ -759,7 +801,10 @@ function render(text, edits) {
     const inside = [...plain.filter(e => e.at >= from && e.at + e.cut <= to), ...calls.filter(e => e.call.place.begin >= from && e.call.place.end <= to)];
     // only the outermost calls: those inside them are made with them
     const top = inside.filter(e => !e.call || !calls.some(o => o !== e && o.call.place.begin <= e.call.place.begin && o.call.place.end >= e.call.place.end && (o.call.place.begin < e.call.place.begin || o.call.place.end > e.call.place.end)));
-    const topPlain = top.filter(e => !e.call).filter(e => !calls.some(o => top.includes(o) && o.call.place.begin <= e.at && e.at + e.cut <= o.call.place.end));
+    // an edge, text put around an expression, that touches a call's start or end is outside it, as `x = f()` ends where
+    // its call does
+    const topPlain = top.filter(e => !e.call).filter(e => !calls.some(o => top.includes(o) && o.call.place.begin <= e.at && e.at + e.cut <= o.call.place.end
+      && !(e.edge && (e.at === o.call.place.begin || e.at === o.call.place.end))));
     const pieces = [...topPlain.map(e => ({ from: e.at, to: e.at + e.cut, put: e.put })), ...top.filter(e => e.call).map(e => ({ from: e.call.place.begin, to: e.call.place.end, put: callText(e) }))];
     pieces.sort((a, b) => a.from - b.from || a.to - b.to);
     let out = '', at = from;
