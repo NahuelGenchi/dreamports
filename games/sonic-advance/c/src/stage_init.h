@@ -274,6 +274,7 @@ void PlayerResetSpriteBuffers(struct StagePlayer *p);
 void CreateRingsScatterTask(void);
 void CreateStageRingsManager(void);
 void CreateEntitiesManager(void);
+bool32 sub_80549FC(void);
 void LoadStageIntroGfx(void **vramPtrs);
 struct Task *CreateStageUI(void);
 void Task_StageIntroMain(void);
@@ -285,6 +286,9 @@ void Task_StageIntroCharacterName(void);
 void Task_StageIntroRibbon(void);
 s32 GetTileHeightAndRotation(s32 y, s32 x, u32 layerAndFlags, u8 *outRotation);
 void PlayerApplySlopeForce(struct StagePlayer *p);
+void PlayerRollSlopeForce(struct StagePlayer *p);
+void PlayerRollDecel(struct StagePlayer *p);
+void PlayerSetSpeedFromGround(struct StagePlayer *p);
 void PlayerUpdatePosition(struct StagePlayer *p);
 void PlayerCheckSlopeFall(struct StagePlayer *p);
 void PlayerTrySpindash(struct StagePlayer *p);
@@ -296,10 +300,20 @@ void PlayerWallCollision(struct StagePlayer *p);
 void PlayerClampToStageBounds(struct StagePlayer *p);
 s32 PlayerCheckJump(struct StagePlayer *p);
 s32 PlayerCheckCrouchOrRoll(struct StagePlayer *p);
+void PlayerLookUp(struct StagePlayer *p);
+void PlayerCrouchOrRoll(struct StagePlayer *p);
 void PlayerLookUpDown(struct StagePlayer *p);
 void PlayerWaterUpdate(struct StagePlayer *p);
 void PlayerCheckLedgeBalance(struct StagePlayer *p);
 void PlayerGroundAccel(struct StagePlayer *p);
 void PlayerSetHeight(struct StagePlayer *p, s32 height);
+
+/** The character's box back to its full size, 6 pixels wide and 14 high from its middle. */
+#define STAND_UP(p)            \
+  {                            \
+    PlayerSetHeight((p), 14);  \
+    (p)->unkE = 6;             \
+    (p)->unkF = 14;            \
+  }
 
 #endif

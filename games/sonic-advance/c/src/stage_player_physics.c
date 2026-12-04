@@ -8,11 +8,8 @@ s32 PlayerSensorCast(s32 pos, s32 other, s32 layer, s32 step, u8 *outRotation, S
 s32 GetTileWidthAndRotation(s32 x, s32 y, u32 layerAndFlags, u8 *outRotation);
 s32 PlayerCastWallSensor(u8 angle, struct StagePlayer *p);
 void PlayerGroundCollisionWall(struct StagePlayer *p);
-void PlayerRollDecel(struct StagePlayer *p);
 void PlayerAirGravity(struct StagePlayer *p);
 void PlayerAirControl(struct StagePlayer *p);
-void PlayerRollSlopeForce(struct StagePlayer *p);
-void PlayerSetSpeedFromGround(struct StagePlayer *p);
 void PlayerApplyGravity(struct StagePlayer *p);
 void PlayerUpdateAirRotation(struct StagePlayer *p);
 void PlayerUpdateAirInput(struct StagePlayer *p);
@@ -32,6 +29,36 @@ void PlayerApplySlopeForce(struct StagePlayer *p) {
       p->speedGroundX += force;
     }
   }
+}
+
+/** PlayerRollSlopeForce, 0x08046FE4: a rolling player on a slope that isn't too steep, and moving, speeds up by 60
+ *  256ths of the slope's sine down it, and slows by a quarter of that going up it. */
+void PlayerRollSlopeForce(struct StagePlayer *p) {
+  s32 speed = p->speedGroundX;
+  u8 rot = p->unk14;
+
+  if (((rot + 96) & 0xFF) <= 191 && speed != 0) {
+    s32 force = (gSineTable[rot * 4] >> 6) * 60;
+    s32 change = force >> 8;
+
+    if ((speed > 0 && change > 0) || (speed <= 0 && change < 0)) {
+      // rolling down the slope: all of it
+    } else {
+      change = force >> 10;
+    }
+    speed += change;
+    p->speedGroundX = speed;
+  }
+}
+
+/** PlayerSetSpeedFromGround, 0x08047078: the player's speed along the ground split into its speeds across and down,
+ *  by the ground's angle. */
+void PlayerSetSpeedFromGround(struct StagePlayer *p) {
+  s32 speed = p->speedGroundX;
+  u8 rot = p->unk14;
+
+  p->speedAirX = ((gSineTable[rot * 4 + 256] >> 6) * speed) >> 8;
+  p->speedAirY = ((gSineTable[rot * 4] >> 6) * speed) >> 8;
 }
 
 /** PlayerUpdatePosition, 0x080470B4: integrates air velocity into player coordinates, inverting Y on gravity flip. */
@@ -221,6 +248,90 @@ void PlayerWallCollision(struct StagePlayer *p) {
 
   p->unk3E = 0;
   p->unk3F = 0;
+}
+
+/** PlayerRollDecel, 0x08043DA8: a rolling player, when its controls aren't locked, brakes by 24 a frame holding against
+ *  its roll, to 96 the other way once it passes 0, or faces the way it holds; it slows by half its acceleration, never
+ *  past 0, and stopped it stands, or crouches with down held, at a standing height, unless it's made to roll, when it
+ *  rolls on at 0x300 the way it faces, with the roll's sound. Then its speed is split into its axes and walls stop it. */
+void PlayerRollDecel(struct StagePlayer *p) {
+  s32 speed;
+
+  if ((s16)p->unk1A == 0) {
+    switch (p->unk38 & 0x30) {
+      case 0x20: {
+        s32 left = p->speedGroundX;
+
+        if (left <= 0) {
+          p->moveState |= 1;
+        } else {
+          left -= 24;
+          if (left < 0) {
+            left = -96;
+          }
+          p->speedGroundX = left;
+        }
+        break;
+      }
+      case 0x10: {
+        s32 right = p->speedGroundX;
+
+        if (right >= 0) {
+          p->moveState &= ~1;
+        } else {
+          right += 24;
+          if (right > 0) {
+            right = 96;
+          }
+          p->speedGroundX = right;
+        }
+        break;
+      }
+    }
+  }
+
+  {
+    s32 decel = p->unk30 >> 1;
+
+    speed = p->speedGroundX;
+    if (speed < 0) {
+      speed += decel;
+      if (speed > 0) {
+        speed = 0;
+      }
+      p->speedGroundX = speed;
+    } else if (speed > 0) {
+      speed -= decel;
+      if (speed < 0) {
+        speed = 0;
+      }
+      p->speedGroundX = speed;
+    }
+  }
+
+  if (speed == 0) {
+    if (!(p->moveState & 0x200)) {
+      p->moveState &= ~4;
+      if (p->unk38 & 0x80) {
+        p->unk40 = 2;
+      } else {
+        p->unk40 = 4;
+      }
+      PlayerSetHeight(p, 14);
+      p->unkE = 6;
+      p->unkF = 14;
+    } else {
+      speed = 0x300;
+      if (p->moveState & 1) {
+        speed = -speed;
+      }
+      p->speedGroundX = speed;
+      m4aSongNumStart(109);
+    }
+  }
+
+  PlayerSetSpeedFromGround(p);
+  PlayerWallCollision(p);
 }
 
 /** PlayerCastWallSensor, 0x08043B74: how far a wall is from the player in the direction given, rounded to its quarter

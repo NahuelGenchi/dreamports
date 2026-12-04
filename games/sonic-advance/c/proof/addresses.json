@@ -214,6 +214,8 @@
     "gAnimCmdTable_BG": "0809B3C0",
     "sMainMenuSecondaryItems": "080B8334",
     "gMPlayInfo_BGM": "02002540",
+    "gMPlayInfo_SE2": "020025C0",
+    "m4aMPlayFadeOut": "0809797D",
     "m4aMPlayImmInit": "080979D4",
     "m4aSongNumStop": "080978B0",
     "m4aSongNumStartOrContinue": "0809785C",
