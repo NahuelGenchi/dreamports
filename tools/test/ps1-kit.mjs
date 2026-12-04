@@ -32,7 +32,7 @@ import { join } from 'node:path';
 import { LOCAL, REPO, gameFolder, proofFolder, resultFolder } from '../lib/paths.mjs';
 import { buildWasm, cKit } from '../lib/c.mjs';
 import { startingEntry, startingFiles } from '../lib/new-game.mjs';
-import { CD, CD_SOUND, CLOCK, GPU, PAD, SOUND, cdScript, cdSoundScript, cdTime, drawList, madeUpCdDisc, madeUpCdSoundDisc, madeUpClockExe, madeUpDrawExe, madeUpGpuExe, madeUpPadExe, madeUpSoundExe, padRecording, soundList } from './made-up-ps1.mjs';
+import { CD, CLOCK, GPU, cdDreamport, cdSoundScript, cdTime, clockDreamport, drawDreamport, gpuDreamport, madeUpCdDisc, madeUpCdSoundDisc, madeUpClockExe, madeUpDrawExe, madeUpGpuExe, madeUpPadExe, madeUpSoundExe, padDreamport, padRecording, soundDreamport } from './made-up-ps1.mjs';
 
 const GAME = 'test-ps1-kit', VERSION = `${GAME}/c`;
 const DRAWING = 'test-ps1-kit-draw', DRAWN = `${DRAWING}/c`;
@@ -68,11 +68,7 @@ function tidy() {
 }
 
 // the Dreamport in C, with the program's numbers, and `changes`, each [what's there, what goes there instead]
-function writeGame(changes = []) {
-  let code = readFileSync(join(REPO, 'tools', 'test', 'ps1-kit', 'main.c'), 'utf8').replace(/@([A-Z_]+)@/g, (_, key) => `0x${GPU[key].toString(16).toUpperCase()}`);
-  for (const [from, to] of changes) code = code.replace(from, to);
-  writeFileSync(join(gameFolder(VERSION), 'src', 'main.c'), code);
-}
+const writeGame = (changes = []) => writeFileSync(join(gameFolder(VERSION), 'src', 'main.c'), gpuDreamport(changes));
 
 // a game of the test's own in games/, with the program `exe` as its copy, or a disc, { bin, cue }, and `more` in its
 // original.json, which rom knows, its code map, its first files in JavaScript and in C, and a recording of 300 frames
@@ -104,52 +100,12 @@ async function makeGame(game, version, exe, name, more = {}) {
   writeFileSync(join(proofFolder(game), 'recordings', 'still.json'), `${JSON.stringify({ about: 'Nothing held.', frames: FRAMES, held: [[0, []]] }, null, 2)}\n`);
 }
 
-// the drawing program's Dreamport in C, with its words, and `changes` as writeGame takes them
-function writeDrawing(changes = []) {
-  const { setup, frame } = drawList(), words = list => list.map(word => `0x${word.toString(16).toUpperCase()}`).join(', ');
-  let code = readFileSync(join(REPO, 'tools', 'test', 'ps1-kit', 'draw.c'), 'utf8').replace('@SETUP@', words(setup)).replace('@FRAME@', words(frame));
-  for (const [from, to] of changes) code = code.replace(from, to);
-  writeFileSync(join(gameFolder(DRAWN), 'src', 'main.c'), code);
-}
-
-// the sound program's Dreamport in C, with its sounds, its script and its numbers, and `changes` as writeGame takes them
-function writeSound(changes = []) {
-  const { loops, click, script } = soundList(), words = list => list.map(word => `0x${word.toString(16).toUpperCase()}`).join(', ');
-  let code = readFileSync(join(REPO, 'tools', 'test', 'ps1-kit', 'sound.c'), 'utf8').replace('@LOOPS@', words(loops)).replace('@CLICK@', words(click)).replace('@SCRIPT@', words(script))
-    .replace(/@([A-Z_]+)@/g, (_, key) => `0x${SOUND[key].toString(16).toUpperCase()}`);
-  for (const [from, to] of changes) code = code.replace(from, to);
-  writeFileSync(join(gameFolder(SOUNDED), 'src', 'main.c'), code);
-}
-
-// the pad program's Dreamport in C, reading the port `select` says, 0x1003 the first and 0x3003 the second
-function writePad(select = 0x1003) {
-  const code = readFileSync(join(REPO, 'tools', 'test', 'ps1-kit', 'pad.c'), 'utf8').replace('@PORT@', `0x${select.toString(16).toUpperCase()}`)
-    .replace(/@([A-Z_]+)@/g, (_, key) => `0x${PAD[key].toString(16).toUpperCase()}`);
-  writeFileSync(join(gameFolder(PADDED), 'src', 'main.c'), code);
-}
-
-// the clock program's Dreamport in C, with counter 0's target `target`
-function writeClock(target = CLOCK.TARGET_0) {
-  const hex = value => `0x${value.toString(16).toUpperCase()}`;
-  const code = readFileSync(join(REPO, 'tools', 'test', 'ps1-kit', 'clock.c'), 'utf8').replace('@TARGET_0@', hex(target)).replace('@TARGET_2@', hex(CLOCK.TARGET_2))
-    .replace('@BACKGROUND@', hex(CLOCK.BACKGROUND)).replace(/@BAR_(\d)@/g, (_, n) => hex(CLOCK.BARS[n]));
-  writeFileSync(join(gameFolder(TIMED), 'src', 'main.c'), code);
-}
-
-// the CD program's Dreamport in C, in `version`, with its script, `script`, and numbers; the parameters of what its
-// script gives at frame `frame`, if it's given, put as `parameters` instead, or what it gives there put at frame `to`
-function writeCd({ version = READ, script = cdScript(), frame = -1, parameters = [], to = null } = {}) {
-  const hex = value => `0x${value.toString(16).toUpperCase()}`;
-  script = [...script];
-  for (let at = 0; at < script.length; at += 8) {
-    if ((script[at] | script[at + 1] << 8) !== frame) continue;
-    script.splice(at + 4, parameters.length, ...parameters);
-    if (to !== null) [script[at], script[at + 1]] = [to & 0xFF, to >> 8];
-  }
-  const code = readFileSync(join(REPO, 'tools', 'test', 'ps1-kit', 'cd.c'), 'utf8').replace('@SCRIPT@', script.map(hex).join(', '))
-    .replace(/@([A-Z_]+)@/g, (_, key) => hex(CD[key]));
-  writeFileSync(join(gameFolder(version), 'src', 'main.c'), code);
-}
+// each other program's Dreamport in C, with its numbers, from made-up-ps1.mjs, as its arguments there say
+const writeDrawing = (changes = []) => writeFileSync(join(gameFolder(DRAWN), 'src', 'main.c'), drawDreamport(changes));
+const writeSound = (changes = []) => writeFileSync(join(gameFolder(SOUNDED), 'src', 'main.c'), soundDreamport(changes));
+const writePad = select => writeFileSync(join(gameFolder(PADDED), 'src', 'main.c'), padDreamport(select));
+const writeClock = target => writeFileSync(join(gameFolder(TIMED), 'src', 'main.c'), clockDreamport(target));
+const writeCd = ({ version = READ, ...changes } = {}) => writeFileSync(join(gameFolder(version), 'src', 'main.c'), cdDreamport(changes));
 
 async function main() {
   const before = tracked(), copies = existsSync(COPIES) ? readFileSync(COPIES) : null;

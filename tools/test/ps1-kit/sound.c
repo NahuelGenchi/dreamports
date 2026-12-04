@@ -1,6 +1,6 @@
 // The Dreamport in C of the sound program of the PlayStation's kit test (../made-up-ps1.mjs, madeUpSoundExe), written
 // as a game's C on the kit is: it gives the sound chip the program's sounds and its script's writes, which
-// ps1-kit.mjs fills in where the @ signs are, the sounds once, as the program moves them in, and each frame the
+// made-up-ps1.mjs fills in where the @ signs are, the sounds once, as the program moves them in, and each frame the
 // script's writes for the frame, after drawing the program's bar. The program waits for the V-blank where this one's
 // frame starts.
 

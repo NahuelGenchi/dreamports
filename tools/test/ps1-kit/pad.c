@@ -1,7 +1,7 @@
 // The Dreamport in C of the pad program of the PlayStation's kit test (../made-up-ps1.mjs, madeUpPadExe), written as a
 // game's C on the kit is: each frame it reads the pad in the first port through SIO0, a byte at a time, as the program
 // does, and draws what came back, each byte as a square of its grey and each button's bit as a square lit while it's
-// held. ps1-kit.mjs fills in its numbers where the @ signs are. The program waits for the V-blank where this one's
+// held. made-up-ps1.mjs fills in its numbers where the @ signs are. The program waits for the V-blank where this one's
 // frame starts.
 
 #include "ps1.h"
