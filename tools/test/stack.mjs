@@ -47,7 +47,7 @@ const HERE = fileURLToPath(new URL('./stack/', import.meta.url));
 const WORK = join(LOCAL, 'tmp', 'stack-test');
 const PROGRAM = join(HERE, 'leftovers.c'), ROUTINES = join(HERE, 'routines.s');
 const compiler = { name: 'agbcc', flags: ['-mthumb-interwork', '-O2', '-fprologue-bugfix'] };
-const FUNCTIONS = { Keep: 0x08000200, Push: 0x08000240, Inner: 0x08000280, Read: 0x080002C0, Copy: 0x08000300, Main: 0x08000740, Deep: 0x08000380, Through: 0x080003C0, Far: 0x08000400, Local: 0x08000440, Pass: 0x08000480, Wrap: 0x080004C0, Take: 0x08000600, Look: 0x08000640, Hand: 0x08000700, Again: 0x08000800, Top: 0x08000880, Hold: 0x08000A00, Field: 0x08000A40, Params: 0x08000C80, Pick: 0x08000AC0, Spare: 0x08000B00, Four: 0x08000B40, Wide: 0x08000B80, Wider: 0x08000C00, Twice: 0x08000D00, Data: 0x08000D40, Slots: 0x08000D80, Probe: 0x08000E00, Sense: 0x08000E40, Low: 0x08001080, Senses: 0x080010C0 };
+const FUNCTIONS = { Keep: 0x08000200, Push: 0x08000240, Inner: 0x08000280, Read: 0x080002C0, Copy: 0x08000300, Main: 0x08000740, Deep: 0x08000380, Through: 0x080003C0, Far: 0x08000400, Local: 0x08000440, Pass: 0x08000480, Wrap: 0x080004C0, Take: 0x08000600, Look: 0x08000640, Hand: 0x08000700, Again: 0x08000800, Top: 0x08000880, Hold: 0x08000A00, Field: 0x08000A40, Params: 0x08000C80, Pick: 0x08000AC0, Spare: 0x08000B00, Four: 0x08000B40, Wide: 0x08000B80, Wider: 0x08000C00, Twice: 0x08000D00, Data: 0x08000D40, Slots: 0x08000D80, Probe: 0x08000E00, Sense: 0x08000E40, Low: 0x08001080, Senses: 0x080010C0, Within: 0x08001140 };
 // those the cartridge has as the console's compiler builds the C, all but the routine in assembly
 const COMPILED = new Set(Object.keys(FUNCTIONS).filter(name => name !== 'Hand'));
 const NAMED = new Map([['gKept', 0x03000100], ['gOther', 0x03000104], ['gInner', 0x03000108], ['gDone', 0x0300010C], ['gOut', 0x03000110],
@@ -69,6 +69,8 @@ for (const [name, address] of [['gTwiceA', 0x03000300], ['gTwiceB', 0x03000304],
 for (const [name, address] of [['gSlotOwn', 0x03000320], ['gSlot', 0x03000328], ['gSlotSeen', 0x0300032C], ['gSlotLeft', 0x03000330]]) NAMED.set(name, address);
 // what Probe gives back and what Sense left (#2224)
 for (const [name, address] of [['gProbe', 0x03000348], ['gSenseLeft', 0x0300034C]]) NAMED.set(name, address);
+// what Within saw of the field its test read and what it left (#2241)
+for (const [name, address] of [['gWithinSeen', 0x03000364], ['gWithinLeft', 0x03000368]]) NAMED.set(name, address);
 // what the compiler calls to call through a pointer in r4 to r7, as Sense does, beside the four the made-up cartridge
 // has: bx r4 to bx r7
 const VIA_HIGH = { _call_via_r4: 0x08000520, _call_via_r5: 0x08000524, _call_via_r6: 0x08000528, _call_via_r7: 0x0800052C };
@@ -84,7 +86,7 @@ const FAR_HERE = 0x03000400, FAR_BYTES = 0x100;
 const START = [0xE59F0008, 0xE1A0E00F, 0xE12FFF10, 0xEAFFFFFE, FUNCTIONS.Main + 1], BACK = 0x080000CC;
 // what's compared: the program's values, and the stack under Main's own frame, whose first push is the start's r4,
 // which no C gives
-const VALUES = { address: 0x03000100, bytes: 0x264 }, STACK = { address: 0x03007E00, bytes: 0xF4 };
+const VALUES = { address: 0x03000100, bytes: 0x280 }, STACK = { address: 0x03007E00, bytes: 0xF4 };
 
 let failed = 0;
 const check = (ok, what) => {
@@ -298,8 +300,19 @@ const dataLoad = datas?.loads?.[dataIn];
 check(dataLoad?.bytes === 2 && !dataLoad.signed && dataLoad.offset === 6 && dataLoad.base.loaded?.symbol === 'gSlot' && !map.functions.Data.registers.some(r => r.name === 'data'),
   `the compiler keeps Data's field in ${dataIn}, loaded through the pointer it read from gSlot, which its arithmetic can't follow and no local of a word holds: ${JSON.stringify(dataLoad)}`);
 check(theirLeft('gSlotLeft').includes(0x2218) && sameLeft(mine, 'gSlotLeft'), `mGBA's stack has the field Data read, which Deep saved, and so has the Dreamport's: ${show(theirLeft('gSlotLeft'))}`);
+// And one an if's test reads, where the if leaves when the test fails (#2241): Within's, the slot's field it's handed,
+// which the compiler loads for the test straight into the register it keeps across the call, as no line but the test's
+// reads it
+const withins = map.functions.Within?.calls.find(c => c.callee === 'Deep');
+const withinIn = Object.keys(withins?.loads ?? {}).find(reg => withins.regs[reg]?.unknown === 'a load from memory');
+const withinLoad = withins?.loads?.[withinIn];
+const testLine = text.split('\n').findIndex(line => line.includes('if (!(top <= slot->data')) + 1;
+check(withinLoad?.bytes === 2 && withinLoad.offset === 6 && withinLoad.base.value?.param === 'slot' && withinLoad.line === testLine,
+  `the compiler keeps Within's field in ${withinIn}, loaded through the slot it's handed on the test's line: ${JSON.stringify(withinLoad)}`);
+check(theirLeft('gWithinLeft').includes(0x2241) && sameLeft(mine, 'gWithinLeft'), `mGBA's stack has the field Within's test read, which Deep saved, and so has the Dreamport's: ${show(theirLeft('gWithinLeft'))}`);
 const noFields = await built_('no-fields', { without: new Set(['fields']) });
-check(!sameLeft(noFields, 'gSlotLeft') && noFields.gaps.length === 1 && noFields.gaps[0].startsWith('Data ') && sameLeft(noFields, 'gTwiceLeft'), `without the field the C reads, it's missing, and listed: ${show(noFields.left('gSlotLeft'))}; ${noFields.gaps.join('; ')}`);
+const fieldGaps = noFields.gaps.map(gap => gap.split(' ')[0]).sort().join(' ');
+check(!sameLeft(noFields, 'gSlotLeft') && !sameLeft(noFields, 'gWithinLeft') && fieldGaps === 'Data Within' && sameLeft(noFields, 'gTwiceLeft'), `without the fields the C reads, they're missing, and listed: ${show(noFields.left('gSlotLeft'))}; ${show(noFields.left('gWithinLeft'))}; ${noFields.gaps.join('; ')}`);
 // A local the compiler gives a word of the frame and stores there on one line that sets it and not on another
 // (#2224): Sense's offset, stored where it's set to -step, as it's read after a probe, and kept in a register where
 // it's set to step * 2, read once by the probe that follows. The first Sense stores -5, and the second leaves it
