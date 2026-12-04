@@ -40,9 +40,11 @@ export const PARTS = [
   // the Nintendo 64's kit, proven against Parallel N64, which this job builds
   { part: 'n64 kit', commands: [{ run: 'npm run test:n64-kit', of: ['n64'] }] },
   // the kits and the consoles' emulators, and the Nintendo 64's function check, here as the functions job is near
-  // its time
+  // its time. 25 minutes, as test:c-kit also plays each kit's program for a computer (#2204), and the part took all
+  // of its 15, passing in 14 minutes 45 seconds and cut off in test:n64-twin, its last command (#2246)
   {
     part: 'consoles',
+    minutes: 25,
     commands: [
       { run: 'npm run test:c-kit', of: ['gba', 'gb', 'gbc', 'nes'] },
       { run: 'npm run test:consoles', of: [] },
