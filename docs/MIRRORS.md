@@ -39,7 +39,7 @@ git config --local alias.sync-mirrors '!f() { git fetch origin main && git push 
 
 `forge.json` at the top of the repository lists all three tiers and names the single active tier (`"active"`).
 
-- **Code maps and progress maps** (`games/*/proof/`, `.github/readme/progress/*.svg`, `docs/STATUS.md`, and console shared-code maps) live inside Git itself and render on GitHub, Codeberg, Radicle and offline.
+- **Code maps and progress maps** (`games/*/proof/`, `docs/progress/*.svg`, `docs/STATUS.md`, each Dreamport's `games/<game>/README.md`, and console kit READMEs with shared-code maps) live inside Git itself and render on GitHub, Codeberg, Radicle and offline.
 - **Updating `main` (`npm run dp -- newest`)** tries `upstream`, `origin`, `codeberg`, and `rad` in order, so `/dreamport` still reaches the latest `main` if GitHub is unreachable.
 - **Tasks and console kits (`tools/lib/forge.mjs`, `tools/lib/claims.mjs`, `tools/kit.mjs`)** discover a game's tasks by label and `### Game folder` without needing GitHub Sub-issues, and `src/lib/claims-state.mjs` resolves `/claim` and `/release` comments deterministically (14-day expiry, 7 days for foundations) with no bot or server required.
 - **Milestones on Radicle** are stored as `milestone:<slug>` labels and a `Milestone:` line so grouping stays consistent across all three tiers.

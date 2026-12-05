@@ -83,3 +83,11 @@ The tools start the game the way a player does, on the kit's start screen: they 
 - [Monocraft](https://github.com/IdreesInc/Monocraft) by Idrees Hassan, the pixel font of the pages. A subset of it is bundled under the SIL Open Font License 1.1 ([styles/fonts/Monocraft-OFL.txt](styles/fonts/Monocraft-OFL.txt)).
 - [Pixelarticons](https://github.com/halfmage/pixelarticons) by Gerrit Halfmann, whose gamepad icon is the start screen's controller badge, under the MIT License ([styles/icons/pixelarticons-LICENSE.txt](styles/icons/pixelarticons-LICENSE.txt)).
 - Palmaris, the Dreamports team's RetroAchievements project for the Nintendo DSi, whose trophy and 5×7 pixel font the achievement popup uses, and RetroArch, whose achievement popup's movement it follows.
+
+## Shared code map
+
+<!-- dreamports-shared -->
+
+![Game Boy Advance: 99.73% of its known shared code proven, 7,406 of 7,426 bytes and 118 of 120 functions, in 4 libraries, taken by 1 game.](../../docs/progress/shared.gba.svg)
+
+<!-- /dreamports-shared -->

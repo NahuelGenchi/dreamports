@@ -39,7 +39,7 @@ function onlyItsRow(version) {
   const table = withRowOf(before, readFileSync(join(REPO, STATUS), 'utf8'), version);
   if (table === null) return;
   writeFileSync(join(REPO, STATUS), table);
-  execFileSync('git', ['checkout', '--quiet', 'HEAD', '--', '.github/readme/progress'], { cwd: REPO, stdio: 'pipe' });
+  execFileSync('git', ['checkout', '--quiet', 'HEAD', '--', 'docs/progress'], { cwd: REPO, stdio: 'pipe' });
 }
 
 export async function run(args) {
@@ -69,10 +69,10 @@ export async function run(args) {
   }
   await portmap([game]);
   // a game's first files bring its own row and map, as nothing else has them until it's on main
-  writeReadme();
+  writeReadme({ readmes: false });
   onlyItsRow(game);
   if (args.includes('--commit')) {
-    const paths = [started ? `games/${game}` : `games/${base}`, STATUS, `.github/readme/progress/${game.replaceAll('/', '-')}.svg`];
+    const paths = [started ? `games/${game}` : `games/${base}`, STATUS, `docs/progress/${game.replaceAll('/', '-')}.svg`];
     // a game's first files are its own, in whichever language it starts, and a version's are the game's in that language
     const name = !started || language === 'js' ? namesOf(original).name : `${namesOf(original).name} in ${LANGUAGES[language].name}`;
     execFileSync('git', ['add', '--', ...paths], { cwd: REPO, stdio: 'pipe' });

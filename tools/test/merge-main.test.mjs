@@ -14,7 +14,7 @@ const START = '<!-- The proof tools write this table from each Dreamport\'s entr
 const END = '<!-- End of the table of Dreamports. -->';
 const readme = (table, words = 'Words.') => `${words}\n\n${START}\n\n${table}\n\n${END}\n\nMore words.\n`;
 const progress = recordings => `${JSON.stringify({ original: 'x', proven: Object.keys(recordings).length, recordings }, null, 2)}\n`;
-const MAP = '.github/readme/progress/one.svg';
+const MAP = 'docs/progress/one.svg';
 const PORT = 'games/one/proof/port-map.json';
 const PROGRESS = 'games/one/proof/progress.json';
 
@@ -179,7 +179,7 @@ test('a progress.json that isn\'t JSON is for a person', () => {
 });
 
 test('with no conflict, the table and maps still end up as main\'s, so the branch stops changing them', () => {
-  both({ 'docs/STATUS.md': readme('table mine'), [MAP]: 'map mine', '.github/readme/progress/stray.svg': 'stray' }, { 'other.txt': 'x' });
+  both({ 'docs/STATUS.md': readme('table mine'), [MAP]: 'map mine', 'docs/progress/stray.svg': 'stray' }, { 'other.txt': 'x' });
   assert.deepEqual(startMerge(cwd, 'main').conflicts, []);
   keepMainsTable(cwd);
   finishMerge(cwd, [], 'Merge main');
@@ -197,12 +197,12 @@ test('main having removed a map takes it off the branch, as a conflict', () => {
 });
 
 test('a new game keeps its own map and the table written for it', () => {
-  both({ 'games/two/entry.md': 'new', '.github/readme/progress/two.svg': 'two', [MAP]: 'map mine', 'docs/STATUS.md': readme('table with two') }, { 'other.txt': 'x' });
+  both({ 'games/two/entry.md': 'new', 'docs/progress/two.svg': 'two', [MAP]: 'map mine', 'docs/STATUS.md': readme('table with two') }, { 'other.txt': 'x' });
   startMerge(cwd, 'main');
   assert.deepEqual(newGames(cwd), ['two']);
   keepMainsTable(cwd, ['two']);
   finishMerge(cwd, [], 'Merge main');
-  assert.equal(read('.github/readme/progress/two.svg'), 'two');
+  assert.equal(read('docs/progress/two.svg'), 'two');
   assert.equal(read(MAP), 'map 0');
   assert.equal(read('docs/STATUS.md'), readme('table with two'));
 });
@@ -363,7 +363,7 @@ test('the command\'s words, in any order', () => {
 });
 
 test('a new game adds only its own row to the table main has, however far behind the games\' folders it is (#1098)', () => {
-  const row = (name, percent) => `| **[${name}](../games/${name}/)** | [${percent}](../.github/readme/progress/${name}.svg) |`;
+  const row = (name, percent) => `| **[${name}](../games/${name}/)** | [${percent}](../docs/progress/${name}.svg) |`;
   const head = '| Dreamport | Code ported |\n| :--- | :--- |';
   const before = readme(`${head}\n${row('one/c', '21.94%')}\n${row('two', '5%')}`);
   // written whole, the table has one's new number too, which main's own workflow hasn't written yet
@@ -391,8 +391,8 @@ test('the table has one row per game, with its numbers in C, from the most code 
   assert.equal(table(list, 'o/r'), [
     '| Game | Console | Code ported | Gameplay proven | Lead | Try it |',
     '| :--- | :--- | :--- | :--- | :--- | :--- |',
-    '| [Two](../games/two/c/) | Game Boy Advance | [40%](https://github.com/o/r/issues/2) | [40%, 4 of 10 parts](../.github/readme/progress/two-c.svg) | [someone](https://github.com/someone) | [▶&nbsp;Play](https://example.test/2/) |',
-    '| [Three \\|](../games/three/) | Game Boy Advance | [20%](https://github.com/o/r/issues/3) | No parts listed yet | [someone](https://github.com/someone), with [other](https://github.com/other) | [▶&nbsp;Play](https://example.test/3/) |',
-    '| [One](../games/one/c/) | Game Boy Advance | [5%](https://github.com/o/r/issues/1) | [10%, 1 of 10 parts](../.github/readme/progress/one-c.svg) | [someone](https://github.com/someone) | [▶&nbsp;Play](https://example.test/1/) |',
+    '| [Two](../games/two/c/) | Game Boy Advance | [40%](../games/two/README.md) | [40%, 4 of 10 parts](../docs/progress/two-c.svg) | [someone](https://github.com/someone) | [▶&nbsp;Play](https://example.test/2/) |',
+    '| [Three \\|](../games/three/) | Game Boy Advance | [20%](../games/three/README.md) | No parts listed yet | [someone](https://github.com/someone), with [other](https://github.com/other) | [▶&nbsp;Play](https://example.test/3/) |',
+    '| [One](../games/one/c/) | Game Boy Advance | [5%](../games/one/README.md) | [10%, 1 of 10 parts](../docs/progress/one-c.svg) | [someone](https://github.com/someone) | [▶&nbsp;Play](https://example.test/1/) |',
   ].join('\n'));
 });

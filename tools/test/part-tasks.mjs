@@ -109,7 +109,7 @@ async function flow(machine) {
   const [first, ...later] = own, [firstPart] = machine.parts;
 
   const keptBefore = { status: readFileSync(STATUS), copies: existsSync(COPIES) ? readFileSync(COPIES) : null };
-  const untouched = () => execFileSync('git', ['status', '--porcelain', '--', 'docs/STATUS.md', '.github/readme/progress', 'public/media', 'games'], { cwd: REPO, encoding: 'utf8' });
+  const untouched = () => execFileSync('git', ['status', '--porcelain', '--', 'docs/STATUS.md', 'docs/progress', 'public/media', 'games'], { cwd: REPO, encoding: 'utf8' });
   const dirtyBefore = untouched();
   tidy();
   try {

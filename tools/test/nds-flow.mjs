@@ -82,7 +82,7 @@ const tidy = () => {
 
 rmSync(work, { recursive: true, force: true });
 mkdirSync(bin, { recursive: true });
-const tracked = spawnSync('git', ['status', '--porcelain', '--', 'docs/STATUS.md', '.github/readme/progress', 'public/media', 'games'], { cwd: REPO, encoding: 'utf8' }).stdout;
+const tracked = spawnSync('git', ['status', '--porcelain', '--', 'docs/STATUS.md', 'docs/progress', 'public/media', 'games'], { cwd: REPO, encoding: 'utf8' }).stdout;
 const copies = existsSync(COPIES) ? readFileSync(COPIES) : null, status = readFileSync(STATUS);
 // npm run dp -- readme writes every game's progress map, the test's own and its version's among them, from what this
 // computer has: each is put back as it was, and those it made go
@@ -194,7 +194,7 @@ try {
   if (copies) writeFileSync(COPIES, copies);
   else rmSync(COPIES, { force: true });
 }
-const changed = spawnSync('git', ['status', '--porcelain', '--', 'docs/STATUS.md', '.github/readme/progress', 'public/media', 'games'], { cwd: REPO, encoding: 'utf8' }).stdout;
+const changed = spawnSync('git', ['status', '--porcelain', '--', 'docs/STATUS.md', 'docs/progress', 'public/media', 'games'], { cwd: REPO, encoding: 'utf8' }).stdout;
 check(!existsSync(gameFolder(NAME)) && changed === tracked, `nothing is left behind${changed === tracked ? '' : `: ${changed}`}`);
 
 rmSync(work, { recursive: true, force: true });

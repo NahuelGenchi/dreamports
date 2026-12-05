@@ -51,7 +51,7 @@ test('Forgejo (Codeberg) driver normalizes issues, comments, labels, milestones,
   const posted = cb.addComment(42, '/claim');
   assert.equal(posted.body, '/claim');
   assert.equal(cb.listProposals()[0].number, 5);
-  assert.equal(cb.rawUrl('abc123', '.github/readme/progress/sonic-advance.svg'), 'https://codeberg.org/dreamports/dreamports/raw/commit/abc123/.github/readme/progress/sonic-advance.svg');
+  assert.equal(cb.rawUrl('abc123', 'docs/progress/sonic-advance.svg'), 'https://codeberg.org/dreamports/dreamports/raw/commit/abc123/docs/progress/sonic-advance.svg');
   assert.equal(cb.pagesUrlFor('alice/dreamports'), 'https://alice.codeberg.page/dreamports/');
   assert.ok(calls.length >= 5);
 });

@@ -1,10 +1,10 @@
 // npm run dp -- readme [--check]: writes the table of Dreamports in docs/STATUS.md from each Dreamport's entry,
 // games/<game>/entry.md, with its code ported and gameplay proven from its proof/ folder, and its lead, and each
-// Dreamport's progress map, in .github/readme/progress/<game>.svg, which the table links, and a map for each
-// of its versions in other languages, such as <game>-c.svg (src/lib/languages.mjs). A game has one row, with the numbers
-// of its version in C, the default language (#2040). Below the table is the shared code
-// of each console with a library in the kit, as a map in .github/readme/progress/shared.<console>.svg (#1508), whose
-// name has a dot, which no game's has. .github/workflows/readme.yml
+// Dreamport's progress map, in docs/progress/<game>.svg, which the table and each game's README.md link, and a map
+// for each of its versions in other languages, such as <game>-c.svg (src/lib/languages.mjs). A game has one row, with
+// the numbers of its version in C, the default language (#2040). Below the table is the shared code of each console
+// with a library in the kit, as a map in docs/progress/shared.<console>.svg (#1508), also embedded in each console
+// kit's README.md so maps render identically on GitHub, Codeberg, Radicle, and offline. .github/workflows/readme.yml
 // runs it on main, so pull requests leave them alone and can't conflict over them. With --check it changes nothing and
 // fails when an entry doesn't agree with its folder, which `npm run check` uses.
 
@@ -14,7 +14,8 @@ import { parse } from 'yaml';
 import { REPO } from './lib/paths.mjs';
 import { versionsOf } from './lib/proof-files.mjs';
 import { UPSTREAM } from './lib/github.mjs';
-import { DEFAULT_LANGUAGE, versionOf } from '../src/lib/languages.mjs';
+import { issueUrlFor, profileLinkFor } from './lib/forge.mjs';
+import { DEFAULT_LANGUAGE, LANGUAGES, playOrder, versionOf } from '../src/lib/languages.mjs';
 import { ENTRY, mapOf, percentText, proofOf } from '../src/lib/entries.mjs';
 import { progressMap } from '../src/lib/progress-map.mjs';
 import { sharedMap } from '../src/lib/shared-map.mjs';
@@ -30,8 +31,12 @@ const SHARED = '## Shared code';
 const SHARED_START = '<!-- The proof tools draw these maps from the kit\'s shared libraries: npm run dp -- readme. -->';
 const SHARED_END = '<!-- End of the maps of shared code. -->';
 const SHARED_ABOUT = 'Some code is in many games of a console without any of them having written it: the console maker\'s libraries, sound drivers and the helpers its compiler adds. It\'s written once in the kit, and each Dreamport that has it takes it from there and proves it on its own copy ([Shared libraries](../tools/README.md#shared-libraries)). Each console\'s map shows its libraries as blocks and their functions as cells: green once proven by the same bytes, blue once proven by the same memory, amber while written and not proven yet, and grey while nobody has written it.';
+export const GAME_STATUS_START = '<!-- dreamports-status -->';
+export const GAME_STATUS_END = '<!-- /dreamports-status -->';
+export const KIT_SHARED_START = '<!-- dreamports-shared -->';
+export const KIT_SHARED_END = '<!-- /dreamports-shared -->';
 /** Where a console's map of shared code is kept. */
-export const sharedMapOf = id => `.github/readme/progress/shared.${id}.svg`;
+export const sharedMapOf = id => `docs/progress/shared.${id}.svg`;
 
 export async function run(args) {
   if (args.includes('--check')) {
@@ -79,21 +84,46 @@ export function withRowOf(before, fresh, version) {
 }
 
 /**
- * Writes the table in docs/STATUS.md and each Dreamport's progress map, and removes the map of a game that's gone, or only
- * compares them with `check`: { changed, files }, with the files that changed, or would.
+ * Writes the table in docs/STATUS.md, each Dreamport's progress map and README status block, and each console kit's
+ * shared-code map block, and removes the map of a game that's gone, or only compares them with `check`:
+ * { changed, files }, with the files that changed, or would.
  */
-export function writeReadme({ check = false } = {}) {
+export function writeReadme({ check = false, readmes = true } = {}) {
   const list = dreamports();
   const text = readFileSync(STATUS_FILE, 'utf8');
   const start = text.indexOf(START), end = text.indexOf(END);
   if (start < 0 || end < start) throw new Error(`${STATUS} has lost the lines that mark its table of Dreamports:\n${START}\n${END}`);
-  // blank lines around the table, so GitHub doesn't read the lines that mark it as part of it
+  // blank lines around the table, so Markdown renderers don't read the lines that mark it as part of it
   const consoles = sharedCode();
   const files = new Map([[STATUS_FILE, `${text.slice(0, start + START.length)}\n\n${table(list)}\n\n${END}${withShared(text.slice(end + END.length), sharedSection(consoles))}`]]);
-  for (const each of consoles) files.set(join(REPO, sharedMapOf(each.id)), sharedMap(each).svg);
-  for (const { name: main, entry, versions } of list) {
-    files.set(join(REPO, mapOf(main)), progressMap(main, readProofFiles(main), entry.title).svg);
-    for (const { name } of versions) files.set(join(REPO, mapOf(name)), progressMap(name, readProofFiles(name), entry.title).svg);
+  const drawnShared = new Map();
+  for (const each of consoles) {
+    const rendered = sharedMap(each);
+    drawnShared.set(each.id, rendered);
+    files.set(join(REPO, sharedMapOf(each.id)), rendered.svg);
+  }
+  const drawnProgress = new Map();
+  for (const dreamport of list) {
+    const { name: main, entry, versions } = dreamport;
+    const allVersions = [{ name: main }, ...versions];
+    for (const { name } of allVersions) {
+      const rendered = progressMap(name, readProofFiles(name), entry.title);
+      drawnProgress.set(name, rendered);
+      files.set(join(REPO, mapOf(name)), rendered.svg);
+    }
+    if (readmes) {
+      const readmePath = join(REPO, 'games', dreamport.game, 'README.md');
+      const existing = existsSync(readmePath) ? readFileSync(readmePath, 'utf8') : null;
+      files.set(readmePath, gameReadme(dreamport, existing, { maps: drawnProgress }));
+    }
+  }
+  if (readmes) {
+    for (const each of consoles) {
+      const kitPath = kitReadmePath(each.id);
+      if (!kitPath) continue;
+      const abs = join(REPO, kitPath);
+      files.set(abs, kitReadme(each, readFileSync(abs, 'utf8'), kitPath, drawnShared.get(each.id)));
+    }
   }
   const changed = [];
   for (const [file, next] of files) {
@@ -222,23 +252,23 @@ export function shownOf({ name, language, proof, versions }) {
 /**
  * One row for each game, from the most code ported to the least (#2040): its name alone, a link to the folder of the
  * version its numbers are of (shownOf), which is how a row is found again (withRowOf), its console, its code ported,
- * a link to the game's issue, where all of its porting is followed, its gameplay proven, short, a link to its progress
- * map, which has the longer counts, its lead and team, and where to play it. `list` is dreamports()'s, and `repo` the
- * repository the issues are in.
+ * linked to the game's in-repo README (forge-portable across GitHub, Codeberg, Radicle, and offline), its gameplay
+ * proven linked to its progress map in docs/progress/, its lead and team, and where to play it.
  */
-export function table(list, repo = UPSTREAM) {
-  const profile = name => `[${name}](https://github.com/${name})`;
+export function table(list, repo = UPSTREAM, { tier = null, folder = REPO } = {}) {
+  const profile = name => profileLinkFor(name, { folder, tier });
   const cell = text => String(text).replaceAll('|', '\\|').replace(/\s+/g, ' ').trim();
   const rows = list.map(dreamport => ({ ...dreamport, shown: shownOf(dreamport) }))
     .sort((a, b) => b.shown.proof.ported.percent - a.shown.proof.ported.percent)
-    .map(({ entry, shown }) => {
+    .map(({ game, entry, shown }) => {
+      const folderName = game ?? String(shown.name).split('/')[0];
       const { ported, gameplay } = shown.proof;
       const link = entry.ownCopy.links[0];
       const team = entry.team?.length ? `, with ${entry.team.map(profile).join(', ')}` : '';
       return '| ' + [
         `[${cell(String(entry.title).replace(/\s+Dreamport$/i, ''))}](../games/${shown.name}/)`,
         cell(entry.platform ?? ''),
-        `[${percentText(ported.percent)}](https://github.com/${repo}/issues/${entry.issue})`,
+        `[${percentText(ported.percent)}](../games/${folderName}/README.md)`,
         gameplay ? `[${percentText(gameplay.percent)}, ${gameplay.proven} of ${gameplay.total} parts](../${mapOf(shown.name)})` : 'No parts listed yet',
         `${profile(entry.lead)}${team}`,
         `[${link.icon === 'download' ? '⬇' : '▶'}&nbsp;${cell(link.label)}](${link.href})`,
@@ -249,4 +279,108 @@ export function table(list, repo = UPSTREAM) {
     '| :--- | :--- | :--- | :--- | :--- | :--- |',
     ...rows,
   ].join('\n');
+}
+
+/** Replaces a marker-delimited block in `existing`, or appends `heading + block` when absent. */
+function upsertBlock(existing, start, end, block, heading) {
+  const wrapped = `${start}\n\n${block}\n\n${end}`;
+  const from = existing.indexOf(start), to = existing.indexOf(end);
+  if (from >= 0 && to > from) return `${existing.slice(0, from)}${wrapped}${existing.slice(to + end.length)}`;
+  const sepText = existing.endsWith('\n\n') ? '' : existing.endsWith('\n') ? '\n' : '\n\n';
+  return `${existing}${sepText}${heading}\n\n${wrapped}\n`;
+}
+
+/** The kit README path that holds a console's shared-code map (kit/<id>/README.md or kit/<id>/c/README.md), or null. */
+export function kitReadmePath(id, folder = REPO) {
+  for (const candidate of [`kit/${id}/README.md`, `kit/${id}/c/README.md`]) {
+    if (existsSync(join(folder, candidate))) return candidate;
+  }
+  return null;
+}
+
+/**
+ * Builds or updates a Dreamport's in-repo README.md with its forge-portable status table and progress map(s),
+ * preserving all hand-written content outside the `<!-- dreamports-status -->` block.
+ */
+export function gameReadme(dreamport, existing, { maps = new Map(), folder = REPO, tier = null, repo = UPSTREAM } = {}) {
+  const { game, entry, name: mainName, language: mainLang, proof: mainProof, versions = [] } = dreamport;
+  const all = [{ name: mainName, language: mainLang, proof: mainProof }, ...versions];
+  const ordered = playOrder(all.map(v => v.language))
+    .map(lang => all.find(v => v.language === lang))
+    .filter(Boolean);
+  const altOf = v => {
+    const drawn = maps.get(v.name);
+    if (drawn?.svg) {
+      const title = /<title>([^<]*)<\/title>/.exec(drawn.svg)?.[1];
+      if (title) return title.replace(/[\\[\]]/g, '\\$&');
+    }
+    const langName = LANGUAGES[v.language]?.name ?? v.language;
+    return `${entry.title} (${langName}) progress map: code ported ${percentText(v.proof.ported.percent)}`;
+  };
+  const pictures = ordered.map((v, i) => {
+    const img = `![${altOf(v)}](../../${mapOf(v.name)})`;
+    if (i === 0) return img;
+    const parts = [`code ported ${percentText(v.proof.ported.percent)}`];
+    if (v.proof.gameplay) parts.push(`gameplay proven ${percentText(v.proof.gameplay.percent)}`);
+    const label = `${LANGUAGES[v.language]?.name ?? v.language} version: ${parts.join(', ')}`;
+    return `<details>\n<summary>${label}</summary>\n\n${img}\n\n</details>`;
+  });
+  const rows = ordered.map(v => {
+    const langName = LANGUAGES[v.language]?.name ?? v.language;
+    const folderLink = v.name === game ? '`./`' : `[\`${v.language}/\`](${v.language}/)`;
+    const gp = v.proof.gameplay
+      ? `${percentText(v.proof.gameplay.percent)} (${v.proof.gameplay.proven} of ${v.proof.gameplay.total} parts)`
+      : 'No parts listed yet';
+    return `| ${langName} | ${folderLink} | ${percentText(v.proof.ported.percent)} | ${gp} |`;
+  });
+  const play = entry.ownCopy?.links?.[0];
+  const issueHref = issueUrlFor(entry.issue, { folder, tier, repoOverride: repo });
+  const profile = name => profileLinkFor(name, { folder, tier });
+  const team = entry.team?.length ? `, with ${entry.team.map(profile).join(', ')}` : '';
+  const meta = [
+    `Lead: ${profile(entry.lead)}${team}`,
+    play ? `[${play.icon === 'download' ? '⬇' : '▶'}&nbsp;${play.label}](${play.href})` : null,
+    issueHref ? `[Tracking issue #${entry.issue}](${issueHref})` : null,
+    '[All Dreamports](../../docs/STATUS.md)',
+  ].filter(Boolean).join(' · ');
+  const block = [
+    pictures.join('\n\n'),
+    '',
+    '| Version | Folder | Code ported | Gameplay proven |',
+    '| :--- | :--- | :--- | :--- |',
+    ...rows,
+    '',
+    meta,
+  ].join('\n');
+
+  if (existing !== null) {
+    return upsertBlock(existing, GAME_STATUS_START, GAME_STATUS_END, block, '## Progress map');
+  }
+  const intro = [
+    `# ${entry.title}`,
+    '',
+    `[All Dreamports](../../docs/STATUS.md) · [Games guide](../README.md) · [The Dreamport standard](../../docs/STANDARD.md)`,
+    '',
+    `${entry.summary} Platform: ${entry.platform}. Requires: ${entry.needs}.`,
+    '',
+    '## Progress map',
+    '',
+    GAME_STATUS_START,
+    '',
+    block,
+    '',
+    GAME_STATUS_END,
+    '',
+  ].join('\n');
+  return intro;
+}
+
+/**
+ * Updates a console kit's README.md with its shared-code progress map inside `<!-- dreamports-shared -->` markers.
+ */
+export function kitReadme(consoleShared, existing, kitPath, drawn = sharedMap(consoleShared)) {
+  const depth = kitPath.split('/').length - 1;
+  const prefix = '../'.repeat(depth);
+  const block = `![${drawn.alt}](${prefix}${sharedMapOf(consoleShared.id)})`;
+  return upsertBlock(existing, KIT_SHARED_START, KIT_SHARED_END, block, '## Shared code map');
 }
