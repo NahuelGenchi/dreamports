@@ -1,9 +1,9 @@
 // The kit in C built for the computer it's on, next to the same C as WebAssembly: a game on a console with no kit of
 // its own, a game that waits from inside its functions, sums of products to their last bits, a game that overruns its
 // stack, and the kits of the Game Boy Advance, the NES, the Game Boy, the Nintendo DS, the PlayStation, the Super
-// Nintendo and the PlayStation Portable, every frame's picture and every sound sample the same. test:c-kit runs these
-// among its other checks, and test:c-kit-computer runs them by themselves, with no browser, on the chips Check doesn't
-// have (../c-kit-computer.mjs). Everything played is made up: nothing from any game is in it.
+// Nintendo, the PlayStation Portable and the Nintendo 64, every frame's picture and every sound sample the same.
+// test:c-kit runs these among its other checks, and test:c-kit-computer runs them by themselves, with no browser, on
+// the chips Check doesn't have (../c-kit-computer.mjs). Everything played is made up: nothing from any game is in it.
 
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -37,6 +37,7 @@ import { madeUpPspMutex } from '../made-up-psp-mutex.mjs';
 import { madeUpPspVfpu } from '../made-up-psp-vfpu.mjs';
 import { COLOUR, HDMA, HIRES, MODE7, MODES, MUSIC, PICTURE, RASTER, SPRITES, STATUS, madeUpColourCartridge, madeUpHdmaCartridge, madeUpHiresCartridge, madeUpMode7Cartridge, madeUpModesCartridge, madeUpMusicCartridge, madeUpPictureCartridge, madeUpRasterCartridge, madeUpSpriteCartridge, madeUpStatusCartridge } from '../made-up-snes.mjs';
 import { CD_SOUND, SOUND as PS1_SOUND, cdDreamport, cdScript, cdSoundScript, clockDreamport, drawDreamport, gpuDreamport, madeUpCdDisc, madeUpCdSoundDisc, padDreamport, padRecording, soundDreamport } from '../made-up-ps1.mjs';
+import { KIT as N64_KIT, KIT_COMMANDS as N64_COMMANDS, LOAD as N64_LOAD, VECTOR_AT as N64_VECTOR_AT, madeUpKitCartridge as madeUpN64Cartridge, madeUpKitMicrocode as madeUpN64Microcode } from '../made-up-n64.mjs';
 
 export const SEED = Number(process.env.SEED || 0x5EED);
 
@@ -976,5 +977,39 @@ export async function bothWaysChecks({ work, check, exe }) {
     const other = written('psp-kit-other', pspDreamport(first, [['#define SQUARE 0x', '#define SQUARE 0x080000 + 0x'], ['  for (;;) {\n    sceAudioOutputBlocking', `  psp_time_pass(${Math.floor(222000000 * 64 / 44100)});\n  for (;;) {\n    sceAudioOutputBlocking`]]));
     const found = await bothWays({ what: 'the first program written another way on the computer, from its module', name: 'psp-kit-other', source: join(work, 'psp-kit.c'), forComputer: other, kit: PSP, machine, cartridge: first.elf, words: 'proof', held: buttons, module: true, differs: true });
     check(found.wrongFrame <= 1 && found.wrongSound <= 1, `the first program written another way: found where its square and its sound start, in the picture at frame ${found.wrongFrame} and in the sound at frame ${found.wrongSound}`);
+  }
+
+  // The Nintendo 64's kit, built for the computer from each game's module, as a game on the Nintendo 64 is (lib/c.mjs,
+  // FROM_MODULE): the program test:n64-kit proves against Parallel N64, with its Dreamport in C (../n64-kit/main.c),
+  // which runs both RSP microcodes copied from the cartridge — the square and the vector unit's check — and the
+  // Nintendo 64 starting point. Every frame's picture and every sample of sound has to be the same, and the program
+  // written another way on the computer found, in its picture and its sound
+  console.log('\nThe Nintendo 64\'s kit, from its module, on a computer and as WebAssembly');
+  {
+    const N64 = cKit('n64'), machine = CONSOLES.n64, FRAMES = 300;
+    const hex = value => `0x${(value >>> 0).toString(16).toUpperCase()}`;
+    const microcode = madeUpN64Microcode();
+    const numbers = { ...N64_KIT, LOAD: N64_LOAD, MICROCODE: microcode.address, MICROCODE_BYTES: microcode.bytes, VECTOR_AT: N64_VECTOR_AT, COMMANDS: null };
+    const mainCode = readFileSync(fileURLToPath(new URL('../n64-kit/main.c', import.meta.url)), 'utf8')
+      .replace('@COMMANDS@', N64_COMMANDS.map(hex).join(', '))
+      .replace(/@([A-Z_]+)@/g, (_, key) => hex(numbers[key]));
+    const source = join(work, 'n64-kit.c'), start = join(work, 'start-n64.c');
+    writeFileSync(source, mainCode);
+    writeFileSync(start, startingFiles('test-n64', { console: 'n64', name: 'Test N64 (World)', title: 'TEST', code: '', sha1: '' }, { language: 'c' })['src/main.c']);
+    const cartridge = madeUpN64Cartridge();
+    const still = Array.from({ length: FRAMES }, () => 0);
+    const played = await bothWays({ what: 'the square and vector-unit check microcodes, from their module', name: 'n64-kit', source, kit: N64, machine, cartridge, words: 'proof', held: still, module: true });
+    check(pictures(played.frames) > 1, `the square and vector-unit check microcodes: its picture changes as it plays, ${pictures(played.frames)} pictures of its own`);
+    const r = random(SEED + 12);
+    const startHeld = Array.from({ length: 60 }, () => (r.chance(0.5) ? 0 : 1 << r.int(machine.buttons.length)));
+    const started = await bothWays({ what: 'the Nintendo 64 starting point, from its module', name: 'start-n64', source: start, kit: N64, machine, cartridge, words: 'proof', held: startHeld, module: true });
+    check(pictures(started.frames) === 2, `the Nintendo 64 starting point: blue, and green while a button is held, ${pictures(started.frames)} pictures`);
+    // the square a shade off and a tone in place of silence, on the computer only
+    const shadeFrom = `(uint32_t)${hex(N64_KIT.SQUARE)} << 16`, soundFrom = 'void game_sound(float *left, float *right, int count) {}';
+    check(mainCode.includes(shadeFrom) && mainCode.includes(soundFrom), 'the Nintendo 64 program has the lines the test writes another way');
+    const other = join(work, 'n64-kit-other.c');
+    writeFileSync(other, mainCode.replace(shadeFrom, `(uint32_t)${hex(N64_KIT.SQUARE + 0x40)} << 16`).replace(soundFrom, 'void game_sound(float *left, float *right, int count) { for (int i = 0; i < count; i++) left[i] = right[i] = 0.25f; }'));
+    const found = await bothWays({ what: 'the Nintendo 64 program written another way on the computer, from its module', name: 'n64-kit-other', source, forComputer: other, kit: N64, machine, cartridge, words: 'proof', held: still, module: true, differs: true });
+    check(found.wrongFrame === 0 && found.wrongSound === 0, `the Nintendo 64 program written another way: found at once in the picture (frame ${found.wrongFrame}) and in the sound (frame ${found.wrongSound})`);
   }
 }
