@@ -227,7 +227,7 @@ export function createRadicleDriver(tier, { exec = defaultExec, gitExec = defaul
       const args = ['issue', 'open', '--title', title, '--description', fullBody, '--no-announce'];
       for (const label of uniqueLabels) args.push('--labels', label);
       const out = runRad(args);
-      const id = /([0-9a-f]{7,40})/i.exec(out)?.[1] ?? out;
+      const id = /\bIssue\s+([0-9a-f]{7,40})/i.exec(out)?.[1] ?? /([0-9a-f]{7,40})/i.exec(out)?.[1] ?? out;
       return {
         id,
         number: id,

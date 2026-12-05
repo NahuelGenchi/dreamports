@@ -73,7 +73,9 @@ test('Radicle P2P driver maps issues, comments, milestone labels, and patches wi
     calls.push(args);
     if (args[0] === 'self' && args[1] === '--did') return 'did:key:z6MkTest';
     if (args[0] === 'self' && args[1] === '--alias') return 'nahuel';
-    if (args[0] === 'issue' && args[1] === 'open') return '✓ Issue a1b2c3d4 opened';
+    if (args[0] === 'issue' && args[1] === 'open') {
+      return '╭────────────────────────────────────────────────────╮\n│ Title   Task: code around 08000000 in C            │\n│ Issue   a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2   │\n╰────────────────────────────────────────────────────╯';
+    }
     if (args[0] === 'issue' && args[1] === 'list') {
       return JSON.stringify([{ id: 'a1b2c3d4', title: 'Task: Arena in C', description: '### Game folder\n\nsonic-battle', state: { status: 'open' }, labels: ['sonic-battle', milestoneLabel('Sonic Battle Dreamport')], assignees: [] }]);
     }
@@ -102,8 +104,8 @@ test('Radicle P2P driver maps issues, comments, milestone labels, and patches wi
     },
   );
   assert.equal(rad.signedInAs(), 'nahuel');
-  const opened = rad.createIssue({ title: 'Task: Arena in C', body: '### Game folder\n\nsonic-battle', labels: ['sonic-battle'], milestone: 'Sonic Battle Dreamport' });
-  assert.equal(opened.id, 'a1b2c3d4');
+  const opened = rad.createIssue({ title: 'Task: code around 08000000 in C', body: '### Game folder\n\nsonic-battle', labels: ['sonic-battle'], milestone: 'Sonic Battle Dreamport' });
+  assert.equal(opened.id, 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2', 'ignores hex address in Title line and reads Issue line');
   assert.ok(opened.labels.some(l => l.name === 'milestone:sonic-battle-dreamport'));
   const openCall = calls.find(a => a[0] === 'issue' && a[1] === 'open');
   const labelPairs = openCall.flatMap((v, i) => (v === '--labels' ? [openCall[i + 1]] : []));
