@@ -29,12 +29,13 @@ import { clipProblems, staleness, mainBase, clipLinks, reportOf, gamesToShow, ch
 import { RECORD_END, changesOf, readRecord, recordLines, recordLinks, recordProblems, stateAt } from './lib/same-proof.mjs';
 import { proofLines, recordingsAt, standProblems, stepProofs } from './lib/proven-step.mjs';
 import { UPSTREAM, api, signedInAs, findFork, hasCommit, pagesOf, turnOnPages, lastBuild, buildPages } from './lib/github.mjs';
+import { createForge, loadForgeConfig, resolveLiveForge } from './lib/forge.mjs';
 
 const NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 // what the standard asks of a clip: an MP4 video, under about 2 MB
 const CLIP_LIMIT = 2_000_000;
 const GUIDE = `https://github.com/${UPSTREAM}/blob/main/docs/PREVIEWS.md`;
-const USAGE = 'Usage: npm run dp -- share <game> [--as <preview>] [--about "<what changed>"] [--clip <file>] [--fork <owner/name>] [--yes]\n'
+const USAGE = 'Usage: npm run dp -- share <game> [--as <preview>] [--about "<what changed>"] [--clip <file>] [--fork <owner/name>] [--forge <github|codeberg|radicle>] [--yes]\n'
   + '       npm run dp -- share --check <the pull request\'s text>';
 // every clip shared from the branch, with its lines for the pull request: { branch, clips: [{ key, lines }] }
 const SAVED = join(LOCAL, 'share', 'clips.json');
@@ -46,7 +47,7 @@ const TEMPLATE = join(REPO, '.github', 'pull_request_template.md');
 // `team`, from team.mjs only, is a team build's preview, which shows its pieces, each with the clips of its own pull
 // request, so it doesn't need one of its own
 export async function run(args, { team = false } = {}) {
-  const { game, as: name = game, about = '', clip: clipFile, fork: wanted, yes = false, check } = options(args);
+  const { game, as: name = game, about = '', clip: clipFile, fork: wanted, forge: wantedTier, yes = false, check } = options(args);
   if (check) return checkText(check);
   if (!game) throw new Error(USAGE);
   if (!NAME.test(name) || name === CLIPS) throw new Error(`A preview's name is lowercase letters, numbers and single dashes, such as ${game}-springs, and isn't "${CLIPS}".`);
@@ -61,10 +62,32 @@ export async function run(args, { team = false } = {}) {
   if (left.length) console.log(`${left.length} changes in games/${game}/, kit/ or public/ aren't committed, so the preview leaves them out:\n${left.slice(0, 6).map(l => `  ${l}`).join('\n')}${left.length > 6 ? '\n  …' : ''}\n`);
   const built = await builtFrom(game, left);
 
-  // the fork, and the address its Pages site has or will have
-  const login = signedInAs();
-  const fork = findFork(remotes(), wanted);
-  let pages = pagesOf(fork.repository);
+  // Resolve target forge: explicit --forge / DREAMPORTS_FORGE / forge.json active, or automatic fallback when GitHub is unreachable.
+  const configuredTier = wantedTier || process.env.DREAMPORTS_FORGE || loadForgeConfig().active;
+  let nonGithubForge = configuredTier !== 'github' ? createForge({ tier: configuredTier }) : null;
+  let login, fork, pages;
+  if (!nonGithubForge) {
+    try {
+      login = signedInAs();
+      fork = findFork(remotes(), wanted);
+      pages = pagesOf(fork.repository);
+    } catch (error) {
+      if (process.env.DREAMPORTS_GH) throw error;
+      try {
+        const resolved = resolveLiveForge({ mode: 'write' });
+        if (resolved.tier === 'github') throw error;
+        console.log(`GitHub couldn't be reached (${error.message}); preparing preview and pull request text for ${resolved.tier}.`);
+        nonGithubForge = resolved.forge;
+      } catch {
+        throw error;
+      }
+    }
+  }
+
+  if (nonGithubForge) {
+    return shareOnPortableForge({ forge: nonGithubForge, game, name, title, commit, branch, about, clipFile, wanted, yes, team, built });
+  }
+
   if (pages && (pages.type !== 'legacy' || pages.branch !== BRANCH || pages.path !== '/')) {
     throw new Error(`${fork.repository}'s GitHub Pages already publishes something else (${pages.type === 'legacy' ? `the ${pages.branch} branch` : 'with a workflow'}), `
       + `and share needs it to publish the ${BRANCH} branch. Change it in the fork's Settings, under Pages, if you want previews there.`);
@@ -158,11 +181,63 @@ function writeText(step) {
   } npm run dp -- share --check .dreamports/share/pull-request.md checks it before it goes out.`);
 }
 
+// Codeberg Pages (`pages` branch) and Radicle P2P (local preview commit) path when GitHub Pages isn't the active target.
+async function shareOnPortableForge({ forge, game, name, title, commit, branch, about, clipFile, wanted, yes, team, built }) {
+  const base = mainBase();
+  const stands = team ? null : standIn(game, commit, base);
+  const chosen = sameVideoOnce(chooseClips(game, clipFile, commit, base, { team, stands }));
+  const shared = chosen.map(clip => ({ clip, files: clipFiles(game, commit, clip, undefined, base) }));
+  const stood = !chosen.length && stands && !stands.problems.length;
+  const proof = stood && !stands.functions ? recordFile(game, commit, base, stands.record) : null;
+  const proven = stood && stands.functions ? proofLines(title, stands.functions) : null;
+  const clips = [...shared.flatMap(s => s.files), ...(proof ? [proof] : [])];
+  const login = (() => { try { return forge.signedInAs(); } catch { return 'contributor'; } })();
+
+  let siteUrl = null, previewUrl = null;
+  if (forge.driver === 'forgejo') {
+    const allRemotes = remotes();
+    const targetRemote = allRemotes.find(r => r.name === (wanted || forge.remote || 'codeberg'))?.name
+      ?? allRemotes.find(r => /codeberg\.org/i.test(r.url))?.name
+      ?? (forge.remote || 'codeberg');
+    const repoSlug = wanted && wanted.includes('/') ? wanted : forge.repo;
+    siteUrl = forge.pagesUrlFor(repoSlug);
+    previewUrl = `${siteUrl}${name}/`;
+    const tip = fetchPreviews(targetRemote, 'pages');
+    const preview = makePreview({ tip, commit, branch, game, title, name, author: login, repository: repoSlug, linked: false, url: siteUrl, about, guide: `${forge.webUrl}/src/branch/main/docs/PREVIEWS.md`, clips, built });
+    console.log(`A Codeberg Pages preview of ${title}, from commit ${commit.slice(0, 7)} on ${branch}:\n  ${previewUrl}`);
+    if (!(await ask('\nPublish it to Codeberg Pages (`pages` branch)?', yes))) {
+      console.log('Nothing was published.');
+      return 0;
+    }
+    pushPreviews(targetRemote, preview.commit, 'pages');
+    console.log(`Published to ${targetRemote} branch "pages": ${previewUrl}`);
+  } else {
+    // Radicle P2P: validate preview contents locally with makePreview without requiring any external Pages server.
+    const localUrl = `rad://${forge.rid?.replace(/^rad:/, '') ?? 'local'}/`;
+    const preview = makePreview({ tip: null, commit, branch, game, title, name, author: login, repository: forge.repo, linked: false, url: localUrl, about, guide: 'docs/PREVIEWS.md', clips, built });
+    siteUrl = localUrl;
+    previewUrl = `none (Radicle P2P preview commit ${preview.commit.slice(0, 7)})`;
+    console.log(`Built local Radicle preview commit ${preview.commit.slice(0, 7)} (${preview.files} files, ${(preview.bytes / 1e6).toFixed(1)} MB) for ${title}.`);
+  }
+
+  let saved = stillGood(readSaved(), branch, commit, base);
+  for (const { clip, files } of shared) saved = keepClip(saved, branch, clip.recording, clipLines(title, clip, files, siteUrl), measuresOf(clip, commit, base), clip.also);
+  saved = seenFirst(saved);
+  if (!shared.length) saved = keepNone(saved, branch);
+  if (proof) saved = keepProof(saved, branch, game, recordLines(title, stands.record, `${siteUrl}${proof.path}`));
+  if (proven) saved = keepProof(saved, branch, game, proven);
+  mkdirSync(dirname(SAVED), { recursive: true });
+  writeFileSync(SAVED, `${JSON.stringify(saved, null, 2)}\n`);
+  writeFileSync(SAVED_LINES, `${savedLines(saved)}\n`);
+  if (!team) writeText({ game, branch, commit, base, about, preview: previewUrl, clips: savedLines(saved), login, forge });
+  return 0;
+}
+
 function options(args) {
   const found = { rest: [] };
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
-    if (['--as', '--about', '--clip', '--fork', '--check'].includes(arg)) {
+    if (['--as', '--about', '--clip', '--fork', '--forge', '--check'].includes(arg)) {
       if (args[i + 1] === undefined) throw new Error(`${arg} needs a value.\n${USAGE}`);
       found[arg.slice(2)] = args[++i];
     } else if (arg === '--yes') found.yes = true;

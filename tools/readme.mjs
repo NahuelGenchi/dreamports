@@ -234,7 +234,9 @@ function checkEntry(game, entry, proof) {
   }
   const problem = summaryProblem(entry.title, entry.summary);
   if (problem) throw new Error(`${at}'s summary ${problem}.`);
-  if (!Number.isInteger(entry.issue) || entry.issue < 1) throw new Error(`${at} names its game's issue by its number, such as "issue: 123", not "${entry.issue}".`);
+  const validIssue = (Number.isInteger(entry.issue) && entry.issue >= 1)
+    || (typeof entry.issue === 'string' && /^[0-9a-f]{7,40}$/i.test(entry.issue));
+  if (!validIssue) throw new Error(`${at} names its game's issue by its number or Radicle id, such as "issue: 123", not "${entry.issue}".`);
   if (!existsSync(join(REPO, 'kit', entry.kit, 'README.md'))) throw new Error(`${at} names the kit "${entry.kit}", but kit/${entry.kit}/ has no README.md.`);
   if (proof && !entry.needs.includes(proof.copy)) throw new Error(`${at} needs ${entry.needs}, but its proof uses ${proof.copy}: "needs" names the same copy.`);
   if (!proof?.ported) {

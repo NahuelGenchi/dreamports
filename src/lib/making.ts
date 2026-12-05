@@ -77,7 +77,7 @@ function stepTitle(title: string): string {
   return plain.charAt(0).toUpperCase() + plain.slice(1);
 }
 
-async function fromGitHub(games: { game: string; title: string; issue: number }[]): Promise<MakingData> {
+async function fromGitHub(games: { game: string; title: string; issue: number | string }[]): Promise<MakingData> {
   const milestones = await list<{ number: number; title: string }>('/milestones?state=all');
   // the tasks open pull requests have in review, which a piece can start on top of
   const reviewing = inReview(await list<{ number: number; draft?: boolean; body?: string | null }>('/pulls?state=open'), REPOSITORY);
@@ -102,7 +102,7 @@ async function fromGitHub(games: { game: string; title: string; issue: number }[
     // in another language (#905), and under it a stretch of its code's, for its tasks of functions (#1473)
     const under = async ({ number }: { number: number }) =>
       (await list<Item>(`/issues/${number}/sub_issues`)).filter((piece) => piece.repository_url?.toLowerCase() === API.toLowerCase());
-    const pieces: Item[] = await piecesUnder({ number: issue }, under);
+    const pieces: Item[] = typeof issue === 'number' ? await piecesUnder({ number: issue }, under) : [];
     data[game] = {
       steps: [...steps.values()].sort((a, b) => b.merged.localeCompare(a.merged)),
       free: whatCanStart(pieces, partsFile(game), new Set(), { main: mainLanguageOf(game), reviewing }).free.length,

@@ -60,6 +60,7 @@ const normalizeProposal = pull => ({
   state: pull.state ?? 'open',
   draft: Boolean(pull.draft || /^wip:/i.test(pull.title ?? '')),
   head: pull.head?.ref ?? null,
+  headSha: pull.head?.sha ?? null,
   base: pull.base?.ref ?? null,
   user: pull.user ? { login: pull.user.login ?? pull.user.username, type: 'User' } : null,
   merged_at: pull.merged_at ?? null,

@@ -1,20 +1,24 @@
-// npm run dp -- forge <status|probe|sync|backup|restore|failover>: manages the 3-tier Git & forge setup across
-// GitHub (Tier 1), Codeberg/Forgejo (Tier 2), and Radicle P2P (Tier 3) with zero paid hosting or Cloudflare lock-in.
+// npm run dp -- forge <status|probe|sync|issue|submit|readme|backup|restore|failover>: manages the 3-tier Git & forge setup
+// across GitHub (Tier 1), Codeberg/Forgejo (Tier 2), and Radicle P2P (Tier 3) with zero paid hosting or Cloudflare lock-in.
 
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { LOCAL, REPO } from './lib/paths.mjs';
-import { FORGE_FILE, createForge, loadForgeConfig, probeAllTiers, reconcileMainTips, tierOf } from './lib/forge.mjs';
+import { FORGE_FILE, createForge, loadForgeConfig, probeAllTiers, reconcileMainTips, resolveLiveForge, tierOf } from './lib/forge.mjs';
 import { radBinary } from './lib/forge/radicle.mjs';
 import { resolveClaim } from '../src/lib/claims-state.mjs';
 import { writeTables } from './kit.mjs';
+import { writeReadme } from './readme.mjs';
 
 const USAGE = [
   'Usage:',
   '  npm run dp -- forge status',
   '  npm run dp -- forge probe',
   '  npm run dp -- forge sync [--yes]',
+  '  npm run dp -- forge issue --title "<title>" (--body "<text>" | --body-file <file>) [--label <l> ...] [--milestone <m>] [--tier <id>]',
+  '  npm run dp -- forge submit --title "<title>" (--body "<text>" | --body-file <file>) [--base <branch>] [--head <branch>] [--tier <id>]',
+  '  npm run dp -- forge readme [--commit] [--push]',
   '  npm run dp -- forge backup [--tier <id>] [--out <file>]',
   '  npm run dp -- forge restore --to <codeberg|radicle> [--from <file>] [--open-only] [--yes]',
   '  npm run dp -- forge failover <github|codeberg|radicle> [--yes]',
@@ -242,6 +246,61 @@ function probeCommand(folder = REPO, log = console.log) {
   return 0;
 }
 
+/**
+ * Opens an issue on the live writable forge tier (GitHub -> Codeberg -> Radicle), ensuring labels and milestone.
+ */
+export function openIssueOnForge(forge, { title, body = '', labels = [], milestone = null }) {
+  for (const name of labels) forge.ensureLabel({ name });
+  let milestoneRef = null;
+  if (milestone) {
+    const ensured = forge.ensureMilestone(milestone);
+    milestoneRef = ensured?.number ?? ensured?.id ?? milestone;
+  }
+  const opened = forge.createIssue({ title, body, labels, milestone: milestoneRef });
+  if (forge.driver === 'radicle' && typeof forge.sync === 'function') {
+    try { forge.sync(); } catch { /* local COB still recorded */ }
+  }
+  return opened;
+}
+
+/**
+ * Submits the current branch as a pull request (GitHub/Codeberg) or patch (Radicle) on the live writable forge tier.
+ */
+export function submitProposalOnForge(forge, {
+  title,
+  body = '',
+  base = 'main',
+  head = null,
+  folder = REPO,
+  push = null,
+}) {
+  const branch = head || gitOutput(['symbolic-ref', '--quiet', '--short', 'HEAD'], folder);
+  if (!branch) throw new Error('Could not determine current branch name; pass --head <branch>.');
+  if (forge.driver === 'radicle') {
+    const created = forge.createProposal({ title, body, base, head: branch });
+    if (typeof forge.sync === 'function') {
+      try { forge.sync(); } catch { /* patch already pushed to local radicle storage */ }
+    }
+    return created;
+  }
+  const runPush = push ?? ((remote, ref) => {
+    const res = spawnSync('git', ['push', '-u', remote, ref], { cwd: folder, encoding: 'utf8' });
+    if (res.status !== 0) throw new Error((res.stderr || `git push ${remote} ${ref} failed`).trim());
+  });
+  const remote = forge.remote || (forge.driver === 'github' ? 'origin' : 'codeberg');
+  runPush(remote, branch);
+  let headSpec = branch;
+  if (forge.driver === 'github') {
+    const originUrl = gitOutput(['remote', 'get-url', remote], folder) ?? '';
+    const match = /github\.com[:/]([^/]+)\/[^/]+?(\.git)?$/i.exec(originUrl);
+    const repoOwner = forge.repo?.split('/')[0];
+    if (match && repoOwner && match[1].toLowerCase() !== repoOwner.toLowerCase()) {
+      headSpec = `${match[1]}:${branch}`;
+    }
+  }
+  return forge.createProposal({ title, body, base, head: headSpec });
+}
+
 export async function run(args, { folder = REPO, log = console.log } = {}) {
   const [command, ...rest] = args;
   if (!command || command === 'status') return status(folder, log);
@@ -251,6 +310,62 @@ export async function run(args, { folder = REPO, log = console.log } = {}) {
     if (rest.some(a => a !== '--yes')) throw new Error(USAGE);
     const result = syncTiers({ folder, yes, log });
     return result.failed.length ? 1 : 0;
+  }
+  if (command === 'issue') {
+    let title = null, body = null, bodyFile = null, milestone = null, tier = null;
+    const labels = [];
+    for (let i = 0; i < rest.length; i++) {
+      if (rest[i] === '--title') title = rest[++i];
+      else if (rest[i] === '--body') body = rest[++i];
+      else if (rest[i] === '--body-file') bodyFile = rest[++i];
+      else if (rest[i] === '--label') labels.push(rest[++i]);
+      else if (rest[i] === '--milestone') milestone = rest[++i];
+      else if (rest[i] === '--tier' || rest[i] === '--forge') tier = rest[++i];
+      else throw new Error(USAGE);
+    }
+    if (!title || (body === null && !bodyFile)) throw new Error(USAGE);
+    const text = bodyFile ? readFileSync(bodyFile, 'utf8') : body;
+    const resolved = resolveLiveForge({ folder, mode: 'write', tier });
+    const opened = openIssueOnForge(resolved.forge, { title, body: text, labels, milestone });
+    log(`Opened #${opened.number} on ${resolved.tier}: ${opened.html_url ?? opened.id}`);
+    return 0;
+  }
+  if (command === 'submit') {
+    let title = null, body = null, bodyFile = null, base = 'main', head = null, tier = null;
+    for (let i = 0; i < rest.length; i++) {
+      if (rest[i] === '--title') title = rest[++i];
+      else if (rest[i] === '--body') body = rest[++i];
+      else if (rest[i] === '--body-file') bodyFile = rest[++i];
+      else if (rest[i] === '--base') base = rest[++i];
+      else if (rest[i] === '--head') head = rest[++i];
+      else if (rest[i] === '--tier' || rest[i] === '--forge') tier = rest[++i];
+      else throw new Error(USAGE);
+    }
+    if (!title || (body === null && !bodyFile)) throw new Error(USAGE);
+    const text = bodyFile ? readFileSync(bodyFile, 'utf8') : body;
+    const resolved = resolveLiveForge({ folder, mode: 'write', tier });
+    const created = submitProposalOnForge(resolved.forge, { title, body: text, base, head, folder });
+    log(`Submitted ${resolved.tier === 'radicle' ? 'patch' : 'pull request'} #${created.number} on ${resolved.tier}: ${created.html_url ?? created.id}`);
+    return 0;
+  }
+  if (command === 'readme') {
+    const commit = rest.includes('--commit'), push = rest.includes('--push');
+    if (rest.some(a => !['--commit', '--push'].includes(a))) throw new Error(USAGE);
+    const { changed, files } = writeReadme();
+    if (!changed) {
+      log('Status table, progress maps, and READMEs are already up to date.');
+      return 0;
+    }
+    log(`Updated: ${files.join(', ')}.`);
+    if (commit) {
+      execFileSync('git', ['add', '--', ...files], { cwd: folder, stdio: 'inherit' });
+      execFileSync('git', ['commit', '-m', 'ops: the table of Dreamports and progress maps (#566)'], { cwd: folder, stdio: 'inherit' });
+      if (push) {
+        const result = syncTiers({ folder, yes: true, log });
+        return result.failed.length ? 1 : 0;
+      }
+    }
+    return 0;
   }
 
   if (command === 'backup') {
