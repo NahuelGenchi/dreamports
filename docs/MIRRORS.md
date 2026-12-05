@@ -70,9 +70,9 @@ If GitHub becomes unavailable and you decide to fail over to Codeberg or Radicle
    ```
 4. **Commit, push to all reachable tiers, and publish the static site** (`npm run build` produces static `dist/` files that can be deployed to Cloudflare, Codeberg Pages, or any static host).
 
-## What stays GitHub-coupled while GitHub is Tier 1
+## What stays GitHub-hosted while GitHub is Tier 1
 
-While GitHub is active, the automated workflows in `.github/workflows/` (CI emulator checks, claims bot, moderation bot, issue-maps updater, first-entry bot and `live-site.yml`) and GitHub Pages previews run on GitHub. On Codeberg or Radicle, every proof and check still runs locally with `npm run dp -- ready`, `npm run check` and `npm run build`; Codeberg Pages (`pages` branch) can host playable previews, and a self-hosted runner is optional if remote automation is wanted later.
+Claims, task discovery, progress maps, and milestone labels now work identically across GitHub, Codeberg, and Radicle using only plain issues, plain labels, `/claim` comments, pull requests or patches, and Git files — with zero reliance on GitHub Sub-issues, `issue-maps.yml`, `claims.yml` bot polling, or native GitHub Milestones. While GitHub is active, convenience workflows in `.github/workflows/` (CI emulator checks, moderation bot, first-entry bot, `project-tracking.yml` label helper, `readme.yml`, and `live-site.yml`) and GitHub Pages previews run on GitHub. On Codeberg or Radicle, every proof and check still runs locally with `npm run dp -- ready`, `npm run check` and `npm run build`; Codeberg Pages (`pages` branch) hosts playable previews, and a self-hosted runner is optional if remote CI is wanted later.
 
 ## Offline Radicle key backup and recovery
 

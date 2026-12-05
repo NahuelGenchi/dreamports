@@ -42,15 +42,16 @@ const timeOf = value => {
  *   isFoundation   true for foundation tasks (7-day expiry instead of 14-day)
  *   maintainers    array/Set of logins allowed to release anyone's claim
  *   hasOpenWork    true when the current holder already has an open PR/patch for this issue (pauses expiry)
+ *   authorClaims   true for New Dreamport lead issues where opening the issue claims it unless released
  *
  * Returns { holder, source, since, expiresAt, expired }:
  *   holder:    login string or null when free
- *   source:    'comment' | 'assignee' | null
+ *   source:    'comment' | 'assignee' | 'author' | null
  *   since:     epoch ms when claimed (or null)
  *   expiresAt: epoch ms when claim expires (or null)
  *   expired:   true if a previous claim expired
  */
-export function resolveClaim(issue, comments = [], { now = Date.now(), isFoundation = false, maintainers = [], hasOpenWork = false } = {}) {
+export function resolveClaim(issue, comments = [], { now = Date.now(), isFoundation = false, maintainers = [], hasOpenWork = false, authorClaims = false } = {}) {
   if (!issue || issue.state === 'closed') return { holder: null, source: null, since: null, expiresAt: null, expired: false };
   const ttl = (isFoundation ? FOUNDATION_CLAIM_DAYS : CLAIM_DAYS) * DAY_MS;
   const admins = new Set([...maintainers].map(name => String(name).toLowerCase()));
@@ -63,6 +64,28 @@ export function resolveClaim(issue, comments = [], { now = Date.now(), isFoundat
     }))
     .filter(c => c.author && c.command)
     .sort((a, b) => a.at - b.at);
+
+  const native = (issue.assignees ?? []).map(loginOf).filter(Boolean);
+  if (authorClaims) {
+    let holder = native[0] ?? loginOf(issue.user ?? issue.author);
+    let source = native.length ? 'assignee' : (holder ? 'author' : null);
+    let since = holder ? (timeOf(issue.created_at ?? issue.createdAt ?? 0) || null) : null;
+    for (const event of ordered) {
+      if (event.command === 'release' && holder) {
+        const same = holder.toLowerCase() === event.author.toLowerCase();
+        if (same || admins.has(event.author.toLowerCase())) {
+          holder = null;
+          source = null;
+          since = null;
+        }
+      } else if (event.command === 'claim' && !holder) {
+        holder = event.author;
+        source = 'comment';
+        since = event.at;
+      }
+    }
+    return { holder, source, since, expiresAt: null, expired: false };
+  }
 
   let holder = null, since = null, expired = false;
   for (const event of ordered) {
@@ -99,8 +122,7 @@ export function resolveClaim(issue, comments = [], { now = Date.now(), isFoundat
     return { holder, source: 'comment', since, expiresAt, expired: false };
   }
 
-  // Fall back to native assignees (set by GitHub's claims bot or a maintainer) when no comment overrode them
-  const native = (issue.assignees ?? []).map(loginOf).filter(Boolean);
+  // Fall back to native assignees when no comment overrode them
   if (native.length && !expired) {
     const at = timeOf(issue.updated_at ?? issue.created_at ?? 0) || null;
     return { holder: native[0], source: 'assignee', since: at, expiresAt: at ? at + ttl : null, expired: false };
