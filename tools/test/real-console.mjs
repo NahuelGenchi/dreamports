@@ -24,7 +24,7 @@ const RESULTS = join(LOCAL, 'results', GAME);
 const CAPTURES = join(LOCAL, 'captures', GAME);
 const COPIES = join(LOCAL, 'copies.json');
 const STATUS = join(REPO, 'docs', 'STATUS.md');
-const MAP = join(REPO, '.github', 'readme', 'progress', `${GAME}.svg`);
+const MAP = join(REPO, 'docs', 'progress', `${GAME}.svg`);
 const MEDIA = join(REPO, 'public', 'media');
 const PROGRESS = join(proofFolder(GAME), 'progress.json');
 
@@ -363,7 +363,7 @@ async function main() {
 }
 
 const kept = { status: readFileSync(STATUS), copies: existsSync(COPIES) ? readFileSync(COPIES) : null };
-const untouched = () => execFileSync('git', ['status', '--porcelain', '--', 'docs/STATUS.md', '.github/readme/progress', 'public/media', 'games'], { cwd: REPO, encoding: 'utf8' });
+const untouched = () => execFileSync('git', ['status', '--porcelain', '--', 'docs/STATUS.md', 'docs/progress', 'public/media', 'games'], { cwd: REPO, encoding: 'utf8' });
 const dirtyBefore = untouched();
 try {
   await main();

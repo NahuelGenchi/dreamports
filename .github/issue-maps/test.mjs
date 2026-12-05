@@ -82,7 +82,7 @@ test('a game\'s map goes at the top of its issue, and every field can still be r
   const one = issue(7, 'one');
   const { api } = github([one]);
   assert.deepEqual(await run(repo({ one: 7 }), api), [7]);
-  assert.ok(one.body.startsWith(`<!-- dreamports-map -->\n\n![One Dreamport’s progress. Code ported: 5.35%.](https://raw.githubusercontent.com/${REPOSITORY}/${COMMIT}/.github/readme/progress/one.svg)\n\n<!-- /dreamports-map -->\n\n### Game\n`));
+  assert.ok(one.body.startsWith(`<!-- dreamports-map -->\n\n![One Dreamport’s progress. Code ported: 5.35%.](https://raw.githubusercontent.com/${REPOSITORY}/${COMMIT}/docs/progress/one.svg)\n\n<!-- /dreamports-map -->\n\n### Game\n`));
   assert.ok(isNewDreamport(one));
   assert.equal(field(one.body, 'Game'), 'One');
   assert.equal(field(one.body, 'Game folder'), 'one');

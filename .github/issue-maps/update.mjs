@@ -25,7 +25,7 @@ const BLOCK = /<!-- dreamports-map -->[\s\S]*?<!-- \/dreamports-map -->\s*/g;
 export const REF = 'refs/dreamports/issue-maps';
 
 /** A game's map, or with a version's name, such as sonic-battle/c, that version's (src/lib/entries.mjs). */
-export const mapOf = game => `.github/readme/progress/${game.replaceAll('/', '-')}.svg`;
+export const mapOf = game => `docs/progress/${game.replaceAll('/', '-')}.svg`;
 
 /**
  * Keeps the maps in `folder` under REF, where main keeps its own, as one more commit on top of the ones before when

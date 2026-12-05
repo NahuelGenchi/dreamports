@@ -90,6 +90,42 @@ export function issuesSearchUrlFor(label, { folder = REPO, tier = null, repoOver
 }
 
 /**
+ * Generates a contributor profile Markdown link (or plain handle on Radicle) for the active forge.
+ */
+export function profileLinkFor(handle, { folder = REPO, tier = null } = {}) {
+  const config = loadForgeConfig(folder);
+  const chosen = tierOf(config, tier || config.active);
+  if (chosen.driver === 'github') return `[${handle}](https://github.com/${handle})`;
+  if (chosen.driver === 'forgejo') {
+    const host = (chosen.host || 'https://codeberg.org').replace(/\/$/, '');
+    return `[${handle}](${host}/${handle})`;
+  }
+  return String(handle);
+}
+
+/**
+ * Generates an issue URL on the active forge, or null when no web issue URL applies.
+ */
+export function issueUrlFor(number, { folder = REPO, tier = null, repoOverride = null } = {}) {
+  if (!number) return null;
+  const config = loadForgeConfig(folder);
+  const chosen = tierOf(config, tier || config.active);
+  if (chosen.driver === 'github') {
+    const repo = repoOverride || chosen.repo;
+    return `https://github.com/${repo}/issues/${number}`;
+  }
+  if (chosen.driver === 'forgejo') {
+    const web = (chosen.web || `${chosen.host}/${chosen.repo}`).replace(/\/$/, '');
+    return `${web}/issues/${number}`;
+  }
+  if (chosen.driver === 'radicle') {
+    const web = chosen.web ? chosen.web.replace(/\/$/, '') : (chosen.rid ? `https://app.radicle.xyz/nodes/${chosen.seed || 'iris.radicle.xyz'}/${chosen.rid}` : null);
+    return web ? `${web}/issues/${number}` : null;
+  }
+  return null;
+}
+
+/**
  * Runs a read-only operation across configured tiers in priority order (GitHub → Codeberg → Radicle) until one succeeds.
  * Never use for writes (writes must target only the single active tier to avoid split-brain claims).
  */

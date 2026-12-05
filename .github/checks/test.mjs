@@ -29,7 +29,7 @@ const merged = (...files) => workflowsFor(files, repo, all, { merged: true });
 const EVERY = Object.keys(WORKFLOWS).sort();
 
 test('a change to the docs alone starts only the light part', () => {
-  assert.deepEqual(started('docs/STATUS.md', 'README.md', 'docs/HISTORY.md', '.github/readme/progress/sonic-advance.svg'), ['light: check']);
+  assert.deepEqual(started('docs/STATUS.md', 'README.md', 'docs/HISTORY.md', 'docs/progress/sonic-advance.svg'), ['light: check']);
   assert.deepEqual(started('CONTRIBUTING.md', 'tools/README.md', 'AGENTS.md', '.github/ISSUE_TEMPLATE/task.yml'), ['light: check']);
   assert.deepEqual(started('tools/commands/dreamport.md', '.claude/skills/dreamport/SKILL.md'), ['light: check']);
   assert.deepEqual(pulled('docs/STATUS.md', 'README.md', 'tools/README.md'), []);

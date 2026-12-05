@@ -36,7 +36,7 @@ const WORK = join(LOCAL, 'test-same-memory');
 const COPIES = join(LOCAL, 'copies.json');
 const STATUS = join(REPO, 'docs', 'STATUS.md');
 const MEDIA = join(REPO, 'public', 'media');
-const PROGRESS = join(REPO, '.github', 'readme', 'progress');
+const PROGRESS = join(REPO, 'docs', 'progress');
 // the work memory compared: all of the slow one, and the fast one up to where the console's processor keeps its stack,
 // as a Dreamport's C keeps its own elsewhere
 const WORK_MEMORY = [{ address: '02000000', bytes: 0x40000 }, { address: '03000000', bytes: 0x7E00 }];
@@ -218,7 +218,7 @@ async function main() {
 }
 
 const kept = { status: readFileSync(STATUS), copies: existsSync(COPIES) ? readFileSync(COPIES) : null };
-const untouched = () => execFileSync('git', ['status', '--porcelain', '--', 'docs/STATUS.md', '.github/readme/progress', 'public/media', 'games'], { cwd: REPO, encoding: 'utf8' });
+const untouched = () => execFileSync('git', ['status', '--porcelain', '--', 'docs/STATUS.md', 'docs/progress', 'public/media', 'games'], { cwd: REPO, encoding: 'utf8' });
 const dirtyBefore = untouched();
 try {
   await main();

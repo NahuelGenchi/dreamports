@@ -84,7 +84,7 @@ export async function checked({ api, commit, sleep, wait = WAIT }) {
 
 /** What `npm run dp -- readme` changed in the folder, from git. */
 export function changedFiles(folder) {
-  const names = execFileSync('git', ['status', '--porcelain', '--no-renames', '-z', '--', 'docs/STATUS.md', '.github/readme/progress'], { cwd: folder, encoding: 'utf8' }).split('\0').filter(Boolean);
+  const names = execFileSync('git', ['status', '--porcelain', '--no-renames', '-z', '--', 'docs/STATUS.md', 'docs/progress', 'games/*/README.md', 'kit/*/README.md', 'kit/*/c/README.md'], { cwd: folder, encoding: 'utf8' }).split('\0').filter(Boolean);
   return names.map(row => ({ path: row.slice(3), text: row.slice(0, 2).includes('D') ? null : readFileSync(join(folder, row.slice(3)), 'utf8') }));
 }
 

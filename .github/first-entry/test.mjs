@@ -50,7 +50,7 @@ function entry(change = () => {}, language = 'js', copy = original) {
   bytes.set(`games/${GAME}/proof/original.json`, Buffer.from(`${JSON.stringify(copy, null, 2)}\n`));
   bytes.set(`games/${GAME}/proof/code-map.json`, Buffer.from(`{"original":"${SHA1}","from":"Found in the copy by the proof tools (tools/gba/functions.mjs)","functions":[["08000000",4],["080000C0",200]]}\n`));
   bytes.set(`games/${GAME}/${language === 'js' ? '' : 'c/'}proof/port-map.json`, Buffer.from('{}\n'));
-  bytes.set(`.github/readme/progress/${GAME}${language === 'js' ? '' : '-c'}.svg`, Buffer.from('<svg/>'));
+  bytes.set(`docs/progress/${GAME}${language === 'js' ? '' : '-c'}.svg`, Buffer.from('<svg/>'));
   const state = {
     bytes, game: GAME, today, author: LEAD, onSite: false,
     claim: { number: 7, lead: LEAD, game: 'Made Up' },

@@ -40,7 +40,7 @@ function tidy() {
   for (const id of ['gb', 'gbc']) {
     const game = gameOf(id);
     const kept = readdirSync(MEDIA).filter(file => file.startsWith(game)).map(file => join(MEDIA, file));
-    for (const path of [gameFolder(game), join(LOCAL, 'results', game), join(LOCAL, 'captures', game), join(REPO, '.github', 'readme', 'progress', `${game}.svg`), ...kept]) rmSync(path, { recursive: true, force: true });
+    for (const path of [gameFolder(game), join(LOCAL, 'results', game), join(LOCAL, 'captures', game), join(REPO, 'docs', 'progress', `${game}.svg`), ...kept]) rmSync(path, { recursive: true, force: true });
   }
   rmSync(WORK, { recursive: true, force: true });
 }
@@ -191,7 +191,7 @@ async function main() {
 }
 
 const kept = { status: readFileSync(STATUS), copies: existsSync(COPIES) ? readFileSync(COPIES) : null };
-const untouched = () => execFileSync('git', ['status', '--porcelain', '--', 'docs/STATUS.md', '.github/readme/progress', 'public/media', 'games'], { cwd: REPO, encoding: 'utf8' });
+const untouched = () => execFileSync('git', ['status', '--porcelain', '--', 'docs/STATUS.md', 'docs/progress', 'public/media', 'games'], { cwd: REPO, encoding: 'utf8' });
 const dirtyBefore = untouched();
 try {
   await main();

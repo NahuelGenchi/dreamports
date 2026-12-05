@@ -23,7 +23,7 @@ import { madeUpNdsParts } from './made-up-nds-parts.mjs';
 const HERE = fileURLToPath(new URL('./nds-flow/', import.meta.url));
 const NAME = 'test-nds-flow', VERSION = `${NAME}/c`, REPOSITORY = 'stand-in/dreamports', HOME = 900;
 const work = join(LOCAL, 'tmp', 'nds-flow-test'), COPIES = join(LOCAL, 'copies.json');
-const STATUS = join(REPO, 'docs', 'STATUS.md'), MAPS = join(REPO, '.github', 'readme', 'progress'), MEDIA = join(REPO, 'public', 'media');
+const STATUS = join(REPO, 'docs', 'STATUS.md'), MAPS = join(REPO, 'docs', 'progress'), MEDIA = join(REPO, 'public', 'media');
 const source = join(gameFolder(VERSION), 'src');
 const proofs = join(proofFolder(VERSION), 'proofs.json'), partFunctions = join(proofFolder(NAME), 'part-functions.json');
 const FIRST = 'Counting the frames', SECOND = 'Holding A';
@@ -82,7 +82,7 @@ const tidy = () => {
 
 rmSync(work, { recursive: true, force: true });
 mkdirSync(bin, { recursive: true });
-const tracked = spawnSync('git', ['status', '--porcelain', '--', 'docs/STATUS.md', '.github/readme/progress', 'public/media', 'games'], { cwd: REPO, encoding: 'utf8' }).stdout;
+const tracked = spawnSync('git', ['status', '--porcelain', '--', 'docs/STATUS.md', 'docs/progress', 'public/media', 'games'], { cwd: REPO, encoding: 'utf8' }).stdout;
 const copies = existsSync(COPIES) ? readFileSync(COPIES) : null, status = readFileSync(STATUS);
 // npm run dp -- readme writes every game's progress map, the test's own and its version's among them, from what this
 // computer has: each is put back as it was, and those it made go
@@ -194,7 +194,7 @@ try {
   if (copies) writeFileSync(COPIES, copies);
   else rmSync(COPIES, { force: true });
 }
-const changed = spawnSync('git', ['status', '--porcelain', '--', 'docs/STATUS.md', '.github/readme/progress', 'public/media', 'games'], { cwd: REPO, encoding: 'utf8' }).stdout;
+const changed = spawnSync('git', ['status', '--porcelain', '--', 'docs/STATUS.md', 'docs/progress', 'public/media', 'games'], { cwd: REPO, encoding: 'utf8' }).stdout;
 check(!existsSync(gameFolder(NAME)) && changed === tracked, `nothing is left behind${changed === tracked ? '' : `: ${changed}`}`);
 
 rmSync(work, { recursive: true, force: true });

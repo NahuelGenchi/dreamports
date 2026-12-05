@@ -154,7 +154,7 @@ const tracked = () => spawnSync('git', ['status', '--porcelain', '--untracked-fi
 
 function tidy(game) {
   const kept = existsSync(MEDIA) ? readdirSync(MEDIA).filter(file => file.startsWith(game)).map(file => join(MEDIA, file)) : [];
-  for (const path of [gameFolder(game), join(LOCAL, 'results', game), join(LOCAL, 'captures', game), join(REPO, '.github', 'readme', 'progress', `${game}.svg`), join(LOCAL, game), ...kept]) rmSync(path, { recursive: true, force: true });
+  for (const path of [gameFolder(game), join(LOCAL, 'results', game), join(LOCAL, 'captures', game), join(REPO, 'docs', 'progress', `${game}.svg`), join(LOCAL, game), ...kept]) rmSync(path, { recursive: true, force: true });
 }
 
 async function prove({ game, title, cartridge, data, file, wrongs, screen }) {
