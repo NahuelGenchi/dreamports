@@ -1,10 +1,10 @@
 // The kit in C built for the computer it's on, next to the same C as WebAssembly: a game on a console with no kit of
 // its own, a game that waits from inside its functions, sums of products to their last bits, a game that overruns its
 // stack, and the kits of the Game Boy Advance, the NES, the Game Boy, the Nintendo DS, the PlayStation, the Super
-// Nintendo, the PlayStation Portable, the Nintendo 64 and the PlayStation 2, every frame's picture and every sound
-// sample the same. test:c-kit runs these among its other checks, and test:c-kit-computer runs them by themselves, with
-// no browser, on the chips Check doesn't have (../c-kit-computer.mjs). Everything played is made up: nothing from any
-// game is in it.
+// Nintendo, the PlayStation Portable, the Nintendo 64, the PlayStation 2 and the GameCube, every frame's picture and
+// every sound sample the same. test:c-kit runs these among its other checks, and test:c-kit-computer runs them by
+// themselves, with no browser, on the chips Check doesn't have (../c-kit-computer.mjs). Everything played is made up:
+// nothing from any game is in it.
 
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -45,6 +45,7 @@ import { madeUpPs2EeVu } from '../made-up-ps2-ee-vu.mjs';
 import * as ps2Sound from '../made-up-ps2-iop.mjs';
 import { madeUpPs2Reads } from '../made-up-ps2-reads.mjs';
 import { madeUpPs2Cards } from '../made-up-ps2-cards.mjs';
+import * as gcProgram from '../made-up-gamecube.mjs';
 
 export const SEED = Number(process.env.SEED || 0x5EED);
 
@@ -717,6 +718,9 @@ export async function bothWaysChecks({ work, check, exe }) {
     // some of it noise, some sound and some words, so a CHD of it packs some hunk with each codec
     const dvd = madeUpPs2Disc({ dvd: true, sectors: 1200, files: { 'DATA.BIN': fill(Buffer.alloc(300000), 3), 'SOUND.BIN': madeUpSound(80), 'WORDS.TXT': Buffer.from('A DISC OF THE PROJECT\'S OWN, MADE UP. '.repeat(4000)) } });
     await same('an ISO of a DVD', put('dvd.iso', dvd));
+    const gcDisc = gcProgram.madeUpGameCubeDisc().image;
+    await same('a GameCube disc (GCM)', put('made-up.gcm', gcDisc));
+    await same('a GameCube disc ending partway through its last sector', put('made-up-part.gcm', gcDisc.subarray(0, gcDisc.length - 500)));
     const big = join(discs, 'big.iso'), SECTORS = 2400000, GB4 = 2 ** 32 / 2048;
     const disc = madeUpPs2Disc({ dvd: true, sectors: SECTORS, path: big });
     for (const lba of [GB4 - 2, GB4 - 1, GB4, GB4 + 1, GB4 + 5000, SECTORS - 3, SECTORS - 1]) disc.place(lba, fill(Buffer.alloc(2048), lba));
@@ -1201,5 +1205,48 @@ export async function bothWaysChecks({ work, check, exe }) {
     writeFileSync(cardsPath, cardsMade.disc);
     const cardsPlayed = await bothWays({ what: 'the PS2 memory cards RPC server, from its module', name: 'ps2-cards', source: rpcSource('ps2-cards', cardsMade), kit: PS2, machine, words: 'proof', held: Array.from({ length: 75 }, () => 0), disc: cardsPath, module: true, lists: true, cards: true });
     check(cardsPlayed.served > 0 && cardsPlayed.again > 0 && cardsPlayed.went === cardsPlayed.again && cardsPlayed.drawLists.size > 1, `the PS2 memory cards: asked for ${cardsPlayed.served} sectors, paused ${cardsPlayed.again} times as WebAssembly and ${cardsPlayed.went} times on the computer, ${cardsPlayed.drawLists.size} draw lists`);
+  }
+
+  // The GameCube's kit, built for the computer from each game's module, as a game on the GameCube is (lib/c.mjs,
+  // FROM_MODULE): the program test:gamecube-kit proves against Dolphin, booted from its disc (GCM) with every button,
+  // both sticks and both triggers held in turn and as a standalone program (DOL), plus the starting point. Every frame's
+  // picture and every sample of sound has to be the same, and a field colour and sound change on the computer found
+  console.log('\nThe GameCube\'s kit, from its module, on a computer and as WebAssembly');
+  {
+    const GC = cKit('gamecube'), machine = CONSOLES.gamecube, FRAMES = 300;
+    const hex = value => `0x${(value >>> 0).toString(16).toUpperCase()}`;
+    const made = gcProgram.madeUpGameCube(), tone = gcProgram.tone();
+    const numbers = { ...gcProgram, TONE: made.tone, TONE_BLOCKS: tone.length / 32 };
+    const gcTemplate = readFileSync(fileURLToPath(new URL('../gamecube-kit/main.c', import.meta.url)), 'utf8')
+      .replace('@VIDEO@', gcProgram.VIDEO.map(([at, value]) => `{ ${hex(at)}, ${hex(value)} }`).join(', '))
+      .replace('@TONE_BYTES@', [...tone].map(byte => hex(byte)).join(', '))
+      .replace(/@([A-Z_]+)@/g, (_, key) => `${hex(numbers[key])}u`);
+    const gcSource = join(work, 'gc-kit.c'), gcOtherSource = join(work, 'gc-kit-other.c'), startGc = join(work, 'start-gc.c');
+    writeFileSync(gcSource, gcTemplate);
+    writeFileSync(startGc, startingFiles('test-gamecube', { console: 'gamecube', name: 'Test GameCube (World)', title: 'TEST', code: '', sha1: '' }, { language: 'c' })['src/main.c']);
+    const PRESSES = [
+      [30, ['A']], [36, ['B']], [42, ['X']], [48, ['Y']], [54, ['Z']], [60, ['START']], [66, ['UP']], [72, ['DOWN']], [78, ['LEFT']],
+      [84, ['RIGHT']], [90, ['L']], [96, ['R']], [102, ['L_ANALOG']], [108, ['R_ANALOG']], [114, ['STICK_LEFT']], [120, ['STICK_RIGHT']],
+      [126, ['STICK_UP']], [132, ['STICK_DOWN']], [138, ['STICK_LEFT', 'STICK_UP']], [144, ['STICK_RIGHT', 'STICK_DOWN']], [150, ['C_LEFT']],
+      [156, ['C_RIGHT']], [162, ['C_UP']], [168, ['C_DOWN']], [174, ['C_RIGHT', 'C_UP']], [180, ['A', 'B', 'X', 'Y', 'Z']], [186, []],
+    ];
+    const buttons = heldOf({ held: [[0, []], ...PRESSES] }, machine, FRAMES);
+    const gcDiscPath = join(work, 'made-up-gc.iso');
+    writeFileSync(gcDiscPath, gcProgram.madeUpGameCubeDisc({ program: made }).image);
+    const played = await bothWays({ what: 'the GameCube program on its disc, every button, stick and trigger, from its module', name: 'gc-kit', source: gcSource, kit: GC, machine, words: 'proof', held: buttons, disc: gcDiscPath, module: true });
+    check(pictures(played.frames) > 50, `the GameCube program on its disc: its picture changes as it plays, ${pictures(played.frames)} pictures of its own`);
+    check(played.loudest > 50, `the GameCube program on its disc: heard, as loud as ${played.loudest} of the proof tools' steps`);
+    const dolPlayed = await bothWays({ what: 'the GameCube program given alone (DOL), from its module', name: 'gc-kit-dol', source: gcSource, kit: GC, machine, cartridge: made.dol, words: 'proof', held: buttons.slice(0, 60), module: true });
+    check(!dolPlayed.frames.subarray(0, 8 + 640 * 240 * 4).equals(played.frames.subarray(0, 8 + 640 * 240 * 4)), 'the GameCube program: a disc shows the bottom field first, and a program alone the top field');
+    const started = await bothWays({ what: 'the GameCube starting point, from its module', name: 'start-gc', source: startGc, kit: GC, machine, cartridge: made.dol, words: 'proof', held: buttons.slice(0, 60), module: true });
+    check(pictures(started.frames) === 2, `the GameCube starting point: blue, and green while a button is held, ${pictures(started.frames)} pictures`);
+    const changes = [
+      ['square(x, SQUARE, SQUARE_ODD);', 'square(x, SQUARE_ODD, SQUARE);'],
+      ['for (unsigned i = 0; i < sizeof tone; i++) gc_write8(TONE + i, tone[i]);', 'for (unsigned i = 0; i < sizeof tone; i++) gc_write8(TONE + i, i % 4 < 2 ? 0 : tone[i]);'],
+    ];
+    check(changes.every(([from]) => gcTemplate.includes(from)), 'the GameCube program has the lines the test writes another way');
+    writeFileSync(gcOtherSource, changes.reduce((code, [from, to]) => code.replace(from, to), gcTemplate));
+    const found = await bothWays({ what: 'the GameCube program written another way on the computer, from its module', name: 'gc-kit-other', source: gcSource, forComputer: gcOtherSource, kit: GC, machine, words: 'proof', held: buttons.slice(0, 60), disc: gcDiscPath, module: true, differs: true });
+    check(found.wrongFrame === 0 && found.wrongSound >= 0 && found.wrongSound <= 2, `the GameCube program written another way: found at frame ${found.wrongFrame} in the picture and frame ${found.wrongSound} in the sound`);
   }
 }

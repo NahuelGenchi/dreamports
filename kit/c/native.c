@@ -4,8 +4,8 @@
 //
 //   game <copy> <buttons> <frames.out> [<start point> [<sound.out> [<lists.out>]]]
 //
-// <copy> is the player's copy, or, on a console whose games come on discs, their disc: an ISO, a BIN, a .cue with its
-// files beside it, a CSO, a ZSO or a CHD.
+// <copy> is the player's copy, or, on a console whose games come on discs, their disc: an ISO, a GameCube disc (GCM),
+// a BIN, a .cue with its files beside it, a CSO, a ZSO or a CHD.
 // <buttons> holds one line a frame, the frame's buttons as a number, a bit each as console.h has them, and on a console
 // with a touched screen, where it's touched that frame, its x and y after them, or nothing when it isn't: "1 120 80".
 // <frames.out> gets each frame's width and height as two 32-bit numbers, then its width × height words, red in the
