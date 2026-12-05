@@ -196,7 +196,7 @@ All nine steps in Phase A are done.
 
 ### Phase B: a small launcher that plays, on Linux first, then Windows and macOS
 
-10. **The module's functions, written down and numbered.** One header, and the version check. It covers running the game, the copies it takes, needed or optional, and its extras and their switches.
+10. **The module's functions, written down and numbered.** Done in #2274: [`launcher/module.h`](../launcher/module.h) (MIT) defines `DP_MODULE_ABI_VERSION` (`1`) and the `dp_module_describe` handshake covering direct-C and `wasm2c` game builds behind one interface (frames, audio, controller/stick/trigger/touch inputs, required and optional copies for cartridges and discs, atomic saves via `kit/c/host.c`, and toggleable extras with optional-copy dependencies). `tools/lib/c.mjs` builds shared libraries (`.so`, `.dylib`, `.dll`) via `buildModule` and `buildGameModule` backed by `kit/c/host-launcher.c`, and [`launcher/loader.c`](../launcher/loader.c) and `test_loader.c` refuse incompatible ABI versions and hold both direct-C and `wasm2c` modules to WebAssembly frames and sound byte-for-byte.
 11. **A window that plays one game.** SDL3 on Linux: picture, sound in step with the frames, keyboard and an Xbox controller, a game named on the command line.
 12. **Sound that never drifts.** The page's audio thread, done again: samples asked for as the device wants them.
 13. **The player's copies.** Pick a file for each copy the module lists, check it, remember where it is, as the page does, and say which extras a missing optional copy leaves off.

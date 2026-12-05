@@ -82,6 +82,7 @@ on:
       - 'kit/c/**'
       - 'kit/consoles.js'
       - 'kit/ps2/**'
+      - 'launcher/**'
       - 'package-lock.json'
       - 'package.json'
       - 'public/systems/ps2.svg'
@@ -188,6 +189,8 @@ on:
       - 'tools/untouched.mjs'
       - '!kit/c/**/*.md'
       - '!kit/c/**/LICENSE'
+      - '!launcher/**/*.md'
+      - '!launcher/**/LICENSE'
   schedule:
     - cron: '23 6 * * 1'
   workflow_dispatch:

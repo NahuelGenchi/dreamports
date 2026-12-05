@@ -460,6 +460,10 @@ export function starts(file, target, repo) {
     return read && !file.startsWith('public/media/');
   }
   if (under(file, LIGHT) || file.endsWith('.md')) return false;
+  if (file.startsWith('launcher/')) {
+    if (file.endsWith('/LICENSE')) return false;
+    return buildsForComputer(target, repo);
+  }
   return true;
 }
 

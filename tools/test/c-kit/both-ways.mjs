@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { C_BASE, buildNative, buildWasm, cKit } from '../../lib/c.mjs';
+import { C_BASE, LAUNCHER_DIR, buildModule, buildNative, buildWasm, cKit, sharedLibExt } from '../../lib/c.mjs';
 import { fileSource, openDisc } from '../../lib/read-copy.mjs';
 import { openDisc as openPageDisc } from '../../../kit/copy/disc.js';
 import { startingFiles } from '../../lib/new-game.mjs';
@@ -181,18 +181,44 @@ export async function bothWaysChecks({ work, check, exe }) {
   // buildNative's `module`), the game's own C left out, and `pausedBy` names the module's function that says a frame is
   // paused partway through. With `touches`, each frame's touch of the console's touched screen, { x, y } or null, is
   // given both ways too, as the page gives it before each frame
-  async function bothWays({ what, name, source, kit, machine, cartridge, words, held, forComputer = source, differs = false, disc = null, anySize = false, module = false, pausedBy, touches = null, lists = false, cards = false }) {
+  let testLoaderExe = null;
+  const ensureLoader = () => {
+    if (testLoaderExe) return testLoaderExe;
+    const compiler = process.env.CC || (process.platform === 'win32' ? 'gcc' : 'cc');
+    const out = exe('test-loader');
+    const libs = process.platform === 'linux' ? ['-ldl'] : [];
+    execFileSync(compiler, [
+      '-std=c11', '-O2', '-Wall', '-Wextra', '-Wno-unused-parameter',
+      '-I', LAUNCHER_DIR, '-o', out,
+      join(LAUNCHER_DIR, 'test_loader.c'), join(LAUNCHER_DIR, 'loader.c'), ...libs,
+    ], { encoding: 'utf8' });
+    testLoaderExe = out;
+    return out;
+  };
+
+  async function bothWays({ what, name, source, kit, machine, cartridge, words, held, forComputer = source, differs = false, disc = null, anySize = false, module = false, pausedBy, touches = null, lists = false, cards = false, sharedModule = false, meta = null }) {
     const step = machine.sound * (machine.frame[0] / machine.frame[1]);
     if (!disc) writeFileSync(join(work, `${name}.copy`), cartridge);
     writeFileSync(join(work, `${name}-buttons`), `${held.map((buttons, n) => (touches?.[n] ? `${buttons} ${touches[n].x} ${touches[n].y}` : buttons)).join('\n')}\n`);
     const wasmFile = await buildWasm([source, ...kit.sources], join(work, `${name}.wasm`), kit);
     // from the module of the C the computer's program is to be, which is another C only to find a difference
     const computerModule = forComputer === source ? wasmFile : module ? await buildWasm([forComputer, ...kit.sources], join(work, `${name}-computer.wasm`), kit) : null;
-    const program = module ? await buildNative(kit.forModule, exe(name), { ...kit, module: computerModule, ...(pausedBy ? { paused: pausedBy } : {}) }) : buildNative([forComputer, ...kit.native], exe(name), kit);
     const outFile = join(work, `${name}.out`), soundFile = join(work, `${name}.sound`), listsFile = join(work, `${name}.lists`), savFile = `${outFile}.sav`;
     rmSync(savFile, { force: true });
-    // what the program says of its host as it ends (kit/c/native.c): frames that went on after a pause, and saves kept
-    const said = execFileSync(program, [disc ?? join(work, `${name}.copy`), join(work, `${name}-buttons`), outFile, words, soundFile, ...(lists ? [listsFile] : [])], { encoding: 'utf8' });
+    let said;
+    if (sharedModule) {
+      const loader = ensureLoader();
+      const lib = join(work, `${name}${sharedLibExt()}`);
+      await buildModule(
+        module ? kit.launcherHost.module : [...kit.launcherHost.direct, forComputer],
+        lib,
+        { ...kit, ...(module ? { module: computerModule, ...(pausedBy ? { paused: pausedBy } : {}) } : {}), meta },
+      );
+      said = execFileSync(loader, ['--run', lib, disc ?? join(work, `${name}.copy`), join(work, `${name}-buttons`), outFile, words, soundFile], { encoding: 'utf8' });
+    } else {
+      const program = module ? await buildNative(kit.forModule, exe(name), { ...kit, module: computerModule, ...(pausedBy ? { paused: pausedBy } : {}) }) : buildNative([forComputer, ...kit.native], exe(name), kit);
+      said = execFileSync(program, [disc ?? join(work, `${name}.copy`), join(work, `${name}-buttons`), outFile, words, soundFile, ...(lists ? [listsFile] : [])], { encoding: 'utf8' });
+    }
     const went = Number(/^(\d+) frames went on after a pause/m.exec(said)?.[1] ?? NaN);
     const frames = readFileSync(outFile), heard = readFileSync(soundFile), listBytes = lists ? readFileSync(listsFile) : null;
     rmSync(outFile, { force: true });
@@ -1248,5 +1274,69 @@ export async function bothWaysChecks({ work, check, exe }) {
     writeFileSync(gcOtherSource, changes.reduce((code, [from, to]) => code.replace(from, to), gcTemplate));
     const found = await bothWays({ what: 'the GameCube program written another way on the computer, from its module', name: 'gc-kit-other', source: gcSource, forComputer: gcOtherSource, kit: GC, machine, words: 'proof', held: buttons.slice(0, 60), disc: gcDiscPath, module: true, differs: true });
     check(found.wrongFrame === 0 && found.wrongSound >= 0 && found.wrongSound <= 2, `the GameCube program written another way: found at frame ${found.wrongFrame} in the picture and frame ${found.wrongSound} in the sound`);
+  }
+
+  // Launcher game shared libraries: direct C and wasm2c modules behind launcher/module.h, ABI version check,
+  // copy/extra metadata reporting, byte-exact frame/sample comparison with WebAssembly, and mismatch detection
+  console.log('\nLauncher game modules (shared libraries, direct C and wasm2c)');
+  {
+    const loader = ensureLoader();
+    const MADE_UP = cKit('made-up'), machine = CONSOLES['made-up'];
+    const compiler = process.env.CC || (process.platform === 'win32' ? 'gcc' : 'cc');
+    const shared = process.platform === 'win32' ? ['-shared'] : process.platform === 'darwin' ? ['-dynamiclib', '-fPIC', '-fvisibility=hidden'] : ['-shared', '-fPIC', '-fvisibility=hidden'];
+    const badSrc = join(work, 'launcher-bad-abi.c'), badLib = join(work, `launcher-bad-abi${sharedLibExt()}`);
+    writeFileSync(badSrc, '#include "module.h"\nDP_MODULE_API int dp_module_describe(uint32_t host, uint32_t *mod, const dp_module_api **api) { if (mod) *mod = 999u; if (api) *api = NULL; (void)host; return 0; }\n');
+    execFileSync(compiler, ['-std=c11', '-O2', '-Wall', '-Wextra', '-DDP_MODULE_BUILDING', '-I', LAUNCHER_DIR, ...shared, '-o', badLib, badSrc], { encoding: 'utf8' });
+    const refused = spawnSync(loader, ['--refuse', badLib], { encoding: 'utf8' });
+    check(refused.status === 0 && refused.stdout.includes('version 1, module reported version 999'), `launcher ABI version mismatch: ${refused.stdout.trim()}`);
+
+    const game = fileURLToPath(new URL('../made-up-game.c', import.meta.url));
+    const cartridge = Buffer.concat([Buffer.from('MADEUP'), Buffer.from(new Uint16Array([0x001F, 0x07E0, 0xF800, 0xFFFF, 0x0000, 0, 0, 0]).buffer)]);
+    const r = random(SEED + 29), words = 'proof&later=37';
+    const held = Array.from({ length: 200 }, () => (r.chance(0.5) ? 0 : 1 << r.int(machine.buttons.length)));
+    const meta = {
+      gameId: 'made-up',
+      title: 'Made-up Test Module',
+      consoleId: 'made-up',
+      consoleName: machine.name,
+      screenWidth: machine.screen[0],
+      screenHeight: machine.screen[1],
+      frameTicks: machine.frame[0],
+      frameClock: machine.frame[1],
+      soundRate: machine.sound,
+      hasTouch: false,
+      usesDisc: false,
+      buttons: machine.buttons,
+      copies: [
+        { id: 'main', label: 'Made-up cartridge', kind: 'cartridge', required: true, extensions: '.mu', maxBytes: machine.largest, versions: [{ name: 'Made Up (World)', sha1: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', title: 'MADEUP', code: 'MU', sizeBytes: cartridge.length }] },
+        { id: 'addon', label: 'Add-on cartridge', kind: 'cartridge', required: false, extensions: '.mu', maxBytes: machine.largest, versions: [] },
+      ],
+      extras: [
+        { id: 'widescreen', name: 'Widescreen', description: 'Wider view.', needsCopy: null, defaultOn: false },
+        { id: 'boost', name: 'Boost Mode', description: 'Needs add-on.', needsCopy: 'addon', defaultOn: false },
+      ],
+      hasExtraSet: false,
+    };
+
+    await bothWays({ what: 'made-up shared library, built directly', name: 'shared-direct', source: game, kit: MADE_UP, machine, cartridge, words, held, sharedModule: true, meta });
+    await bothWays({ what: 'made-up shared library, from its module (wasm2c)', name: 'shared-module', source: game, kit: MADE_UP, machine, cartridge, words, held, module: true, sharedModule: true, meta });
+
+    const bonusFile = join(work, 'shared-addon.mu');
+    writeFileSync(bonusFile, Buffer.from([1, 2, 3, 4]));
+    for (const [label, lib] of [['direct', join(work, `shared-direct${sharedLibExt()}`)], ['wasm2c', join(work, `shared-module${sharedLibExt()}`)]]) {
+      const inspected = execFileSync(loader, ['--inspect', lib, '--toggle', 'boost=1', '--attach', `addon=${bonusFile}`, '--toggle', 'boost=1'], { encoding: 'utf8' });
+      const ok = inspected.includes(`build_way=${label === 'wasm2c' ? 'module' : 'direct'}`) &&
+        inspected.includes('copy=main:1:0:1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa') &&
+        inspected.includes('toggle=boost:0:0:0:') &&
+        inspected.includes('attach=addon:1:1:') &&
+        inspected.includes('toggle=boost:1:1:1:');
+      check(ok, `made-up ${label} shared library reports copy metadata and optional-copy extras gating`);
+    }
+
+    const gameCode = readFileSync(game, 'utf8'), brokenSrc = join(work, 'shared-broken.c');
+    check(gameCode.includes('pixels[y * width + frame % width] = bar;') && gameCode.includes('left[i] = right[i] = pressed < 0 ? 0 :'), 'made-up game has the lines altered on the shared library');
+    const brokenCode = gameCode.replace('pixels[y * width + frame % width] = bar;', 'pixels[y * width + frame % width] = bar ^ 1u;').replace('left[i] = right[i] = pressed < 0 ? 0 :', 'left[i] = right[i] = pressed < 0 ? 0.125f :');
+    writeFileSync(brokenSrc, brokenCode);
+    await bothWays({ what: 'made-up shared library with altered frame and sample', name: 'shared-broken', source: game, forComputer: brokenSrc, kit: MADE_UP, machine, cartridge, words, held: held.slice(0, 60), differs: true, sharedModule: true, meta });
   }
 }

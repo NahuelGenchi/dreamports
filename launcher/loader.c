@@ -1,0 +1,121 @@
+/*
+ * Cross-platform dynamic loader with strict ABI version validation.
+ *
+ * SPDX-License-Identifier: MIT
+ */
+
+#include "loader.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
+#include <dlfcn.h>
+#endif
+
+static void set_error(char *buf, size_t size, const char *text) {
+  if (!buf || !size) return;
+  snprintf(buf, size, "%s", text ? text : "unknown error");
+}
+
+static void close_handle(void *handle) {
+  if (!handle) return;
+#if defined(_WIN32)
+  FreeLibrary((HMODULE)handle);
+#else
+  dlclose(handle);
+#endif
+}
+
+static int valid_api(const dp_module_api *api) {
+  return api->info && api->set_save_path && api->set_save_notify &&
+    api->saves_written && api->saves_failed && api->set_start_point &&
+    api->attach_copy && api->copy_attached && api->extra_available &&
+    api->extra_get && api->extra_set && api->sound_set_rate &&
+    api->start && api->step && api->draw && api->sound_render &&
+    api->stopped && api->last_error && api->clear_error && api->shutdown;
+}
+
+int dp_loader_open(const char *path, dp_loaded_module *out, char *error_buf, size_t error_size) {
+  if (!out || !path || !path[0]) {
+    set_error(error_buf, error_size, "module path is required");
+    return 0;
+  }
+  memset(out, 0, sizeof *out);
+
+  void *handle = NULL;
+  dp_module_describe_fn describe = NULL;
+#if defined(_WIN32)
+  HMODULE dll = LoadLibraryA(path);
+  if (!dll) {
+    if (error_buf && error_size) {
+      snprintf(error_buf, error_size, "can't open module %s (Windows error %lu)", path, (unsigned long)GetLastError());
+    }
+    return 0;
+  }
+  handle = (void *)dll;
+  FARPROC sym = GetProcAddress(dll, DP_MODULE_SYMBOL);
+  if (sym) memcpy(&describe, &sym, sizeof describe);
+#else
+  handle = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+  if (!handle) {
+    const char *why = dlerror();
+    if (error_buf && error_size) snprintf(error_buf, error_size, "can't open module %s: %s", path, why ? why : "dlopen failed");
+    return 0;
+  }
+  void *sym = dlsym(handle, DP_MODULE_SYMBOL);
+  if (sym) memcpy(&describe, &sym, sizeof describe);
+#endif
+
+  if (!describe) {
+    close_handle(handle);
+    if (error_buf && error_size) snprintf(error_buf, error_size, "module %s does not export %s", path, DP_MODULE_SYMBOL);
+    return 0;
+  }
+
+  uint32_t module_abi = 0;
+  const dp_module_api *api = NULL;
+  int ok = describe(DP_MODULE_ABI_VERSION, &module_abi, &api);
+  if (!ok || module_abi != DP_MODULE_ABI_VERSION) {
+    close_handle(handle);
+    if (error_buf && error_size) {
+      snprintf(
+        error_buf, error_size,
+        "incompatible module ABI for %s: launcher expects version %u, module reported version %u",
+        path, (unsigned)DP_MODULE_ABI_VERSION, (unsigned)module_abi
+      );
+    }
+    return 0;
+  }
+
+  if (!api || api->abi_version != DP_MODULE_ABI_VERSION || api->struct_size != sizeof(dp_module_api) || !valid_api(api)) {
+    uint32_t table_abi = api ? api->abi_version : 0u;
+    uint32_t table_size = api ? api->struct_size : 0u;
+    close_handle(handle);
+    if (error_buf && error_size) {
+      snprintf(
+        error_buf, error_size,
+        "invalid API table from %s (table ABI %u, size %u; expected ABI %u, size %u)",
+        path, (unsigned)table_abi, (unsigned)table_size, (unsigned)DP_MODULE_ABI_VERSION, (unsigned)sizeof(dp_module_api)
+      );
+    }
+    return 0;
+  }
+
+  out->handle = handle;
+  out->api = api;
+  out->module_abi_version = module_abi;
+  return 1;
+}
+
+void dp_loader_close(dp_loaded_module *mod) {
+  if (!mod) return;
+  if (mod->api && mod->api->shutdown) mod->api->shutdown();
+  close_handle(mod->handle);
+  memset(mod, 0, sizeof *mod);
+}
