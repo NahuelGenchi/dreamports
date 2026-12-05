@@ -10,6 +10,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include "audio.h"
 #include "module.h"
 
 #ifdef __cplusplus
@@ -25,7 +26,7 @@ typedef struct dp_host_config {
   int screen_height;
   int window_scale;
   int integer_scale;
-  int sound_rate;
+  double sound_rate;
   int headless;
   int has_touch;
   int touch_x;
@@ -54,8 +55,17 @@ void dp_host_poll(dp_host *host, dp_host_events *out);
 /** Uploads and presents one RGBA framebuffer (pixel-art nearest scaling). */
 int dp_host_present(dp_host *host, const dp_frame *frame);
 
-/** Queues `count` frames of planar float PCM stereo audio onto the output stream. */
+/** Queues `count` frames of planar float PCM stereo audio for the pull-based audio thread. */
 int dp_host_push_audio(dp_host *host, const float *left, const float *right, int count);
+
+/** Sets output playback volume cleanly in [0.0, 2.0]. */
+void dp_host_set_volume(dp_host *host, float volume);
+
+/** Enables or disables muted playback cleanly. */
+void dp_host_set_muted(dp_host *host, int muted);
+
+/** Reads a lock-free snapshot of audio buffer fill, dynamic rate adjustment, and counters. */
+void dp_host_audio_stats(const dp_host *host, dp_audio_stats *out);
 
 /** Monotonic clock in nanoseconds. */
 uint64_t dp_host_now_ns(void);

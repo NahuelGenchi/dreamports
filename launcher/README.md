@@ -10,9 +10,10 @@ Code in `launcher/` is under the [MIT License](LICENSE), matching the Dreamports
 | :--- | :--- |
 | [`module.h`](module.h) | Versioned C ABI (`DP_MODULE_ABI_VERSION`, currently `1`) shared by direct C modules and `wasm2c`-compiled modules |
 | [`loader.h`](loader.h), [`loader.c`](loader.c) | Cross-platform dynamic loader (`dlopen`/`dlsym`/`dlclose` on POSIX, `LoadLibraryA`/`GetProcAddress`/`FreeLibrary` on Windows) with strict ABI version and handshake validation |
-| [`host/host.h`](host/host.h), [`host/sdl3.c`](host/sdl3.c) | Isolated platform host interface and SDL3 backend (window, nearest-pixel scaling, audio stream, keyboard, Xbox-layout gamepad, and mouse touch) |
+| [`host/host.h`](host/host.h), [`host/sdl3.c`](host/sdl3.c) | Isolated platform host interface and SDL3 backend (window, nearest-pixel scaling, pull-based audio stream, keyboard, Xbox-layout gamepad, and mouse touch) |
+| [`audio.h`](audio.h), [`audio.c`](audio.c) | Standalone lock-free SPSC ring buffer, linear resampler, bounded +/-0.5% dynamic rate controller (~50 ms target, ~200 ms overrun cap), smooth underrun fade/recovery, and gain/mute controls |
 | [`main.c`](main.c), [`build.mjs`](build.mjs) | CLI launcher executable and build helper (`buildLauncher` in `tools/lib/c.mjs`, using `libsdl3-dev`) |
-| [`test_loader.c`](test_loader.c) | Headless CLI used by automated tests to check ABI version rejection, inspect copy and extra metadata, run frames, and dump picture, sound, and save outputs |
+| [`test_loader.c`](test_loader.c), [`test_audio.c`](test_audio.c) | Headless tests for ABI handshake/execution/saves and pull-based audio resampling, clock-skew soaks, and two-thread SPSC concurrency |
 
 ## Building and running
 
@@ -20,7 +21,7 @@ Install SDL3 (`libsdl3-dev` on Ubuntu/Debian) and build the launcher binary into
 
 ```bash
 node launcher/build.mjs
-.dreamports/launcher/dreamports-launcher <module.so> <copy> [--save <path>] [--start-point <words>] [--optional <slot>=<path>] [--extra <id>=0|1] [--integer-scale]
+.dreamports/launcher/dreamports-launcher <module.so> <copy> [--save <path>] [--start-point <words>] [--optional <slot>=<path>] [--extra <id>=0|1] [--integer-scale] [--volume <0..2>] [--mute]
 ```
 
 Default controls follow [`kit/consoles.js`](../kit/consoles.js): arrow keys for directional pad or left stick, `Enter` for Start, `Backspace` for Select/Mode, `Z`, `X`, `A`, `S`, `C`, `D`, `Q`, `W`, `E`, `R` for face and shoulder inputs, Xbox-layout gamepads (DPAD, left stick, right stick, face buttons, shoulders, triggers), left mouse button for touch screens, `F11` to toggle integer scaling, and `Esc` to quit.

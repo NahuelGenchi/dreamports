@@ -8,6 +8,7 @@
 #include "host/host.h"
 #include "loader.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -97,8 +98,8 @@ static void usage(const char *prog) {
     stderr,
     "Usage: %s <module.so> <copy> [--save <path>] [--start-point <words>]\n"
     "          [--optional <slot>=<path>] [--extra <id>=0|1] [--scale <n>]\n"
-    "          [--integer-scale] [--headless] [--frames <n>] [--buttons <path>]\n"
-    "          [--dump <path>] [--dump-sound <path>]\n",
+    "          [--integer-scale] [--volume <0..2>] [--mute] [--headless]\n"
+    "          [--frames <n>] [--buttons <path>] [--dump <path>] [--dump-sound <path>]\n",
     prog ? prog : "dreamports-launcher"
   );
 }
@@ -128,6 +129,8 @@ int main(int argc, char **argv) {
   const char *dump_sound_path = NULL;
   int window_scale = 0;
   int integer_scale = 0;
+  float volume = 1.0f;
+  int muted = 0;
   int headless = 0;
   long long max_frames = -1;
 
@@ -161,6 +164,15 @@ int main(int argc, char **argv) {
       }
     } else if (strcmp(argv[i], "--integer-scale") == 0) {
       integer_scale = 1;
+    } else if (strcmp(argv[i], "--volume") == 0 && i + 1 < argc) {
+      char *end = NULL;
+      volume = strtof(argv[++i], &end);
+      if (!end || *end != '\0' || !isfinite(volume) || volume < 0.0f || volume > 2.0f) {
+        fprintf(stderr, "invalid --volume value (expected 0.0 to 2.0)\n");
+        return 2;
+      }
+    } else if (strcmp(argv[i], "--mute") == 0) {
+      muted = 1;
     } else if (strcmp(argv[i], "--headless") == 0) {
       headless = 1;
     } else if (strcmp(argv[i], "--frames") == 0 && i + 1 < argc) {
@@ -233,16 +245,13 @@ int main(int argc, char **argv) {
 
   int is_gba = info->console_id && strcmp(info->console_id, "gba") == 0;
   double effective_sound_rate = info->sound_rate;
-  int host_sound_rate = (int)(info->sound_rate + 0.5);
   if (is_gba) {
     if (dump_sound_path) {
       api->sound_set_rate(65536, 1);
       effective_sound_rate = 65536.0;
-      host_sound_rate = 65536;
     } else {
       api->sound_set_rate(48000, 0);
       effective_sound_rate = 48000.0;
-      host_sound_rate = 48000;
     }
   }
 
@@ -259,7 +268,7 @@ int main(int argc, char **argv) {
   hcfg.screen_height = info->screen_height > 0 ? info->screen_height : 160;
   hcfg.window_scale = window_scale;
   hcfg.integer_scale = integer_scale;
-  hcfg.sound_rate = host_sound_rate > 0 ? host_sound_rate : 48000;
+  hcfg.sound_rate = effective_sound_rate > 0.0 ? effective_sound_rate : 48000.0;
   hcfg.headless = headless;
   hcfg.has_touch = info->has_touch;
   if (info->console_id && strcmp(info->console_id, "nds") == 0) {
@@ -277,6 +286,8 @@ int main(int argc, char **argv) {
     dp_loader_close(&mod);
     return 1;
   }
+  dp_host_set_volume(host, volume);
+  dp_host_set_muted(host, muted);
 
   FILE *buttons_file = buttons_path ? fopen(buttons_path, "r") : NULL;
   FILE *dump_file = dump_path ? fopen(dump_path, "wb") : NULL;
