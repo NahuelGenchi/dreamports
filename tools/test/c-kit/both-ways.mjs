@@ -1304,6 +1304,7 @@ export async function bothWaysChecks({ work, check, exe }) {
     const cartridge = Buffer.concat([Buffer.from('MADEUP'), Buffer.from(new Uint16Array([0x001F, 0x07E0, 0xF800, 0xFFFF, 0x0000, 0, 0, 0]).buffer)]);
     const r = random(SEED + 29), words = 'proof&later=37';
     const held = Array.from({ length: 200 }, () => (r.chance(0.5) ? 0 : 1 << r.int(machine.buttons.length)));
+    const cartSha1 = createHash('sha1').update(cartridge).digest('hex');
     const meta = {
       gameId: 'made-up',
       title: 'Made-up Test Module',
@@ -1318,7 +1319,7 @@ export async function bothWaysChecks({ work, check, exe }) {
       usesDisc: false,
       buttons: machine.buttons,
       copies: [
-        { id: 'main', label: 'Made-up cartridge', kind: 'cartridge', required: true, extensions: '.mu', maxBytes: machine.largest, versions: [{ name: 'Made Up (World)', sha1: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', title: 'MADEUP', code: 'MU', sizeBytes: cartridge.length }] },
+        { id: 'main', label: 'Made-up cartridge', kind: 'cartridge', required: true, extensions: '.mu', maxBytes: machine.largest, versions: [{ name: 'Made Up (World)', sha1: cartSha1, title: 'MADEUP', code: 'MU', sizeBytes: cartridge.length }] },
         { id: 'addon', label: 'Add-on cartridge', kind: 'cartridge', required: false, extensions: '.mu', maxBytes: machine.largest, versions: [] },
       ],
       extras: [
@@ -1336,7 +1337,7 @@ export async function bothWaysChecks({ work, check, exe }) {
     for (const [label, lib] of [['direct', join(work, `shared-direct${sharedLibExt()}`)], ['wasm2c', join(work, `shared-module${sharedLibExt()}`)]]) {
       const inspected = execFileSync(loader, ['--inspect', lib, '--toggle', 'boost=1', '--attach', `addon=${bonusFile}`, '--toggle', 'boost=1'], { encoding: 'utf8' });
       const ok = inspected.includes(`build_way=${label === 'wasm2c' ? 'module' : 'direct'}`) &&
-        inspected.includes('copy=main:1:0:1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa') &&
+        inspected.includes(`copy=main:1:0:1:${cartSha1}`) &&
         inspected.includes('toggle=boost:0:0:0:') &&
         inspected.includes('attach=addon:1:1:') &&
         inspected.includes('toggle=boost:1:1:1:');

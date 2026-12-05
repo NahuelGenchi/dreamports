@@ -12,6 +12,7 @@
 #include <stdint.h>
 #include "audio.h"
 #include "module.h"
+#include "setup_ui.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -41,6 +42,15 @@ typedef struct dp_host_config {
 typedef struct dp_host_events {
   int quit;
   dp_input input;
+  uint32_t ui_keys;
+  int mouse_x;
+  int mouse_y;
+  int mouse_clicked;
+  int drag_hover;
+  int drop_ready;
+  int dialog_done;
+  int dialog_tag;
+  int dialog_canceled;
 } dp_host_events;
 
 /**
@@ -66,6 +76,36 @@ void dp_host_set_muted(dp_host *host, int muted);
 
 /** Reads a lock-free snapshot of audio buffer fill, dynamic rate adjustment, and counters. */
 void dp_host_audio_stats(const dp_host *host, dp_audio_stats *out);
+
+/** Returns the number of dropped files queued in the latest OS drag-and-drop batch. */
+int dp_host_dropped_count(const dp_host *host);
+
+/** Returns dropped file path `index`, or NULL if out of range. */
+const char *dp_host_dropped_path(const dp_host *host, int index);
+
+/** Clears all queued dropped file paths after handling them. */
+void dp_host_clear_drops(dp_host *host);
+
+/**
+ * Opens an asynchronous native file-open dialog (suppressed cleanly in headless mode,
+ * returning 0 immediately without opening an OS dialog). Returns 1 if launched.
+ */
+int dp_host_open_file_dialog(
+  dp_host *host,
+  const char *title,
+  const char *extensions,
+  int allow_many,
+  int tag
+);
+
+/** Returns how many files the latest completed file dialog returned. */
+int dp_host_dialog_count(const dp_host *host);
+
+/** Returns file dialog path `index`, or NULL if out of range. */
+const char *dp_host_dialog_path(const dp_host *host, int index);
+
+/** Clears completed file dialog results after handling them. */
+void dp_host_clear_dialog(dp_host *host);
 
 /** Monotonic clock in nanoseconds. */
 uint64_t dp_host_now_ns(void);

@@ -1047,6 +1047,9 @@ export function buildLauncher(out) {
     join(LAUNCHER_DIR, 'main.c'),
     join(LAUNCHER_DIR, 'loader.c'),
     join(LAUNCHER_DIR, 'audio.c'),
+    join(LAUNCHER_DIR, 'disc_hash.c'),
+    join(LAUNCHER_DIR, 'copies.c'),
+    join(LAUNCHER_DIR, 'setup_ui.c'),
     join(LAUNCHER_DIR, 'host', 'sdl3.c'),
     ...libs,
   ]);

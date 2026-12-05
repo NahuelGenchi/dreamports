@@ -1,12 +1,15 @@
 // Tests of the launcher module ABI (launcher/module.h, launcher/loader.c), shared-library compilation (tools/lib/c.mjs),
 // version handshake rejection, copy slots, toggleable extras with optional-copy dependencies, and atomic saves.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { LAUNCHER_DIR, buildLauncher, buildModule, cKit, gameModuleMeta, moduleMetaHeader, sdl3Flags, sharedLibExt } from '../lib/c.mjs';
 import { LOCAL, REPO } from '../lib/paths.mjs';
+import { readAnyCopy } from '../lib/read-copy.mjs';
+import { cdFrames, madeUpPs2Disc, madeUpSound, toRaw, writeChd, writeChdV4, writeCso } from './made-up-disc.mjs';
 
 const cc = process.env.CC || (process.platform === 'win32' ? 'gcc' : 'cc');
 const ext = sharedLibExt();
@@ -277,6 +280,87 @@ test('pull-based audio ring, dynamic rate resampler, and SPSC concurrency pass c
   }
 });
 
+test('copy verification, streaming SHA-1 across cartridges and discs, and store persistence match tools/rom.mjs', async () => {
+  const work = join(LOCAL, 'tmp', `launcher-copies-${process.pid}`);
+  rmSync(work, { recursive: true, force: true });
+  mkdirSync(work, { recursive: true });
+  try {
+    const bin = join(work, process.platform === 'win32' ? 'test_copies.exe' : 'test_copies');
+    runCompile([
+      '-std=c11', '-O2', '-ffp-contract=off', '-Wall', '-Wextra', '-Wno-unused-parameter',
+      '-I', LAUNCHER_DIR,
+      '-o', bin,
+      join(LAUNCHER_DIR, 'test_copies.c'),
+      join(LAUNCHER_DIR, 'copies.c'),
+      join(LAUNCHER_DIR, 'disc_hash.c'),
+      join(LAUNCHER_DIR, 'setup_ui.c'),
+    ]);
+
+    const selfDir = join(work, 'self');
+    mkdirSync(selfDir, { recursive: true });
+    const selfRes = spawnSync(bin, ['--self-test', selfDir], { encoding: 'utf8' });
+    assert.equal(selfRes.status, 0, selfRes.stderr || selfRes.stdout);
+    assert.ok(selfRes.stdout.includes('copies tests passed'), selfRes.stdout);
+
+    const dvdIso = madeUpPs2Disc({ dvd: true, sectors: 40 });
+    const isoPath = join(work, 'game.iso');
+    writeFileSync(isoPath, dvdIso);
+
+    const csoV1Path = join(work, 'game-v1.cso');
+    const csoV2Path = join(work, 'game-v2.cso');
+    const zsoPath = join(work, 'game.zso');
+    writeFileSync(csoV1Path, writeCso(dvdIso, { format: 'cso', version: 1, blockSize: 2048, align: 0 }));
+    writeFileSync(csoV2Path, writeCso(dvdIso, { format: 'cso', version: 2, blockSize: 2048, align: 1 }));
+    writeFileSync(zsoPath, writeCso(dvdIso, { format: 'zso', blockSize: 2048, align: 0 }));
+
+    const chdV4DvdPath = join(work, 'dvd-v4.chd');
+    const chdV5DvdPath = join(work, 'dvd-v5.chd');
+    writeFileSync(chdV4DvdPath, writeChdV4(dvdIso, { hunkBytes: 4096 }));
+    writeFileSync(chdV5DvdPath, writeChd(dvdIso, { hunkBytes: 4096, unitBytes: 2048, codecs: ['zlib', 'lzma', 'huff', 'flac'] }));
+
+    const ps1Iso = madeUpPs2Disc({ console: 'ps1', sectors: 32, code: 'SLUS_123.45' });
+    const track1 = toRaw(ps1Iso, 2);
+    const track2 = madeUpSound(6);
+    const cuePath = join(work, 'ps1.cue');
+    const tr1Path = join(work, 'ps1-track1.bin');
+    const tr2Path = join(work, 'ps1-track2.bin');
+    writeFileSync(tr1Path, track1);
+    writeFileSync(tr2Path, track2);
+    writeFileSync(
+      cuePath,
+      'FILE "ps1-track1.bin" BINARY\r\n  TRACK 01 MODE2/2352\r\n    INDEX 01 00:00:00\r\nFILE "ps1-track2.bin" BINARY\r\n  TRACK 02 AUDIO\r\n    INDEX 01 00:00:00\r\n',
+    );
+
+    const { data: cdData, metadata: cdMeta } = cdFrames([
+      { type: 'MODE2_RAW', sectors: track1 },
+      { type: 'AUDIO', sectors: track2 },
+    ]);
+    const chdCdPath = join(work, 'ps1-cd.chd');
+    writeFileSync(chdCdPath, writeChd(cdData, { metadata: cdMeta, codecs: ['cdlz', 'cdzl', 'cdfl'] }));
+
+    for (const [label, p, consoleId] of [
+      ['DVD ISO', isoPath, 'ps2'],
+      ['CSO v1', csoV1Path, 'ps2'],
+      ['CSO v2', csoV2Path, 'ps2'],
+      ['ZSO', zsoPath, 'ps2'],
+      ['CHD v4 DVD', chdV4DvdPath, 'ps2'],
+      ['CHD v5 DVD (zlib/lzma/huff/flac)', chdV5DvdPath, 'ps2'],
+      ['CUE + 2 BIN tracks', cuePath, 'ps1'],
+      ['CHD v5 CD (cdlz/cdzl/cdfl)', chdCdPath, 'ps1'],
+    ]) {
+      const expected = await readAnyCopy(p, consoleId);
+      assert.ok(expected && expected.sha1, `${label}: readAnyCopy failed`);
+      const res = spawnSync(bin, ['--hash-disc', p], { encoding: 'utf8' });
+      assert.equal(res.status, 0, `${label}: ${res.stderr}`);
+      const [gotSha1, gotSize] = res.stdout.trim().split(/\s+/);
+      assert.equal(gotSha1, expected.sha1, `${label} SHA-1 mismatch`);
+      assert.equal(Number(gotSize), expected.size, `${label} size mismatch`);
+    }
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
 test('SDL3 launcher binary runs direct C shared library cleanly with dummy video and audio drivers', async t => {
   const sdl = sdl3Flags();
   if (!sdl) {
@@ -444,6 +528,96 @@ void game_sound(float *left, float *right, int count) {
     assert.ok(sound.length > 0);
     assert.equal(sound.readInt16LE(0), 128);
     assert.equal(sound.readInt16LE(2), -128);
+
+    // Remembered copies + missing optional copy reporting + zero-<copy> relaunch + setup screen
+    const mainBytes = Buffer.from([0x5A, 0x01, 0x02, 0x03]);
+    const mainSha1 = createHash('sha1').update(mainBytes).digest('hex');
+    const bonusBytes = Buffer.from([0x77, 0x88]);
+    const bonusSha1 = createHash('sha1').update(bonusBytes).digest('hex');
+    const wrongPath = join(work, 'wrong.mu');
+    writeFileSync(wrongPath, Buffer.from([0x00, 0x11, 0x22, 0x33]));
+
+    const pinnedMeta = {
+      ...meta,
+      gameId: 'sdl3-pinned-test',
+      copies: [
+        { id: 'main', label: 'Main ROM', kind: 'cartridge', required: true, extensions: '.mu', maxBytes: 1024 * 1024, versions: [{ name: 'Main v1', sha1: mainSha1, title: 'MAIN', code: 'M1', sizeBytes: mainBytes.length }] },
+        { id: 'bonus', label: 'Bonus ROM', kind: 'cartridge', required: false, extensions: '.mu', maxBytes: 1024 * 1024, versions: [{ name: 'Bonus v1', sha1: bonusSha1, title: 'BON', code: 'B1', sizeBytes: bonusBytes.length }] },
+      ],
+    };
+    const pinnedLib = join(work, `pinned${ext}`);
+    await buildModule([...kit.launcherHost.direct, gameSrc], pinnedLib, { folders: kit.folders, meta: pinnedMeta });
+
+    const storePath = join(work, 'profile', 'copies.tsv');
+    const envDummy = { ...process.env, SDL_VIDEODRIVER: 'dummy', SDL_AUDIODRIVER: 'dummy' };
+
+    // Wrong SHA-1 file refused cleanly without forgetting
+    const badHashRun = spawnSync(launcher, [
+      pinnedLib, wrongPath, '--headless', '--copies-store', storePath, '--frames', '1',
+    ], { encoding: 'utf8', env: envDummy });
+    assert.notEqual(badHashRun.status, 0);
+    assert.ok(badHashRun.stderr.includes('did not match'), badHashRun.stderr);
+
+    // Missing optional copy reports disabled extra, while remembering main copy
+    const onlyMainRun = spawnSync(launcher, [
+      pinnedLib, copyPath, '--headless', '--copies-store', storePath, '--frames', '2',
+      '--save', join(work, 'mem.sav'),
+    ], { encoding: 'utf8', env: envDummy });
+    assert.equal(onlyMainRun.status, 0, onlyMainRun.stderr);
+    assert.ok(onlyMainRun.stderr.includes('Extras off without optional copy: Boost'), onlyMainRun.stderr);
+
+    // Enabling locked extra when optional copy is missing fails cleanly
+    const lockedExtra = spawnSync(launcher, [
+      pinnedLib, '--headless', '--copies-store', storePath, '--extra', 'boost=1', '--frames', '1',
+    ], { encoding: 'utf8', env: envDummy });
+    assert.notEqual(lockedExtra.status, 0);
+    assert.ok(lockedExtra.stderr.includes('Boost'), lockedExtra.stderr);
+
+    // Zero <copy> CLI args launches straight into gameplay from remembered store!
+    const dumpRelaunch = join(work, 'relaunch.bin');
+    const relaunchRun = spawnSync(launcher, [
+      pinnedLib, '--headless', '--copies-store', storePath, '--frames', '2',
+      '--save', join(work, 'mem.sav'), '--dump', dumpRelaunch,
+    ], { encoding: 'utf8', env: envDummy });
+    assert.equal(relaunchRun.status, 0, relaunchRun.stderr);
+    assert.ok(relaunchRun.stdout.includes('frames=2'), relaunchRun.stdout);
+    assert.equal(readFileSync(dumpRelaunch).readUInt32LE(8), 0xFF0000FF);
+
+    // Forget copies -> zero-<copy> headless run fails cleanly when required copy is gone
+    const afterForget = spawnSync(launcher, [
+      pinnedLib, '--headless', '--copies-store', storePath, '--forget-copies', '--frames', '1',
+    ], { encoding: 'utf8', env: envDummy });
+    assert.notEqual(afterForget.status, 0);
+
+    // Headless copy setup screen: --drop (reversed order) auto-matches, renders 640x400 RGBA frames, and P plays into game
+    const setupDump = join(work, 'setup-frames.bin');
+    const gameAfterSetupDump = join(work, 'after-setup.bin');
+    const setupRun = spawnSync(launcher, [
+      pinnedLib, '--headless', '--setup', '--copies-store', storePath,
+      '--drop', bonusPath, '--drop', copyPath,
+      '--ui-keys', '.P',
+      '--dump-setup', setupDump,
+      '--save', join(work, 'setup.sav'),
+      '--dump', gameAfterSetupDump,
+      '--frames', '2',
+    ], { encoding: 'utf8', env: envDummy });
+    assert.equal(setupRun.status, 0, setupRun.stderr);
+    assert.ok(setupRun.stdout.includes('frames=2'), setupRun.stdout);
+    const setupRaw = readFileSync(setupDump);
+    assert.equal(setupRaw.readUInt32LE(0), 640);
+    assert.equal(setupRaw.readUInt32LE(4), 400);
+    assert.ok(setupRaw.length >= 2 * (8 + 640 * 400 * 4));
+    // Reversed auto-matched bonus unlocks Boost default/toggle if toggled; verify clean game launch!
+    assert.equal(readFileSync(gameAfterSetupDump).readUInt32LE(0), 64);
+
+    // Relaunch with zero <copy> CLI args right after setup remembered both copies + turn Boost ON cleanly!
+    const dumpBoost = join(work, 'boost-relaunch.bin');
+    const boostRelaunch = spawnSync(launcher, [
+      pinnedLib, '--headless', '--copies-store', storePath, '--extra', 'boost=1',
+      '--save', join(work, 'setup.sav'), '--dump', dumpBoost, '--frames', '2',
+    ], { encoding: 'utf8', env: envDummy });
+    assert.equal(boostRelaunch.status, 0, boostRelaunch.stderr);
+    assert.equal(readFileSync(dumpBoost).readUInt32LE(8), 0xFF00FF00);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
