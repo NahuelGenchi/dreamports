@@ -12,7 +12,7 @@ on:
     types: [opened, edited, closed, reopened, labeled, unlabeled]
   issue_comment:
     types: [created, edited]
-  pull_request_target:
+  pull_request:
     types: [opened, edited, synchronize, closed, reopened, labeled, unlabeled]
   schedule:
     - cron: '17 * * * *'
@@ -103,7 +103,9 @@ jobs:
             git push "$CODEBERG_PUSH_URL" --tags || true
           fi
 
-          if [ "$EVENT_NAME" = "issues" ]; then
+          if [ "$EVENT_NAME" = "push" ]; then
+            echo "Git push to Codeberg complete (issues and PRs mirror on their own events and hourly schedule)."
+          elif [ "$EVENT_NAME" = "issues" ]; then
             node tools/dp.mjs forge mirror --to codeberg --issue "$ISSUE_NUM"
           elif [ "$EVENT_NAME" = "issue_comment" ]; then
             if [ "$ISSUE_IS_PR" = "true" ]; then
@@ -111,7 +113,7 @@ jobs:
             else
               node tools/dp.mjs forge mirror --to codeberg --issue "$ISSUE_NUM"
             fi
-          elif [ "$EVENT_NAME" = "pull_request_target" ]; then
+          elif [ "$EVENT_NAME" = "pull_request" ]; then
             node tools/dp.mjs forge mirror --to codeberg --pr "$PR_NUM"
           elif [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$INPUT_FULL" = "true" ]; then
             node tools/dp.mjs forge mirror --to codeberg --all

@@ -133,6 +133,49 @@ test('mirrorToCodeberg creates, updates, matches migrated issues by number, dedu
   assert.deepEqual(deletedBranches, ['mirror/pr-30']);
 });
 
+test('mirrorToCodeberg stops comment writes gracefully on HTTP 429 and still mirrors open PRs', async () => {
+  let prCreated = 0;
+  let commentAttempts = 0;
+  const target = {
+    remote: 'codeberg',
+    repoInfo: () => ({ has_issues: true, has_pull_requests: true }),
+    getIssue: n => ({ number: n, title: 'Busy issue', body: 'Migrated', state: 'open', labels: [] }),
+    listIssues: () => [],
+    ensureLabel: () => {},
+    updateIssue: (n, patch) => ({ number: n, ...patch }),
+    listComments: () => [],
+    addComment: () => {
+      commentAttempts++;
+      if (commentAttempts >= 2) throw new Error('Forgejo answered HTTP 429 for POST .../comments: rate limited');
+      return { id: commentAttempts };
+    },
+    listProposals: () => [],
+    createProposal: payload => {
+      prCreated++;
+      return { number: 90, ...payload, state: 'open' };
+    },
+  };
+  const source = {
+    repo: 'NahuelGenchi/dreamports',
+    listIssues: async () => [
+      { number: 10, title: 'Busy issue', body: 'Migrated', state: 'open', labels: [], comments: 3, user: { login: 'alice' }, created_at: '2026-12-01T00:00:00Z' },
+    ],
+    listPulls: async () => [
+      { number: 40, title: 'feat: open PR', body: 'Details', state: 'open', base: { ref: 'main' }, comments: 0, user: { login: 'bob' }, created_at: '2026-12-02T00:00:00Z' },
+    ],
+    listComments: async () => [
+      { id: 1, body: 'c1', user: { login: 'alice' }, created_at: '2026-12-01T00:00:00Z' },
+      { id: 2, body: 'c2', user: { login: 'alice' }, created_at: '2026-12-01T00:01:00Z' },
+      { id: 3, body: 'c3', user: { login: 'alice' }, created_at: '2026-12-01T00:02:00Z' },
+    ],
+  };
+  const res = await mirrorToCodeberg({ source, target, gitRun: () => ({ status: 0, stdout: '', stderr: '' }), log: () => {} });
+  assert.equal(res.rateLimited, true);
+  assert.equal(res.commentsAdded, 1);
+  assert.equal(res.prsCreated, 1, 'still mirrors open PR after comment rate limit');
+  assert.equal(prCreated, 1);
+});
+
 test('mirrorToRadicle backfills issues + open patches, skips duplicates via state file, archives closed PRs, and announces once', async () => {
   const stateFile = join(root, 'rad-state.json');
   const createdIssues = [], updatedIssues = [], issueComments = [], createdPatches = [], archivedPatches = [], patchComments = [];

@@ -219,10 +219,15 @@ export async function mirrorToCodeberg({
   targetPushUrl = null,
   log = console.log,
 }) {
+  const isRateLimit = err => /\bHTTP 429\b|rate limit/i.test(String(err?.message ?? err ?? ''));
+  let commentRateLimited = false;
+  let writeRateLimited = false;
+
   const stats = {
     target: 'codeberg',
     dryRun,
     skippedReason: null,
+    rateLimited: false,
     issuesCreated: 0,
     issuesUpdated: 0,
     commentsAdded: 0,
@@ -263,6 +268,7 @@ export async function mirrorToCodeberg({
     };
 
     for (const gh of ghIssues) {
+      if (writeRateLimited) break;
       const wantedLabels = labelsOf(gh);
       const existing = findCodebergIssue(gh);
       const mirroredBody = formatMirroredBody(gh, 'issue');
@@ -274,36 +280,56 @@ export async function mirrorToCodeberg({
         continue;
       }
 
-      for (const name of wantedLabels) target.ensureLabel({ name });
       let cbIssue = existing;
-      if (!cbIssue) {
-        cbIssue = target.createIssue({ title: gh.title, body: mirroredBody, labels: wantedLabels });
-        stats.issuesCreated++;
-        if (gh.state === 'closed') cbIssue = target.updateIssue(cbIssue.number, { state: 'closed' });
-        if (targetIssuesCache) targetIssuesCache.push(cbIssue);
-      } else {
-        const existingLabels = (cbIssue.labels ?? []).map(l => l.name).sort();
-        const nextLabels = [...wantedLabels].sort();
-        const isMigratedOriginal = !extractMirrorId(cbIssue.body, 'github-issue') && cbIssue.number === gh.number;
-        const desiredBody = isMigratedOriginal ? (cbIssue.body ?? '') : mirroredBody;
-        const needsPatch = cbIssue.title !== gh.title
-          || cbIssue.state !== gh.state
-          || (!isMigratedOriginal && cbIssue.body !== desiredBody)
-          || JSON.stringify(existingLabels) !== JSON.stringify(nextLabels);
-        if (needsPatch) {
-          const patch = { title: gh.title, state: gh.state, labels: wantedLabels };
-          if (!isMigratedOriginal) patch.body = desiredBody;
-          cbIssue = target.updateIssue(cbIssue.number, patch);
-          stats.issuesUpdated++;
+      try {
+        for (const name of wantedLabels) target.ensureLabel({ name });
+        if (!cbIssue) {
+          cbIssue = target.createIssue({ title: gh.title, body: mirroredBody, labels: wantedLabels });
+          stats.issuesCreated++;
+          if (gh.state === 'closed') cbIssue = target.updateIssue(cbIssue.number, { state: 'closed' });
+          if (targetIssuesCache) targetIssuesCache.push(cbIssue);
+        } else {
+          const existingLabels = (cbIssue.labels ?? []).map(l => l.name).sort();
+          const nextLabels = [...wantedLabels].sort();
+          const isMigratedOriginal = !extractMirrorId(cbIssue.body, 'github-issue') && cbIssue.number === gh.number;
+          const desiredBody = isMigratedOriginal ? (cbIssue.body ?? '') : mirroredBody;
+          const needsPatch = cbIssue.title !== gh.title
+            || cbIssue.state !== gh.state
+            || (!isMigratedOriginal && cbIssue.body !== desiredBody)
+            || JSON.stringify(existingLabels) !== JSON.stringify(nextLabels);
+          if (needsPatch) {
+            const patch = { title: gh.title, state: gh.state, labels: wantedLabels };
+            if (!isMigratedOriginal) patch.body = desiredBody;
+            cbIssue = target.updateIssue(cbIssue.number, patch);
+            stats.issuesUpdated++;
+          }
         }
+      } catch (error) {
+        if (isRateLimit(error)) {
+          writeRateLimited = true;
+          stats.rateLimited = true;
+          log('Codeberg issue write rate limit reached; remaining issue updates will continue on the next scheduled sync.');
+          break;
+        }
+        throw error;
       }
 
-      if (ghComments.length) {
+      if (ghComments.length && !commentRateLimited) {
         const existingComments = target.listComments(cbIssue.number);
         for (const comment of ghComments) {
           if (commentAlreadyMirrored(existingComments, comment)) continue;
-          target.addComment(cbIssue.number, formatMirroredComment(comment));
-          stats.commentsAdded++;
+          try {
+            target.addComment(cbIssue.number, formatMirroredComment(comment));
+            stats.commentsAdded++;
+          } catch (error) {
+            if (isRateLimit(error)) {
+              commentRateLimited = true;
+              stats.rateLimited = true;
+              log('Codeberg comment rate limit reached; remaining comments will continue on the next scheduled sync.');
+              break;
+            }
+            throw error;
+          }
         }
       }
     }
@@ -365,21 +391,40 @@ export async function mirrorToCodeberg({
       }
 
       let cbPr = existing;
-      if (!cbPr) {
-        cbPr = target.createProposal({ title: pr.title, body: mirroredBody, base: pr.base?.ref || 'main', head: branch });
-        stats.prsCreated++;
-      } else if (cbPr.title !== pr.title || cbPr.body !== mirroredBody) {
-        cbPr = target.updateProposal(cbPr.number, { title: pr.title, body: mirroredBody });
-        stats.prsUpdated++;
+      try {
+        if (!cbPr) {
+          cbPr = target.createProposal({ title: pr.title, body: mirroredBody, base: pr.base?.ref || 'main', head: branch });
+          stats.prsCreated++;
+        } else if (cbPr.title !== pr.title || cbPr.body !== mirroredBody) {
+          cbPr = target.updateProposal(cbPr.number, { title: pr.title, body: mirroredBody });
+          stats.prsUpdated++;
+        }
+      } catch (error) {
+        if (isRateLimit(error)) {
+          stats.rateLimited = true;
+          log('Codeberg PR write rate limit reached; remaining PR updates will continue on the next scheduled sync.');
+          break;
+        }
+        throw error;
       }
 
       const ghComments = (pr.comments ?? 0) > 0 ? await source.listComments(pr.number) : [];
-      if (ghComments.length) {
+      if (ghComments.length && !commentRateLimited) {
         const existingComments = target.listComments(cbPr.number);
         for (const comment of ghComments) {
           if (commentAlreadyMirrored(existingComments, comment)) continue;
-          target.addComment(cbPr.number, formatMirroredComment(comment));
-          stats.commentsAdded++;
+          try {
+            target.addComment(cbPr.number, formatMirroredComment(comment));
+            stats.commentsAdded++;
+          } catch (error) {
+            if (isRateLimit(error)) {
+              commentRateLimited = true;
+              stats.rateLimited = true;
+              log('Codeberg comment rate limit reached; remaining comments will continue on the next scheduled sync.');
+              break;
+            }
+            throw error;
+          }
         }
       }
     }
