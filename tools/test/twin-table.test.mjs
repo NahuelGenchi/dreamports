@@ -34,7 +34,9 @@ async function built(name, address, sizeOf = () => null, named = new Map()) {
   const out = join(folder, 'game.wasm');
   // as a game's build of twins asks for it (lib/c.mjs): kit_twin exported, for the calls through a pointer to go by
   await buildWasm([join(folder, 'game.c')], out, { folders: [folder], flags: ['-O2', '-Wl,--export-if-defined=kit_twin'], addressOf: () => null, codeOf: each => codes.get(each) ?? null });
-  const { instance } = await WebAssembly.instantiate(readFileSync(out), {});
+  // and an address with no twin stops it naming the address, as the page does (kit/c/game.js, #2244)
+  const page = { env: { kit_no_twin: at => { throw new Error(`The game called 0x${hex8(at >>> 0)}, which has no code in it yet.`); } } };
+  const { instance } = await WebAssembly.instantiate(readFileSync(out), page);
   return { call: instance.exports.call, memory: instance.exports.memory, twins };
 }
 
@@ -51,7 +53,7 @@ test('a function of the cartridge with no twin stops the game, though its first 
   memory.grow(Math.ceil((other + 0x100) / 65536) - memory.buffer.byteLength / 65536);
   const bytes = new Uint8Array(memory.buffer);
   for (const at of [twins[0].address, other, copy]) bytes.set(start, at);
-  assert.throws(() => call(other | 1), /unreachable/);
+  assert.throws(() => call(other | 1), /^Error: The game called 0x08000801, which has no code in it yet\.$/);
   assert.equal(call(copy | 1), 100);
 });
 
@@ -60,6 +62,11 @@ test('a twin the game\'s names give without its Thumb bit is reached by its addr
   const { call } = await built('thumb', i => 0x08000100 + i * 0x40, () => null, new Map([['Twin3', 0x080001C0]]));
   assert.equal(call(0x080001C1), 103);
   assert.equal(call(0x080001C0), 103);
+});
+
+test('a call through an address with no twin stops the game naming the address', async () => {
+  const { call } = await built('none', i => 0x08000100 + i * 0x40);
+  assert.throws(() => call(0x08000F01), /^Error: The game called 0x08000F01, which has no code in it yet\.$/);
 });
 
 test('and with the twins wherever they are', async () => {

@@ -28,8 +28,13 @@ export async function openGame(url, bytes, { save = null, query = globalThis.loc
   const kept = save ? cartridgeSave(save, proof ? proofStorage() : undefined) : null;
   let memory = null;
   const imports = {
-    // a function of the original a game made a function at a time calls and has no C for yet: the game stops there
-    env: new Proxy({}, { get: (_, name) => () => { throw new Error(`The game called ${String(name)}, which has no code in it yet.`); } }),
+    // a function of the original a game made a function at a time calls and has no C for yet: the game stops there,
+    // naming it, or naming its address when it was called through one kept in memory (kit_no_twin, lib/c.mjs)
+    env: new Proxy({}, {
+      get: (_, name) => (name === 'kit_no_twin'
+        ? address => { throw new Error(`The game called 0x${(address >>> 0).toString(16).toUpperCase().padStart(8, '0')}, which has no code in it yet.`); }
+        : () => { throw new Error(`The game called ${String(name)}, which has no code in it yet.`); }),
+    }),
     dreamports: {
       save_read(at, size) {
         const saved = kept?.read();
