@@ -171,10 +171,10 @@ test('what only a build for a computer reads starts only the tests that build on
   }
   // the launcher's own docs stay light, while its C ABI/loader code runs only tests that build for a computer
   assert.deepEqual(started('launcher/README.md', 'launcher/LICENSE'), ['light: check']);
-  assert.deepEqual(pulled('launcher/README.md', 'launcher/LICENSE', 'launcher/module.h', 'launcher/loader.c'), []);
+  assert.deepEqual(pulled('launcher/README.md', 'launcher/LICENSE', 'launcher/module.h', 'launcher/loader.c', 'launcher/host/host.h', 'launcher/host/sdl3.c', 'launcher/main.c'), []);
   assert.deepEqual(merged('launcher/README.md', 'launcher/LICENSE'), []);
-  assert.deepEqual(started('launcher/module.h', 'launcher/loader.c'), ['light: check', 'consoles: test:c-kit']);
-  assert.deepEqual(merged('launcher/module.h', 'launcher/loader.c').sort(), ['gba.yml', 'mac.yml']);
+  assert.deepEqual(started('launcher/module.h', 'launcher/loader.c', 'launcher/host/host.h', 'launcher/host/sdl3.c', 'launcher/main.c'), ['light: check', 'consoles: test:c-kit']);
+  assert.deepEqual(merged('launcher/module.h', 'launcher/loader.c', 'launcher/host/host.h', 'launcher/host/sdl3.c', 'launcher/main.c').sort(), ['gba.yml', 'mac.yml']);
 });
 
 test('a folder stands for its files beside its docs, so a new file changes no workflow', () => {

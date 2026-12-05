@@ -1022,6 +1022,36 @@ export async function buildGameModule(folder, out, { way = null, meta = null, ta
   return buildModule([...parts.own, ...parts.libraries.flatMap(library => library.files), ...parts.kit.launcherHost.direct], out, { ...parts.kit, folders: parts.folders, computerFlags: [...(parts.kit.computerFlags ?? []), ...defines], meta: fullMeta, target });
 }
 
+/** Checks pkg-config for SDL3 (`{ version, cflags, libs }`), returning null when libsdl3-dev is absent. */
+export function sdl3Flags() {
+  const ver = spawnSync('pkg-config', ['--modversion', 'sdl3'], { encoding: 'utf8' });
+  if (ver.error || ver.status !== 0) return null;
+  const cf = spawnSync('pkg-config', ['--cflags', 'sdl3'], { encoding: 'utf8' });
+  const lb = spawnSync('pkg-config', ['--libs', 'sdl3'], { encoding: 'utf8' });
+  if (cf.status !== 0 || lb.status !== 0) return null;
+  const split = text => text.trim().split(/\s+/).filter(Boolean);
+  return { version: ver.stdout.trim(), cflags: split(cf.stdout), libs: split(lb.stdout) };
+}
+
+/** Compiles the native SDL3 CLI launcher (`launcher/main.c`) into `out`. Requires `libsdl3-dev`. */
+export function buildLauncher(out) {
+  const sdl = sdl3Flags();
+  if (!sdl) throw new Error('SDL3 (libsdl3-dev) is required to build the launcher: pkg-config could not find sdl3.');
+  mkdirSync(dirname(out), { recursive: true });
+  const libs = [...sdl.libs, ...(process.platform === 'linux' ? ['-ldl'] : [])];
+  compile([
+    ...FLAGS, ...COMPUTER_FLAGS,
+    '-I', LAUNCHER_DIR,
+    ...sdl.cflags,
+    '-o', out,
+    join(LAUNCHER_DIR, 'main.c'),
+    join(LAUNCHER_DIR, 'loader.c'),
+    join(LAUNCHER_DIR, 'host', 'sdl3.c'),
+    ...libs,
+  ]);
+  return out;
+}
+
 /** The console of the game whose folder, or whose version's, such as games/<game>/c/, is `folder`, from the game's
  *  proof/original.json. A version's own proof/original.json, as a trial has (src/lib/languages.mjs), names no console:
  *  the game's does. */

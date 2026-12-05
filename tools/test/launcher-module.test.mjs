@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { LAUNCHER_DIR, buildModule, cKit, gameModuleMeta, moduleMetaHeader, sharedLibExt } from '../lib/c.mjs';
+import { LAUNCHER_DIR, buildLauncher, buildModule, cKit, gameModuleMeta, moduleMetaHeader, sdl3Flags, sharedLibExt } from '../lib/c.mjs';
 import { LOCAL, REPO } from '../lib/paths.mjs';
 
 const cc = process.env.CC || (process.platform === 'win32' ? 'gcc' : 'cc');
@@ -237,6 +237,156 @@ void game_sound(float *left, float *right, int count) {
     assert.equal(sav[1], 9);
     assert.equal(sav[2], 3);
     assert.equal(sav[3], 2);
+    assert.equal(existsSync(`${savePath}.tmp`), false);
+
+    const frames = readFileSync(framesOut);
+    assert.equal(frames.length, 3 * (8 + 64 * 48 * 4));
+    assert.equal(frames.readUInt32LE(0), 64);
+    assert.equal(frames.readUInt32LE(4), 48);
+    assert.equal(frames.readUInt32LE(8), 0xFF00FF00);
+
+    const sound = readFileSync(soundOut);
+    assert.ok(sound.length > 0);
+    assert.equal(sound.readInt16LE(0), 128);
+    assert.equal(sound.readInt16LE(2), -128);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test('SDL3 launcher binary runs direct C shared library cleanly with dummy video and audio drivers', async t => {
+  const sdl = sdl3Flags();
+  if (!sdl) {
+    t.skip('libsdl3-dev is not installed on this runner');
+    return;
+  }
+  const work = join(LOCAL, 'tmp', `launcher-sdl3-${process.pid}`);
+  rmSync(work, { recursive: true, force: true });
+  mkdirSync(work, { recursive: true });
+  try {
+    const exeName = process.platform === 'win32' ? 'dreamports-launcher.exe' : 'dreamports-launcher';
+    const launcher = buildLauncher(join(work, exeName));
+
+    const badSrc = join(work, 'bad-abi.c'), badLib = join(work, `bad-abi${ext}`);
+    const shared = process.platform === 'win32'
+      ? ['-shared']
+      : process.platform === 'darwin'
+        ? ['-dynamiclib', '-fPIC', '-fvisibility=hidden']
+        : ['-shared', '-fPIC', '-fvisibility=hidden'];
+    writeFileSync(badSrc, '#include "module.h"\nDP_MODULE_API int dp_module_describe(uint32_t host, uint32_t *mod, const dp_module_api **api) { if (mod) *mod = 999u; if (api) *api = NULL; (void)host; return 0; }\n');
+    runCompile(['-std=c11', '-O2', '-Wall', '-Wextra', '-DDP_MODULE_BUILDING', '-I', LAUNCHER_DIR, ...shared, '-o', badLib, badSrc]);
+    const refused = spawnSync(launcher, [badLib, join(work, 'missing.mu'), '--headless'], {
+      encoding: 'utf8',
+      env: { ...process.env, SDL_VIDEODRIVER: 'dummy', SDL_AUDIODRIVER: 'dummy' },
+    });
+    assert.notEqual(refused.status, 0);
+    assert.ok(refused.stderr.includes('version 1, module reported version 999'), refused.stderr);
+
+    const kit = cKit('made-up');
+    const gameSrc = join(work, 'synthetic.c');
+    writeFileSync(gameSrc, `
+#include "console.h"
+#include <stdint.h>
+
+static uint8_t *sav;
+static int palette_on;
+static int boost_on;
+
+void dp_extra_set(uint32_t index, int32_t enabled) {
+  if (index == 0) palette_on = enabled ? 1 : 0;
+  if (index == 1) boost_on = enabled ? 1 : 0;
+}
+
+void game_start(void) {
+  sav = kit_save(16);
+  sav[0] = kit_copy_size > 0 ? kit_copy[0] : 0;
+  sav[1] = (uint8_t)kit_start_number("mode", 7);
+  sav[2] = (uint8_t)(palette_on | (boost_on << 1));
+  kit_save_write();
+}
+
+void game_step(uint32_t buttons) {
+  if (buttons & BUTTON_A) {
+    sav[3] = 0x42u;
+    kit_save_write();
+  }
+}
+
+void game_draw(void) {
+  uint32_t *px = kit_screen(SCREEN_W, SCREEN_H);
+  uint32_t color = boost_on ? 0xFF00FF00u : 0xFF0000FFu;
+  for (int i = 0; i < SCREEN_W * SCREEN_H; i++) px[i] = color;
+}
+
+void game_sound(float *left, float *right, int count) {
+  for (int i = 0; i < count; i++) {
+    left[i] = boost_on ? 0.25f : 0.125f;
+    right[i] = -left[i];
+  }
+}
+`);
+    const meta = {
+      gameId: 'sdl3-synthetic',
+      title: 'SDL3 Synthetic Test',
+      consoleId: 'made-up',
+      consoleName: 'Made-up console',
+      screenWidth: 64,
+      screenHeight: 48,
+      frameTicks: 1,
+      frameClock: 50,
+      soundRate: 44100,
+      hasTouch: false,
+      usesDisc: false,
+      buttons: ['A', 'B', 'START', 'UP', 'DOWN', 'LEFT', 'RIGHT'],
+      copies: [
+        { id: 'main', label: 'Main ROM', kind: 'cartridge', required: true, extensions: '.mu', maxBytes: 1024 * 1024, versions: [] },
+        { id: 'bonus', label: 'Bonus', kind: 'cartridge', required: false, extensions: '.mu', maxBytes: 1024 * 1024, versions: [] },
+      ],
+      extras: [
+        { id: 'palette', name: 'Palette', description: 'Palette.', needsCopy: null, defaultOn: false },
+        { id: 'boost', name: 'Boost', description: 'Needs Bonus.', needsCopy: 'bonus', defaultOn: false },
+      ],
+      hasExtraSet: true,
+    };
+
+    const lib = join(work, `synthetic${ext}`);
+    await buildModule([...kit.launcherHost.direct, gameSrc], lib, { folders: kit.folders, meta });
+
+    const copyPath = join(work, 'main.mu');
+    const bonusPath = join(work, 'bonus.mu');
+    const buttonsPath = join(work, 'buttons.txt');
+    const framesOut = join(work, 'frames.bin');
+    const soundOut = join(work, 'sound.bin');
+    const savePath = join(work, 'game.sav');
+    writeFileSync(copyPath, Buffer.from([0x5A, 0x01, 0x02, 0x03]));
+    writeFileSync(bonusPath, Buffer.from([0x77, 0x88]));
+    writeFileSync(buttonsPath, '0\n1\n0\n');
+
+    const run = spawnSync(launcher, [
+      lib, copyPath,
+      '--headless',
+      '--integer-scale',
+      '--frames', '3',
+      '--start-point', 'mode=11',
+      '--save', savePath,
+      '--optional', `bonus=${bonusPath}`,
+      '--extra', 'palette=1',
+      '--extra', 'boost=1',
+      '--buttons', buttonsPath,
+      '--dump', framesOut,
+      '--dump-sound', soundOut,
+    ], {
+      encoding: 'utf8',
+      env: { ...process.env, SDL_VIDEODRIVER: 'dummy', SDL_AUDIODRIVER: 'dummy' },
+    });
+    assert.equal(run.status, 0, run.stderr);
+    assert.ok(run.stdout.includes('frames=3 saves=2 failed=0'), run.stdout);
+
+    const sav = readFileSync(savePath);
+    assert.equal(sav[0], 0x5A);
+    assert.equal(sav[1], 11);
+    assert.equal(sav[2], 3);
+    assert.equal(sav[3], 0x42);
     assert.equal(existsSync(`${savePath}.tmp`), false);
 
     const frames = readFileSync(framesOut);
