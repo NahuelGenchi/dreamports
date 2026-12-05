@@ -195,14 +195,32 @@ export function createForgejoDriver(tier, { request = defaultRequest, env = proc
       return call(`/repos/${repo}/milestones`, { method: 'POST', body: { title } });
     },
 
+    repoInfo() {
+      return call(`/repos/${repo}`);
+    },
+
     listProposals({ state = 'open' } = {}) {
       const raw = paginate(`/repos/${repo}/pulls?state=${state}`) ?? [];
       return raw.map(normalizeProposal);
     },
 
+    getProposal(id) {
+      const raw = call(`/repos/${repo}/pulls/${id}`);
+      return raw ? normalizeProposal(raw) : null;
+    },
+
     createProposal({ title, body, base = 'main', head }) {
       const raw = call(`/repos/${repo}/pulls`, { method: 'POST', body: { title, body, base, head } });
       return normalizeProposal(raw);
+    },
+
+    updateProposal(id, patch) {
+      const raw = call(`/repos/${repo}/pulls/${id}`, { method: 'PATCH', body: patch });
+      return normalizeProposal(raw);
+    },
+
+    deleteBranch(name) {
+      return call(`/repos/${repo}/branches/${encodeURIComponent(name)}`, { method: 'DELETE' });
     },
 
     // Codeberg Pages serves static files from a `pages` branch at https://<owner>.codeberg.page/<repo>/

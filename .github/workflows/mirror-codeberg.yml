@@ -1,0 +1,123 @@
+name: Mirror to Codeberg
+
+# Keeps the Codeberg mirror (Tier 2) in sync 24/7 without requiring any local machine:
+# pushes main + tags on every push to main, and incrementally mirrors issues, comments, labels,
+# and open pull requests using CODEBERG_TOKEN. Never runs untrusted PR code (checks out main only
+# and reads PR/issue metadata via GitHub's REST API). Gracefully skips if CODEBERG_TOKEN is unset
+# or Codeberg Issues/PRs are disabled.
+on:
+  push:
+    branches: [main]
+  issues:
+    types: [opened, edited, closed, reopened, labeled, unlabeled]
+  issue_comment:
+    types: [created, edited]
+  pull_request_target:
+    types: [opened, edited, synchronize, closed, reopened, labeled, unlabeled]
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+    inputs:
+      full:
+        description: Mirror all issues and open PRs (instead of recent updates only)
+        type: boolean
+        default: false
+      since:
+        description: Optional ISO-8601 timestamp for incremental issue sync (e.g. 2026-12-01T00:00:00Z)
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+
+concurrency:
+  group: mirror-codeberg
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    name: Mirror Git, issues, and PRs to Codeberg
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CODEBERG_TOKEN: ${{ secrets.CODEBERG_TOKEN }}
+      GITHUB_TOKEN: ${{ github.token }}
+      CODEBERG_PUSH_URL: https://codeberg.org/dreamports/dreamports.git
+    steps:
+      - name: Skip cleanly when CODEBERG_TOKEN is not configured
+        id: guard
+        run: |
+          if [ -z "$CODEBERG_TOKEN" ]; then
+            echo "::notice::CODEBERG_TOKEN secret is not configured; skipping Codeberg mirror."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check out trusted main branch only
+        if: steps.guard.outputs.enabled == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Node.js
+        if: steps.guard.outputs.enabled == 'true'
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+          check-latest: true
+
+      - name: Install dependencies
+        if: steps.guard.outputs.enabled == 'true'
+        run: npm ci --ignore-scripts
+
+      - name: Sync Git main and incremental issues/PRs to Codeberg
+        if: steps.guard.outputs.enabled == 'true'
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          ISSUE_NUM: ${{ github.event.issue.number }}
+          ISSUE_IS_PR: ${{ github.event.issue.pull_request != null }}
+          PR_NUM: ${{ github.event.pull_request.number }}
+          INPUT_FULL: ${{ inputs.full }}
+          INPUT_SINCE: ${{ inputs.since }}
+        run: |
+          set -euo pipefail
+          ASKPASS="$RUNNER_TEMP/codeberg-askpass.sh"
+          cat > "$ASKPASS" <<'SH'
+          #!/usr/bin/env bash
+          case "$1" in
+            *Username*) printf '%s\n' "dreamports" ;;
+            *Password*) printf '%s\n' "$CODEBERG_TOKEN" ;;
+          esac
+          SH
+          chmod 700 "$ASKPASS"
+          export GIT_ASKPASS="$ASKPASS"
+          export GIT_TERMINAL_PROMPT=0
+
+          if [ "$EVENT_NAME" = "push" ] || [ "$EVENT_NAME" = "schedule" ] || [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            git push "$CODEBERG_PUSH_URL" HEAD:refs/heads/main
+            git push "$CODEBERG_PUSH_URL" --tags || true
+          fi
+
+          if [ "$EVENT_NAME" = "issues" ]; then
+            node tools/dp.mjs forge mirror --to codeberg --issue "$ISSUE_NUM"
+          elif [ "$EVENT_NAME" = "issue_comment" ]; then
+            if [ "$ISSUE_IS_PR" = "true" ]; then
+              node tools/dp.mjs forge mirror --to codeberg --pr "$ISSUE_NUM"
+            else
+              node tools/dp.mjs forge mirror --to codeberg --issue "$ISSUE_NUM"
+            fi
+          elif [ "$EVENT_NAME" = "pull_request_target" ]; then
+            node tools/dp.mjs forge mirror --to codeberg --pr "$PR_NUM"
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$INPUT_FULL" = "true" ]; then
+            node tools/dp.mjs forge mirror --to codeberg --all
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_SINCE" ]; then
+            node tools/dp.mjs forge mirror --to codeberg --since "$INPUT_SINCE"
+          else
+            SINCE="$(date -u -d '3 hours ago' +%Y-%m-%dT%H:%M:%SZ)"
+            node tools/dp.mjs forge mirror --to codeberg --since "$SINCE"
+          fi
