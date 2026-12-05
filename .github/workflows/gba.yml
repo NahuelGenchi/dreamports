@@ -42,6 +42,7 @@ on:
       - 'kit/copy/cd.js'
       - 'kit/copy/disc.js'
       - 'kit/gba/**'
+      - 'launcher/**'
       - 'package-lock.json'
       - 'package.json'
       - 'public/systems/gba.svg'
@@ -152,6 +153,8 @@ on:
       - 'tools/twin.mjs'
       - '!kit/c/**/*.md'
       - '!kit/c/**/LICENSE'
+      - '!launcher/**/*.md'
+      - '!launcher/**/LICENSE'
   schedule:
     - cron: '47 6 * * 1'
   workflow_dispatch:

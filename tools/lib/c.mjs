@@ -37,6 +37,8 @@ const readOriginalOf = game => {
 /** The base every console's kit in C shares: kit.h, the copy, the save memory, the start point's words, memory and
  *  the picture, and what a console with no kit of its own runs on (console.c, native.c). */
 export const C_BASE = fileURLToPath(new URL('../../kit/c/', import.meta.url));
+export const LAUNCHER_DIR = fileURLToPath(new URL('../../launcher/', import.meta.url));
+export const sharedLibExt = (target = process.platform) => (target === 'win32' ? '.dll' : target === 'darwin' ? '.dylib' : '.so');
 
 // the consoles with a kit in C of their own, on top of the base: its folder and its sources. One with `header` also has
 // console.h, and runs on a computer with the base's program for one (native.c), as a console with no kit of its own does
@@ -157,7 +159,17 @@ export function cKit(id) {
   // module (host-module.c), as the game and its kit are in the module; a test with its own program and page side takes
   // the rest, `kitAlone`.
   const computer = file => /[\\/](host[^\\/]*|native)\.c$/.test(file);
-  return { ...kit, forModule: [...kit.native.filter(computer), join(C_BASE, 'host-module.c')], kitAlone: kit.native.filter(file => !computer(file)) };
+  const hostFiles = kit.native.filter(file => /[\\/]host(-disc|-unpack)?\.c$/.test(file));
+  const nonNative = kit.native.filter(file => !/[\\/](native|host-prove)\.c$/.test(file));
+  return {
+    ...kit,
+    forModule: [...kit.native.filter(computer), join(C_BASE, 'host-module.c')],
+    kitAlone: kit.native.filter(file => !computer(file)),
+    launcherHost: {
+      direct: [...nonNative, join(C_BASE, 'host-launcher.c')],
+      module: [...hostFiles, join(C_BASE, 'host-module.c'), join(C_BASE, 'host-launcher.c')],
+    },
+  };
 }
 
 function kitOf(id) {
@@ -754,9 +766,11 @@ export function moduleNames(header, { paused = 'dp_paused' } = {}) {
     }
   });
   const instance = /^typedef struct (\w+) \{/m.exec(header)?.[1], ready = /^void (wasm2c_\w+_instantiate)\(([^)]*)\);$/m.exec(header);
+  const cleanup = /^void (wasm2c_\w+_free)\([^)]*\);$/m.exec(header);
   if (!instance || !ready || !exports.has('memory')) throw new Error('What wasm2c made of the game\'s module isn\'t what host-module.c can call.');
   out.push(`#define MODULE_INSTANCE ${instance}`, `#define MODULE_MEMORY(instance) ${exports.get('memory')}(instance)`);
   out.push(`#define MODULE_INSTANTIATE(instance) ${ready[1]}(${['instance', ...ready[2].split(',').slice(1).map(() => 'NULL')].join(', ')})`);
+  if (cleanup) out.push(`#define MODULE_FREE(instance) ${cleanup[1]}(instance)`);
   for (const [name, symbol] of exports) if (name !== 'memory' && /^[A-Za-z_]\w*$/.test(name)) out.push(`#define MODULE_${name} ${symbol}`);
   if (exports.has(paused)) out.push(`#define MODULE_PAUSED ${exports.get(paused)}`);
   out.splice(1, 0, '#include <stdio.h>');
@@ -794,6 +808,218 @@ export async function buildGameNative(folder, out, { way = null } = {}) {
   if (chosen === 'module') return buildNative(parts.kit.forModule, out, { ...parts.kit, module: await buildGame(folder) });
   const defines = parts.flags.filter(flag => flag.startsWith('-D'));
   return buildNative([...parts.own, ...parts.libraries.flatMap(library => library.files), ...parts.kit.native], out, { ...parts.kit, folders: parts.folders, computerFlags: [...(parts.kit.computerFlags ?? []), ...defines] });
+}
+
+const cStr = value => JSON.stringify(String(value ?? ''));
+const slugify = value => String(value ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'item';
+
+function findGameFile(folder, name) {
+  for (const place of [folder, dirname(folder)]) {
+    const file = join(place, name);
+    if (existsSync(file)) return file;
+  }
+  return null;
+}
+
+async function readEntryFrontMatter(file) {
+  if (!file || !existsSync(file)) return {};
+  const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(readFileSync(file, 'utf8'));
+  if (!match) return {};
+  const { parse } = await import('yaml');
+  return parse(match[1]) ?? {};
+}
+
+/** Module metadata derived from a Dreamport folder's console, `proof/original.json`, and `entry.md`. */
+export async function gameModuleMeta(folder) {
+  const consoleId = consoleOfFolder(folder), machine = CONSOLES[consoleId];
+  const originalFile = findGameFile(folder, join('proof', 'original.json'));
+  const original = originalFile ? JSON.parse(readFileSync(originalFile, 'utf8')) : {};
+  const entryFile = findGameFile(folder, 'entry.md');
+  const entry = await readEntryFrontMatter(entryFile);
+  const gameId = entryFile ? basename(dirname(entryFile)) : basename(folder);
+  const copies = [{
+    id: 'main',
+    label: entry.needs || original.name || `${machine.name} copy`,
+    kind: machine.disc ? 'disc' : 'cartridge',
+    required: true,
+    extensions: machine.files.join(','),
+    maxBytes: machine.largest,
+    versions: original.sha1 ? [{
+      name: original.name || '',
+      sha1: String(original.sha1),
+      title: original.title || '',
+      code: original.code || '',
+      sizeBytes: Number(original.sizeBytes ?? 0),
+    }] : [],
+  }];
+  const seenCopy = new Set(['main']);
+  for (const extra of entry.extras ?? []) {
+    if (!extra?.needs) continue;
+    const slotId = slugify(extra.needs);
+    if (seenCopy.has(slotId)) continue;
+    seenCopy.add(slotId);
+    copies.push({
+      id: slotId,
+      label: String(extra.needs),
+      kind: 'cartridge',
+      required: false,
+      extensions: machine.files.join(','),
+      maxBytes: machine.largest,
+      versions: [],
+    });
+  }
+  const seenExtra = new Set();
+  const extras = (entry.extras ?? []).map(extra => {
+    let id = slugify(extra?.name);
+    if (seenExtra.has(id)) {
+      let n = 2;
+      while (seenExtra.has(`${id}-${n}`)) n++;
+      id = `${id}-${n}`;
+    }
+    seenExtra.add(id);
+    return {
+      id,
+      name: String(extra?.name ?? ''),
+      description: String(extra?.text ?? ''),
+      needsCopy: extra?.needs ? slugify(extra.needs) : null,
+      defaultOn: Boolean(extra?.defaultOn ?? false),
+    };
+  });
+  return {
+    gameId,
+    title: String(entry.title || original.name || gameId),
+    consoleId,
+    consoleName: machine.name,
+    screenWidth: Number(original.screen?.[0] ?? machine.screen[0]),
+    screenHeight: Number(original.screen?.[1] ?? machine.screen[1]),
+    frameTicks: machine.frame[0],
+    frameClock: machine.frame[1],
+    soundRate: machine.sound,
+    hasTouch: machine.touch !== undefined,
+    usesDisc: Boolean(machine.disc),
+    buttons: machine.buttons,
+    copies,
+    extras,
+    hasExtraSet: false,
+  };
+}
+
+/** Generates `module-meta.h` consumed by `kit/c/host-launcher.c` when building a shared-library game module. */
+export function moduleMetaHeader(meta) {
+  const buttons = meta.buttons ?? [], copies = meta.copies ?? [], extras = meta.extras ?? [];
+  const lines = [
+    '// Generated by tools/lib/c.mjs for kit/c/host-launcher.c.',
+    '#ifndef DREAMPORTS_MODULE_META_H',
+    '#define DREAMPORTS_MODULE_META_H',
+    '',
+    '#include "module.h"',
+    '',
+    `#define DP_META_IS_GBA ${meta.consoleId === 'gba' ? 1 : 0}`,
+    `#define DP_META_COPY_COUNT ${copies.length}`,
+    `#define DP_META_EXTRA_COUNT ${extras.length}`,
+    `#define DP_META_HAS_EXTRA_SET ${meta.hasExtraSet ? 1 : 0}`,
+    '',
+  ];
+  if (buttons.length) {
+    lines.push('static const char *const dp_meta_buttons[] = {');
+    for (const btn of buttons) lines.push(`  ${cStr(btn)},`);
+    lines.push('};', '');
+  }
+  copies.forEach((copy, i) => {
+    const versions = copy.versions ?? [];
+    if (!versions.length) return;
+    lines.push(`static const dp_copy_version dp_meta_copy_${i}_versions[] = {`);
+    for (const v of versions) {
+      lines.push(`  { ${cStr(v.name)}, ${cStr(v.sha1)}, ${cStr(v.title)}, ${cStr(v.code)}, ${Number(v.sizeBytes ?? 0)}ULL },`);
+    }
+    lines.push('};', '');
+  });
+  if (copies.length) {
+    lines.push('static const dp_copy_slot dp_meta_copies[] = {');
+    copies.forEach((copy, i) => {
+      const versions = copy.versions ?? [];
+      const kind = copy.kind === 'disc' ? 'DP_COPY_DISC' : 'DP_COPY_CARTRIDGE';
+      lines.push(`  { ${cStr(copy.id)}, ${cStr(copy.label)}, ${kind}, ${copy.required ? 1 : 0}, ${cStr(copy.extensions)}, ${Number(copy.maxBytes ?? 0)}ULL, ${versions.length ? `dp_meta_copy_${i}_versions` : 'NULL'}, ${versions.length}u },`);
+    });
+    lines.push('};', '');
+  } else {
+    lines.push('static const dp_copy_slot dp_meta_copies[1] = {{0}};', '');
+  }
+  if (extras.length) {
+    lines.push('static const dp_extra_desc dp_meta_extras[] = {');
+    for (const ex of extras) {
+      lines.push(`  { ${cStr(ex.id)}, ${cStr(ex.name)}, ${cStr(ex.description)}, ${ex.needsCopy ? cStr(ex.needsCopy) : 'NULL'}, ${ex.defaultOn ? 1 : 0} },`);
+    }
+    lines.push('};', '');
+  } else {
+    lines.push('static const dp_extra_desc dp_meta_extras[1] = {{0}};', '');
+  }
+  lines.push(
+    'static const dp_module_info dp_meta_info = {',
+    `  ${cStr(meta.gameId)},`,
+    `  ${cStr(meta.title)},`,
+    `  ${cStr(meta.consoleId)},`,
+    `  ${cStr(meta.consoleName)},`,
+    '  NULL,',
+    `  ${Number(meta.screenWidth)},`,
+    `  ${Number(meta.screenHeight)},`,
+    `  ${Number(meta.frameTicks)}u,`,
+    `  ${Number(meta.frameClock)}u,`,
+    `  ${Number(meta.soundRate).toFixed(6)},`,
+    `  ${meta.hasTouch ? 1 : 0},`,
+    `  ${meta.usesDisc ? 1 : 0},`,
+    `  ${buttons.length ? 'dp_meta_buttons' : 'NULL'},`,
+    `  ${buttons.length}u,`,
+    `  ${copies.length ? 'dp_meta_copies' : 'NULL'},`,
+    `  ${copies.length}u,`,
+    `  ${extras.length ? 'dp_meta_extras' : 'NULL'},`,
+    `  ${extras.length}u,`,
+    '};',
+    '',
+    '#endif',
+    '',
+  );
+  return lines.join('\n');
+}
+
+/**
+ * Builds `sources` as a shared library (`out`) exporting `dp_module_describe` across `launcher/module.h`,
+ * either directly from C or (when `module` is set) from its `wasm2c` translation.
+ */
+export async function buildModule(sources, out, { folders, computerFlags = [], module = null, paused = 'dp_paused', meta, target = null }) {
+  const compiler = process.env.CC || (process.platform === 'win32' ? 'gcc' : 'cc');
+  const hostTarget = target ?? (/mingw/i.test(compiler) ? 'win32' : process.platform);
+  const sharedFlags = hostTarget === 'win32' ? ['-shared'] : hostTarget === 'darwin' ? ['-dynamiclib', '-fPIC', '-fvisibility=hidden'] : ['-shared', '-fPIC', '-fvisibility=hidden'];
+  const work = `${out}.module`;
+  rmSync(work, { recursive: true, force: true });
+  mkdirSync(dirname(out), { recursive: true });
+  mkdirSync(work, { recursive: true });
+  writeFileSync(join(work, 'module-meta.h'), moduleMetaHeader(meta));
+  if (module) {
+    await wasm2c(module, join(work, 'game.c'));
+    writeFileSync(join(work, 'module-names.h'), moduleNames(readFileSync(join(work, 'game.h'), 'utf8'), { paused }));
+    const pic = hostTarget === 'win32' ? [] : ['-fPIC', '-fvisibility=hidden'];
+    const objects = [join(work, 'game.c'), ...runtimeSources()].map(source => {
+      const object = join(work, `${basename(source, '.c')}.o`);
+      compile([...SAME_FLAGS, ...COMPUTER_FLAGS, ...pic, '-w', '-I', WASM2C_RUNTIME, '-I', work, '-c', source, '-o', object]);
+      return object;
+    });
+    compile([...FLAGS, ...COMPUTER_FLAGS, ...sharedFlags, ...computerFlags, '-DKIT_MODULE', '-DDP_MODULE_BUILDING', '-I', LAUNCHER_DIR, '-I', work, ...folders.flatMap(folder => ['-I', folder]), '-isystem', WASM2C_RUNTIME, '-isystem', work,
+      '-o', out, ...sources, ...objects, '-lm']);
+    return out;
+  }
+  compile([...FLAGS, ...COMPUTER_FLAGS, ...sharedFlags, ...computerFlags, '-DDP_MODULE_BUILDING', '-I', LAUNCHER_DIR, '-I', work, ...folders.flatMap(folder => ['-I', folder]), '-o', out, ...sources, '-lm']);
+  return out;
+}
+
+/** Builds a Dreamport folder (`games/<game>/c`) as a shared library `out` using either `'direct'` or `'module'` (`wasm2c`). */
+export async function buildGameModule(folder, out, { way = null, meta = null, target = null } = {}) {
+  const parts = await partsOf(folder), chosen = way ?? (parts.twins || FROM_MODULE.includes(parts.kit.id) ? 'module' : 'direct');
+  const hasExtraSet = chosen === 'direct' && parts.own.some(file => /\bdp_extra_set\s*\(/.test(readFileSync(file, 'utf8')));
+  const fullMeta = { ...(await gameModuleMeta(folder)), hasExtraSet, ...(meta ?? {}) };
+  if (chosen === 'module') return buildModule(parts.kit.launcherHost.module, out, { ...parts.kit, module: await buildGame(folder), meta: fullMeta, target });
+  const defines = parts.flags.filter(flag => flag.startsWith('-D'));
+  return buildModule([...parts.own, ...parts.libraries.flatMap(library => library.files), ...parts.kit.launcherHost.direct], out, { ...parts.kit, folders: parts.folders, computerFlags: [...(parts.kit.computerFlags ?? []), ...defines], meta: fullMeta, target });
 }
 
 /** The console of the game whose folder, or whose version's, such as games/<game>/c/, is `folder`, from the game's

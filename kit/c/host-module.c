@@ -43,6 +43,18 @@ static void unsupported(const char *name) {
 
 int kit_module_stopped(void) { return state == STOPPED; }
 
+void kit_module_shutdown(void) {
+  if (state != WAITING) {
+#ifdef MODULE_FREE
+    MODULE_FREE(&game);
+#endif
+    memset(&game, 0, sizeof game);
+  }
+  if (wasm_rt_is_initialized()) wasm_rt_free();
+  state = WAITING;
+  missing[0] = '\0';
+}
+
 // the runtime and the module, made ready the first time a function is called
 static int ready(void) {
   if (state != WAITING) return state == RUNNING;
@@ -493,6 +505,16 @@ uint8_t *dp_console_memory(uint32_t memory, uint32_t address, uint32_t bytes) {
   (void)address;
   (void)bytes;
   return NULL;
+#endif
+}
+
+void dp_extra_set(uint32_t index, int32_t enabled) {
+#ifdef MODULE_dp_extra_set
+  ENTER()
+  MODULE_dp_extra_set(&game, index, enabled);
+#else
+  (void)index;
+  (void)enabled;
 #endif
 }
 

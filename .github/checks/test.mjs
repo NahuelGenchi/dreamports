@@ -155,7 +155,7 @@ test('what only a build for a computer reads starts only the tests that build on
     assert.deepEqual(pulled(file), [], file);
   }
   // the host's files are all of it, and nothing else of kit/c/ is
-  assert.deepEqual(repo.files.filter(file => computerOnly(file) === 'kit/c/host*').sort(), ['kit/c/host-disc.c', 'kit/c/host-disc.h', 'kit/c/host-module.c', 'kit/c/host-module.h', 'kit/c/host-prove.c', 'kit/c/host-prove.h', 'kit/c/host-unpack.c', 'kit/c/host-unpack.h', 'kit/c/host.c', 'kit/c/host.h']);
+  assert.deepEqual(repo.files.filter(file => computerOnly(file) === 'kit/c/host*').sort(), ['kit/c/host-disc.c', 'kit/c/host-disc.h', 'kit/c/host-launcher.c', 'kit/c/host-module.c', 'kit/c/host-module.h', 'kit/c/host-prove.c', 'kit/c/host-prove.h', 'kit/c/host-unpack.c', 'kit/c/host-unpack.h', 'kit/c/host.c', 'kit/c/host.h']);
   for (const file of ['kit/c/pause.c', 'kit/c/disc.c', 'kit/c/kit.c']) assert.equal(computerOnly(file), null, file);
   // and a workflow's paths leave them out with the one name, which matches what GitHub's would
   assert.ok(covers(['kit/c/**', '!kit/c/host*'], 'kit/c/disc.c') && !covers(['kit/c/**', '!kit/c/host*'], 'kit/c/host-disc.c') && covers(['kit/c/**', '!kit/c/host*'], 'kit/c/hosts/a.c'));
@@ -169,6 +169,12 @@ test('what only a build for a computer reads starts only the tests that build on
     assert.ok(repo.files.includes(file), file);
     for (const part of ['site', 'n64 kit', 'consoles', 'snes', 'snes kit', 'functions', 'ps1 kit', 'part tasks', 'ps2', 'game boy']) assert.ok(partsOf(file).includes(part), `${file}: ${part}`);
   }
+  // the launcher's own docs stay light, while its C ABI/loader code runs only tests that build for a computer
+  assert.deepEqual(started('launcher/README.md', 'launcher/LICENSE'), ['light: check']);
+  assert.deepEqual(pulled('launcher/README.md', 'launcher/LICENSE', 'launcher/module.h', 'launcher/loader.c'), []);
+  assert.deepEqual(merged('launcher/README.md', 'launcher/LICENSE'), []);
+  assert.deepEqual(started('launcher/module.h', 'launcher/loader.c'), ['light: check', 'consoles: test:c-kit']);
+  assert.deepEqual(merged('launcher/module.h', 'launcher/loader.c').sort(), ['gba.yml', 'mac.yml']);
 });
 
 test('a folder stands for its files beside its docs, so a new file changes no workflow', () => {
