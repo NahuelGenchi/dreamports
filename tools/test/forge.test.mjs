@@ -73,7 +73,9 @@ test('Radicle P2P driver maps issues, comments, milestone labels, and patches wi
     calls.push(args);
     if (args[0] === 'self' && args[1] === '--did') return 'did:key:z6MkTest';
     if (args[0] === 'self' && args[1] === '--alias') return 'nahuel';
-    if (args[0] === 'issue' && args[1] === 'open') return '✓ Issue a1b2c3d4 opened';
+    if (args[0] === 'issue' && args[1] === 'open') {
+      return '╭────────────────────────────────────────────────────╮\n│ Title   Task: code around 08000000 in C            │\n│ Issue   a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2   │\n╰────────────────────────────────────────────────────╯';
+    }
     if (args[0] === 'issue' && args[1] === 'list') {
       return JSON.stringify([{ id: 'a1b2c3d4', title: 'Task: Arena in C', description: '### Game folder\n\nsonic-battle', state: { status: 'open' }, labels: ['sonic-battle', milestoneLabel('Sonic Battle Dreamport')], assignees: [] }]);
     }
@@ -94,22 +96,28 @@ test('Radicle P2P driver maps issues, comments, milestone labels, and patches wi
     }
     return '';
   };
+  const gitCalls = [];
   const rad = createRadicleDriver(
     { id: 'radicle', rid: 'rad:z3gqcJUoA1n9HaHKufZs5FCSGazv5', seed: 'iris.radicle.xyz' },
     {
       exec,
-      gitExec: () => 'To rad://z3gqcJUoA1n9HaHKufZs5FCSGazv5\n * [new reference] 1111111 -> refs/patches\nremote: ✓ Patch 99887766554433221100 opened',
+      gitExec: args => {
+        gitCalls.push(args);
+        return 'To rad://z3gqcJUoA1n9HaHKufZs5FCSGazv5\n * [new reference] 1111111 -> refs/patches\nremote: ✓ Patch 99887766554433221100 opened';
+      },
     },
   );
   assert.equal(rad.signedInAs(), 'nahuel');
-  const opened = rad.createIssue({ title: 'Task: Arena in C', body: '### Game folder\n\nsonic-battle', labels: ['sonic-battle'], milestone: 'Sonic Battle Dreamport' });
-  assert.equal(opened.id, 'a1b2c3d4');
+  const opened = rad.createIssue({ title: 'Task: code around 08000000 in C', body: '### Game folder\n\nsonic-battle', labels: ['sonic-battle'], milestone: 'Sonic Battle Dreamport' });
+  assert.equal(opened.id, 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2', 'ignores hex address in Title line and reads Issue line');
   assert.ok(opened.labels.some(l => l.name === 'milestone:sonic-battle-dreamport'));
   const openCall = calls.find(a => a[0] === 'issue' && a[1] === 'open');
   const labelPairs = openCall.flatMap((v, i) => (v === '--labels' ? [openCall[i + 1]] : []));
   assert.deepEqual(labelPairs, ['sonic-battle', 'milestone:sonic-battle-dreamport']);
-  const createdPatch = rad.createProposal({ title: 'feat: arena', body: 'Closes #42', head: 'FETCH_HEAD' });
+  const createdPatch = rad.createProposal({ title: 'feat: arena', body: 'Line 1\n\nCloses #42', head: 'FETCH_HEAD' });
   assert.equal(createdPatch.id, '99887766554433221100');
+  assert.ok(!gitCalls[0].some(a => a.includes('\n')), 'git push options never contain newlines');
+  assert.ok(calls.some(a => a[0] === 'patch' && a[1] === 'edit' && a[2] === '99887766554433221100'));
   const listed = rad.listIssues({ state: 'open', labels: ['sonic-battle'] });
   assert.equal(listed.length, 1);
   assert.equal(listed[0].milestone.title, 'sonic-battle-dreamport');

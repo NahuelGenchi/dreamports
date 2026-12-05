@@ -445,190 +445,201 @@ export async function mirrorToRadicle({
   const syncIssues = (only === 'all' || only === 'issues') && !prNumber;
   const syncPrs = (only === 'all' || only === 'prs') && !issueNumber;
 
-  if (syncIssues) {
-    let ghIssues = [];
-    if (issueNumber != null) {
-      const one = await source.getIssue(issueNumber);
-      if (one) ghIssues = [one];
-    } else {
-      ghIssues = await source.listIssues({ state: openOnly ? 'open' : 'all', since: effectiveSince });
-    }
-    // Process oldest issues first during historical backfill so Radicle order matches chronology
-    ghIssues.sort((a, b) => a.number - b.number);
-    if (limit) ghIssues = ghIssues.slice(0, limit);
-
-    let processed = 0;
-    for (const gh of ghIssues) {
-      const key = String(gh.number);
-      const labels = labelsOf(gh, { includeGhTag: true });
-      const mirroredBody = formatMirroredBody(gh, 'issue');
-      const digest = bodyHash(gh.title, mirroredBody, labels);
-      const tracked = state.issues[key] ?? null;
-
-      const ghComments = (gh.comments ?? 0) > 0 ? await source.listComments(gh.number) : [];
-      const seenCommentIds = new Set((tracked?.commentIds ?? []).map(String));
-      const newComments = ghComments.filter(c => !seenCommentIds.has(String(c.id)));
-
-      if (dryRun) {
-        if (!tracked) stats.issuesCreated++;
-        else if (tracked.hash !== digest || tracked.state !== gh.state || newComments.length) stats.issuesUpdated++;
-        continue;
-      }
-
-      let radId = tracked?.radId ?? null;
-      if (!radId) {
-        const opened = target.createIssue({ title: gh.title, body: mirroredBody, labels });
-        radId = opened.id;
-        stats.issuesCreated++;
-        dirty = true;
-        if (gh.state === 'closed') target.updateIssue(radId, { state: 'closed' });
+  try {
+    if (syncIssues) {
+      let ghIssues = [];
+      if (issueNumber != null) {
+        const one = await source.getIssue(issueNumber);
+        if (one) ghIssues = [one];
       } else {
-        const patch = {};
-        if (tracked.hash !== digest) {
-          patch.title = gh.title;
-          patch.body = mirroredBody;
-          const prevLabels = new Set(tracked.labels ?? []);
-          const addedLabels = labels.filter(l => !prevLabels.has(l));
-          if (addedLabels.length) patch.labels = addedLabels;
+        ghIssues = await source.listIssues({ state: openOnly ? 'open' : 'all', since: effectiveSince });
+      }
+      // Process oldest issues first during historical backfill so Radicle order matches chronology
+      ghIssues.sort((a, b) => a.number - b.number);
+      if (limit) ghIssues = ghIssues.slice(0, limit);
+
+      let processed = 0;
+      for (const gh of ghIssues) {
+        const key = String(gh.number);
+        const labels = labelsOf(gh, { includeGhTag: true });
+        const mirroredBody = formatMirroredBody(gh, 'issue');
+        const digest = bodyHash(gh.title, mirroredBody, labels);
+        const tracked = state.issues[key] ?? null;
+
+        const ghComments = (gh.comments ?? 0) > 0 ? await source.listComments(gh.number) : [];
+        const seenCommentIds = new Set((tracked?.commentIds ?? []).map(String));
+        const newComments = ghComments.filter(c => !seenCommentIds.has(String(c.id)));
+
+        if (dryRun) {
+          if (!tracked) stats.issuesCreated++;
+          else if (tracked.hash !== digest || tracked.state !== gh.state || newComments.length) stats.issuesUpdated++;
+          continue;
         }
-        if (tracked.state !== gh.state) patch.state = gh.state;
-        if (Object.keys(patch).length) {
-          target.updateIssue(radId, patch);
-          stats.issuesUpdated++;
+
+        let radId = tracked?.radId ?? null;
+        if (!radId) {
+          const opened = target.createIssue({ title: gh.title, body: mirroredBody, labels });
+          radId = opened.id;
+          stats.issuesCreated++;
           dirty = true;
+          // Record immediately so an interruption during close/comment never duplicates this issue on retry.
+          state.issues[key] = { radId, state: 'open', hash: digest, labels, commentIds: [...seenCommentIds] };
+          if (gh.state === 'closed') {
+            target.updateIssue(radId, { state: 'closed' });
+            state.issues[key].state = 'closed';
+          }
+        } else {
+          const patch = {};
+          if (tracked.hash !== digest) {
+            patch.title = gh.title;
+            patch.body = mirroredBody;
+            const prevLabels = new Set(tracked.labels ?? []);
+            const addedLabels = labels.filter(l => !prevLabels.has(l));
+            if (addedLabels.length) patch.labels = addedLabels;
+          }
+          if (tracked.state !== gh.state) patch.state = gh.state;
+          if (Object.keys(patch).length) {
+            target.updateIssue(radId, patch);
+            stats.issuesUpdated++;
+            dirty = true;
+          }
+        }
+
+        for (const comment of newComments) {
+          target.addComment(radId, formatMirroredComment(comment));
+          seenCommentIds.add(String(comment.id));
+          stats.commentsAdded++;
+          dirty = true;
+          state.issues[key] = { radId, state: gh.state, hash: digest, labels, commentIds: [...seenCommentIds] };
+        }
+
+        state.issues[key] = {
+          radId,
+          state: gh.state,
+          hash: digest,
+          labels,
+          commentIds: [...seenCommentIds],
+        };
+
+        processed++;
+        if (processed % 25 === 0) {
+          saveState(stateFile, state);
+          log(`Radicle mirror progress: ${processed}/${ghIssues.length} issues processed...`);
+        }
+      }
+    }
+
+    if (syncPrs) {
+      let ghPulls = [];
+      if (prNumber != null) {
+        const one = await source.getPull(prNumber);
+        if (one) ghPulls = [one];
+      } else {
+        ghPulls = await source.listPulls({ state: 'open' });
+      }
+      if (limit) ghPulls = ghPulls.slice(0, limit);
+
+      const gitSrc = sourceGitUrl || `https://github.com/${source.repo}.git`;
+      const radRemote = target.remote || 'rad';
+
+      for (const pr of ghPulls) {
+        const key = String(pr.number);
+        const tracked = state.prs[key] ?? null;
+
+        if (pr.state !== 'open') {
+          if (tracked && tracked.state === 'open') {
+            if (!dryRun && typeof target.archiveProposal === 'function') {
+              target.archiveProposal(tracked.radId);
+              tracked.state = 'closed';
+              dirty = true;
+            }
+            stats.prsArchived++;
+          }
+          continue;
+        }
+
+        const headSha = pr.head?.sha ?? null;
+        const mirroredBody = formatMirroredBody(pr, 'pr');
+        const ghComments = (pr.comments ?? 0) > 0 ? await source.listComments(pr.number) : [];
+        const seenCommentIds = new Set((tracked?.commentIds ?? []).map(String));
+        const newComments = ghComments.filter(c => !seenCommentIds.has(String(c.id)));
+
+        if (dryRun) {
+          if (!tracked) stats.prsCreated++;
+          else if (tracked.headSha !== headSha || newComments.length) stats.prsUpdated++;
+          continue;
+        }
+
+        let radId = tracked?.radId ?? null;
+        if (!radId || tracked.headSha !== headSha) {
+          const fetched = gitRun(['fetch', '--quiet', gitSrc, `refs/pull/${pr.number}/head`], folder);
+          if (fetched.status !== 0) {
+            log(`Skipping PR #${pr.number}: could not fetch refs/pull/${pr.number}/head.`);
+            continue;
+          }
+          if (!radId) {
+            const created = target.createProposal({ title: pr.title, body: mirroredBody, head: 'FETCH_HEAD' });
+            radId = created.id;
+            stats.prsCreated++;
+            dirty = true;
+            state.prs[key] = { radId, headSha, state: 'open', commentIds: [...seenCommentIds] };
+          } else {
+            const updated = gitRun(['push', radRemote, `FETCH_HEAD:refs/heads/patches/${radId}`], folder);
+            if (updated.status === 0) {
+              stats.prsUpdated++;
+              dirty = true;
+            }
+          }
+        }
+
+        if (radId && newComments.length && typeof target.commentProposal === 'function') {
+          for (const comment of newComments) {
+            try {
+              target.commentProposal(radId, formatMirroredComment(comment));
+              seenCommentIds.add(String(comment.id));
+              stats.commentsAdded++;
+              dirty = true;
+            } catch { /* revision comment best-effort */ }
+          }
+        }
+
+        if (radId) {
+          state.prs[key] = {
+            radId,
+            headSha,
+            state: 'open',
+            commentIds: [...seenCommentIds],
+          };
         }
       }
 
-      for (const comment of newComments) {
-        target.addComment(radId, formatMirroredComment(comment));
-        seenCommentIds.add(String(comment.id));
-        stats.commentsAdded++;
-        dirty = true;
-      }
-
-      state.issues[key] = {
-        radId,
-        state: gh.state,
-        hash: digest,
-        labels,
-        commentIds: [...seenCommentIds],
-      };
-
-      processed++;
-      if (processed % 25 === 0) {
-        saveState(stateFile, state);
-        log(`Radicle mirror progress: ${processed}/${ghIssues.length} issues processed...`);
-      }
-    }
-  }
-
-  if (syncPrs) {
-    let ghPulls = [];
-    if (prNumber != null) {
-      const one = await source.getPull(prNumber);
-      if (one) ghPulls = [one];
-    } else {
-      ghPulls = await source.listPulls({ state: 'open' });
-    }
-    if (limit) ghPulls = ghPulls.slice(0, limit);
-
-    const gitSrc = sourceGitUrl || `https://github.com/${source.repo}.git`;
-    const radRemote = target.remote || 'rad';
-
-    for (const pr of ghPulls) {
-      const key = String(pr.number);
-      const tracked = state.prs[key] ?? null;
-
-      if (pr.state !== 'open') {
-        if (tracked && tracked.state === 'open') {
+      // Archive any previously mirrored open PRs that are no longer open on GitHub
+      if (prNumber == null) {
+        const openGhKeys = new Set(ghPulls.filter(p => p.state === 'open').map(p => String(p.number)));
+        for (const [key, tracked] of Object.entries(state.prs)) {
+          if (tracked.state !== 'open' || openGhKeys.has(key)) continue;
           if (!dryRun && typeof target.archiveProposal === 'function') {
-            target.archiveProposal(tracked.radId);
+            try { target.archiveProposal(tracked.radId); } catch { /* already archived */ }
             tracked.state = 'closed';
             dirty = true;
           }
           stats.prsArchived++;
         }
-        continue;
-      }
-
-      const headSha = pr.head?.sha ?? null;
-      const mirroredBody = formatMirroredBody(pr, 'pr');
-      const ghComments = (pr.comments ?? 0) > 0 ? await source.listComments(pr.number) : [];
-      const seenCommentIds = new Set((tracked?.commentIds ?? []).map(String));
-      const newComments = ghComments.filter(c => !seenCommentIds.has(String(c.id)));
-
-      if (dryRun) {
-        if (!tracked) stats.prsCreated++;
-        else if (tracked.headSha !== headSha || newComments.length) stats.prsUpdated++;
-        continue;
-      }
-
-      let radId = tracked?.radId ?? null;
-      if (!radId || tracked.headSha !== headSha) {
-        const fetched = gitRun(['fetch', '--quiet', gitSrc, `refs/pull/${pr.number}/head`], folder);
-        if (fetched.status !== 0) {
-          log(`Skipping PR #${pr.number}: could not fetch refs/pull/${pr.number}/head.`);
-          continue;
-        }
-        if (!radId) {
-          const created = target.createProposal({ title: pr.title, body: mirroredBody, head: 'FETCH_HEAD' });
-          radId = created.id;
-          stats.prsCreated++;
-          dirty = true;
-        } else {
-          const updated = gitRun(['push', radRemote, `FETCH_HEAD:refs/heads/patches/${radId}`], folder);
-          if (updated.status === 0) {
-            stats.prsUpdated++;
-            dirty = true;
-          }
-        }
-      }
-
-      if (radId && newComments.length && typeof target.commentProposal === 'function') {
-        for (const comment of newComments) {
-          try {
-            target.commentProposal(radId, formatMirroredComment(comment));
-            seenCommentIds.add(String(comment.id));
-            stats.commentsAdded++;
-            dirty = true;
-          } catch { /* revision comment best-effort */ }
-        }
-      }
-
-      if (radId) {
-        state.prs[key] = {
-          radId,
-          headSha,
-          state: 'open',
-          commentIds: [...seenCommentIds],
-        };
       }
     }
 
-    // Archive any previously mirrored open PRs that are no longer open on GitHub
-    if (prNumber == null) {
-      const openGhKeys = new Set(ghPulls.filter(p => p.state === 'open').map(p => String(p.number)));
-      for (const [key, tracked] of Object.entries(state.prs)) {
-        if (tracked.state !== 'open' || openGhKeys.has(key)) continue;
-        if (!dryRun && typeof target.archiveProposal === 'function') {
-          try { target.archiveProposal(tracked.radId); } catch { /* already archived */ }
-          tracked.state = 'closed';
-          dirty = true;
-        }
-        stats.prsArchived++;
+    if (!dryRun) {
+      if (!limit && issueNumber == null && prNumber == null && only === 'all') {
+        state.lastSyncAt = runStartedAt;
+      }
+      saveState(stateFile, state);
+      if (dirty && announce && typeof target.sync === 'function') {
+        target.sync();
+        stats.announced = true;
       }
     }
-  }
-
-  if (!dryRun) {
-    if (!limit && issueNumber == null && prNumber == null && only === 'all') {
-      state.lastSyncAt = runStartedAt;
-    }
-    saveState(stateFile, state);
-    if (dirty && announce && typeof target.sync === 'function') {
-      target.sync();
-      stats.announced = true;
-    }
+  } finally {
+    if (!dryRun && dirty) saveState(stateFile, state);
   }
 
   return stats;

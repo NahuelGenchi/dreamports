@@ -196,6 +196,44 @@ test('mirrorToRadicle backfills issues + open patches, skips duplicates via stat
   assert.equal(syncCalls, 2);
 });
 
+test('mirrorToRadicle flushes created issue IDs to state file when a mid-batch error occurs', async () => {
+  const stateFile = join(root, 'rad-crash-state.json');
+  let failClose = true;
+  const created = [];
+  const target = {
+    remote: 'rad',
+    createIssue: payload => {
+      const id = `beef000${created.length}`;
+      created.push({ id, ...payload });
+      return { id, number: id, ...payload };
+    },
+    updateIssue: () => {
+      if (failClose) throw new Error('transient rad failure');
+    },
+    addComment: () => {},
+    sync: () => {},
+  };
+  const source = {
+    repo: 'NahuelGenchi/dreamports',
+    listIssues: async () => [
+      { number: 99, title: 'Closed issue around 08000000', body: 'Body', state: 'closed', labels: [], comments: 0, user: { login: 'alice' }, created_at: '2026-01-01T00:00:00Z' },
+    ],
+    listPulls: async () => [],
+    listComments: async () => [],
+  };
+
+  await assert.rejects(() => mirrorToRadicle({ source, target, stateFile, all: true, only: 'issues', log: () => {} }), /transient rad failure/);
+  const saved = JSON.parse(readFileSync(stateFile, 'utf8'));
+  assert.equal(saved.issues['99'].radId, 'beef0000', 'flushes newly created radId even when close throws');
+  assert.equal(saved.issues['99'].state, 'open', 'keeps state open until close succeeds');
+
+  failClose = false;
+  const retry = await mirrorToRadicle({ source, target, stateFile, all: true, only: 'issues', log: () => {} });
+  assert.equal(retry.issuesCreated, 0, 'retry does not duplicate the already-created issue');
+  assert.equal(retry.issuesUpdated, 1, 'retry finishes closing the issue');
+  assert.equal(created.length, 1);
+});
+
 test('parseRadPatchList parses Radicle 1.10 tabular patch output cleanly', () => {
   const table = [
     '╭─────────────────────────────────────────╮',

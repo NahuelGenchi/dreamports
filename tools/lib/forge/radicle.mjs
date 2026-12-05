@@ -227,7 +227,7 @@ export function createRadicleDriver(tier, { exec = defaultExec, gitExec = defaul
       const args = ['issue', 'open', '--title', title, '--description', fullBody, '--no-announce'];
       for (const label of uniqueLabels) args.push('--labels', label);
       const out = runRad(args);
-      const id = /([0-9a-f]{7,40})/i.exec(out)?.[1] ?? out;
+      const id = /\bIssue\s+([0-9a-f]{7,40})/i.exec(out)?.[1] ?? /([0-9a-f]{7,40})/i.exec(out)?.[1] ?? out;
       return {
         id,
         number: id,
@@ -308,12 +308,30 @@ export function createRadicleDriver(tier, { exec = defaultExec, gitExec = defaul
     },
 
     createProposal({ title, body = '', head = 'HEAD' }) {
-      const out = gitExec([
+      const singleLineTitle = String(title ?? '').replace(/[\r\n]+/g, ' ').trim();
+      const pushArgs = [
         'push', tier.remote || 'rad', `${head}:refs/patches`,
-        '-o', `patch.message=${title}\n\n${body}`.trim(),
-      ], { cwd });
+        '-o', 'no-sync',
+        '-o', `patch.message=${singleLineTitle}`,
+      ];
+      let out;
+      try {
+        out = gitExec(pushArgs, { cwd });
+      } catch (error) {
+        // git-remote-rad 1.10.x can exit non-zero during process teardown after creating the patch;
+        // if it explicitly reported the opened patch ID, continue cleanly and let target.sync() announce.
+        const msg = String(error?.message ?? '');
+        if (!/patch\s+[0-9a-f]{7,40}\s+opened/i.test(msg)) throw error;
+        out = msg;
+      }
       const id = /patch\s+([0-9a-f]{7,40})/i.exec(out)?.[1] ?? /([0-9a-f]{7,40})/i.exec(out)?.[1] ?? 'patch';
-      return { id, number: id, title, body, state: 'open', draft: false, html_url: web ? `${web}/patches/${id}` : null };
+      const trimmedBody = String(body ?? '').trim();
+      if (trimmedBody && id !== 'patch') {
+        try {
+          runRad(['patch', 'edit', id, '--message', singleLineTitle, '--message', trimmedBody, '--no-announce']);
+        } catch { /* body update best-effort after patch creation */ }
+      }
+      return { id, number: id, title: singleLineTitle, body: trimmedBody, state: 'open', draft: false, html_url: web ? `${web}/patches/${id}` : null };
     },
 
     archiveProposal(id) {
