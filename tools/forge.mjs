@@ -1,11 +1,11 @@
-// npm run dp -- forge <status|backup|restore|failover>: manages the 3-tier Git & forge setup across
+// npm run dp -- forge <status|probe|sync|backup|restore|failover>: manages the 3-tier Git & forge setup across
 // GitHub (Tier 1), Codeberg/Forgejo (Tier 2), and Radicle P2P (Tier 3) with zero paid hosting or Cloudflare lock-in.
 
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { LOCAL, REPO } from './lib/paths.mjs';
-import { FORGE_FILE, createForge, loadForgeConfig, tierOf } from './lib/forge.mjs';
+import { FORGE_FILE, createForge, loadForgeConfig, probeAllTiers, reconcileMainTips, tierOf } from './lib/forge.mjs';
 import { radBinary } from './lib/forge/radicle.mjs';
 import { resolveClaim } from '../src/lib/claims-state.mjs';
 import { writeTables } from './kit.mjs';
@@ -13,6 +13,8 @@ import { writeTables } from './kit.mjs';
 const USAGE = [
   'Usage:',
   '  npm run dp -- forge status',
+  '  npm run dp -- forge probe',
+  '  npm run dp -- forge sync [--yes]',
   '  npm run dp -- forge backup [--tier <id>] [--out <file>]',
   '  npm run dp -- forge restore --to <codeberg|radicle> [--from <file>] [--open-only] [--yes]',
   '  npm run dp -- forge failover <github|codeberg|radicle> [--yes]',
@@ -163,9 +165,93 @@ function status(folder = REPO, log = console.log) {
   return 0;
 }
 
+/**
+ * Portable 3-way fast-forward reconciler across all reachable configured tiers in forge.json.
+ * Inspects refs/heads/main on each reachable tier, finds the strictly newest descendant commit,
+ * and fast-forwards every lagging reachable tier (including a recovering GitHub/Codeberg).
+ * Never force-pushes if two tiers diverged.
+ */
+export function syncTiers({ folder = REPO, yes = false, probes = null, gitRun = null, radSync = null, log = console.log } = {}) {
+  const execGit = gitRun ?? (args => spawnSync('git', args, {
+    cwd: folder,
+    encoding: 'utf8',
+    env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND || 'ssh -o BatchMode=yes' },
+  }));
+  const probed = probes ?? probeAllTiers({ folder });
+  const reachable = probed.filter(p => p.reachable && p.mainSha);
+  const unreachable = probed.filter(p => !p.reachable || !p.mainSha);
+  if (!reachable.length) throw new Error('No forge tier could be reached to compare refs/heads/main.');
+
+  // Fetch any tip commit not yet present locally so merge-base ancestry checks work accurately.
+  for (const tier of reachable) {
+    if (execGit(['cat-file', '-e', `${tier.mainSha}^{commit}`]).status !== 0 && tier.gitTarget) {
+      execGit(['fetch', '--quiet', '--no-tags', tier.gitTarget, `+refs/heads/main:refs/remotes/${tier.remote}/main`]);
+    }
+  }
+  const available = reachable.filter(t => execGit(['cat-file', '-e', `${t.mainSha}^{commit}`]).status === 0);
+  const plan = reconcileMainTips(
+    available.map(t => ({ id: t.id, remote: t.remote, gitTarget: t.gitTarget, driver: t.driver, sha: t.mainSha })),
+    (older, newer) => execGit(['merge-base', '--is-ancestor', older, newer]).status === 0,
+  );
+  if (plan.state === 'diverged') {
+    throw new Error(`Diverged main between ${plan.a.id} (${plan.a.sha.slice(0, 7)}) and ${plan.b.id} (${plan.b.sha.slice(0, 7)}). Refusing to force-push; merge manually.`);
+  }
+  if (plan.state === 'synced') {
+    log(`All reachable tiers (${available.map(t => t.id).join(', ')}) are in sync at ${plan.winner.sha.slice(0, 7)}.`);
+    if (unreachable.length) log(`Unreachable (skipped): ${unreachable.map(t => t.id).join(', ')}.`);
+    return { ...plan, dryRun: !yes, pushed: [], failed: [], unreachable: unreachable.map(t => t.id) };
+  }
+  if (!yes) {
+    log(`Dry run: ${plan.winner.id} leads at ${plan.winner.sha.slice(0, 7)}; would fast-forward ${plan.behind.map(b => `${b.id} (${b.sha.slice(0, 7)})`).join(', ')}.`);
+    log('Pass --yes to push.');
+    return { ...plan, dryRun: true, pushed: [], failed: [], unreachable: unreachable.map(t => t.id) };
+  }
+  const pushed = [], failed = [];
+  for (const lagging of plan.behind) {
+    const pushTarget = lagging.remote;
+    const res = execGit(['push', pushTarget, `${plan.winner.sha}:refs/heads/main`]);
+    if (res.status === 0) {
+      pushed.push(lagging.id);
+      execGit(['push', pushTarget, '--tags']);
+      if (lagging.driver === 'radicle') {
+        const announce = radSync ?? (() => spawnSync(radBinary(), ['sync', '--announce', '--replicas', '1', '--timeout', '30s'], { cwd: folder, encoding: 'utf8' }));
+        announce();
+      }
+    } else {
+      failed.push({ id: lagging.id, error: (res.stderr || 'push failed').trim() });
+    }
+  }
+  if (pushed.length) log(`Fast-forwarded ${pushed.join(', ')} to ${plan.winner.sha.slice(0, 7)} (from ${plan.winner.id}).`);
+  if (failed.length) log(`Failed to push: ${failed.map(f => `${f.id} (${f.error})`).join('; ')}.`);
+  if (unreachable.length) log(`Unreachable (skipped): ${unreachable.map(t => t.id).join(', ')}.`);
+  return { ...plan, dryRun: false, pushed, failed, unreachable: unreachable.map(t => t.id) };
+}
+
+function probeCommand(folder = REPO, log = console.log) {
+  const probes = probeAllTiers({ folder });
+  log('Live tier probe (priority: GitHub -> Codeberg -> Radicle):\n');
+  for (const p of probes) {
+    const state = !p.reachable ? 'DOWN' : p.writable ? 'LIVE (read/write)' : 'LIVE (read-only)';
+    const sha = p.mainSha ? p.mainSha.slice(0, 7) : '-------';
+    log(`  ${p.id.padEnd(10)} ${state.padEnd(18)} main=${sha}  (${p.reason})`);
+  }
+  const readPick = probes.find(p => p.reachable && p.hasIssues)?.id ?? 'none';
+  const writePick = probes.find(p => p.reachable && p.writable)?.id ?? 'none';
+  const gitPick = probes.find(p => p.reachable && p.mainSha)?.id ?? 'none';
+  log(`\nSelected for /dreamport: git=${gitPick}, read=${readPick}, write=${writePick}`);
+  return 0;
+}
+
 export async function run(args, { folder = REPO, log = console.log } = {}) {
   const [command, ...rest] = args;
   if (!command || command === 'status') return status(folder, log);
+  if (command === 'probe') return probeCommand(folder, log);
+  if (command === 'sync') {
+    const yes = rest.includes('--yes');
+    if (rest.some(a => a !== '--yes')) throw new Error(USAGE);
+    const result = syncTiers({ folder, yes, log });
+    return result.failed.length ? 1 : 0;
+  }
 
   if (command === 'backup') {
     let tier = null, out = DEFAULT_BACKUP;

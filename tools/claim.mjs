@@ -9,7 +9,7 @@
 
 import { UPSTREAM, api } from './lib/github.mjs';
 import { LIMIT, claim } from './lib/claim-answer.mjs';
-import { createForge, loadForgeConfig } from './lib/forge.mjs';
+import { createForge, loadForgeConfig, resolveLiveForge } from './lib/forge.mjs';
 import { resolveClaim } from '../src/lib/claims-state.mjs';
 
 const USAGE = 'Usage: npm run dp -- claim <issue\'s id or number> [--for <comment\'s id>|issue] [--repo <owner/name>] [--forge <github|codeberg|radicle>] [--no-bot]';
@@ -32,10 +32,7 @@ export async function run(args) {
   }
   if (issueId === null || !/^[\w.-]+\/[\w.-]+$/.test(repository) || (about !== null && !/^(issue|\d+)$/.test(about))) throw new Error(USAGE);
 
-  const chosenTier = tier || process.env.DREAMPORTS_FORGE || loadForgeConfig().active;
-  // On Codeberg, Radicle, or with --no-bot, claim deterministically via comments with zero bots required
-  if (chosenTier !== 'github' || noBot) {
-    const forge = createForge({ tier: chosenTier });
+  const claimDeterministic = forge => {
     const issue = forge.getIssue(issueId);
     if (!issue) throw new Error(`${forge.repo} has no issue ${issueId}.`);
     const who = forge.signedInAs();
@@ -48,12 +45,31 @@ export async function run(args) {
     }
     console.log(`#${issueId} isn't yours on ${forge.id}${state.holder ? `: it's @${state.holder}'s` : ''}.`);
     return 0;
+  };
+
+  const chosenTier = tier || process.env.DREAMPORTS_FORGE || loadForgeConfig().active;
+  // On Codeberg, Radicle, or with --no-bot, claim deterministically via comments with zero bots required
+  if (chosenTier !== 'github' || noBot) {
+    return claimDeterministic(createForge({ tier: chosenTier }));
   }
 
   const number = Number(issueId);
-  if (!Number.isInteger(number)) throw new Error(USAGE);
+  if (!Number.isInteger(number)) {
+    // Non-numeric hash id (Radicle COB): resolve live writable forge directly
+    const resolved = resolveLiveForge({ mode: 'write' });
+    return claimDeterministic(resolved.forge);
+  }
   const started = Date.now();
-  const found = await claim({ repository, number, about }, { api, sleep: ms => new Promise(resolve => setTimeout(resolve, ms)) });
+  let found;
+  try {
+    found = await claim({ repository, number, about }, { api, sleep: ms => new Promise(resolve => setTimeout(resolve, ms)) });
+  } catch (error) {
+    if (repository !== UPSTREAM || process.env.DREAMPORTS_GH) throw error;
+    const resolved = resolveLiveForge({ mode: 'write' });
+    if (resolved.tier === 'github') throw error;
+    console.log(`GitHub couldn't be reached (${error.message}); using live tier ${resolved.tier}.`);
+    return claimDeterministic(resolved.forge);
+  }
   const again = `npm run dp -- claim ${number} --for ${found.about}${repository === UPSTREAM ? '' : ` --repo ${repository}`}`;
   // the bot's own first lines, which say what the task waits on or who has it, without its list of what else is free
   const said = found.text?.split(/\n\s*\n/)[0].replace(/\s+/g, ' ');

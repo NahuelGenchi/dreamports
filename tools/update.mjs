@@ -16,6 +16,7 @@ import { join } from 'node:path';
 import { head, remotes } from './lib/preview.mjs';
 import { REPO } from './lib/paths.mjs';
 import { UPSTREAM, api } from './lib/github.mjs';
+import { loadForgeConfig, tierGitTarget } from './lib/forge.mjs';
 import { builtOn, finishMerge, holding, isHolding, keepMainsTable, merging, newGames, provedOnBothSides, startMerge } from './lib/merge-main.mjs';
 
 // a new process each, as the merge may have just changed the tools themselves
@@ -36,9 +37,26 @@ export async function run(args) {
   if (!game || !base) throw new Error('Usage: npm run dp -- update <game> [--base <branch>] [--allow-tools]');
 
   const names = remotes().map(remote => remote.name);
-  const remote = names.includes('upstream') ? 'upstream' : 'origin';
-  const fetched = spawnSync('git', ['fetch', '--quiet', '--no-tags', remote, `+refs/heads/${base}:refs/remotes/${remote}/${base}`], { cwd: REPO, encoding: 'utf8' });
-  if (fetched.status !== 0) throw new Error(`Couldn't fetch ${base} from ${remote}:\n${fetched.stderr}`);
+  const candidates = [];
+  const seen = new Set();
+  const push = (target, refName) => { if (target && !seen.has(refName)) { seen.add(refName); candidates.push({ target, refName }); } };
+  if (names.includes('upstream')) push('upstream', 'upstream');
+  for (const tier of loadForgeConfig(REPO).tiers ?? []) {
+    const resolved = tierGitTarget(tier, names);
+    if (resolved) push(resolved.target, resolved.refName);
+  }
+  for (const fallback of ['origin', 'codeberg', 'rad']) if (names.includes(fallback)) push(fallback, fallback);
+
+  let remote = null, lastErr = '';
+  for (const candidate of candidates) {
+    const fetched = spawnSync('git', ['fetch', '--quiet', '--no-tags', candidate.target, `+refs/heads/${base}:refs/remotes/${candidate.refName}/${base}`], { cwd: REPO, encoding: 'utf8' });
+    if (fetched.status === 0) {
+      remote = candidate.refName;
+      break;
+    }
+    lastErr = fetched.stderr || `fetch from ${candidate.target} failed`;
+  }
+  if (!remote) throw new Error(`Couldn't fetch ${base} from any tier (${candidates.map(c => c.refName).join(', ')}):\n${lastErr}`);
   const main = `${remote}/${base}`;
   const git = args => spawnSync('git', args, { cwd: REPO, encoding: 'utf8' });
 
