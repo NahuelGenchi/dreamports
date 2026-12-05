@@ -38,7 +38,8 @@ test('gameReadme creates a forge-portable README with C primary map and folded J
   assert.ok(md.includes('](../../docs/progress/pixel-quest-c.svg)'));
   assert.ok(md.includes('<details>\n<summary>JavaScript version: code ported 12.5%, gameplay proven 25%</summary>'));
   assert.ok(md.includes('](../../docs/progress/pixel-quest.svg)'));
-  assert.ok(md.includes('[alice](https://codeberg.org/alice), with [bob](https://codeberg.org/bob)'));
+  assert.ok(md.includes('Lead: alice, with bob'));
+  assert.ok(!md.includes('https://github.com/alice'));
   assert.ok(md.includes('[Tracking issue #42](https://codeberg.org/dreamports/dreamports/issues/42)'));
 });
 
@@ -72,8 +73,8 @@ test('kitReadme embeds shared map with relative depth for root and nested kit RE
   assert.ok(again.includes('![PS1 updated](../../../docs/progress/shared.ps1.svg)'));
 });
 
-test('table links Code ported to in-repo game README and respects active forge for profiles', () => {
-  const rows = table([sampleDreamport], undefined, { tier: 'radicle' });
+test('table links Code ported to in-repo game README and keeps Lead handles forge-independent', () => {
+  const rows = table([sampleDreamport]);
   assert.ok(rows.includes('[50%](../games/pixel-quest/README.md)'));
   assert.ok(rows.includes('[50%, 2 of 4 parts](../docs/progress/pixel-quest-c.svg)'));
   assert.ok(rows.includes('| alice, with bob |'));

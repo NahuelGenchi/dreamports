@@ -18,7 +18,7 @@ Dreamports rebuilds games in modern programming languages, piece by piece, and p
 
 **No coding needed.** You bring the game, and your coding agent does the work.
 
-You need your own copy of the game as a file, a free GitHub account, and a coding agent on your computer, such as Claude Code, Codex, Cursor, Gemini CLI or Antigravity CLI.
+You need your own copy of the game as a file, a free GitHub, Codeberg, or Radicle account, and a coding agent on your computer, such as Claude Code, Codex, Cursor, Gemini CLI or Antigravity CLI.
 
 **1. Paste one sentence.** Open your agent in a new, empty folder and paste this, with your game's name in it:
 
@@ -38,11 +38,11 @@ Set up https://dreamports.net/code and help me start a Dreamport.
 
 **Next time,** open your agent in the `dreamports` folder and type `/dreamport <game>` (`$dreamport` in Codex).
 
-**Good to know.** Your copy of the game stays on your computer. The only part of it that leaves is any function your agent reads, which goes to the company that runs its model. What your agent sends is public and in your name on GitHub, and pasting the sentence is your yes to that. If the game has no card on the site yet, a window opens where you can play and pick the moment it shows.
+**Good to know.** Your copy of the game stays on your computer. The only part of it that leaves is any function your agent reads, which goes to the company that runs its model. What your agent sends is public and in your name on whichever host is active (GitHub, Codeberg, or Radicle), and pasting the sentence is your yes to that. If the game has no card on the site yet, a window opens where you can play and pick the moment it shows.
 
 Every game being made is in the [Make tab](https://dreamports.net/make/), with its sentence ready to copy. Every Dreamport keeps the same rules, the [Dreamport standard](docs/STANDARD.md), and [CONTRIBUTING.md](CONTRIBUTING.md#make-a-dreamport) says what happens behind the scenes.
 
-**For coding agents.** If someone asked you to set up https://dreamports.net/code, clone `https://github.com/NahuelGenchi/dreamports.git` into a folder called `dreamports` in the folder you were opened in, or use the Dreamports folder you're already in. Then read its [docs/MAKING.md](docs/MAKING.md) and follow Getting ready.
+**For coding agents.** If someone asked you to set up https://dreamports.net/code, clone from `https://dreamports.net/code` (or the live repository listed in `forge.json`: GitHub, Codeberg, or Radicle) into a folder called `dreamports` in the folder you were opened in, or use the Dreamports folder you're already in. Then read its [docs/MAKING.md](docs/MAKING.md) and follow Getting ready.
 
 ## What a finished Dreamport can bring
 
@@ -88,8 +88,8 @@ Port every game that has ever existed to modern programming languages, and make 
 
 | | Today | The plan |
 | :--- | :--- | :--- |
-| **Languages** | JavaScript | Games already in JavaScript ported again, to Rust and others |
-| **Platforms** | The web, at dreamports.net | Apps for Android, Linux, Windows and macOS, and for older systems such as Nintendo 3DS, PSP and PS Vita, among many others |
+| **Languages** | C (compiled to WebAssembly for browsers and natively on computers), plus earlier JavaScript versions | Additional languages such as Rust, alongside C |
+| **Platforms** | The web at dreamports.net, and all ten console kits in C running natively on computers ([native launcher plan](docs/NATIVE-LAUNCHER.md)) | Native launcher apps for Android, Linux, Windows and macOS, and for older systems such as Nintendo 3DS, PSP and PS Vita, among many others |
 
 Every platform should fully support the launcher's features and every game its hardware can run.
 
@@ -101,7 +101,7 @@ Every platform should fully support the launcher's features and every game its h
 
 **Anyone can help.** Porting a game used to take rare skills and years. Here anyone with a game and a coding agent can move it forward a piece at a time, and every piece is checked against the original, frame by frame.
 
-**Every port makes the next one easier.** What people find on one game is written down for the next, and a game in readable JavaScript is a head start for Rust.
+**Every port makes the next one easier.** What people find on one game is written down for the next, and a proven Dreamport in readable C is a head start for every device and future language.
 
 If this works, no game ever has to disappear again, and the gaming industry changes forever.
 
@@ -111,7 +111,7 @@ See the [status of every Dreamport](docs/STATUS.md): how much of each game is po
 
 Code that many games of a console share is written once and proven in each: [the maps of shared code](docs/STATUS.md#shared-code) show how much of each console's is proven.
 
-Every Dreamport is made on its console's kit, the code all the games of one console share. These are the consoles so far. Anyone can help with a kit, and when someone asks for a game on a console that has none, its kit is started first.
+Every Dreamport is made on its console's kit, the code all the games of one console share. These are the consoles so far. Anyone can help with a kit (or inspect tasks on any host with `npm run dp -- kit <console>`), and when someone asks for a game on a console that has none, its kit is started first.
 
 <!-- The proof tools write this table from kit/: npm run dp -- kit --write. -->
 
@@ -132,7 +132,7 @@ Every Dreamport is made on its console's kit, the code all the games of one cons
 
 <!-- End of the table of kits. -->
 
-The work on Dreamports itself is tracked in [milestones](https://github.com/NahuelGenchi/dreamports/milestones).
+The work on Dreamports itself is tracked with portable milestone labels across GitHub, Codeberg, and Radicle ([work tracking](docs/TRACKING.md)).
 
 ## The golden rule: bring your own game
 
@@ -141,7 +141,7 @@ The work on Dreamports itself is tracked in [milestones](https://github.com/Nahu
 
 ## Help out
 
-Press **Star** at the top of this page to follow along, or [report a problem](https://github.com/NahuelGenchi/dreamports/issues/new?template=work-item.yml). Developers can start with [CONTRIBUTING.md](CONTRIBUTING.md).
+Follow the repository on GitHub, Codeberg, or Radicle, or open an issue to report a problem ([work tracking](docs/TRACKING.md)). Developers can start with [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## For publishers
 
@@ -193,7 +193,7 @@ Yes, for free. Labels are faint pictures of 240 by 60 pixels that drift behind t
 <summary><b>I found a security problem. Where do I report it?</b></summary>
 <br>
 
-Privately, please, through the **Security** tab. [SECURITY.md](SECURITY.md) explains how.
+Privately, please. [SECURITY.md](SECURITY.md) explains how to reach the team directly or open a private security report.
 
 </details>
 

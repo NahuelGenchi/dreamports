@@ -4,9 +4,9 @@
 
 ## In plain words
 
-Nobody has to wait for the Dreamports team to see new work on a Dreamport. Whoever made it can put a **preview** online themselves: the game as it is on their branch, playable in a browser, on GitHub Pages from their own fork of this repository. It's free, online in a minute or two, and needs nobody's approval. One command does it, `npm run dp -- share`, and it asks before it publishes anything. It posts nothing: each step's pull request links its preview and shows its clip, and the game's page in the Make tab on [dreamports.net](https://dreamports.net/make/) lists its steps.
+Nobody has to wait for the Dreamports team to see new work on a Dreamport. Whoever made it can put a **preview** online themselves: the game as it is on their branch, playable in a browser, on GitHub Pages from their own fork while GitHub is active, on Codeberg Pages (`pages` branch) on Codeberg, or as a local preview commit on Radicle. It's free, online in a minute or two, and needs nobody's approval. One command does it, `npm run dp -- share`, and it asks before it publishes anything. It posts nothing: each step's pull request links its preview and shows its clip, and the game's page in the Make tab on [dreamports.net](https://dreamports.net/make/) lists its steps.
 
-Pull requests from forks get no preview on dreamports.net's own hosting, so previews on contributors' own GitHub Pages are how everyone tries work in progress.
+Pull requests from forks get no preview on dreamports.net's own hosting, so previews on contributors' own Pages sites (GitHub Pages or Codeberg Pages) are how everyone tries work in progress.
 
 ## For players: what a preview is
 

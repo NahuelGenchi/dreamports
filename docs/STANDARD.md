@@ -14,7 +14,7 @@ Some of the checks below are still being built. Where one doesn't exist yet, the
 
 ### It's the real game, rebuilt
 
-**What it asks.** The original program never runs: not on its own, not inside a hidden emulator, and not translated on the fly while the game plays. Its logic is rewritten in plain JavaScript that the browser runs as it is, with no build step, or in C that the site builds to WebAssembly from the Dreamport's own code, in a [version of its own](../games/README.md#versions-in-other-languages), and drawing and sound work the way the console did them, in the Dreamport's own code and its console's kit. With every extra switched off, the Dreamport plays exactly like the original on its console, bugs included.
+**What it asks.** The original program never runs: not on its own, not inside a hidden emulator, and not translated on the fly while the game plays. Its logic is rewritten in C (which the site builds to WebAssembly for browsers and the tools can build natively on computers), or in plain JavaScript for games that also keep a [JavaScript version](../games/README.md#versions-in-other-languages), and drawing and sound work the way the console did them, in the Dreamport's own code and its console's kit. With every extra switched off, the Dreamport plays exactly like the original on its console, bugs included.
 
 **How it's checked.** The Dreamports team reads every change before it goes live, looking for anything that loads, runs or translates the original program. The [proof tools](../tools/README.md) also play the same button presses in the original and in the Dreamport, with every extra off, and compare every frame, what it shows and what it sounds like. For that comparison only, the original runs in an emulator on the contributor's own computer. The emulator is never part of a Dreamport and never runs on dreamports.net.
 
@@ -42,7 +42,7 @@ It works with the launcher at least as well as Sonic Advance Dreamport. The play
 
 ### Fair to everyone who helped
 
-**What it asks.** Code can come from anywhere, as long as its license allows it or its authors agree: decompilations, disassemblies, recompiler drafts and ports made elsewhere. Whatever comes in is rewritten as readable JavaScript, with names that say what things do. Every source is named, and code brought in keeps its license notice and its authors' names. Code with no license can be read as a guide, but it isn't copied unless its authors agree, and their agreement is linked in the game's credits.
+**What it asks.** Code can come from anywhere, as long as its license allows it or its authors agree: decompilations, disassemblies, recompiler drafts and ports made elsewhere. Whatever comes in is rewritten as readable C (or JavaScript in a JavaScript version), with names that say what things do. Every source is named, and code brought in keeps its license notice and its authors' names. Code with no license can be read as a guide, but it isn't copied unless its authors agree, and their agreement is linked in the game's credits.
 
 **How it's checked.** Every pull request names the sources it used and their licenses, and the Dreamports team checks them. Each game's [entry](../games/README.md#the-entry) lists every source with its license and whether code came in from it, and the game's page shows them.
 
@@ -144,7 +144,7 @@ Players need their own copy, made from their own cartridge or disc. Each Dreampo
 
 ## Ports made elsewhere
 
-A port someone already made elsewhere is a head start, not a reason to stop. It becomes a Dreamport once its code comes into this repository, which needs its license to allow it or its authors to agree. Its code is rewritten as readable JavaScript on its console's kit, with no emulator and no game files, and then checked against the original. Only what's played and matches counts as proven, every difference becomes a task, and its authors are credited on the game's page and invited to lead it.
+A port someone already made elsewhere is a head start, not a reason to stop. It becomes a Dreamport once its code comes into this repository, which needs its license to allow it or its authors to agree. Its code is rewritten as readable C (or JavaScript) on its console's kit, with no emulator and no game files, and then checked against the original. Only what's played and matches counts as proven, every difference becomes a task, and its authors are credited on the game's page and invited to lead it.
 
 ## Licenses
 

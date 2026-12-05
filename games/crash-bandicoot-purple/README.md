@@ -22,6 +22,6 @@ Plays in your browser. No emulator, nothing to install. Platform: Game Boy Advan
 | C | [`c/`](c/) | 0% | 0% (0 of 24 parts) |
 | JavaScript | `./` | 19.02% | 6.47% (5 of 24 parts) |
 
-Lead: [NahuelGenchi](https://github.com/NahuelGenchi) · [▶&nbsp;Play](https://dreamports.net/play/crash-bandicoot-purple/) · [Tracking issue #296](https://github.com/NahuelGenchi/dreamports/issues/296) · [All Dreamports](../../docs/STATUS.md)
+Lead: NahuelGenchi · [▶&nbsp;Play](https://dreamports.net/play/crash-bandicoot-purple/) · [Tracking issue #296](https://github.com/NahuelGenchi/dreamports/issues/296) · [All Dreamports](../../docs/STATUS.md)
 
 <!-- /dreamports-status -->

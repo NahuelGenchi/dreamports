@@ -14,6 +14,6 @@ Plays in your browser. No emulator, nothing to install. Platform: PlayStation 2.
 | :--- | :--- | :--- | :--- |
 | C | [`c/`](c/) | 0.52% | 0% (0 of 13 parts) |
 
-Lead: [SofiaGenchi](https://github.com/SofiaGenchi) · [▶&nbsp;Play](https://dreamports.net/play/the-sims/) · [Tracking issue #1817](https://github.com/NahuelGenchi/dreamports/issues/1817) · [All Dreamports](../../docs/STATUS.md)
+Lead: SofiaGenchi · [▶&nbsp;Play](https://dreamports.net/play/the-sims/) · [Tracking issue #1817](https://github.com/NahuelGenchi/dreamports/issues/1817) · [All Dreamports](../../docs/STATUS.md)
 
 <!-- /dreamports-status -->

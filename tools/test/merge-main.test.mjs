@@ -391,8 +391,8 @@ test('the table has one row per game, with its numbers in C, from the most code 
   assert.equal(table(list, 'o/r'), [
     '| Game | Console | Code ported | Gameplay proven | Lead | Try it |',
     '| :--- | :--- | :--- | :--- | :--- | :--- |',
-    '| [Two](../games/two/c/) | Game Boy Advance | [40%](../games/two/README.md) | [40%, 4 of 10 parts](../docs/progress/two-c.svg) | [someone](https://github.com/someone) | [▶&nbsp;Play](https://example.test/2/) |',
-    '| [Three \\|](../games/three/) | Game Boy Advance | [20%](../games/three/README.md) | No parts listed yet | [someone](https://github.com/someone), with [other](https://github.com/other) | [▶&nbsp;Play](https://example.test/3/) |',
-    '| [One](../games/one/c/) | Game Boy Advance | [5%](../games/one/README.md) | [10%, 1 of 10 parts](../docs/progress/one-c.svg) | [someone](https://github.com/someone) | [▶&nbsp;Play](https://example.test/1/) |',
+    '| [Two](../games/two/c/) | Game Boy Advance | [40%](../games/two/README.md) | [40%, 4 of 10 parts](../docs/progress/two-c.svg) | someone | [▶&nbsp;Play](https://example.test/2/) |',
+    '| [Three \\|](../games/three/) | Game Boy Advance | [20%](../games/three/README.md) | No parts listed yet | someone, with other | [▶&nbsp;Play](https://example.test/3/) |',
+    '| [One](../games/one/c/) | Game Boy Advance | [5%](../games/one/README.md) | [10%, 1 of 10 parts](../docs/progress/one-c.svg) | someone | [▶&nbsp;Play](https://example.test/1/) |',
   ].join('\n'));
 });

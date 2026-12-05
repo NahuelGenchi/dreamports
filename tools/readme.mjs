@@ -14,7 +14,7 @@ import { parse } from 'yaml';
 import { REPO } from './lib/paths.mjs';
 import { versionsOf } from './lib/proof-files.mjs';
 import { UPSTREAM } from './lib/github.mjs';
-import { issueUrlFor, profileLinkFor } from './lib/forge.mjs';
+import { issueUrlFor } from './lib/forge.mjs';
 import { DEFAULT_LANGUAGE, LANGUAGES, playOrder, versionOf } from '../src/lib/languages.mjs';
 import { ENTRY, mapOf, percentText, proofOf } from '../src/lib/entries.mjs';
 import { progressMap } from '../src/lib/progress-map.mjs';
@@ -258,7 +258,7 @@ export function shownOf({ name, language, proof, versions }) {
  * proven linked to its progress map in docs/progress/, its lead and team, and where to play it.
  */
 export function table(list, repo = UPSTREAM, { tier = null, folder = REPO } = {}) {
-  const profile = name => profileLinkFor(name, { folder, tier });
+  const handle = name => cell(name);
   const cell = text => String(text).replaceAll('|', '\\|').replace(/\s+/g, ' ').trim();
   const rows = list.map(dreamport => ({ ...dreamport, shown: shownOf(dreamport) }))
     .sort((a, b) => b.shown.proof.ported.percent - a.shown.proof.ported.percent)
@@ -266,13 +266,13 @@ export function table(list, repo = UPSTREAM, { tier = null, folder = REPO } = {}
       const folderName = game ?? String(shown.name).split('/')[0];
       const { ported, gameplay } = shown.proof;
       const link = entry.ownCopy.links[0];
-      const team = entry.team?.length ? `, with ${entry.team.map(profile).join(', ')}` : '';
+      const team = entry.team?.length ? `, with ${entry.team.map(handle).join(', ')}` : '';
       return '| ' + [
         `[${cell(String(entry.title).replace(/\s+Dreamport$/i, ''))}](../games/${shown.name}/)`,
         cell(entry.platform ?? ''),
         `[${percentText(ported.percent)}](../games/${folderName}/README.md)`,
         gameplay ? `[${percentText(gameplay.percent)}, ${gameplay.proven} of ${gameplay.total} parts](../${mapOf(shown.name)})` : 'No parts listed yet',
-        `${profile(entry.lead)}${team}`,
+        `${handle(entry.lead)}${team}`,
         `[${link.icon === 'download' ? '⬇' : '▶'}&nbsp;${cell(link.label)}](${link.href})`,
       ].join(' | ') + ' |';
     });
@@ -337,10 +337,10 @@ export function gameReadme(dreamport, existing, { maps = new Map(), folder = REP
   });
   const play = entry.ownCopy?.links?.[0];
   const issueHref = issueUrlFor(entry.issue, { folder, tier, repoOverride: repo });
-  const profile = name => profileLinkFor(name, { folder, tier });
-  const team = entry.team?.length ? `, with ${entry.team.map(profile).join(', ')}` : '';
+  const handle = name => String(name).trim();
+  const team = entry.team?.length ? `, with ${entry.team.map(handle).join(', ')}` : '';
   const meta = [
-    `Lead: ${profile(entry.lead)}${team}`,
+    `Lead: ${handle(entry.lead)}${team}`,
     play ? `[${play.icon === 'download' ? '⬇' : '▶'}&nbsp;${play.label}](${play.href})` : null,
     issueHref ? `[Tracking issue #${entry.issue}](${issueHref})` : null,
     '[All Dreamports](../../docs/STATUS.md)',

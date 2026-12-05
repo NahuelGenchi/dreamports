@@ -14,6 +14,6 @@ Plays in your browser. No emulator, nothing to install. Platform: NES. Requires:
 | :--- | :--- | :--- | :--- |
 | C | [`c/`](c/) | 48.08% | 42.86% (6 of 14 parts) |
 
-Lead: [klaudito70](https://github.com/klaudito70) · [▶&nbsp;Play](https://dreamports.net/play/ghosts-n-goblins/) · [Tracking issue #977](https://github.com/NahuelGenchi/dreamports/issues/977) · [All Dreamports](../../docs/STATUS.md)
+Lead: klaudito70 · [▶&nbsp;Play](https://dreamports.net/play/ghosts-n-goblins/) · [Tracking issue #977](https://github.com/NahuelGenchi/dreamports/issues/977) · [All Dreamports](../../docs/STATUS.md)
 
 <!-- /dreamports-status -->
