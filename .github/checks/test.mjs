@@ -155,7 +155,7 @@ test('what only a build for a computer reads starts only the tests that build on
     assert.deepEqual(pulled(file), [], file);
   }
   // the host's files are all of it, and nothing else of kit/c/ is
-  assert.deepEqual(repo.files.filter(file => computerOnly(file) === 'kit/c/host*').sort(), ['kit/c/host-disc.c', 'kit/c/host-disc.h', 'kit/c/host-module.c', 'kit/c/host-module.h', 'kit/c/host-unpack.c', 'kit/c/host-unpack.h', 'kit/c/host.c', 'kit/c/host.h']);
+  assert.deepEqual(repo.files.filter(file => computerOnly(file) === 'kit/c/host*').sort(), ['kit/c/host-disc.c', 'kit/c/host-disc.h', 'kit/c/host-module.c', 'kit/c/host-module.h', 'kit/c/host-prove.c', 'kit/c/host-prove.h', 'kit/c/host-unpack.c', 'kit/c/host-unpack.h', 'kit/c/host.c', 'kit/c/host.h']);
   for (const file of ['kit/c/pause.c', 'kit/c/disc.c', 'kit/c/kit.c']) assert.equal(computerOnly(file), null, file);
   // and a workflow's paths leave them out with the one name, which matches what GitHub's would
   assert.ok(covers(['kit/c/**', '!kit/c/host*'], 'kit/c/disc.c') && !covers(['kit/c/**', '!kit/c/host*'], 'kit/c/host-disc.c') && covers(['kit/c/**', '!kit/c/host*'], 'kit/c/hosts/a.c'));
