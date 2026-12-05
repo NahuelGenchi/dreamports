@@ -77,6 +77,7 @@ jobs:
 
       - name: Sync Git main and incremental issues/PRs to Codeberg
         if: steps.guard.outputs.enabled == 'true'
+        continue-on-error: ${{ github.event_name == 'pull_request' }}
         env:
           EVENT_NAME: ${{ github.event_name }}
           ISSUE_NUM: ${{ github.event.issue.number }}
