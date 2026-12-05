@@ -48,7 +48,6 @@ import { leftOf, readPartFunctions, tasksOf } from './lib/part-functions.mjs';
 import { dreamports } from './readme.mjs';
 
 const USAGE = 'Usage: npm run dp -- tasks <game>[/c] [--repo <owner/name>] [--forge <github|codeberg|radicle>] [--yes] [--update]';
-const WAIT_MS = 90_000, EVERY_MS = 5_000;
 // how many tasks of functions a version has open at once: enough for many people, and few enough to look through
 export const OPEN_AT_ONCE = 20;
 
@@ -64,15 +63,13 @@ function trackerOf(repo, claims) {
         return forge.createIssue({ title, body, labels: [game] });
       },
       update: (number, patch) => forge.updateIssue(number, patch),
-      waitForParent: async () => true,
     };
   }
   return {
     repo,
     listOpen: () => api(`repos/${repo}/issues?state=open&sort=created&direction=desc&per_page=100`) ?? [],
-    create: (title, body) => api(`repos/${repo}/issues`, { method: 'POST', body: { title, body } }),
+    create: (title, body, game) => api(`repos/${repo}/issues`, { method: 'POST', body: { title, body, labels: [game] } }),
     update: (number, patch) => api(`repos/${repo}/issues/${number}`, { method: 'PATCH', body: patch }),
-    waitForParent: number => underItsGame(repo, number),
   };
 }
 
@@ -113,16 +110,15 @@ async function openTasks(version, repo, yes, update = false, tier = null) {
   }
   const proven = new Set((inVersion?.proof?.gameplay?.parts ?? []).filter(p => p.proven).map(p => nameKey(p.name)));
   const wanted = missingParts(planOf(file), pieces, language, proven, main);
-  // a version in another language than the game's main one keeps its tasks under an issue of its own (#905)
-  const where = language === main ? `#${home.number}` : `its issue for ${LANGUAGES[language].name}, under #${home.number}`;
+  const where = language === main ? `label ${game} (#${home.number})` : `label ${game} in ${LANGUAGES[language].name} (#${home.number})`;
   if (!wanted.length) {
-    console.log(`Every foundation and part of ${version} has its task already, under ${where}.`);
+    console.log(`Every foundation and part of ${version} has its task already, with ${where}.`);
     const versionProof = language === main ? dreamport?.proof : inVersion?.proof;
     const through = versionProof?.gameplay && versionProof.gameplay.proven === versionProof.gameplay.total;
     return through && readPlayed(version).places ? openLeftovers({ version, repo, tracker, yes, update, parts, where, game, language }) : 0;
   }
   if (!yes) {
-    console.log(`A task for each of these ${wanted.length} would go under ${where} in ${tracker.repo}, public and in your name:\n${wanted.map(p => `  ${p.name}`).join('\n')}`);
+    console.log(`A task for each of these ${wanted.length} would open with ${where} in ${tracker.repo}, public and in your name:\n${wanted.map(p => `  ${p.name}`).join('\n')}`);
     console.log('\nNothing was opened: --yes opens them, once you have said yes.');
     return 0;
   }
@@ -144,12 +140,12 @@ async function openTasks(version, repo, yes, update = false, tier = null) {
       const issue = tracker.create(title, taskText(version, part, before && named(before.name), part.needs.map(named), main), game);
       numbers.set(nameKey(part.name), issue.number);
       opened++;
-      console.log(`#${issue.number} ${part.name}${await tracker.waitForParent(issue.number) ? '' : `: the bot hasn't put it under ${where} yet, and will`}`);
+      console.log(`#${issue.number} ${part.name}`);
     }
   } finally {
     release();
   }
-  console.log(`\nOpened ${opened} task${opened === 1 ? '' : 's'} under ${where}.`);
+  console.log(`\nOpened ${opened} task${opened === 1 ? '' : 's'} with ${where}.`);
   return 0;
 }
 
@@ -275,11 +271,7 @@ async function openFunctionTasks(version, repo, yes, update, tier = null) {
   const dreamport = dreamports().find(d => d.game === game), entry = dreamport?.entry;
   const home = claims.gameIssueOf(game, entry);
   if (!home) throw new Error(`Nobody has claimed ${game} with a New Dreamport issue in ${repo} yet, and its tasks go under that issue.`);
-  // each under the issue of its stretch of the game's code, which is under the version's issue (#1473)
-  const where = `the issues of its code's stretches, in its issue for ${LANGUAGES[language].name}, under #${home.number}`;
-  // and a part's task right under the version's issue, which is the game's own for its main language (#1919)
-  const versionHome = language === (dreamport?.language ?? 'js') ? `#${home.number}` : `its issue for ${LANGUAGES[language].name}, under #${home.number}`;
-  const under = some => homesOf(some, versionHome, where);
+  const where = `label ${game} (#${home.number})`;
   const states = new Map(stateOf(version, { codeMap }).map(state => [state.key, state]));
   const pieces = claims.piecesOf(game, entry);
   if (startsByPart(readPartsFile(game).parts ?? [], readPartFunctions(game), language, pieces)) {
@@ -310,13 +302,13 @@ async function openFunctionTasks(version, repo, yes, update, tier = null) {
   }
   const later = waiting ? ` ${waiting.toLocaleString('en')} more ${byPart ? `task${waiting === 1 ? '' : 's'}` : `group${waiting === 1 ? '' : 's'} of its functions`} come after, ${OPEN_AT_ONCE} open at once: run this again as tasks close.` : '';
   if (!wanted.length) {
-    console.log(open.length || waiting ? `${version} has ${open.length} task${open.length === 1 ? '' : 's'}${open.some(group => group.part) ? '' : ' of functions'} open already, under ${under(open.length ? open : groups)}.${later}` : `Every function of ${version} in the cartridge has its proof, so it needs no task.`);
+    console.log(open.length || waiting ? `${version} has ${open.length} task${open.length === 1 ? '' : 's'}${open.some(group => group.part) ? '' : ' of functions'} open already, with ${where}.${later}` : `Every function of ${version} in the cartridge has its proof, so it needs no task.`);
     return 0;
   }
   const left = group => group.functions.filter(f => !states.get(f.key)?.kind).length;
   if (!yes) {
     const about = group => (group.part ? (group.recorded ? `${left(group)} of ${group.functions.length} to prove, a part of the game` : 'a part of the game with no recording of the original yet') : `${left(group)} of ${group.functions.length} to prove, in ${stretchName(stretchOf(group.functions[0].address))}`);
-    console.log(`${version} is made a function at a time, so its tasks are ${byPart ? 'its game\'s parts, each with the functions the original runs in it, then groups of what no part runs' : 'groups of functions from its code map'}. A task for each of these ${wanted.length} would go under ${under(wanted)} in ${tracker.repo}, public and in your name:\n${wanted.map(group => `  ${group.name}: ${about(group)}`).join('\n')}`);
+    console.log(`${version} is made a function at a time, so its tasks are ${byPart ? 'its game\'s parts, each with the functions the original runs in it, then groups of what no part runs' : 'groups of functions from its code map'}. A task for each of these ${wanted.length} would open with ${where} in ${tracker.repo}, public and in your name:\n${wanted.map(group => `  ${group.name}: ${about(group)}`).join('\n')}`);
     console.log(`\nNothing was opened: --yes opens them, once you have said yes.${later}`);
     return 0;
   }
@@ -332,12 +324,12 @@ async function openFunctionTasks(version, repo, yes, update, tier = null) {
       }
       const issue = tracker.create(title, functionTaskText(version, group, states), game);
       opened++;
-      console.log(`#${issue.number} ${group.name}${await tracker.waitForParent(issue.number) ? '' : `: the bot hasn't put it under ${under([group])} yet, and will`}`);
+      console.log(`#${issue.number} ${group.name}`);
     }
   } finally {
     release();
   }
-  console.log(`\nOpened ${opened} task${opened === 1 ? '' : 's'} under ${under(wanted)}.${later}`);
+  console.log(`\nOpened ${opened} task${opened === 1 ? '' : 's'} with ${where}.${later}`);
   return 0;
 }
 
@@ -357,7 +349,7 @@ async function openLeftovers({ version, repo, tracker, yes, update, parts, where
   }
   const left = piece => piece.functions.reduce((sum, f) => sum + f.total - f.played, 0);
   if (!yes) {
-    console.log(`\nIts parts are all played through, so its tasks come from what's left to play. A task for each of these ${wanted.length} would go under ${where} in ${tracker.repo}, public and in your name:\n${wanted.map(p => `  ${p.name}: ${p.functions.length} function${p.functions.length === 1 ? '' : 's'}, ${left(p).toLocaleString('en')} instructions and branch ways`).join('\n')}`);
+    console.log(`\nIts parts are all played through, so its tasks come from what's left to play. A task for each of these ${wanted.length} would open with ${where} in ${tracker.repo}, public and in your name:\n${wanted.map(p => `  ${p.name}: ${p.functions.length} function${p.functions.length === 1 ? '' : 's'}, ${left(p).toLocaleString('en')} instructions and branch ways`).join('\n')}`);
     console.log('\nNothing was opened: --yes opens them, once you have said yes.');
     return 0;
   }
@@ -367,12 +359,12 @@ async function openLeftovers({ version, repo, tracker, yes, update, parts, where
     for (const piece of wanted) {
       const issue = tracker.create(taskTitle(piece.name, language), leftoverText(version, piece, sorted), game);
       opened++;
-      console.log(`#${issue.number} ${piece.name}${await tracker.waitForParent(issue.number) ? '' : `: the bot hasn't put it under ${where} yet, and will`}`);
+      console.log(`#${issue.number} ${piece.name}`);
     }
   } finally {
     release();
   }
-  console.log(`\nOpened ${opened} task${opened === 1 ? '' : 's'} under ${where}.`);
+  console.log(`\nOpened ${opened} task${opened === 1 ? '' : 's'} with ${where}.`);
   return 0;
 }
 
@@ -560,10 +552,3 @@ export const versionWords = (version, from) => `It's written in \`games/${versio
 
 /** When a task of a version in another language is done, as its issue says it. */
 export const versionDone = (version, part, called) => `A recording plays *${part.name}*${part.foundation ? ' at work' : ' from its first frame to its last'}, every frame matches the original in picture and sound, and \`npm run dp -- prove ${version}\` shows ${part.foundation ? 'no frame that differs' : `the part as proven in ${called}`}.`;
-
-async function underItsGame(repo, number) {
-  for (const until = Date.now() + WAIT_MS; Date.now() < until; await new Promise(done => setTimeout(done, EVERY_MS))) {
-    if (api(`repos/${repo}/issues/${number}`)?.parent_issue_url) return true;
-  }
-  return false;
-}

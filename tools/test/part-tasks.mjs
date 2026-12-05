@@ -150,16 +150,15 @@ async function flow(machine) {
       'each part is a task with no recording of the original yet, and no group of functions by address is one');
     run = dp('tasks', VERSION, '--repo', REPOSITORY);
     said(run, run.status === 0 && machine.parts.every(({ name }) => run.out.includes(`  ${name}: a part of the game with no recording of the original yet`)) && /Nothing was opened/.test(run.out) && tasks().length === 0
-      && new RegExp(`A task for each of these ${machine.parts.length} would go under `).test(run.out) && !/stretches/.test(run.out) && !/tasks of functions/.test(run.out),
-    'tasks lists a task for each part, says where a part\'s task goes, and opens nothing without a yes');
+      && new RegExp(`A task for each of these ${machine.parts.length} would open with label `).test(run.out) && !/stretches/.test(run.out) && !/tasks of functions/.test(run.out),
+    'tasks lists a task for each part and opens nothing without a yes');
     run = dp('tasks', VERSION, '--repo', REPOSITORY, '--yes');
-    said(run, run.status === 0 && tasks().length === machine.parts.length && machine.parts.every(({ name }) => /no recording of the original yet, which is where its task starts/.test(taskOf(name)?.body ?? '')) && !/the bot hasn't put it under/.test(run.out),
+    said(run, run.status === 0 && tasks().length === machine.parts.length && machine.parts.every(({ name }) => /no recording of the original yet, which is where its task starts/.test(taskOf(name)?.body ?? '')),
       `with a yes it opens them, each saying its task starts with a recording: ${last(run)}`);
-    const home = taskOf(firstPart.name)?.parent, holder = site().issues.find(issue => issue.number === home);
-    check(Boolean(holder) && tasks().every(issue => issue.parent === home) && new RegExp(`under ${home === HOME ? `#${HOME}\\.` : `its issue for C, under #${HOME}\\.`}`).test(last(run)),
-      `the claims workflow puts each under ${home === HOME ? 'the game\'s issue' : `"${holder?.title}"`}, which is where tasks said they would go: ${last(run)}`);
+    check(tasks().every(issue => issue.labels.some(l => l.name === GAME)) && new RegExp(`with label ${GAME} \\(#${HOME}\\)`).test(last(run)),
+      `each task carries the game's plain label with no sub-issue bot needed: ${last(run)}`);
     run = dp('tasks', VERSION, '--repo', REPOSITORY, '--yes');
-    said(run, run.status === 0 && tasks().length === machine.parts.length && new RegExp(`has ${machine.parts.length} tasks open already, under `).test(run.out) && !/tasks of functions/.test(run.out) && !/stretches/.test(run.out),
+    said(run, run.status === 0 && tasks().length === machine.parts.length && new RegExp(`has ${machine.parts.length} tasks open already, with label `).test(run.out) && !/tasks of functions/.test(run.out) && !/stretches/.test(run.out),
       `a second run opens nothing, and calls them tasks, not tasks of functions: ${last(run)}`);
     run = dp('find', GAME, '--take', '--repo', REPOSITORY);
     said(run, run.status === 0 && new RegExp(`Take #${taskOf(firstPart.name)?.number} ${escaped(firstPart.name)} in C`).test(run.out) && /It's a part of the game with no recording of the original yet, which is where it starts/.test(run.out),

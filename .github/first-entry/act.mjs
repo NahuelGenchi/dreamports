@@ -1,7 +1,6 @@
 // The Dreamports bot's acting on a new game's first files and on its card (docs/TEAMS.md): it checks the plan read.mjs
-// made against a fixed shape, then says one of the fixed things in text.mjs, or merges that very commit. After first
-// files, it starts the workflow that puts the game's progress map in its issue, as a merge made here starts no run of
-// it. It runs nothing else.
+// made against a fixed shape, then says one of the fixed things in text.mjs, or merges that very commit. Progress maps
+// live in Git (games/<game>/README.md and docs/progress/). It runs nothing else.
 import { api } from '../moderation/github.mjs';
 import { KINDS, NOT_MERGED, NOT_MERGED_FILES, REASONS, WAITING, askFor, comingFor, merged, normalReview, notYet } from './text.mjs';
 
@@ -55,12 +54,4 @@ if (plan.kind === 'merge') {
     process.exit(0);
   }
   await say(merged(plan.name, plan.what));
-  if (plan.what === 'files') {
-    try {
-      await api('/actions/workflows/issue-maps.yml/dispatches', 'POST', { ref: process.env.DEFAULT_BRANCH });
-    } catch (error) {
-      // its hourly run puts the map there all the same
-      console.error(error.message);
-    }
-  }
 }

@@ -43,6 +43,7 @@ const normalizeIssue = issue => ({
   created_at: issue.created_at ?? null,
   updated_at: issue.updated_at ?? null,
   html_url: issue.html_url ?? null,
+  comments: typeof issue.comments === 'number' ? issue.comments : null,
 });
 
 const normalizeComment = comment => ({

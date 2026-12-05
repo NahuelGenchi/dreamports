@@ -1,15 +1,16 @@
 // What each Dreamport's page in the Make row reads from GitHub as the site is built (#143, docs/MAKE.md): its
-// steps, the pull requests merged in its milestone or with its label, newest first, and how many of its pieces are
-// free to take, the open issues under its game's issue, however deep, that nobody has claimed and that wait on nothing, or only on
-// pull requests in review (src/lib/pieces.mjs). A game's page reads its contributors from the same answers, for its credits
-// (#2157): the accounts whose pull requests merged into it, whoever merged the most first. GitHub answers anyone 60 times an
-// hour, and 5,000 with a read-only token in GITHUB_TOKEN, which Cloudflare can keep for the site's builds. When GitHub
-// doesn't answer, the build takes what dreamports.net last read, from /make/github.json. With neither, a build on
-// Cloudflare stops, so dreamports.net keeps the pages it has, and a build on a contributor's computer goes on without
-// steps or pieces.
+// steps, the pull requests merged with its label (or historical milestone when present), newest first, and how many
+// of its pieces are free to take, discovered portably by game label + "### Game folder" with deterministic /claim
+// comment resolution (src/lib/pieces.mjs, src/lib/claims-state.mjs) — no GitHub Sub-issues or bot required.
+// A game's page reads its contributors from the same answers, for its credits (#2157): the accounts whose pull
+// requests merged into it, whoever merged the most first. GitHub answers anyone 60 times an hour, and 5,000 with a
+// read-only token in GITHUB_TOKEN, which Cloudflare can keep for the site's builds. When GitHub doesn't answer, the
+// build takes what dreamports.net last read, from /make/github.json. With neither, a build on Cloudflare stops, so
+// dreamports.net keeps the pages it has, and a build on a contributor's computer goes on without steps or pieces.
 import { SOURCE_URL, getGames } from './site';
 import { mainLanguageOf, partsFile } from './dreamports';
-import { inReview, piecesUnder, whatCanStart } from './pieces.mjs';
+import { effectiveAssignees } from './claims-state.mjs';
+import { holdsTasks, inReview, whatCanStart } from './pieces.mjs';
 
 export interface Step {
   number: number;
@@ -37,6 +38,12 @@ const REPOSITORY = ENV.DREAMPORTS_REPOSITORY || new URL(SOURCE_URL).pathname.sli
 const API = `https://api.github.com/repos/${REPOSITORY}`;
 export const LIVE_DATA = 'https://dreamports.net/make/github.json';
 
+interface CommentItem {
+  body?: string | null;
+  user?: { login: string } | null;
+  created_at?: string;
+}
+
 interface Item {
   number: number;
   title: string;
@@ -44,10 +51,15 @@ interface Item {
   state: string;
   assignees?: unknown[];
   body?: string | null;
+  comments?: number;
+  labels?: { name?: string }[];
   repository_url?: string;
   pull_request?: { merged_at: string | null };
   user?: { login: string; type: string } | null;
 }
+
+const isNewDreamportBody = (body?: string | null): boolean =>
+  /^###\s*Game folder[ \t]*\r?\n/m.test(body ?? '') && /^###\s*Where it starts[ \t]*\r?\n/m.test(body ?? '');
 
 async function list<T>(path: string): Promise<T[]> {
   const token = ENV.GITHUB_TOKEN;
@@ -78,16 +90,16 @@ function stepTitle(title: string): string {
 }
 
 async function fromGitHub(games: { game: string; title: string; issue: number | string }[]): Promise<MakingData> {
-  const milestones = await list<{ number: number; title: string }>('/milestones?state=all');
+  // Milestones are optional (retained only so historical merged PRs without game labels keep their contributor credits)
+  const milestones = await list<{ number: number; title: string }>('/milestones?state=all').catch(() => []);
   // the tasks open pull requests have in review, which a piece can start on top of
   const reviewing = inReview(await list<{ number: number; draft?: boolean; body?: string | null }>('/pulls?state=open'), REPOSITORY);
   const data: MakingData = {};
-  for (const { game, title, issue } of games) {
+  for (const { game, title } of games) {
     const milestone = milestones.find((m) => m.title === title);
-    const closed = [
-      ...(milestone ? await list<Item>(`/issues?state=closed&milestone=${milestone.number}`) : []),
-      ...(await list<Item>(`/issues?state=closed&labels=${encodeURIComponent(game)}`)),
-    ];
+    const tagged = await list<Item>(`/issues?state=all&labels=${encodeURIComponent(game)}`);
+    const milestoneClosed = milestone ? await list<Item>(`/issues?state=closed&milestone=${milestone.number}`).catch(() => []) : [];
+    const closed = [...milestoneClosed, ...tagged.filter((item) => item.state === 'closed')];
     const steps = new Map<number, Step>();
     const authors = new Map<number, string>();
     for (const item of closed) {
@@ -98,11 +110,19 @@ async function fromGitHub(games: { game: string; title: string; issue: number | 
     }
     const merges = new Map<string, number>();
     for (const login of authors.values()) merges.set(login, (merges.get(login) ?? 0) + 1);
-    // the pieces under the game's issue, and those under each issue there that holds tasks: a version's, for its tasks
-    // in another language (#905), and under it a stretch of its code's, for its tasks of functions (#1473)
-    const under = async ({ number }: { number: number }) =>
-      (await list<Item>(`/issues/${number}/sub_issues`)).filter((piece) => piece.repository_url?.toLowerCase() === API.toLowerCase());
-    const pieces: Item[] = typeof issue === 'number' ? await piecesUnder({ number: issue }, under) : [];
+
+    // Portable flat task discovery (zero GitHub Sub-issues): every non-PR issue for this game that isn't a
+    // New Dreamport lead issue or legacy holder issue, enriched with deterministic /claim comment resolution.
+    const rawPieces = tagged.filter((item) => !item.pull_request && !isNewDreamportBody(item.body) && !holdsTasks(item));
+    const pieces: Item[] = [];
+    for (const item of rawPieces) {
+      if (item.state === 'open' && !(item.assignees ?? []).length && (item.comments ?? 0) > 0) {
+        const comments = await list<CommentItem>(`/issues/${item.number}/comments`).catch(() => []);
+        pieces.push({ ...item, assignees: effectiveAssignees(item, comments) });
+      } else {
+        pieces.push(item);
+      }
+    }
     data[game] = {
       steps: [...steps.values()].sort((a, b) => b.merged.localeCompare(a.merged)),
       free: whatCanStart(pieces, partsFile(game), new Set(), { main: mainLanguageOf(game), reviewing }).free.length,

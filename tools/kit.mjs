@@ -21,6 +21,7 @@ import { CONSOLES, consoleOf } from './consoles.mjs';
 import { UPSTREAM, api as github } from './lib/github.mjs';
 import { createForge, issuesSearchUrlFor, loadForgeConfig } from './lib/forge.mjs';
 import { REPO } from './lib/paths.mjs';
+import { effectiveAssignees } from '../src/lib/claims-state.mjs';
 import { KIT, freeKitTasks, kitLabel, kitName, kitTaskName, kitTaskText, kitTaskTitle, kitsIn } from '../src/lib/kits.mjs';
 
 const USAGE = 'Usage: npm run dp -- kit [--write|--check] | [<console>] [--task "<what it is>" --done "<what shows it\'s finished>" [--for "<game>"] [--name "<console\'s name>"] [--yes]] [--repo <owner/name>]';
@@ -42,7 +43,13 @@ export async function run(args, { api = github, folder = REPO, log = console.log
   const activeForge = api === github && chosenTier !== 'github' ? createForge({ folder, tier: chosenTier }) : null;
   let kits = null;
   try {
-    kits = activeForge ? kitsIn(activeForge.listIssues({ state: 'open', labels: [KIT] })) : readKits(repo, api);
+    kits = activeForge
+      ? kitsIn(activeForge.listIssues({ state: 'open', labels: [KIT] }).map(issue => (
+        !(issue.assignees ?? []).length && issue.comments !== 0
+          ? { ...issue, assignees: effectiveAssignees(issue, activeForge.listComments(issue.id ?? issue.number)) }
+          : issue
+      )))
+      : readKits(repo, api);
   } catch (error) {
     const target = activeForge ? activeForge.repo : repo;
     if (task) throw new Error(`A kit's tasks need ${target}'s issues, which couldn't be read: ${error.message}`);
@@ -95,7 +102,7 @@ function options(args) {
 
 const known = () => Object.keys(CONSOLES).filter(id => id !== MADE_UP);
 
-/** The repository's open kit issues, by kit (src/lib/kits.mjs). Throws when the GitHub CLI can't read them. */
+/** The repository's open kit issues, by kit (src/lib/kits.mjs), with deterministic /claim comment resolution. */
 export function readKits(repository, api = github) {
   const issues = [];
   for (let page = 1; ; page++) {
@@ -104,7 +111,12 @@ export function readKits(repository, api = github) {
     issues.push(...batch);
     if (batch.length < 100) break;
   }
-  return kitsIn(issues);
+  const enriched = issues.map(issue => {
+    if ((issue.assignees ?? []).length || issue.comments === 0) return issue;
+    const comments = api(`repos/${repository}/issues/${issue.number}/comments?per_page=100`) ?? [];
+    return { ...issue, assignees: effectiveAssignees(issue, comments) };
+  });
+  return kitsIn(enriched);
 }
 
 /**
@@ -219,7 +231,7 @@ function show(found, kits, folder, log) {
     ['Its emulator', stand.emulator ? 'the tools build it and run the original in it' : 'none yet in tools/consoles.mjs'],
     ['Its kit in C', stand.inC ? `started, in kit/${found.id}/c/, and its README says how far it goes` : `not started: kit/${found.id}/c/ isn't there`],
   ];
-  if (kits) rows.push(['Its issue', kit?.home ? `#${kit.home.number}, which lists its tasks` : 'none yet: the claims bot opens it with the kit\'s first task']);
+  if (kits && kit?.home) rows.push(['Its issue', `#${kit.home.number}, which lists its tasks`]);
   const width = Math.max(...rows.map(row => row[0].length)) + 2;
   for (const [label, value] of rows) log(`  ${`${label}:`.padEnd(width)}${value}`);
   if (kit?.tasks.length) {
@@ -252,8 +264,8 @@ function open(found, { task, done, game, yes, repo, activeForge = null }, kits, 
     log(`  npm run dp -- claim ${issue.number} --forge ${activeForge.id} takes it.`);
     return 0;
   }
-  const issue = api(`repos/${repo}/issues`, { method: 'POST', body: { title, body } });
+  const issue = api(`repos/${repo}/issues`, { method: 'POST', body: { title, body, labels: [KIT, kitLabel(found.id)] } });
   log(`Opened #${issue.number}: ${title}`);
-  log(`  The claims bot gives it its kit's labels and puts it under the kit's issue, in a minute or so. npm run dp -- claim ${issue.number} takes it.`);
+  log(`  npm run dp -- claim ${issue.number} takes it.`);
   return 0;
 }
