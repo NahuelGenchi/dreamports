@@ -14,6 +14,6 @@ Plays in your browser. No emulator, nothing to install. Platform: NES. Requires:
 | :--- | :--- | :--- | :--- |
 | C | [`c/`](c/) | 2.32% | 7.69% (1 of 13 parts) |
 
-Lead: [NahuelGenchi](https://github.com/NahuelGenchi) · [▶&nbsp;Play](https://dreamports.net/play/mega-man/) · [Tracking issue #671](https://github.com/NahuelGenchi/dreamports/issues/671) · [All Dreamports](../../docs/STATUS.md)
+Lead: NahuelGenchi · [▶&nbsp;Play](https://dreamports.net/play/mega-man/) · [Tracking issue #671](https://github.com/NahuelGenchi/dreamports/issues/671) · [All Dreamports](../../docs/STATUS.md)
 
 <!-- /dreamports-status -->

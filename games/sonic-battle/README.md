@@ -22,6 +22,6 @@ Plays in your browser. No emulator, nothing to install. Platform: Game Boy Advan
 | C | [`c/`](c/) | 31.27% | 9.12% (7 of 20 parts) |
 | JavaScript | `./` | 32.2% | 7.81% (6 of 20 parts) |
 
-Lead: [NahuelGenchi](https://github.com/NahuelGenchi) · [▶&nbsp;Play](https://dreamports.net/play/sonic-battle/) · [Tracking issue #123](https://github.com/NahuelGenchi/dreamports/issues/123) · [All Dreamports](../../docs/STATUS.md)
+Lead: NahuelGenchi · [▶&nbsp;Play](https://dreamports.net/play/sonic-battle/) · [Tracking issue #123](https://github.com/NahuelGenchi/dreamports/issues/123) · [All Dreamports](../../docs/STATUS.md)
 
 <!-- /dreamports-status -->

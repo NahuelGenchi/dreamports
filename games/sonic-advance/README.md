@@ -629,6 +629,6 @@ The project's own code, documentation and artwork are licensed under [GPL-3.0-or
 | C | [`c/`](c/) | 24.11% | 13.01% (8 of 40 parts) |
 | JavaScript | `./` | 32.75% | 61.1% (18 of 40 parts) |
 
-Lead: [NahuelGenchi](https://github.com/NahuelGenchi) · [▶&nbsp;Play](https://dreamports.net/play/sonic-advance/) · [Tracking issue #146](https://github.com/NahuelGenchi/dreamports/issues/146) · [All Dreamports](../../docs/STATUS.md)
+Lead: NahuelGenchi · [▶&nbsp;Play](https://dreamports.net/play/sonic-advance/) · [Tracking issue #146](https://github.com/NahuelGenchi/dreamports/issues/146) · [All Dreamports](../../docs/STATUS.md)
 
 <!-- /dreamports-status -->

@@ -22,6 +22,6 @@ Plays in your browser. No emulator, nothing to install. Platform: Game Boy Advan
 | C | [`c/`](c/) | 0.46% | 0.56% (1 of 67 parts) |
 | JavaScript | `./` | 11.04% | 11.13% (7 of 67 parts) |
 
-Lead: [NahuelGenchi](https://github.com/NahuelGenchi) · [▶&nbsp;Play](https://dreamports.net/play/sonic-advance-3/) · [Tracking issue #295](https://github.com/NahuelGenchi/dreamports/issues/295) · [All Dreamports](../../docs/STATUS.md)
+Lead: NahuelGenchi · [▶&nbsp;Play](https://dreamports.net/play/sonic-advance-3/) · [Tracking issue #295](https://github.com/NahuelGenchi/dreamports/issues/295) · [All Dreamports](../../docs/STATUS.md)
 
 <!-- /dreamports-status -->

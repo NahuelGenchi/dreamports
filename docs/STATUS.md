@@ -10,14 +10,14 @@ Both numbers are of the game's version in C, the language every Dreamport is wri
 
 | Game | Console | Code ported | Gameplay proven | Lead | Try it |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| [Ghosts'n Goblins](../games/ghosts-n-goblins/c/) | NES | [48.08%](../games/ghosts-n-goblins/README.md) | [42.86%, 6 of 14 parts](../docs/progress/ghosts-n-goblins-c.svg) | [klaudito70](https://github.com/klaudito70) | [▶&nbsp;Play](https://dreamports.net/play/ghosts-n-goblins/) |
-| [Sonic Battle](../games/sonic-battle/c/) | Game Boy Advance | [31.27%](../games/sonic-battle/README.md) | [9.12%, 7 of 20 parts](../docs/progress/sonic-battle-c.svg) | [NahuelGenchi](https://github.com/NahuelGenchi) | [▶&nbsp;Play](https://dreamports.net/play/sonic-battle/) |
-| [Sonic Advance](../games/sonic-advance/c/) | Game Boy Advance | [24.11%](../games/sonic-advance/README.md) | [13.01%, 8 of 40 parts](../docs/progress/sonic-advance-c.svg) | [NahuelGenchi](https://github.com/NahuelGenchi) | [▶&nbsp;Play](https://dreamports.net/play/sonic-advance/) |
-| [Mega Man](../games/mega-man/c/) | NES | [2.32%](../games/mega-man/README.md) | [7.69%, 1 of 13 parts](../docs/progress/mega-man-c.svg) | [NahuelGenchi](https://github.com/NahuelGenchi) | [▶&nbsp;Play](https://dreamports.net/play/mega-man/) |
-| [The Sims](../games/the-sims/c/) | PlayStation 2 | [0.52%](../games/the-sims/README.md) | [0%, 0 of 13 parts](../docs/progress/the-sims-c.svg) | [SofiaGenchi](https://github.com/SofiaGenchi) | [▶&nbsp;Play](https://dreamports.net/play/the-sims/) |
-| [Sonic Advance 3](../games/sonic-advance-3/c/) | Game Boy Advance | [0.46%](../games/sonic-advance-3/README.md) | [0.56%, 1 of 67 parts](../docs/progress/sonic-advance-3-c.svg) | [NahuelGenchi](https://github.com/NahuelGenchi) | [▶&nbsp;Play](https://dreamports.net/play/sonic-advance-3/) |
-| [Crash Bandicoot Purple: Ripto's Rampage](../games/crash-bandicoot-purple/c/) | Game Boy Advance | [0%](../games/crash-bandicoot-purple/README.md) | [0%, 0 of 24 parts](../docs/progress/crash-bandicoot-purple-c.svg) | [NahuelGenchi](https://github.com/NahuelGenchi) | [▶&nbsp;Play](https://dreamports.net/play/crash-bandicoot-purple/) |
-| [Sonic Advance 2](../games/sonic-advance-2/c/) | Game Boy Advance | [0%](../games/sonic-advance-2/README.md) | [0%, 0 of 44 parts](../docs/progress/sonic-advance-2-c.svg) | [NahuelGenchi](https://github.com/NahuelGenchi) | [▶&nbsp;Play](https://dreamports.net/play/sonic-advance-2/) |
+| [Ghosts'n Goblins](../games/ghosts-n-goblins/c/) | NES | [48.08%](../games/ghosts-n-goblins/README.md) | [42.86%, 6 of 14 parts](../docs/progress/ghosts-n-goblins-c.svg) | klaudito70 | [▶&nbsp;Play](https://dreamports.net/play/ghosts-n-goblins/) |
+| [Sonic Battle](../games/sonic-battle/c/) | Game Boy Advance | [31.27%](../games/sonic-battle/README.md) | [9.12%, 7 of 20 parts](../docs/progress/sonic-battle-c.svg) | NahuelGenchi | [▶&nbsp;Play](https://dreamports.net/play/sonic-battle/) |
+| [Sonic Advance](../games/sonic-advance/c/) | Game Boy Advance | [24.11%](../games/sonic-advance/README.md) | [13.01%, 8 of 40 parts](../docs/progress/sonic-advance-c.svg) | NahuelGenchi | [▶&nbsp;Play](https://dreamports.net/play/sonic-advance/) |
+| [Mega Man](../games/mega-man/c/) | NES | [2.32%](../games/mega-man/README.md) | [7.69%, 1 of 13 parts](../docs/progress/mega-man-c.svg) | NahuelGenchi | [▶&nbsp;Play](https://dreamports.net/play/mega-man/) |
+| [The Sims](../games/the-sims/c/) | PlayStation 2 | [0.52%](../games/the-sims/README.md) | [0%, 0 of 13 parts](../docs/progress/the-sims-c.svg) | SofiaGenchi | [▶&nbsp;Play](https://dreamports.net/play/the-sims/) |
+| [Sonic Advance 3](../games/sonic-advance-3/c/) | Game Boy Advance | [0.46%](../games/sonic-advance-3/README.md) | [0.56%, 1 of 67 parts](../docs/progress/sonic-advance-3-c.svg) | NahuelGenchi | [▶&nbsp;Play](https://dreamports.net/play/sonic-advance-3/) |
+| [Crash Bandicoot Purple: Ripto's Rampage](../games/crash-bandicoot-purple/c/) | Game Boy Advance | [0%](../games/crash-bandicoot-purple/README.md) | [0%, 0 of 24 parts](../docs/progress/crash-bandicoot-purple-c.svg) | NahuelGenchi | [▶&nbsp;Play](https://dreamports.net/play/crash-bandicoot-purple/) |
+| [Sonic Advance 2](../games/sonic-advance-2/c/) | Game Boy Advance | [0%](../games/sonic-advance-2/README.md) | [0%, 0 of 44 parts](../docs/progress/sonic-advance-2-c.svg) | NahuelGenchi | [▶&nbsp;Play](https://dreamports.net/play/sonic-advance-2/) |
 
 <!-- End of the table of Dreamports. -->
 
@@ -35,7 +35,7 @@ Some code is in many games of a console without any of them having written it: t
 
 ## Kits
 
-Every Dreamport is made on its console's kit, what all the games of one console share, such as drawing, sound and controls. A kit is made a task at a time, as a game is, and grows by what a game needs, so anyone can take a piece of one ([A console's kit](TEAMS.md#a-consoles-kit)). How far each console's tools and kit have got is in [Other consoles](CONSOLES.md#how-far-each-console-has-got).
+Every Dreamport is made on its console's kit, what all the games of one console share, such as drawing, sound and controls. A kit is made a task at a time, as a game is, and grows by what a game needs, so anyone can take a piece of one (run `npm run dp -- kit <console>` on any host; [A console's kit](TEAMS.md#a-consoles-kit)). How far each console's tools and kit have got is in [Other consoles](CONSOLES.md#how-far-each-console-has-got).
 
 <!-- The proof tools write this table from kit/: npm run dp -- kit --write. -->
 
