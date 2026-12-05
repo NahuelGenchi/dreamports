@@ -2,7 +2,7 @@
 // Uses local `rad` CLI collaborative objects (COBs) — issues and patches stored inside Git and replicated P2P,
 // with zero central servers, zero Cloudflare, and zero hosting cost.
 
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -142,7 +142,14 @@ export function parseRadPatchList(raw, webBase = null) {
   return patches;
 }
 
-export function createRadicleDriver(tier, { exec = defaultExec, cwd = REPO } = {}) {
+function defaultGitExec(args, { cwd = REPO } = {}) {
+  const res = spawnSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 << 20 });
+  const combined = `${res.stdout ?? ''}\n${res.stderr ?? ''}`.trim();
+  if (res.status !== 0) throw new Error(combined || `git ${args[0]} failed with status ${res.status}`);
+  return combined;
+}
+
+export function createRadicleDriver(tier, { exec = defaultExec, gitExec = defaultGitExec, cwd = REPO } = {}) {
   const rid = tier.rid ?? null;
   const seed = tier.seed || 'iris.radicle.xyz';
   const web = tier.web ? tier.web.replace(/\/$/, '') : (rid ? `https://app.radicle.xyz/nodes/${seed}/${rid}` : null);
@@ -218,7 +225,7 @@ export function createRadicleDriver(tier, { exec = defaultExec, cwd = REPO } = {
       }
       const uniqueLabels = [...new Set(allLabels)];
       const args = ['issue', 'open', '--title', title, '--description', fullBody, '--no-announce'];
-      if (uniqueLabels.length) args.push('--labels', uniqueLabels.join(','));
+      for (const label of uniqueLabels) args.push('--labels', label);
       const out = runRad(args);
       const id = /([0-9a-f]{7,40})/i.exec(out)?.[1] ?? out;
       return {
@@ -301,11 +308,11 @@ export function createRadicleDriver(tier, { exec = defaultExec, cwd = REPO } = {
     },
 
     createProposal({ title, body = '', head = 'HEAD' }) {
-      const out = execFileSync('git', [
+      const out = gitExec([
         'push', tier.remote || 'rad', `${head}:refs/patches`,
         '-o', `patch.message=${title}\n\n${body}`.trim(),
-      ], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
-      const id = /([0-9a-f]{7,40})/i.exec(out)?.[1] ?? 'patch';
+      ], { cwd });
+      const id = /patch\s+([0-9a-f]{7,40})/i.exec(out)?.[1] ?? /([0-9a-f]{7,40})/i.exec(out)?.[1] ?? 'patch';
       return { id, number: id, title, body, state: 'open', draft: false, html_url: web ? `${web}/patches/${id}` : null };
     },
 
