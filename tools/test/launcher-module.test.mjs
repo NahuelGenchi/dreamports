@@ -31,8 +31,8 @@ function buildTestLoader(dir) {
   return out;
 }
 
-test('gameModuleMeta extracts required/optional copies and extras cleanly without forge lock-in', () => {
-  const meta = gameModuleMeta(join(REPO, 'games', 'sonic-advance'));
+test('gameModuleMeta extracts required/optional copies and extras cleanly without forge lock-in', async () => {
+  const meta = await gameModuleMeta(join(REPO, 'games', 'sonic-advance'));
   assert.equal(meta.gameId, 'sonic-advance');
   assert.equal(meta.title, 'Sonic Advance Dreamport');
   assert.equal(meta.consoleId, 'gba');

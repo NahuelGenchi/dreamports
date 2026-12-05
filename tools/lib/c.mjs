@@ -18,7 +18,6 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parse as parseYaml } from 'yaml';
 import { CONSOLES } from '../../kit/consoles.js';
 import { LOCAL, REPO } from './paths.mjs';
 import { librariesFile, versionLibraries } from './libraries.mjs';
@@ -822,19 +821,21 @@ function findGameFile(folder, name) {
   return null;
 }
 
-function readEntryFrontMatter(file) {
+async function readEntryFrontMatter(file) {
   if (!file || !existsSync(file)) return {};
   const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(readFileSync(file, 'utf8'));
-  return match ? (parseYaml(match[1]) ?? {}) : {};
+  if (!match) return {};
+  const { parse } = await import('yaml');
+  return parse(match[1]) ?? {};
 }
 
 /** Module metadata derived from a Dreamport folder's console, `proof/original.json`, and `entry.md`. */
-export function gameModuleMeta(folder) {
+export async function gameModuleMeta(folder) {
   const consoleId = consoleOfFolder(folder), machine = CONSOLES[consoleId];
   const originalFile = findGameFile(folder, join('proof', 'original.json'));
   const original = originalFile ? JSON.parse(readFileSync(originalFile, 'utf8')) : {};
   const entryFile = findGameFile(folder, 'entry.md');
-  const entry = readEntryFrontMatter(entryFile);
+  const entry = await readEntryFrontMatter(entryFile);
   const gameId = entryFile ? basename(dirname(entryFile)) : basename(folder);
   const copies = [{
     id: 'main',
@@ -1015,7 +1016,7 @@ export async function buildModule(sources, out, { folders, computerFlags = [], m
 export async function buildGameModule(folder, out, { way = null, meta = null, target = null } = {}) {
   const parts = await partsOf(folder), chosen = way ?? (parts.twins || FROM_MODULE.includes(parts.kit.id) ? 'module' : 'direct');
   const hasExtraSet = chosen === 'direct' && parts.own.some(file => /\bdp_extra_set\s*\(/.test(readFileSync(file, 'utf8')));
-  const fullMeta = { ...gameModuleMeta(folder), hasExtraSet, ...(meta ?? {}) };
+  const fullMeta = { ...(await gameModuleMeta(folder)), hasExtraSet, ...(meta ?? {}) };
   if (chosen === 'module') return buildModule(parts.kit.launcherHost.module, out, { ...parts.kit, module: await buildGame(folder), meta: fullMeta, target });
   const defines = parts.flags.filter(flag => flag.startsWith('-D'));
   return buildModule([...parts.own, ...parts.libraries.flatMap(library => library.files), ...parts.kit.launcherHost.direct], out, { ...parts.kit, folders: parts.folders, computerFlags: [...(parts.kit.computerFlags ?? []), ...defines], meta: fullMeta, target });
