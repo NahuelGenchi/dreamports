@@ -4,7 +4,7 @@
 // build, a branch of their fork that gathers the team's finished pieces.
 
 import { UPSTREAM, api } from './github.mjs';
-import { createForge, loadForgeConfig } from './forge.mjs';
+import { createForge, loadForgeConfig, resolveLiveForge } from './forge.mjs';
 import { effectiveAssignees } from '../../src/lib/claims-state.mjs';
 import { holdsTasks, inReview, languageOfIssue, piecesUnderNow } from '../../src/lib/pieces.mjs';
 
@@ -51,22 +51,38 @@ export function portablePiecesOf(issues, game, commentsByIssue = null, opts = {}
  * The repository's open issues as claims: for each game claimed with a New Dreamport issue, the first one, and each
  * game's issue and its pieces. Works on GitHub (with or without sub-issues), Codeberg (Forgejo), and Radicle P2P.
  */
-export function readClaims(repository = UPSTREAM, { forge = null } = {}) {
-  const activeForge = forge ?? (process.env.DREAMPORTS_FORGE || loadForgeConfig().active !== 'github' ? createForge() : null);
-  const usePortable = Boolean(activeForge && !activeForge.supportsSubIssues);
+export function readClaims(repository = UPSTREAM, { forge = null, live = true, resolveForge = resolveLiveForge } = {}) {
+  let activeForge = forge ?? (process.env.DREAMPORTS_FORGE || loadForgeConfig().active !== 'github' ? createForge() : null);
+  const usePortable = () => Boolean(activeForge && !activeForge.supportsSubIssues);
   let loaded = null;
+  const fallbackOnGithubError = error => {
+    if (!live || activeForge || repository !== UPSTREAM || process.env.DREAMPORTS_GH) throw error;
+    try {
+      const liveResolved = resolveForge({ mode: 'read' });
+      if (!liveResolved || liveResolved.tier === 'github') throw error;
+      activeForge = liveResolved.forge;
+      return activeForge;
+    } catch {
+      throw error;
+    }
+  };
   const loadIssues = () => {
     if (loaded) return loaded;
     let issues;
     if (activeForge) {
       issues = activeForge.listIssues({ state: 'open' });
     } else {
-      issues = [];
-      for (let page = 1; ; page++) {
-        const batch = api(`repos/${repository}/issues?state=open&per_page=100&page=${page}`);
-        if (!batch) throw new Error(`${repository} isn't on GitHub, or its issues are switched off.`);
-        issues.push(...batch.filter(i => !i.pull_request));
-        if (batch.length < 100) break;
+      try {
+        issues = [];
+        for (let page = 1; ; page++) {
+          const batch = api(`repos/${repository}/issues?state=open&per_page=100&page=${page}`);
+          if (!batch) throw new Error(`${repository} isn't on GitHub, or its issues are switched off.`);
+          issues.push(...batch.filter(i => !i.pull_request));
+          if (batch.length < 100) break;
+        }
+      } catch (error) {
+        fallbackOnGithubError(error);
+        issues = activeForge.listIssues({ state: 'open' });
       }
     }
     issues.sort((a, b) => (typeof a.number === 'number' && typeof b.number === 'number' ? a.number - b.number : String(a.id ?? a.number).localeCompare(String(b.id ?? b.number))));
@@ -88,16 +104,22 @@ export function readClaims(repository = UPSTREAM, { forge = null } = {}) {
   const gameIssueOf = (game, entry) => {
     if (!homes.has(game)) {
       const number = entry?.issue;
-      const named = !usePortable && Number.isInteger(number)
-        ? loaded?.issues.find(i => i.number === number) ?? (activeForge ? activeForge.getIssue(number) : api(`repos/${repository}/issues/${number}`))
-        : null;
+      let named = null;
+      if (!usePortable() && Number.isInteger(number)) {
+        try {
+          named = loaded?.issues.find(i => i.number === number) ?? (activeForge ? activeForge.getIssue(number) : api(`repos/${repository}/issues/${number}`));
+        } catch (error) {
+          fallbackOnGithubError(error);
+          named = null;
+        }
+      }
       homes.set(game, named && !named.pull_request && isNewDreamport(named) && folderIn(named) === game ? named : loadIssues().leads.get(game) ?? null);
     }
     return homes.get(game);
   };
   return {
-    repository: activeForge ? activeForge.repo : repository,
-    forge: activeForge,
+    get repository() { return activeForge ? activeForge.repo : repository; },
+    get forge() { return activeForge; },
     /** The New Dreamport issue of each game claimed with one: Map(game → issue). */
     get leads() { return loadIssues().leads; },
     gameIssueOf,
@@ -106,7 +128,7 @@ export function readClaims(repository = UPSTREAM, { forge = null } = {}) {
      * on Codeberg and Radicle discovers tasks directly by game label + `### Game folder` without needing sub-issues.
      */
     piecesOf: (game, entry) => {
-      if (usePortable) {
+      if (usePortable()) {
         if (!pieces.has(game)) {
           const all = activeForge.listIssues({ state: 'all', labels: [game] });
           const commentsFor = issue => (issue.state === 'open' && !(issue.assignees ?? []).length ? activeForge.listComments(issue.id ?? issue.number) : []);
@@ -115,6 +137,12 @@ export function readClaims(repository = UPSTREAM, { forge = null } = {}) {
         return pieces.get(game);
       }
       const home = gameIssueOf(game, entry);
+      if (usePortable()) return pieces.has(game) ? pieces.get(game) : (() => {
+        const all = activeForge.listIssues({ state: 'all', labels: [game] });
+        const commentsFor = issue => (issue.state === 'open' && !(issue.assignees ?? []).length ? activeForge.listComments(issue.id ?? issue.number) : []);
+        pieces.set(game, portablePiecesOf(all, game, commentsFor));
+        return pieces.get(game);
+      })();
       if (!home) return [];
       if (!pieces.has(home.number)) {
         const under = issue => {
@@ -131,9 +159,9 @@ export function readClaims(repository = UPSTREAM, { forge = null } = {}) {
     },
     /** The issue under a game's issue that holds its tasks in `language`, such as 'c', or null while it has none. */
     languageIssueOf: (game, entry, language) => {
-      if (usePortable) return null;
+      if (usePortable()) return null;
       const home = gameIssueOf(game, entry);
-      if (!home) return null;
+      if (usePortable() || !home) return null;
       for (let page = 1; ; page++) {
         const batch = api(`repos/${repository}/issues/${home.number}/sub_issues?per_page=100&page=${page}`) ?? [];
         const found = batch.find(i => languageOfIssue(i) === language);

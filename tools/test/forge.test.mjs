@@ -6,7 +6,17 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { LOCAL } from '../lib/paths.mjs';
-import { createForge, issuesSearchUrlFor, loadForgeConfig, readWithFallback } from '../lib/forge.mjs';
+import {
+  DEFAULT_FORGE_CONFIG,
+  createForge,
+  issuesSearchUrlFor,
+  loadForgeConfig,
+  probeTier,
+  readWithFallback,
+  reconcileMainTips,
+  resolveLiveForge,
+  tierGitTarget,
+} from '../lib/forge.mjs';
 import { createForgejoDriver } from '../lib/forge/forgejo.mjs';
 import { createRadicleDriver, milestoneLabel } from '../lib/forge/radicle.mjs';
 import { portablePiecesOf } from '../lib/claims.mjs';
@@ -207,4 +217,106 @@ test('exportForge, restoreForge, and applyFailover round-trip cleanly without mu
   assert.equal(JSON.parse(readFileSync(join(fdir, 'forge.json'), 'utf8')).active, 'codeberg');
   assert.match(readFileSync(join(fdir, 'public/_redirects'), 'utf8'), /https:\/\/codeberg\.org\/dreamports\/dreamports/);
   assert.match(readFileSync(join(fdir, 'README.md'), 'utf8'), /https:\/\/codeberg\.org\/dreamports\/dreamports\/issues\?state=open&labels=kit-gba/);
+});
+
+test('probeTier distinguishes read-only Codeberg mirror from write-enabled failover and live Radicle P2P', () => {
+  const ghTier = DEFAULT_FORGE_CONFIG.tiers[0];
+  const cbTier = DEFAULT_FORGE_CONFIG.tiers[1];
+  const radTier = { ...DEFAULT_FORGE_CONFIG.tiers[2], rid: 'rad:z4RM3Dzp3YbfKwRXg2Y98cVrXn13P' };
+
+  const ghDown = probeTier(ghTier, {
+    existingRemotes: ['origin'],
+    httpJson: () => ({ ok: false, status: 503, data: null, error: 'HTTP 503' }),
+    lsRemote: () => null,
+  });
+  assert.equal(ghDown.reachable, false);
+  assert.equal(ghDown.writable, false);
+
+  const cbReadOnly = probeTier(cbTier, {
+    existingRemotes: ['origin'],
+    httpJson: () => ({ ok: true, status: 200, data: { has_issues: false, has_pull_requests: false, archived: false }, error: null }),
+    lsRemote: () => 'a'.repeat(40),
+  });
+  assert.equal(cbReadOnly.reachable, true);
+  assert.equal(cbReadOnly.hasIssues, false);
+  assert.equal(cbReadOnly.writable, false);
+  assert.match(cbReadOnly.reason, /read-only mirror/);
+
+  const cbWritable = probeTier(cbTier, {
+    existingRemotes: ['codeberg'],
+    httpJson: () => ({ ok: true, status: 200, data: { has_issues: true, has_pull_requests: true, archived: false }, error: null }),
+    lsRemote: () => 'a'.repeat(40),
+  });
+  assert.equal(cbWritable.reachable, true);
+  assert.equal(cbWritable.writable, true);
+
+  const radLive = probeTier(radTier, {
+    existingRemotes: ['rad'],
+    radStorageMain: () => 'b'.repeat(40),
+    radIdentity: () => true,
+  });
+  assert.equal(radLive.reachable, true);
+  assert.equal(radLive.writable, true);
+  assert.equal(radLive.mainSha, 'b'.repeat(40));
+});
+
+test('resolveLiveForge follows GitHub -> Codeberg -> Radicle and skips read-only Codeberg for writes', () => {
+  const dir = join(root, 'live-forge-dir');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'forge.json'), JSON.stringify({
+    ...DEFAULT_FORGE_CONFIG,
+    tiers: DEFAULT_FORGE_CONFIG.tiers.map(t => (t.id === 'radicle' ? { ...t, rid: 'rad:z4RM3Dzp3YbfKwRXg2Y98cVrXn13P' } : t)),
+  }, null, 2));
+
+  const probeReadOnlyCb = tier => ({
+    github: { id: 'github', driver: 'github', reachable: false, hasIssues: false, writable: false, mainSha: null, reason: 'HTTP 503' },
+    codeberg: { id: 'codeberg', driver: 'forgejo', reachable: true, hasIssues: false, writable: false, mainSha: 'a'.repeat(40), reason: 'read-only mirror' },
+    radicle: { id: 'radicle', driver: 'radicle', reachable: true, hasIssues: true, writable: true, mainSha: 'a'.repeat(40), reason: 'live (P2P)' },
+  }[tier.id]);
+
+  const gitPick = resolveLiveForge({ folder: dir, mode: 'git', probe: probeReadOnlyCb });
+  assert.equal(gitPick.tier, 'codeberg');
+  assert.equal(gitPick.fellBack, true);
+
+  const writePick = resolveLiveForge({ folder: dir, mode: 'write', probe: probeReadOnlyCb });
+  assert.equal(writePick.tier, 'radicle');
+  assert.equal(writePick.fellBack, true);
+
+  const probeActiveCb = tier => ({
+    github: { id: 'github', driver: 'github', reachable: false, hasIssues: false, writable: false, mainSha: null, reason: 'HTTP 503' },
+    codeberg: { id: 'codeberg', driver: 'forgejo', reachable: true, hasIssues: true, writable: true, mainSha: 'b'.repeat(40), reason: 'live' },
+    radicle: { id: 'radicle', driver: 'radicle', reachable: true, hasIssues: true, writable: true, mainSha: 'a'.repeat(40), reason: 'live (P2P)' },
+  }[tier.id]);
+
+  const cbPick = resolveLiveForge({ folder: dir, mode: 'write', probe: probeActiveCb });
+  assert.equal(cbPick.tier, 'codeberg');
+  assert.equal(cbPick.fellBack, true);
+});
+
+test('tierGitTarget uses local remote when configured and direct forge.json URL otherwise', () => {
+  const cb = DEFAULT_FORGE_CONFIG.tiers[1];
+  const rad = { ...DEFAULT_FORGE_CONFIG.tiers[2], rid: 'rad:z4RM3Dzp3YbfKwRXg2Y98cVrXn13P' };
+  assert.deepEqual(tierGitTarget(cb, ['origin', 'codeberg']), { target: 'codeberg', refName: 'codeberg', configured: true });
+  assert.deepEqual(tierGitTarget(cb, ['origin']), { target: 'https://codeberg.org/dreamports/dreamports.git', refName: 'codeberg', configured: false });
+  assert.deepEqual(tierGitTarget(rad, ['origin']), { target: 'rad://z4RM3Dzp3YbfKwRXg2Y98cVrXn13P', refName: 'rad', configured: false });
+});
+
+test('reconcileMainTips fast-forwards recovering providers and refuses to force-push on divergence', () => {
+  const linear = new Set(['v1->v2', 'v2->v3', 'v1->v3']);
+  const isAnc = (a, b) => a === b || linear.has(`${a}->${b}`);
+
+  const synced = reconcileMainTips([{ id: 'github', sha: 'v2' }, { id: 'codeberg', sha: 'v2' }, { id: 'radicle', sha: 'v2' }], isAnc);
+  assert.equal(synced.state, 'synced');
+  assert.equal(synced.winner.sha, 'v2');
+
+  const recover = reconcileMainTips([{ id: 'github', sha: 'v1' }, { id: 'codeberg', sha: 'v3' }, { id: 'radicle', sha: 'v2' }], isAnc);
+  assert.equal(recover.state, 'fast-forward');
+  assert.equal(recover.winner.id, 'codeberg');
+  assert.equal(recover.winner.sha, 'v3');
+  assert.deepEqual(recover.behind.map(b => b.id), ['github', 'radicle']);
+
+  const div = reconcileMainTips([{ id: 'github', sha: 'v2' }, { id: 'codeberg', sha: 'sideB' }], isAnc);
+  assert.equal(div.state, 'diverged');
+  assert.equal(div.a.id, 'github');
+  assert.equal(div.b.id, 'codeberg');
 });
