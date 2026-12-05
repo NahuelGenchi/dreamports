@@ -47,9 +47,13 @@ git config --local alias.sync-mirrors '!f() { git fetch origin main && git push 
 - **Tasks and console kits (`tools/lib/forge.mjs`, `tools/lib/claims.mjs`, `tools/kit.mjs`)** discover a game's tasks by label and `### Game folder` without needing GitHub Sub-issues, and `src/lib/claims-state.mjs` resolves `/claim` and `/release` comments deterministically (14-day expiry, 7 days for foundations) with no bot or server required.
 - **Milestones on Radicle** are stored as `milestone:<slug>` labels and a `Milestone:` line so grouping stays consistent across all three tiers.
 
-## Backing up tracker metadata and failing over
+## Mirroring issues, pull requests, and failing over
 
-Git mirrors copy code and history, while issues, comments, labels, milestones and pull requests live in the active forge. Back them up locally at any time (never commit the backup file):
+Git mirrors copy code and history, while issues, comments, labels, and pull requests can also be mirrored 1:1 across GitHub, Codeberg, and Radicle:
+
+- **Codeberg (24/7 via GitHub Actions)**: for true 1:1 historical issue and merged PR numbers (`#1` onward), run Codeberg's built-in **New Migration -> GitHub** once into `dreamports/dreamports` (checking Issues, Pull Requests, Labels, and Comments), then add a `CODEBERG_TOKEN` secret in GitHub repository Settings → Secrets and variables → Actions. [`.github/workflows/mirror-codeberg.yml`](../.github/workflows/mirror-codeberg.yml) then keeps `main`, tags, new/updated issues, comments, labels, and open pull requests synced to Codeberg 24/7 even when no local computer is on (and skips cleanly while `CODEBERG_TOKEN` is unset or Codeberg Issues are turned off).
+- **Radicle (local signing with TPM2 background sync)**: `npm run dp -- forge mirror --to radicle --all` mirrors all historical and active GitHub issues (with `gh:<N>` labels, comments, and open/closed state) plus live open pull requests as Radicle patches using `--no-announce` batching and a single `rad sync --announce` at the end. Subsequent incremental runs (`npm run dp -- forge mirror --to radicle`) sync only changes since the last checkpoint in `.dreamports/mirror-state-radicle.json` (gitignored), keeping your Radicle signing key strictly on your own machine.
+- **Offline JSON snapshot**: back up the active forge locally at any time (never commit the backup file):
 
 ```bash
 npm run dp -- forge status

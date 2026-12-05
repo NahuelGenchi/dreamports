@@ -110,12 +110,44 @@ export function normalizeRadPatch(item, webBase = null) {
   };
 }
 
+/** Sanitizes a label for Radicle CLI (no spaces or commas). */
+export const sanitizeRadLabel = name => String(name ?? '').trim().replace(/[\s,]+/g, '-').slice(0, 64);
+
+/** Parses `rad patch list` tabular or JSON output into normalized patches. */
+export function parseRadPatchList(raw, webBase = null) {
+  const text = String(raw ?? '').trim();
+  if (!text) return [];
+  if (text.startsWith('[')) return JSON.parse(text).map(p => normalizeRadPatch(p, webBase));
+  const patches = [];
+  for (const line of text.split(/\r?\n/)) {
+    const clean = line.replace(/\x1b\[[0-9;]*m/g, '').trim();
+    const match = /[●○✔✕]\s+([0-9a-f]{7,40})\s+(.+?)(?:\s{2,}|$)/.exec(clean);
+    if (!match) continue;
+    const merged = clean.includes('✔');
+    const archived = clean.includes('✕') || clean.includes('○');
+    patches.push({
+      id: match[1],
+      number: match[1],
+      title: match[2].trim(),
+      body: '',
+      state: merged || archived ? 'closed' : 'open',
+      draft: false,
+      head: null,
+      base: 'main',
+      user: null,
+      merged_at: merged ? new Date().toISOString() : null,
+      html_url: webBase ? `${webBase}/patches/${match[1]}` : null,
+    });
+  }
+  return patches;
+}
+
 export function createRadicleDriver(tier, { exec = defaultExec, cwd = REPO } = {}) {
   const rid = tier.rid ?? null;
   const seed = tier.seed || 'iris.radicle.xyz';
   const web = tier.web ? tier.web.replace(/\/$/, '') : (rid ? `https://app.radicle.xyz/nodes/${seed}/${rid}` : null);
 
-  const runRad = args => exec(args, { cwd });
+  const runRad = args => exec(rid && !args.includes('--repo') && !args.includes('-r') && ['issue', 'patch'].includes(args[0]) ? [...args, '--repo', rid] : args, { cwd });
 
   return {
     id: tier.id || 'radicle',
@@ -177,15 +209,16 @@ export function createRadicleDriver(tier, { exec = defaultExec, cwd = REPO } = {
     },
 
     createIssue({ title, body = '', labels = [], milestone = null }) {
-      const allLabels = [...labels];
+      const allLabels = [...labels].map(sanitizeRadLabel).filter(Boolean);
       let fullBody = body;
       if (milestone) {
         const mLabel = milestoneLabel(milestone);
         if (!allLabels.includes(mLabel)) allLabels.push(mLabel);
         if (!/^Milestone:/im.test(fullBody)) fullBody = `Milestone: ${milestone}\n\n${fullBody}`.trim();
       }
+      const uniqueLabels = [...new Set(allLabels)];
       const args = ['issue', 'open', '--title', title, '--description', fullBody, '--no-announce'];
-      for (const label of allLabels) args.push('--label', label);
+      if (uniqueLabels.length) args.push('--labels', uniqueLabels.join(','));
       const out = runRad(args);
       const id = /([0-9a-f]{7,40})/i.exec(out)?.[1] ?? out;
       return {
@@ -194,20 +227,29 @@ export function createRadicleDriver(tier, { exec = defaultExec, cwd = REPO } = {
         title,
         body: fullBody,
         state: 'open',
-        labels: allLabels.map(name => ({ name, description: null })),
+        labels: uniqueLabels.map(name => ({ name, description: null })),
         assignees: [],
         milestone: milestone ? { number: milestone, title: milestone } : null,
         html_url: web ? `${web}/issues/${id}` : null,
       };
     },
 
-    updateIssue(id, { state, labels } = {}) {
-      if (state === 'closed') runRad(['issue', 'state', String(id), '--closed']);
-      else if (state === 'open') runRad(['issue', 'state', String(id), '--open']);
-      if (Array.isArray(labels) && labels.length) {
-        const args = ['issue', 'label', String(id)];
-        for (const label of labels) args.push('--add', label);
+    updateIssue(id, { title, body, state, labels } = {}) {
+      if (title !== undefined || body !== undefined) {
+        const args = ['issue', 'edit', String(id), '--no-announce'];
+        if (title !== undefined) args.push('--title', title);
+        if (body !== undefined) args.push('--description', body);
         runRad(args);
+      }
+      if (state === 'closed') runRad(['issue', 'state', String(id), '--closed', '--no-announce']);
+      else if (state === 'open') runRad(['issue', 'state', String(id), '--open', '--no-announce']);
+      if (Array.isArray(labels) && labels.length) {
+        const clean = [...new Set(labels.map(sanitizeRadLabel).filter(Boolean))];
+        if (clean.length) {
+          const args = ['issue', 'label', String(id), '--no-announce'];
+          for (const label of clean) args.push('--add', label);
+          runRad(args);
+        }
       }
       return this.getIssue(id);
     },
@@ -227,7 +269,7 @@ export function createRadicleDriver(tier, { exec = defaultExec, cwd = REPO } = {
     },
 
     addComment(id, body) {
-      const out = runRad(['issue', 'comment', String(id), '--message', body]);
+      const out = runRad(['issue', 'comment', String(id), '--message', body, '--no-announce']);
       return { id: String(Date.now()), body, user: { login: this.signedInAs() }, created_at: new Date().toISOString(), raw: out };
     },
 
@@ -255,8 +297,7 @@ export function createRadicleDriver(tier, { exec = defaultExec, cwd = REPO } = {
       else if (state === 'closed') args.push('--merged');
       else args.push('--open');
       const raw = runRad(args);
-      if (raw.startsWith('[')) return JSON.parse(raw).map(p => normalizeRadPatch(p, web));
-      return [];
+      return parseRadPatchList(raw, web);
     },
 
     createProposal({ title, body = '', head = 'HEAD' }) {
@@ -268,8 +309,16 @@ export function createRadicleDriver(tier, { exec = defaultExec, cwd = REPO } = {
       return { id, number: id, title, body, state: 'open', draft: false, html_url: web ? `${web}/patches/${id}` : null };
     },
 
+    archiveProposal(id) {
+      return runRad(['patch', 'archive', String(id), '--no-announce']);
+    },
+
+    commentProposal(id, body) {
+      return runRad(['patch', 'comment', String(id), '--message', body, '--no-announce']);
+    },
+
     sync() {
-      return runRad(['sync', '--announce']);
+      return runRad(['sync', '--announce', '--replicas', '1', '--timeout', '30s']);
     },
 
     // Radicle needs no external raw image server; maps live inside the repo at docs/STATUS.md.

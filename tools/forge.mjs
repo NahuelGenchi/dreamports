@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { LOCAL, REPO } from './lib/paths.mjs';
 import { FORGE_FILE, createForge, loadForgeConfig, probeAllTiers, reconcileMainTips, resolveLiveForge, tierOf } from './lib/forge.mjs';
+import { createGitHubRestSource, mirrorToCodeberg, mirrorToRadicle } from './lib/mirror-sync.mjs';
 import { radBinary } from './lib/forge/radicle.mjs';
 import { resolveClaim } from '../src/lib/claims-state.mjs';
 import { writeTables } from './kit.mjs';
@@ -16,6 +17,7 @@ const USAGE = [
   '  npm run dp -- forge status',
   '  npm run dp -- forge probe',
   '  npm run dp -- forge sync [--yes]',
+  '  npm run dp -- forge mirror --to <codeberg|radicle> [--all] [--since <ISO>] [--issue <N>] [--pr <N>] [--only issues|prs|all] [--open-only] [--limit <N>] [--dry-run] [--no-announce]',
   '  npm run dp -- forge issue --title "<title>" (--body "<text>" | --body-file <file>) [--label <l> ...] [--milestone <m>] [--tier <id>]',
   '  npm run dp -- forge submit --title "<title>" (--body "<text>" | --body-file <file>) [--base <branch>] [--head <branch>] [--tier <id>]',
   '  npm run dp -- forge readme [--commit] [--push]',
@@ -310,6 +312,43 @@ export async function run(args, { folder = REPO, log = console.log } = {}) {
     if (rest.some(a => a !== '--yes')) throw new Error(USAGE);
     const result = syncTiers({ folder, yes, log });
     return result.failed.length ? 1 : 0;
+  }
+  if (command === 'mirror') {
+    let to = null, since = null, issueNumber = null, prNumber = null, only = 'all', limit = null, repo = null, stateFile = null;
+    let all = false, openOnly = false, dryRun = false, announce = true;
+    for (let i = 0; i < rest.length; i++) {
+      if (rest[i] === '--to') to = rest[++i];
+      else if (rest[i] === '--since') since = rest[++i];
+      else if (rest[i] === '--issue') issueNumber = Number(rest[++i]);
+      else if (rest[i] === '--pr') prNumber = Number(rest[++i]);
+      else if (rest[i] === '--only') only = rest[++i];
+      else if (rest[i] === '--limit') limit = Number(rest[++i]);
+      else if (rest[i] === '--repo') repo = rest[++i];
+      else if (rest[i] === '--state-file') stateFile = rest[++i];
+      else if (rest[i] === '--all') all = true;
+      else if (rest[i] === '--open-only') openOnly = true;
+      else if (rest[i] === '--dry-run') dryRun = true;
+      else if (rest[i] === '--no-announce') announce = false;
+      else throw new Error(USAGE);
+    }
+    if (!['codeberg', 'radicle'].includes(to) || !['all', 'issues', 'prs'].includes(only)) throw new Error(USAGE);
+    const config = loadForgeConfig(folder);
+    const ghTier = tierOf(config, 'github');
+    const source = createGitHubRestSource({ repo: repo || ghTier.repo });
+    const target = createForge({ folder, tier: to });
+    const stats = to === 'codeberg'
+      ? await mirrorToCodeberg({
+        source, target, issueNumber, prNumber, since, only, openOnly, limit, dryRun, folder,
+        targetPushUrl: process.env.CODEBERG_PUSH_URL || null,
+        log,
+      })
+      : await mirrorToRadicle({
+        source, target, issueNumber, prNumber, since, all, only, openOnly, limit, dryRun, announce, folder,
+        ...(stateFile ? { stateFile } : {}),
+        log,
+      });
+    log(`Mirror to ${to}${dryRun ? ' (dry run)' : ''}: +${stats.issuesCreated} issues, ~${stats.issuesUpdated} updated, +${stats.commentsAdded} comments, +${stats.prsCreated} PRs/patches, ~${stats.prsUpdated} updated, -${stats.prsClosed ?? stats.prsArchived ?? 0} closed/archived.`);
+    return 0;
   }
   if (command === 'issue') {
     let title = null, body = null, bodyFile = null, milestone = null, tier = null;
