@@ -32,8 +32,10 @@ permissions:
   issues: read
   pull-requests: read
 
+# Keep Git pushes (`main` + tags) in their own concurrency group so simultaneous merge
+# events (`pull_request` closed + `push` + `issues` closed) never cancel the instant Git push.
 concurrency:
-  group: mirror-codeberg
+  group: ${{ github.event_name == 'push' && 'mirror-codeberg-git' || 'mirror-codeberg-tracker' }}
   cancel-in-progress: false
 
 jobs:
