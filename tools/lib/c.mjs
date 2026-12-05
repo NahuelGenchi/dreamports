@@ -1038,7 +1038,7 @@ export function buildLauncher(out) {
   const sdl = sdl3Flags();
   if (!sdl) throw new Error('SDL3 (libsdl3-dev) is required to build the launcher: pkg-config could not find sdl3.');
   mkdirSync(dirname(out), { recursive: true });
-  const libs = [...sdl.libs, ...(process.platform === 'linux' ? ['-ldl'] : [])];
+  const libs = [...sdl.libs, '-lm', ...(process.platform === 'linux' ? ['-ldl'] : [])];
   compile([
     ...FLAGS, ...COMPUTER_FLAGS,
     '-I', LAUNCHER_DIR,
@@ -1046,6 +1046,7 @@ export function buildLauncher(out) {
     '-o', out,
     join(LAUNCHER_DIR, 'main.c'),
     join(LAUNCHER_DIR, 'loader.c'),
+    join(LAUNCHER_DIR, 'audio.c'),
     join(LAUNCHER_DIR, 'host', 'sdl3.c'),
     ...libs,
   ]);

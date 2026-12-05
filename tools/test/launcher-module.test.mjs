@@ -254,6 +254,29 @@ void game_sound(float *left, float *right, int count) {
   }
 });
 
+test('pull-based audio ring, dynamic rate resampler, and SPSC concurrency pass cleanly', () => {
+  const work = join(LOCAL, 'tmp', `launcher-audio-${process.pid}`);
+  rmSync(work, { recursive: true, force: true });
+  mkdirSync(work, { recursive: true });
+  try {
+    const out = join(work, process.platform === 'win32' ? 'test_audio.exe' : 'test_audio');
+    const libs = process.platform === 'win32' ? ['-lm'] : ['-lm', '-pthread'];
+    runCompile([
+      '-std=c11', '-O2', '-ffp-contract=off', '-Wall', '-Wextra', '-Wno-unused-parameter',
+      '-I', LAUNCHER_DIR,
+      '-o', out,
+      join(LAUNCHER_DIR, 'test_audio.c'),
+      join(LAUNCHER_DIR, 'audio.c'),
+      ...libs,
+    ]);
+    const res = spawnSync(out, [], { encoding: 'utf8' });
+    assert.equal(res.status, 0, res.stderr || res.stdout);
+    assert.ok(res.stdout.includes('audio tests passed'), res.stdout);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
 test('SDL3 launcher binary runs direct C shared library cleanly with dummy video and audio drivers', async t => {
   const sdl = sdl3Flags();
   if (!sdl) {
@@ -366,6 +389,7 @@ void game_sound(float *left, float *right, int count) {
       lib, copyPath,
       '--headless',
       '--integer-scale',
+      '--volume', '0.5',
       '--frames', '3',
       '--start-point', 'mode=11',
       '--save', savePath,
@@ -381,6 +405,27 @@ void game_sound(float *left, float *right, int count) {
     });
     assert.equal(run.status, 0, run.stderr);
     assert.ok(run.stdout.includes('frames=3 saves=2 failed=0'), run.stdout);
+
+    const mutedRun = spawnSync(launcher, [
+      lib, copyPath,
+      '--headless',
+      '--mute',
+      '--frames', '2',
+    ], {
+      encoding: 'utf8',
+      env: { ...process.env, SDL_VIDEODRIVER: 'dummy', SDL_AUDIODRIVER: 'dummy' },
+    });
+    assert.equal(mutedRun.status, 0, mutedRun.stderr);
+
+    const badVol = spawnSync(launcher, [
+      lib, copyPath,
+      '--headless',
+      '--volume', '3.0',
+    ], {
+      encoding: 'utf8',
+      env: { ...process.env, SDL_VIDEODRIVER: 'dummy', SDL_AUDIODRIVER: 'dummy' },
+    });
+    assert.equal(badVol.status, 2);
 
     const sav = readFileSync(savePath);
     assert.equal(sav[0], 0x5A);

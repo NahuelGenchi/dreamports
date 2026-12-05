@@ -35,7 +35,8 @@ struct dp_host {
   int tex_height;
   int integer_scale;
   int headless;
-  int sound_rate;
+  double sound_rate;
+  double output_rate;
 
   int has_touch;
   int touch_x;
@@ -47,9 +48,25 @@ struct dp_host {
   int has_stick_buttons;
   button_map buttons[MAX_MAPPED_BUTTONS];
 
-  float *interleaved;
-  int interleaved_frames;
+  dp_audio audio_ring;
+  int audio_ready;
 };
+
+static void SDLCALL sdl3_audio_callback(void *userdata, SDL_AudioStream *stream, int additional_amount, int total_amount) {
+  (void)total_amount;
+  dp_host *host = (dp_host *)userdata;
+  if (!host || !host->audio_ready || additional_amount <= 0) return;
+
+  const int frame_bytes = 2 * (int)sizeof(float);
+  int remaining = (additional_amount + frame_bytes - 1) / frame_bytes;
+  float chunk[512 * 2];
+  while (remaining > 0) {
+    int want = remaining > 512 ? 512 : remaining;
+    dp_audio_pull(&host->audio_ring, chunk, want);
+    SDL_PutAudioStreamData(stream, chunk, want * frame_bytes);
+    remaining -= want;
+  }
+}
 
 static const SDL_Scancode FACE_KEYS[] = {
   SDL_SCANCODE_Z, SDL_SCANCODE_X, SDL_SCANCODE_A, SDL_SCANCODE_S,
@@ -226,7 +243,7 @@ dp_host *dp_host_open(const dp_host_config *config, char *error_buf, size_t erro
 
   host->integer_scale = config->integer_scale ? 1 : 0;
   host->headless = config->headless ? 1 : 0;
-  host->sound_rate = config->sound_rate > 0 ? config->sound_rate : 48000;
+  host->sound_rate = config->sound_rate > 0.0 ? config->sound_rate : 48000.0;
   host->has_touch = config->has_touch ? 1 : 0;
   host->touch_x = config->touch_x;
   host->touch_y = config->touch_y;
@@ -258,11 +275,25 @@ dp_host *dp_host_open(const dp_host_config *config, char *error_buf, size_t erro
     return NULL;
   }
 
+  SDL_AudioSpec hw_spec;
+  SDL_zero(hw_spec);
+  int dev_rate = 48000;
+  if (SDL_GetAudioDeviceFormat(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &hw_spec, NULL) && hw_spec.freq > 0) {
+    dev_rate = hw_spec.freq;
+  }
+  host->output_rate = (double)dev_rate;
+  if (!dp_audio_init(&host->audio_ring, host->sound_rate, host->output_rate)) {
+    set_err(error_buf, error_size, "dp_audio_init failed", NULL);
+    dp_host_close(host);
+    return NULL;
+  }
+  host->audio_ready = 1;
+
   SDL_AudioSpec spec;
   spec.format = SDL_AUDIO_F32;
   spec.channels = 2;
-  spec.freq = host->sound_rate;
-  host->audio = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, NULL, NULL);
+  spec.freq = dev_rate;
+  host->audio = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, sdl3_audio_callback, host);
   if (!host->audio) {
     set_err(error_buf, error_size, "SDL_OpenAudioDeviceStream failed", SDL_GetError());
     dp_host_close(host);
@@ -387,27 +418,31 @@ int dp_host_present(dp_host *host, const dp_frame *frame) {
 }
 
 int dp_host_push_audio(dp_host *host, const float *left, const float *right, int count) {
-  if (!host || !host->audio || count < 0) return 0;
+  if (!host || !host->audio_ready || count < 0) return 0;
   if (count == 0) return 1;
   if (!left || !right) return 0;
+  /* Non-blocking SPSC push counts overflow in telemetry rather than failing unthrottled runs. */
+  (void)dp_audio_push(&host->audio_ring, left, right, count);
+  return 1;
+}
 
-  if (count > host->interleaved_frames) {
-    float *grown = (float *)realloc(host->interleaved, (size_t)count * 2u * sizeof(float));
-    if (!grown) return 0;
-    host->interleaved = grown;
-    host->interleaved_frames = count;
-  }
-  for (int i = 0; i < count; i++) {
-    host->interleaved[i * 2] = left[i];
-    host->interleaved[i * 2 + 1] = right[i];
-  }
+void dp_host_set_volume(dp_host *host, float volume) {
+  if (!host || !host->audio_ready) return;
+  dp_audio_set_volume(&host->audio_ring, volume);
+}
 
-  /* Guard interactive backlog from drifting far ahead if video stalls. */
-  int max_bytes = (host->sound_rate / 5) * 2 * (int)sizeof(float);
-  if (!host->headless && SDL_GetAudioStreamQueued(host->audio) > max_bytes) {
-    SDL_ClearAudioStream(host->audio);
+void dp_host_set_muted(dp_host *host, int muted) {
+  if (!host || !host->audio_ready) return;
+  dp_audio_set_muted(&host->audio_ring, muted);
+}
+
+void dp_host_audio_stats(const dp_host *host, dp_audio_stats *out) {
+  if (!out) return;
+  if (!host || !host->audio_ready) {
+    memset(out, 0, sizeof(*out));
+    return;
   }
-  return SDL_PutAudioStreamData(host->audio, host->interleaved, count * 2 * (int)sizeof(float)) ? 1 : 0;
+  dp_audio_get_stats(&host->audio_ring, out);
 }
 
 uint64_t dp_host_now_ns(void) { return SDL_GetTicksNS(); }
@@ -417,10 +452,10 @@ void dp_host_close(dp_host *host) {
   if (host) {
     if (host->gamepad) SDL_CloseGamepad(host->gamepad);
     if (host->audio) SDL_DestroyAudioStream(host->audio);
+    if (host->audio_ready) dp_audio_free(&host->audio_ring);
     if (host->texture) SDL_DestroyTexture(host->texture);
     if (host->renderer) SDL_DestroyRenderer(host->renderer);
     if (host->window) SDL_DestroyWindow(host->window);
-    free(host->interleaved);
     free(host);
   }
   SDL_Quit();
