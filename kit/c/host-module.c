@@ -231,12 +231,13 @@ void dp_sound_output(int rate, int raw) {
 
 // a console whose games come on discs: what the host tells the game of its disc, and gives it of its sectors
 // (host-disc.c, disc.c)
+static uint32_t disc_sector_size = 2352;
 void dp_disc(int kind, uint32_t count, uint32_t second_layer) {
+  disc_sector_size = kind == 1 ? 2352 : 2048;
 #ifdef MODULE_dp_disc
   ENTER()
   MODULE_dp_disc(&game, (uint32_t)kind, count, second_layer);
 #else
-  (void)kind;
   (void)count;
   (void)second_layer;
   unsupported("dp_disc");
@@ -280,8 +281,8 @@ uint32_t dp_disc_wanted_lba(void) {
 uint8_t *dp_disc_buffer(void) {
 #if defined(MODULE_dp_disc_buffer) && defined(MODULE_dp_disc_wanted)
   ENTER(NULL)
-  // room for what's wanted, a CD's whole sectors at most
-  uint64_t bytes = (uint64_t)MODULE_dp_disc_wanted(&game) * 2352;
+  // room for what's wanted, a CD's or a DVD's sectors at most
+  uint64_t bytes = (uint64_t)MODULE_dp_disc_wanted(&game) * disc_sector_size;
   return inside(MODULE_dp_disc_buffer(&game), bytes);
 #else
   unsupported("dp_disc_buffer");
@@ -295,6 +296,43 @@ void dp_disc_have(void) {
   MODULE_dp_disc_have(&game);
 #else
   unsupported("dp_disc_have");
+#endif
+}
+
+// each frame's draw list and sound list, on a console whose kit keeps them (kit/ps2/c/ps2.c, kit/psp/c/psp.c)
+uint32_t dp_draw_list(void) {
+#ifdef MODULE_dp_draw_list
+  ENTER(0)
+  return MODULE_dp_draw_list(&game);
+#else
+  return 0;
+#endif
+}
+
+uint32_t dp_draw_list_count(void) {
+#ifdef MODULE_dp_draw_list_count
+  ENTER(0)
+  return MODULE_dp_draw_list_count(&game);
+#else
+  return 0;
+#endif
+}
+
+uint32_t dp_sound_list(void) {
+#ifdef MODULE_dp_sound_list
+  ENTER(0)
+  return MODULE_dp_sound_list(&game);
+#else
+  return 0;
+#endif
+}
+
+uint32_t dp_sound_list_count(void) {
+#ifdef MODULE_dp_sound_list_count
+  ENTER(0)
+  return MODULE_dp_sound_list_count(&game);
+#else
+  return 0;
 #endif
 }
 
