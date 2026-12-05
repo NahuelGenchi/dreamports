@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { C_BASE, LAUNCHER_DIR, buildModule, buildNative, buildWasm, cKit, sharedLibExt } from '../../lib/c.mjs';
+import { C_BASE, LAUNCHER_DIR, buildLauncher, buildModule, buildNative, buildWasm, cKit, sdl3Flags, sharedLibExt } from '../../lib/c.mjs';
 import { fileSource, openDisc } from '../../lib/read-copy.mjs';
 import { openDisc as openPageDisc } from '../../../kit/copy/disc.js';
 import { startingFiles } from '../../lib/new-game.mjs';
@@ -196,7 +196,7 @@ export async function bothWaysChecks({ work, check, exe }) {
     return out;
   };
 
-  async function bothWays({ what, name, source, kit, machine, cartridge, words, held, forComputer = source, differs = false, disc = null, anySize = false, module = false, pausedBy, touches = null, lists = false, cards = false, sharedModule = false, meta = null }) {
+  async function bothWays({ what, name, source, kit, machine, cartridge, words, held, forComputer = source, differs = false, disc = null, anySize = false, module = false, pausedBy, touches = null, lists = false, cards = false, sharedModule = false, launcherBin = null, meta = null }) {
     const step = machine.sound * (machine.frame[0] / machine.frame[1]);
     if (!disc) writeFileSync(join(work, `${name}.copy`), cartridge);
     writeFileSync(join(work, `${name}-buttons`), `${held.map((buttons, n) => (touches?.[n] ? `${buttons} ${touches[n].x} ${touches[n].y}` : buttons)).join('\n')}\n`);
@@ -207,14 +207,24 @@ export async function bothWaysChecks({ work, check, exe }) {
     rmSync(savFile, { force: true });
     let said;
     if (sharedModule) {
-      const loader = ensureLoader();
       const lib = join(work, `${name}${sharedLibExt()}`);
       await buildModule(
         module ? kit.launcherHost.module : [...kit.launcherHost.direct, forComputer],
         lib,
         { ...kit, ...(module ? { module: computerModule, ...(pausedBy ? { paused: pausedBy } : {}) } : {}), meta },
       );
-      said = execFileSync(loader, ['--run', lib, disc ?? join(work, `${name}.copy`), join(work, `${name}-buttons`), outFile, words, soundFile], { encoding: 'utf8' });
+      if (launcherBin) {
+        said = execFileSync(launcherBin, [
+          lib, disc ?? join(work, `${name}.copy`),
+          '--headless', '--frames', String(held.length),
+          '--buttons', join(work, `${name}-buttons`),
+          '--dump', outFile, '--dump-sound', soundFile,
+          '--start-point', words,
+        ], { encoding: 'utf8', env: { ...process.env, SDL_VIDEODRIVER: 'dummy', SDL_AUDIODRIVER: 'dummy' } });
+      } else {
+        const loader = ensureLoader();
+        said = execFileSync(loader, ['--run', lib, disc ?? join(work, `${name}.copy`), join(work, `${name}-buttons`), outFile, words, soundFile], { encoding: 'utf8' });
+      }
     } else {
       const program = module ? await buildNative(kit.forModule, exe(name), { ...kit, module: computerModule, ...(pausedBy ? { paused: pausedBy } : {}) }) : buildNative([forComputer, ...kit.native], exe(name), kit);
       said = execFileSync(program, [disc ?? join(work, `${name}.copy`), join(work, `${name}-buttons`), outFile, words, soundFile, ...(lists ? [listsFile] : [])], { encoding: 'utf8' });
@@ -1338,5 +1348,14 @@ export async function bothWaysChecks({ work, check, exe }) {
     const brokenCode = gameCode.replace('pixels[y * width + frame % width] = bar;', 'pixels[y * width + frame % width] = bar ^ 1u;').replace('left[i] = right[i] = pressed < 0 ? 0 :', 'left[i] = right[i] = pressed < 0 ? 0.125f :');
     writeFileSync(brokenSrc, brokenCode);
     await bothWays({ what: 'made-up shared library with altered frame and sample', name: 'shared-broken', source: game, forComputer: brokenSrc, kit: MADE_UP, machine, cartridge, words, held: held.slice(0, 60), differs: true, sharedModule: true, meta });
+
+    const sdl = sdl3Flags();
+    if (sdl) {
+      const sdlLauncher = buildLauncher(exe('dreamports-launcher'));
+      await bothWays({ what: `SDL3 launcher (${sdl.version}), made-up shared library built directly`, name: 'sdl3-direct', source: game, kit: MADE_UP, machine, cartridge, words, held, sharedModule: true, launcherBin: sdlLauncher, meta });
+      await bothWays({ what: `SDL3 launcher (${sdl.version}), made-up shared library from its module (wasm2c)`, name: 'sdl3-module', source: game, kit: MADE_UP, machine, cartridge, words, held, module: true, sharedModule: true, launcherBin: sdlLauncher, meta });
+    } else {
+      console.log('  skip: SDL3 launcher checks (libsdl3-dev is not installed on this runner)');
+    }
   }
 }
