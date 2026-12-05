@@ -27,4 +27,10 @@ int kit_module_stopped(void);
  *  says that function's name, as the page says it. */
 void kit_module_missing(const char *name);
 
+/** Which optional proof interfaces this module exports. */
+int kit_module_has_draw_list(void);
+int kit_module_has_sound_list(void);
+int kit_module_has_memory_cards(void);
+int kit_module_has_video_state(void);
+
 #endif

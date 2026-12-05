@@ -98,6 +98,13 @@ void kit_host_start_point(const char *words) {
 
 static char save_path[PATH_MOST], save_new[PATH_MOST + 8];
 static uint32_t saves, saves_lost;
+static kit_host_save_hook save_hook;
+static void *save_with;
+
+void kit_host_on_save(kit_host_save_hook hook, void *with) {
+  save_hook = hook;
+  save_with = with;
+}
 
 int kit_host_save_at(const char *path) {
   if (strlen(path) >= sizeof save_path) return went_wrong("The save's path is too long", path, 0);
@@ -164,6 +171,7 @@ void host_save_write(const uint8_t *bytes, uint32_t size) {
   }
   if (ok) {
     saves++;
+    if (save_hook) save_hook(bytes, size, save_with);
     return;
   }
   // the save from before is still whole in its file: only the new one is lost, and what's left of it goes

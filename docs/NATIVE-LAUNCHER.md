@@ -168,6 +168,8 @@ Each line is one issue, small enough for one pull request, and each ends with a 
 
 ### Phase A: the kit in C runs the same on a computer
 
+All nine steps in Phase A are done.
+
 1. **Try a game's module turned into C.** Done in #2196: wasm2c, with every byte the same and the waits working as they are ([The module turned into C](#the-module-turned-into-c-wasm2c)). What it had to settle: build the same-memory test's module with wasm2c or w2c2, run it on a computer, and compare frames and work memory with WebAssembly's. It also had to show that a module that waits runs as it is, by the Asyncify pass's own code, and it does.
 2. **Waits on a computer.** Done in #2198, on Linux on x86_64: `pause.c` runs a waiting game on a stack of its own, switched by minicoro, with a page below each stack that stops a game that overruns it, and `test:c-kit` holds a game that waits to the same frames and samples built both ways ([Waiting on a computer](../kit/c/README.md#waiting-on-a-computer)).
 3. **The kit's checks on arm64.** Done in #2199 for a game's C built directly: `npm run test:c-kit-computer`, the part of the kit's test that builds for the computer and compares with WebAssembly, runs on Linux on ARM and on a Mac with Apple's chip in the workflow that already tries the Game Boy Advance tools there (`.github/workflows/gba.yml`), and a build for a computer keeps a multiply and an add as two steps (`-ffp-contract=off`), which the test holds with a game of sums of products shown to their last bits. A module turned into C joins this check since step 7.
@@ -190,7 +192,7 @@ Each line is one issue, small enough for one pull request, and each ends with a 
    | PlayStation 2 | From its module, as every PlayStation 2 game is | Played by `kit/c/native.c` with draw and sound lists too: the 3D, VU1 and textured programs of `test:ps2-kit`, the layout, events and screens programs of `test:ps2-gs`, the EE and vector unit program of `test:ps2-ee-vu`, the IOP sound, pad and SIF program of `test:ps2-sound` with every button and way of the left stick, the timed IOP program of `test:ps2-iop-time`, the disc drive program of `test:ps2-disc` and the memory cards of `test:ps2-cards` |
    | GameCube | From its module, as every GameCube game is | Played by `kit/c/native.c`: the program `test:gamecube-kit` proves, booted from its disc (GCM) with every button, both sticks and both triggers held in turn and given alone (DOL), and the starting point |
 
-9. **`prove` for a computer's build.** A version's proof can be run against the program as well as the page, so "the same as the original" is measured on what players run.
+9. **`prove` for a computer's build.** Done in #2205: `npm run dp -- prove <game> --computer` builds the game's C version with `buildGameNative` into `.dreamports/` and runs every recording against the program directly (no browser or local web server), holding every frame's picture, sound, and work memory to the original through the normal proof output, `--quick`, clips, and failure diagnostics (`tools/lib/native-prove.mjs`, `kit/c/host-prove.c`), and refusing clearly on JavaScript-only versions.
 
 ### Phase B: a small launcher that plays, on Linux first, then Windows and macOS
 

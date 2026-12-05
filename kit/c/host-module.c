@@ -229,6 +229,59 @@ void dp_sound_output(int rate, int raw) {
 #endif
 }
 
+int dp_sound_running(void) {
+#ifdef MODULE_dp_sound_running
+  ENTER(0)
+  return (int)MODULE_dp_sound_running(&game);
+#else
+  return 0;
+#endif
+}
+
+uint8_t *dp_vram(void) {
+#ifdef MODULE_dp_vram
+  ENTER(NULL)
+  return inside(MODULE_dp_vram(&game), 0x18000u);
+#else
+  return NULL;
+#endif
+}
+
+uint16_t *dp_pal(void) {
+#ifdef MODULE_dp_pal
+  ENTER(NULL)
+  return (uint16_t *)(void *)inside(MODULE_dp_pal(&game), 0x400u);
+#else
+  return NULL;
+#endif
+}
+
+uint16_t *dp_oam(void) {
+#ifdef MODULE_dp_oam
+  ENTER(NULL)
+  return (uint16_t *)(void *)inside(MODULE_dp_oam(&game), 0x400u);
+#else
+  return NULL;
+#endif
+}
+
+uint16_t *dp_io(void) {
+#ifdef MODULE_dp_io
+  ENTER(NULL)
+  return (uint16_t *)(void *)inside(MODULE_dp_io(&game), 0x58u);
+#else
+  return NULL;
+#endif
+}
+
+int kit_module_has_video_state(void) {
+#if defined(MODULE_dp_vram) && defined(MODULE_dp_pal) && defined(MODULE_dp_oam) && defined(MODULE_dp_io)
+  return 1;
+#else
+  return 0;
+#endif
+}
+
 // a console whose games come on discs: what the host tells the game of its disc, and gives it of its sectors
 // (host-disc.c, disc.c)
 static uint32_t disc_sector_size = 2352;
@@ -333,6 +386,113 @@ uint32_t dp_sound_list_count(void) {
   return MODULE_dp_sound_list_count(&game);
 #else
   return 0;
+#endif
+}
+
+int kit_module_has_draw_list(void) {
+#ifdef MODULE_dp_draw_list
+  return 1;
+#else
+  return 0;
+#endif
+}
+
+int kit_module_has_sound_list(void) {
+#if defined(MODULE_dp_sound_list) && defined(MODULE_dp_sound_list_count) && defined(MODULE_dp_sound_heard) && defined(MODULE_dp_sound_heard_count)
+  return 1;
+#else
+  return 0;
+#endif
+}
+
+int kit_module_has_memory_cards(void) {
+#if defined(MODULE_dp_memory_cards_changes) && defined(MODULE_dp_memory_cards) && defined(MODULE_dp_memory_cards_size)
+  return 1;
+#else
+  return 0;
+#endif
+}
+
+const uint8_t *dp_draw_list_bytes(void) {
+#if defined(MODULE_dp_draw_list_bytes) && defined(MODULE_dp_draw_list_size)
+  ENTER(NULL)
+  uint32_t size = MODULE_dp_draw_list_size(&game);
+  if (size == 0xFFFFFFFFu) return NULL;
+  uint32_t at = MODULE_dp_draw_list_bytes(&game);
+  return size ? inside(at, size) : (const uint8_t *)"";
+#else
+  return NULL;
+#endif
+}
+
+uint32_t dp_draw_list_size(void) {
+#ifdef MODULE_dp_draw_list_size
+  ENTER(0xFFFFFFFFu)
+  return MODULE_dp_draw_list_size(&game);
+#else
+  return 0xFFFFFFFFu;
+#endif
+}
+
+const int16_t *dp_sound_heard(void) {
+#if defined(MODULE_dp_sound_heard) && defined(MODULE_dp_sound_heard_count)
+  ENTER(NULL)
+  uint32_t pairs = MODULE_dp_sound_heard_count(&game);
+  if (!pairs) return NULL;
+  return (const int16_t *)(const void *)inside(MODULE_dp_sound_heard(&game), (uint64_t)pairs * 4);
+#else
+  return NULL;
+#endif
+}
+
+uint32_t dp_sound_heard_count(void) {
+#ifdef MODULE_dp_sound_heard_count
+  ENTER(0)
+  return MODULE_dp_sound_heard_count(&game);
+#else
+  return 0;
+#endif
+}
+
+uint32_t dp_memory_cards_changes(void) {
+#ifdef MODULE_dp_memory_cards_changes
+  ENTER(0)
+  return MODULE_dp_memory_cards_changes(&game);
+#else
+  return 0;
+#endif
+}
+
+const uint8_t *dp_memory_cards(void) {
+#if defined(MODULE_dp_memory_cards) && defined(MODULE_dp_memory_cards_size)
+  ENTER(NULL)
+  uint32_t size = MODULE_dp_memory_cards_size(&game);
+  if (!size) return (const uint8_t *)"";
+  return inside(MODULE_dp_memory_cards(&game), size);
+#else
+  return NULL;
+#endif
+}
+
+uint32_t dp_memory_cards_size(void) {
+#ifdef MODULE_dp_memory_cards_size
+  ENTER(0)
+  return MODULE_dp_memory_cards_size(&game);
+#else
+  return 0;
+#endif
+}
+
+uint8_t *dp_console_memory(uint32_t memory, uint32_t address, uint32_t bytes) {
+#ifdef MODULE_dp_console_memory
+  ENTER(NULL)
+  uint32_t at = MODULE_dp_console_memory(&game, memory, address, bytes);
+  return at ? inside(at, bytes) : NULL;
+#else
+  (void)memory;
+  (void)address;
+  (void)bytes;
+  return NULL;
 #endif
 }
 
