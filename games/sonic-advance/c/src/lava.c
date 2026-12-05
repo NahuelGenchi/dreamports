@@ -25,10 +25,6 @@ struct Lava {
   /* 0x3E */ u8 unk3E;
 };
 
-/** A number of a task's memory, at its place in a struct of the task's. */
-#define TASK_MEMBER(type, t, memberType, member) \
-  (*(memberType *)(IWRAM_START + (t)->data + (u32)&((struct type *)0)->member))
-
 void Task_Lava(void);
 
 /** Task_Lava, 0x08093C68: each character alive in the stretch, as wide and high as its entity's numbers say, hurt,

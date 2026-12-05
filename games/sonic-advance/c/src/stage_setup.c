@@ -358,6 +358,25 @@ void Task_GameStageMain(void) {
   }
 }
 
+// the modes that keep the difficulty they were started with, and the demo's flag
+#define GAME_MODE_TIME_ATTACK 1
+#define GAME_MODE_RACE 2
+#define GAME_MODE_MULTI_PLAYER 3
+#define STAGE_FLAG_DEMO_RUNNING 0x40
+
+void m4aMPlayAllStop(void);
+
+/** TaskDestructor_GameStage, 0x0803DC50: the stage's own task gone: after Time Attack, a race, a multiplayer game or
+ *  a demo, the save's difficulty goes back to the one the game was set to, none is kept, and the music stops. */
+void TaskDestructor_GameStage(struct Task *t) {
+  if ((gGameMode == GAME_MODE_TIME_ATTACK || gGameMode == GAME_MODE_RACE || gGameMode == GAME_MODE_MULTI_PLAYER)
+      || (gStageFlags & STAGE_FLAG_DEMO_RUNNING)) {
+    gLoadedSaveGame.difficultyLevel = gUnknown_03005080;
+  }
+  gGameStageTask = NULL;
+  m4aMPlayAllStop();
+}
+
 /** StageInit, 0x0803CF68: creates stage tasks, initializes players, camera, entities, rings, water, and multiplayer slots. */
 void StageInit(void) {
   struct Task *uiTask;

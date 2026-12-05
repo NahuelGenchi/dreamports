@@ -13,8 +13,6 @@ s32 PlayerSensorPairLeft(struct StagePlayer *p, u8 *rot, s32 *out);
 s32 PlayerSensorPairUp(struct StagePlayer *p, u8 *rot, s32 *out);
 s32 PlayerSensorPairRight(struct StagePlayer *p, u8 *rot, s32 *out);
 s32 PlayerCastCeilingSensor(u8 angle, struct StagePlayer *p);
-void PlayerLookUp(struct StagePlayer *p);
-void PlayerCrouchOrRoll(struct StagePlayer *p);
 void CreateWaterSplash(s32 x, s32 y);
 void CreateDrowningCountdown(struct StagePlayer *p, s32 num);
 void CreateAirBubble(s32 x, s32 y, s32 a, s32 b);
@@ -94,6 +92,83 @@ s32 PlayerCheckCrouchOrRoll(struct StagePlayer *p) {
   }
 
   return 1;
+}
+
+/** PlayerLookUp, 0x0804471C: the first player looking up: once its wait has run out, the camera rises by 2 a frame
+ *  until it shows 72 pixels more above, or below with the stage upside down; while it waits, the camera goes back by 2
+ *  a frame. */
+void PlayerLookUp(struct StagePlayer *p) {
+  struct StageCamera *cam = &gStageCamera;
+
+  if (p->unk15 == 0 || --p->unk15 == 0) {
+    if (p->playerId == 0) {
+      if (!(gStageFlags & 0x80)) {
+        if (cam->unk22 + cam->unkE > -72) {
+          cam->unk22 -= 2;
+        }
+      } else {
+        if (cam->unk22 + cam->unkE < 72) {
+          cam->unk22 += 2;
+        }
+      }
+    }
+  } else if (p->playerId == 0) {
+    if (cam->unk22 > 0) {
+      cam->unk22 -= 2;
+    } else if (cam->unk22 < 0) {
+      cam->unk22 += 2;
+    }
+  }
+}
+
+/** PlayerCrouchOrRoll, 0x080447A4: down held on the ground. Standing still, the player crouches, and once the first
+ *  player's wait has run out the camera lowers by 2 a frame until it shows 60 pixels more below, or above with the stage
+ *  upside down; while it waits, the camera goes back by 2 a frame. Moving, anyone but Amy curls into a roll with its
+ *  sound, at a roll's height, and for the first player the wait starts again at 120 frames and the camera goes back by 2. */
+void PlayerCrouchOrRoll(struct StagePlayer *p) {
+  struct StageCamera *cam = &gStageCamera;
+
+  p->unk40 = 2;
+
+  if (p->speedGroundX == 0) {
+    if (p->unk15 == 0 || --p->unk15 == 0) {
+      if (p->playerId == 0) {
+        if (!(gStageFlags & 0x80)) {
+          if (cam->unk22 + cam->unkE < 60) {
+            cam->unk22 += 2;
+          }
+        } else {
+          if (cam->unk22 + cam->unkE > -60) {
+            cam->unk22 -= 2;
+          }
+        }
+      }
+    } else if (p->playerId == 0) {
+      if (cam->unk22 > 0) {
+        cam->unk22 -= 2;
+      } else if (cam->unk22 < 0) {
+        cam->unk22 += 2;
+      }
+    }
+  } else if (p->character != 3) {
+    m4aSongNumStart(109);
+    p->moveState |= 4;
+    PlayerSetHeight(p, 9);
+    p->unkE = 6;
+    p->unkF = 9;
+    p->unk40 = 5;
+
+    if (p->playerId == 0) {
+      p->unk15 = 120;
+      if (p->playerId == 0) {
+        if (cam->unk22 > 0) {
+          cam->unk22 -= 2;
+        } else if (cam->unk22 < 0) {
+          cam->unk22 += 2;
+        }
+      }
+    }
+  }
 }
 
 /** PlayerLookUpDown, 0x0804489C: handles standing look-up, crouching, and vertical camera shift return. */

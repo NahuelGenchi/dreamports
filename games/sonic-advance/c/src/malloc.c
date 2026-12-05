@@ -48,6 +48,35 @@ void *EwramMalloc(u32 req) {
   }
 }
 
+/** EwramFree, 0x08006AE8: gives back a stretch EwramMalloc gave, joined with the free stretch before it and the one
+ *  after it where they touch. Nothing, and what EwramMalloc gives when none fits, give back nothing. */
+void EwramFree(void *p) {
+  struct EwramNode *node, *slow, *fast, *tmp;
+
+  if (p && gVramHeapNone != p) {
+    node = (struct EwramNode *)((u8 *)p - sizeof(struct EwramNode));
+
+    // the stretch before it in the list
+    for (fast = slow = (struct EwramNode *)gEwramHeap; node != fast; fast = fast->next) slow = fast;
+
+    if (node->state < 0) node->state = -node->state;
+
+    // joined with the stretch before it, where that one is free and ends where it starts
+    if ((struct EwramNode *)((u8 *)slow + slow->state) == node && slow->state > 0) {
+      slow->next = fast->next;
+      slow->state += node->state;
+      node = slow;
+    }
+
+    // and with the one after it, where that one is free and starts where it ends
+    tmp = (struct EwramNode *)((u8 *)node + node->state);
+    if (tmp == node->next && tmp->state > 0) {
+      node->state += tmp->state;
+      node->next = tmp->next;
+    }
+  }
+}
+
 /** VramResetHeapState, 0x08006C0C: every stretch of the sprites' tiles free. */
 void VramResetHeapState(void) {
   DMA3_FILL16(0, gVramHeapState, sizeof(gVramHeapState));
