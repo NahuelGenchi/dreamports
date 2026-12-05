@@ -79,3 +79,12 @@ test('table links Code ported to in-repo game README and respects active forge f
   assert.ok(rows.includes('| alice, with bob |'));
   assert.ok(!rows.includes('https://github.com/'));
 });
+
+test('gameReadme accepts Radicle hex issue IDs cleanly', () => {
+  const radDreamport = {
+    ...sampleDreamport,
+    entry: { ...sampleDreamport.entry, issue: 'a1b2c3d4e5f6' },
+  };
+  const md = gameReadme(radDreamport, null, { tier: 'radicle' });
+  assert.ok(md.includes('[Tracking issue #a1b2c3d4e5f6](https://app.radicle.xyz/nodes/iris.radicle.xyz/rad:'));
+});

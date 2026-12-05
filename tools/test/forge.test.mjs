@@ -20,7 +20,8 @@ import {
 import { createForgejoDriver } from '../lib/forge/forgejo.mjs';
 import { createRadicleDriver, milestoneLabel } from '../lib/forge/radicle.mjs';
 import { portablePiecesOf } from '../lib/claims.mjs';
-import { applyFailover, exportForge, restoreForge } from '../forge.mjs';
+import { applyFailover, exportForge, openIssueOnForge, restoreForge, submitProposalOnForge } from '../forge.mjs';
+import { issueOfBranch } from '../lib/pull-request.mjs';
 import { bringNewest } from '../newest.mjs';
 import { TABLE_END, TABLE_START } from '../kit.mjs';
 
@@ -319,4 +320,53 @@ test('reconcileMainTips fast-forwards recovering providers and refuses to force-
   assert.equal(div.state, 'diverged');
   assert.equal(div.a.id, 'github');
   assert.equal(div.b.id, 'codeberg');
+});
+
+test('issueOfBranch parses both numeric GitHub/Codeberg IDs and Radicle hex IDs', () => {
+  assert.equal(issueOfBranch('feat/741-ice-mountain-act-2'), 741);
+  assert.equal(issueOfBranch('enh/a1b2c3d4-radicle-patch'), 'a1b2c3d4');
+  assert.equal(issueOfBranch('fix/deadbeefcafebabe-something'), 'deadbeefcafebabe');
+  assert.equal(issueOfBranch('main'), null);
+});
+
+test('openIssueOnForge and submitProposalOnForge work across Codeberg and Radicle drivers', () => {
+  const created = [], pushed = [];
+  let synced = false;
+  const cbForge = {
+    id: 'codeberg',
+    driver: 'forgejo',
+    remote: 'codeberg',
+    repo: 'dreamports/dreamports',
+    ensureLabel: () => ({}),
+    ensureMilestone: title => ({ id: 9, title }),
+    createIssue: payload => { created.push(payload); return { id: '55', number: 55, html_url: 'https://codeberg.org/dreamports/dreamports/issues/55' }; },
+    createProposal: payload => ({ id: '56', number: 56, html_url: 'https://codeberg.org/dreamports/dreamports/pulls/56', ...payload }),
+  };
+  const cbIssue = openIssueOnForge(cbForge, { title: 'Dreamport: Demo', body: 'Body', labels: ['demo'], milestone: 'M8' });
+  assert.equal(cbIssue.number, 55);
+  assert.equal(created[0].milestone, 9);
+
+  const cbPr = submitProposalOnForge(cbForge, {
+    title: 'feat: demo',
+    body: 'Closes #55',
+    head: 'feat/55-demo',
+    push: (remote, ref) => pushed.push([remote, ref]),
+  });
+  assert.deepEqual(pushed, [['codeberg', 'feat/55-demo']]);
+  assert.equal(cbPr.number, 56);
+
+  const radForge = {
+    id: 'radicle',
+    driver: 'radicle',
+    remote: 'rad',
+    repo: 'rad:z4RM3Dzp3YbfKwRXg2Y98cVrXn13P',
+    ensureLabel: () => ({}),
+    ensureMilestone: title => ({ number: title, title }),
+    createIssue: payload => ({ id: 'a1b2c3d', number: 'a1b2c3d', ...payload }),
+    createProposal: payload => ({ id: 'deadbeef', number: 'deadbeef', html_url: 'https://app.radicle.xyz/patches/deadbeef', ...payload }),
+    sync: () => { synced = true; },
+  };
+  const radPatch = submitProposalOnForge(radForge, { title: 'feat: p2p patch', body: 'Closes #a1b2c3d', head: 'feat/a1b2c3d-demo' });
+  assert.equal(radPatch.id, 'deadbeef');
+  assert.equal(synced, true);
 });

@@ -82,9 +82,11 @@ const dreamport = z.object({
   // the exact copy players need, as the proof names it in proof/original.json
   needs: z.string(),
   controls,
-  // its game's issue: the New Dreamport issue in NahuelGenchi/dreamports that claimed it, which lists its pieces, and
-  // where it's talked about
-  issue: z.number().int().positive(),
+  // its game's issue: the New Dreamport issue that claimed it (numeric on GitHub/Codeberg, or hex id on Radicle)
+  issue: z.union([
+    z.number().int().positive(),
+    z.string().regex(/^[0-9a-f]{7,40}$/i, 'a positive issue number or Radicle issue id'),
+  ]),
   // who leads it and who works on it with them, by their GitHub accounts
   lead: githubName,
   team: z.array(githubName).default([]),
