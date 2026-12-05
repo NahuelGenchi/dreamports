@@ -207,6 +207,10 @@ u32 Coll_Player_Gate(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p, u32 
 bool32 sub_800CBBC(struct Sprite *s, s32 x, s32 y, struct Box *player, u32 unused, struct StagePlayer *p, u32 *result);
 bool32 sub_800C934(struct Sprite *s, s32 x, s32 y, struct Box *player, u32 stoodOn, struct StagePlayer *p, u32 *result);
 u32 sub_80096B0(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p);
+bool32 RegisterTimeRecord(u32 newRecord);
+void sub_8069994(u8 *vram);
+void CreateTimeAttackResult(u32 courseTime);
+void sub_806A02C(u32 record, struct Task *t);
 void sub_8074CE8(struct Task *t);
 void sub_8087678(struct Task *t);
 void sub_8088368(struct Task *t);
