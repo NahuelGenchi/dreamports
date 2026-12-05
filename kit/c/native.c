@@ -17,8 +17,10 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include "console.h"
 #include "host.h"
+#include "host-prove.h"
 #ifdef KIT_MODULE
 #include "host-module.h"
 // a game built from its own module stops where WebAssembly would stop it, and the program then says why and ends
@@ -40,8 +42,16 @@ int dp_sound_render_max(void);
 #ifdef KIT_MODULE
 uint32_t dp_draw_list(void);
 uint32_t dp_draw_list_count(void);
+const uint8_t *dp_draw_list_bytes(void);
+uint32_t dp_draw_list_size(void);
 uint32_t dp_sound_list(void);
 uint32_t dp_sound_list_count(void);
+const int16_t *dp_sound_heard(void);
+uint32_t dp_sound_heard_count(void);
+uint32_t dp_memory_cards_changes(void);
+const uint8_t *dp_memory_cards(void);
+uint32_t dp_memory_cards_size(void);
+uint8_t *dp_console_memory(uint32_t memory, uint32_t address, uint32_t bytes);
 #endif
 
 static void fail(const char *what, const char *path) {
@@ -89,7 +99,115 @@ static long long floor_of(double v) {
   return (double)n > v ? n - 1 : n;
 }
 
+static int c_stopped(void) { return STOPPED(); }
+
+static int c_prove_open(const char *path, int *is_disc) {
+  int disc = 0;
+#ifdef KIT_DISC
+  disc = kit_host_disc(path);
+  if (disc < 0) return 0;
+#endif
+  *is_disc = disc;
+  if (!disc && !kit_host_copy(path)) return 0;
+  return 1;
+}
+
+static int c_prove_start(int is_disc) {
+  (void)is_disc;
+  dp_start();
+  if (STOPPED() || !sectors()) return 0;
+  return 1;
+}
+
+static int c_prove_step(uint32_t buttons, uint32_t next_buttons, int has_next, int touch_x, int touch_y, int touch_down, int is_disc) {
+  (void)next_buttons;
+  (void)has_next;
+  if (touch_down) dp_touch(touch_x, touch_y, 1);
+  else dp_touch(0, 0, 0);
+  if (STOPPED()) return 0;
+  int went = kit_host_frame(buttons, is_disc ? answer : NULL, NULL);
+  if (went < 0 || !sectors() || STOPPED()) return 0;
+  return 1;
+}
+
+static const uint32_t *c_prove_draw(int *width, int *height) {
+  const uint32_t *frame = dp_draw();
+  if (STOPPED()) return NULL;
+  *width = dp_width();
+  *height = dp_height();
+  return frame;
+}
+
+static int c_prove_sound(int count, int16_t *out) {
+  int max = dp_sound_render_max();
+  if (STOPPED() || max <= 0) return STOPPED() ? -1 : 0;
+  for (int done = 0; done < count;) {
+    int now = count - done < max ? count - done : max;
+    const float *s = dp_sound_render(now);
+    if (!s || STOPPED()) return -1;
+    for (int i = 0; i < now; i++) {
+      for (int side = 0; side < 2; side++) {
+        out[(done + i) * 2 + side] = (int16_t)floor_of((double)s[side * max + i] * 512.0 + 0.5);
+      }
+    }
+    done += now;
+  }
+  return count;
+}
+
+#ifdef KIT_MODULE
+static void c_prove_draw_list_meta(uint32_t *hash, uint32_t *count) {
+  *hash = dp_draw_list();
+  *count = dp_draw_list_count();
+}
+static const uint8_t *c_prove_draw_list_bytes(uint32_t *size) {
+  *size = dp_draw_list_size();
+  return dp_draw_list_bytes();
+}
+static const int16_t *c_prove_sound_list_info(uint32_t *hash, uint32_t *count, uint32_t *pairs) {
+  *hash = dp_sound_list();
+  *count = dp_sound_list_count();
+  *pairs = dp_sound_heard_count();
+  return dp_sound_heard();
+}
+static const uint8_t *c_prove_memory_cards_bytes(uint32_t *size) {
+  *size = dp_memory_cards_size();
+  return dp_memory_cards();
+}
+static const uint8_t *c_prove_memory(uint32_t memory, uint32_t address, uint32_t bytes) {
+  return dp_console_memory(memory, address, bytes);
+}
+#endif
+
 int main(int argc, char **argv) {
+  if (argc >= 2 && strcmp(argv[1], "--prove") == 0) {
+    kit_prove_ops ops = {
+      .mix_size = 1,
+      .has_video_state = 0,
+#ifdef KIT_MODULE
+      .has_draw_list = kit_module_has_draw_list(),
+      .has_sound_list = kit_module_has_sound_list(),
+      .has_memory_cards = kit_module_has_memory_cards(),
+      .draw_list_meta = c_prove_draw_list_meta,
+      .draw_list_bytes = c_prove_draw_list_bytes,
+      .sound_list_info = c_prove_sound_list_info,
+      .memory_cards_changes = dp_memory_cards_changes,
+      .memory_cards_bytes = c_prove_memory_cards_bytes,
+      .console_memory = c_prove_memory,
+#else
+      .has_draw_list = 0,
+      .has_sound_list = 0,
+      .has_memory_cards = 0,
+#endif
+      .open_copy = c_prove_open,
+      .start = c_prove_start,
+      .step = c_prove_step,
+      .draw = c_prove_draw,
+      .sound = c_prove_sound,
+      .stopped = c_stopped,
+    };
+    return kit_host_prove(argc - 2, argv + 2, &ops);
+  }
   if (argc < 4 || argc > 7) {
     fprintf(stderr, "Usage: %s <copy> <buttons> <frames.out> [<start point> [<sound.out> [<lists.out>]]]\n", argv[0]);
     return 2;

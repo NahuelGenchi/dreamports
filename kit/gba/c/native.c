@@ -16,8 +16,10 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include "gba.h"
 #include "host.h"
+#include "host-prove.h"
 #ifdef KIT_MODULE
 #include "host-module.h"
 #define STOPPED() kit_module_stopped()
@@ -29,8 +31,13 @@ void dp_start(void);
 void dp_vblank_keys(uint32_t keys);
 uint32_t *dp_draw(void);
 void dp_sound_output(int rate, int raw);
+int dp_sound_running(void);
 float *dp_sound_render(int count);
 int dp_sound_render_max(void);
+uint8_t *dp_vram(void);
+uint16_t *dp_pal(void);
+uint16_t *dp_oam(void);
+uint16_t *dp_io(void);
 
 #define MIX_RATE 65536
 
@@ -44,7 +51,112 @@ static void stop(void) {
   exit(1);
 }
 
+static long long floor_of(double v) {
+  long long n = (long long)v;
+  return (double)n > v ? n - 1 : n;
+}
+
+static int gba_stopped(void) { return STOPPED(); }
+
+static int gba_prove_open(const char *path, int *is_disc) {
+  *is_disc = 0;
+  return kit_host_copy(path);
+}
+
+static int gba_prove_start(int is_disc) {
+  (void)is_disc;
+  dp_sound_output(MIX_RATE, 1);
+  if (STOPPED()) return 0;
+  dp_start();
+  return !STOPPED();
+}
+
+static int gba_prove_step(uint32_t buttons, uint32_t next_buttons, int has_next, int touch_x, int touch_y, int touch_down, int is_disc) {
+  (void)touch_x;
+  (void)touch_y;
+  (void)touch_down;
+  (void)is_disc;
+  if (has_next) {
+    dp_vblank_keys(next_buttons);
+    if (STOPPED()) return 0;
+  }
+  kit_host_frame(buttons, NULL, NULL);
+  return !STOPPED();
+}
+
+static const uint32_t *gba_prove_draw(int *width, int *height) {
+  *width = SCREEN_W;
+  *height = SCREEN_H;
+  return dp_draw();
+}
+
+static int gba_prove_sound(int count, int16_t *out) {
+  if (!dp_sound_running()) return 0;
+  int max = dp_sound_render_max();
+  if (STOPPED() || max <= 0) return STOPPED() ? -1 : 0;
+  for (int done = 0; done < count;) {
+    int now = count - done < max ? count - done : max;
+    const float *s = dp_sound_render(now);
+    if (!s || STOPPED()) return -1;
+    for (int i = 0; i < now; i++) {
+      for (int side = 0; side < 2; side++) {
+        out[(done + i) * 2 + side] = (int16_t)floor_of((double)s[side * max + i] * 512.0 + 0.5);
+      }
+    }
+    done += now;
+  }
+  return count;
+}
+
+static int gba_prove_video_state(uint8_t out[KIT_PROVE_STATE_BYTES]) {
+  const uint16_t *io = dp_io(), *pal = dp_pal(), *oam = dp_oam();
+  const uint8_t *vram = dp_vram();
+  if (!io || !pal || !oam || !vram || STOPPED()) return 0;
+  for (int i = 0; i < 0x58 / 2; i++) {
+    out[i * 2] = (uint8_t)(io[i] & 0xFFu);
+    out[i * 2 + 1] = (uint8_t)(io[i] >> 8);
+  }
+  for (int i = 0; i < 512; i++) {
+    out[0x58 + i * 2] = (uint8_t)(pal[i] & 0xFFu);
+    out[0x58 + i * 2 + 1] = (uint8_t)(pal[i] >> 8);
+    out[0x458 + i * 2] = (uint8_t)(oam[i] & 0xFFu);
+    out[0x458 + i * 2 + 1] = (uint8_t)(oam[i] >> 8);
+  }
+  memcpy(out + 0x858, vram, 0x18000u);
+  return 1;
+}
+
+#ifdef KIT_MODULE
+static const uint8_t *gba_prove_memory(uint32_t memory, uint32_t address, uint32_t bytes) {
+  (void)memory;
+  return kit_module_memory(address, bytes);
+}
+#endif
+
 int main(int argc, char **argv) {
+  if (argc >= 2 && strcmp(argv[1], "--prove") == 0) {
+    kit_prove_ops ops = {
+      .mix_size = 0,
+      .has_draw_list = 0,
+      .has_sound_list = 0,
+      .has_memory_cards = 0,
+#ifdef KIT_MODULE
+      .has_video_state = kit_module_has_video_state(),
+      .console_memory = gba_prove_memory,
+#else
+      .has_video_state = 1,
+      .console_memory = NULL,
+#endif
+      .open_copy = gba_prove_open,
+      .start = gba_prove_start,
+      .step = gba_prove_step,
+      .draw = gba_prove_draw,
+      .sound = gba_prove_sound,
+      .video_state = gba_prove_video_state,
+      .stopped = gba_stopped,
+    };
+    return kit_host_prove(argc - 2, argv + 2, &ops);
+  }
   if (argc < 4 || argc > 7) {
     fprintf(stderr, "Usage: %s <copy.gba> <buttons> <frames.out> [<start point> [<sound.out> [<memory.out>]]]\n", argv[0]);
     return 2;

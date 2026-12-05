@@ -56,6 +56,7 @@ on:
       - 'tools/lib/binaryen.mjs'
       - 'tools/lib/c.mjs'
       - 'tools/lib/chrome.mjs'
+      - 'tools/lib/dreamport.mjs'
       - 'tools/lib/explore.h'
       - 'tools/lib/libraries.mjs'
       - 'tools/lib/new-game.mjs'
