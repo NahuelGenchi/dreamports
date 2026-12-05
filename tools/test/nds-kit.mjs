@@ -42,7 +42,7 @@ const report = recording => {
 
 function tidy() {
   const kept = readdirSync(MEDIA).filter(file => file.startsWith(GAME)).map(file => join(MEDIA, file));
-  for (const path of [gameFolder(GAME), WORK, join(LOCAL, 'results', GAME), join(LOCAL, 'captures', GAME), join(REPO, '.github', 'readme', 'progress', `${GAME}.svg`), ...kept]) rmSync(path, { recursive: true, force: true });
+  for (const path of [gameFolder(GAME), WORK, join(LOCAL, 'results', GAME), join(LOCAL, 'captures', GAME), join(REPO, 'docs', 'progress', `${GAME}.svg`), ...kept]) rmSync(path, { recursive: true, force: true });
 }
 
 // the Dreamport, with the map's flips and the second background's control as the original has them unless told

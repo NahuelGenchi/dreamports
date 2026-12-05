@@ -40,7 +40,7 @@ function tidy() {
   for (const id of ['gb', 'gbc']) {
     const game = gameOf(id);
     const kept = readdirSync(MEDIA).filter(file => file.startsWith(game)).map(file => join(MEDIA, file));
-    for (const path of [gameFolder(game), join(LOCAL, 'results', game), join(LOCAL, 'captures', game), join(REPO, '.github', 'readme', 'progress', `${game}.svg`), ...kept]) rmSync(path, { recursive: true, force: true });
+    for (const path of [gameFolder(game), join(LOCAL, 'results', game), join(LOCAL, 'captures', game), join(REPO, 'docs', 'progress', `${game}.svg`), ...kept]) rmSync(path, { recursive: true, force: true });
   }
   rmSync(WORK, { recursive: true, force: true });
 }

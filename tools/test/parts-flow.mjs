@@ -95,7 +95,7 @@ export async function partsFlow({ name, title, consoleName, original, copy, fram
   const kept = () => JSON.parse(readFileSync(proofs, 'utf8')).functions;
   const issues = () => JSON.parse(readFileSync(github, 'utf8'));
   const tidy = () => {
-    for (const path of [gameFolder(name), join(LOCAL, 'results', name), join(LOCAL, 'captures', name), join(LOCAL, 'tasks', `${name}.lock`), join(REPO, '.github', 'readme', 'progress', `${name}.svg`), join(REPO, '.github', 'readme', 'progress', `${name}-c.svg`)]) rmSync(path, { recursive: true, force: true });
+    for (const path of [gameFolder(name), join(LOCAL, 'results', name), join(LOCAL, 'captures', name), join(LOCAL, 'tasks', `${name}.lock`), join(REPO, 'docs', 'progress', `${name}.svg`), join(REPO, 'docs', 'progress', `${name}-c.svg`)]) rmSync(path, { recursive: true, force: true });
   };
   const [first, second] = parts;
   const count = (n, word = 'function') => `${n} ${word}${n === 1 ? '' : 's'}`;

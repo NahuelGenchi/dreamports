@@ -37,7 +37,7 @@ const report = recording => JSON.parse(readFileSync(join(resultFolder(C_GAME, re
 
 function tidy() {
   const kept = readdirSync(MEDIA).filter(file => file.startsWith(GAME)).map(file => join(MEDIA, file));
-  for (const path of [gameFolder(GAME), WORK, join(LOCAL, 'results', GAME), join(LOCAL, 'captures', GAME), join(REPO, '.github', 'readme', 'progress', `${GAME}.svg`), ...kept]) rmSync(path, { recursive: true, force: true });
+  for (const path of [gameFolder(GAME), WORK, join(LOCAL, 'results', GAME), join(LOCAL, 'captures', GAME), join(REPO, 'docs', 'progress', `${GAME}.svg`), ...kept]) rmSync(path, { recursive: true, force: true });
 }
 
 // the Dreamport in C, with the program's pitch filled in; `moved` makes one that reads a touch that far to the right

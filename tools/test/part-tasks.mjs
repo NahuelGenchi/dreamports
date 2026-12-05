@@ -45,7 +45,7 @@ import { GH, newSite } from './stand-in/github.mjs';
 
 const HERE = fileURLToPath(new URL('./part-tasks/', import.meta.url));
 const HOME = 900, RECORDING = 'the-whole-game';
-const COPIES = join(LOCAL, 'copies.json'), STATUS = join(REPO, 'docs', 'STATUS.md'), MEDIA = join(REPO, 'public', 'media'), PROGRESS = join(REPO, '.github', 'readme', 'progress');
+const COPIES = join(LOCAL, 'copies.json'), STATUS = join(REPO, 'docs', 'STATUS.md'), MEDIA = join(REPO, 'public', 'media'), PROGRESS = join(REPO, 'docs', 'progress');
 
 const failures = [], limits = [];
 const check = (ok, what) => {

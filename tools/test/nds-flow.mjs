@@ -23,7 +23,7 @@ import { madeUpNdsParts } from './made-up-nds-parts.mjs';
 const HERE = fileURLToPath(new URL('./nds-flow/', import.meta.url));
 const NAME = 'test-nds-flow', VERSION = `${NAME}/c`, REPOSITORY = 'stand-in/dreamports', HOME = 900;
 const work = join(LOCAL, 'tmp', 'nds-flow-test'), COPIES = join(LOCAL, 'copies.json');
-const STATUS = join(REPO, 'docs', 'STATUS.md'), MAPS = join(REPO, '.github', 'readme', 'progress'), MEDIA = join(REPO, 'public', 'media');
+const STATUS = join(REPO, 'docs', 'STATUS.md'), MAPS = join(REPO, 'docs', 'progress'), MEDIA = join(REPO, 'public', 'media');
 const source = join(gameFolder(VERSION), 'src');
 const proofs = join(proofFolder(VERSION), 'proofs.json'), partFunctions = join(proofFolder(NAME), 'part-functions.json');
 const FIRST = 'Counting the frames', SECOND = 'Holding A';

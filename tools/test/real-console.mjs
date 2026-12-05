@@ -24,7 +24,7 @@ const RESULTS = join(LOCAL, 'results', GAME);
 const CAPTURES = join(LOCAL, 'captures', GAME);
 const COPIES = join(LOCAL, 'copies.json');
 const STATUS = join(REPO, 'docs', 'STATUS.md');
-const MAP = join(REPO, '.github', 'readme', 'progress', `${GAME}.svg`);
+const MAP = join(REPO, 'docs', 'progress', `${GAME}.svg`);
 const MEDIA = join(REPO, 'public', 'media');
 const PROGRESS = join(proofFolder(GAME), 'progress.json');
 

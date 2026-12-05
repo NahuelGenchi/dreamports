@@ -92,7 +92,7 @@ function dreamportOf(made, { noReads = false } = {}) {
 
 function tidy() {
   const kept = existsSync(MEDIA) ? readdirSync(MEDIA).filter(file => Object.values(GAMES).some(game => file.startsWith(game))).map(file => join(MEDIA, file)) : [];
-  const made = Object.values(GAMES).flatMap(game => [gameFolder(game), join(LOCAL, 'results', game), join(LOCAL, 'captures', game), join(REPO, '.github', 'readme', 'progress', `${game}.svg`)]);
+  const made = Object.values(GAMES).flatMap(game => [gameFolder(game), join(LOCAL, 'results', game), join(LOCAL, 'captures', game), join(REPO, 'docs', 'progress', `${game}.svg`)]);
   for (const path of [...made, WORK, ...kept]) rmSync(path, { recursive: true, force: true });
 }
 

@@ -27,7 +27,7 @@ const dp = (...args) => {
 };
 const tracked = () => spawnSync('git', ['status', '--porcelain', '--untracked-files=no'], { cwd: REPO, encoding: 'utf8' }).stdout;
 const hex = value => (value >>> 0).toString(16).toUpperCase().padStart(8, '0');
-const tidy = () => { for (const path of [gameFolder(GAME), join(LOCAL, 'read', GAME), join(REPO, '.github', 'readme', 'progress', `${GAME}.svg`), join(REPO, '.github', 'readme', 'progress', `${GAME}-c.svg`), WORK]) rmSync(path, { recursive: true, force: true }); };
+const tidy = () => { for (const path of [gameFolder(GAME), join(LOCAL, 'read', GAME), join(REPO, 'docs', 'progress', `${GAME}.svg`), join(REPO, 'docs', 'progress', `${GAME}-c.svg`), WORK]) rmSync(path, { recursive: true, force: true }); };
 
 const before = tracked(), copies = existsSync(COPIES) ? readFileSync(COPIES) : null;
 tidy();

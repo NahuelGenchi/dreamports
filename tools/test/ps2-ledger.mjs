@@ -57,7 +57,7 @@ const bitsOf = float => new Uint32Array(new Float32Array([float]).buffer)[0];
 const table = rows => `{ ${rows.map(row => `{ ${row.map(hex).join(', ')} }`).join(', ')} }`;
 
 function tidy() {
-  for (const path of [gameFolder(GAME), join(LOCAL, 'results', GAME), join(LOCAL, 'captures', GAME), join(LOCAL, 'routes', GAME), join(LOCAL, 'untouched', `${GAME}-c.json`), join(REPO, '.github', 'readme', 'progress', `${GAME}.svg`), ...readdirSync(MEDIA).filter(file => file.startsWith(GAME)).map(file => join(MEDIA, file))]) {
+  for (const path of [gameFolder(GAME), join(LOCAL, 'results', GAME), join(LOCAL, 'captures', GAME), join(LOCAL, 'routes', GAME), join(LOCAL, 'untouched', `${GAME}-c.json`), join(REPO, 'docs', 'progress', `${GAME}.svg`), ...readdirSync(MEDIA).filter(file => file.startsWith(GAME)).map(file => join(MEDIA, file))]) {
     rmSync(path, { recursive: true, force: true });
   }
 }
