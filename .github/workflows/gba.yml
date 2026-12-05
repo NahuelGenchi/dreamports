@@ -102,6 +102,7 @@ on:
       - 'tools/test/made-up-disc.mjs'
       - 'tools/test/made-up-game.c'
       - 'tools/test/made-up-game.mjs'
+      - 'tools/test/made-up-gamecube.mjs'
       - 'tools/test/made-up-gb.c'
       - 'tools/test/made-up-gb.mjs'
       - 'tools/test/made-up-n64.mjs'
