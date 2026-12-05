@@ -104,6 +104,7 @@ on:
       - 'tools/test/made-up-game.mjs'
       - 'tools/test/made-up-gb.c'
       - 'tools/test/made-up-gb.mjs'
+      - 'tools/test/made-up-n64.mjs'
       - 'tools/test/made-up-nds-bg.mjs'
       - 'tools/test/made-up-nds-cart.mjs'
       - 'tools/test/made-up-nds-dma.mjs'
