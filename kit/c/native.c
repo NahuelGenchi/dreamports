@@ -2,7 +2,7 @@
 // list of the buttons held at each frame, runs the game a frame at a time, and writes every frame it draws, the same
 // words the page would show. The kit's test (tools/test/c-kit.mjs) checks them.
 //
-//   game <copy> <buttons> <frames.out> [<start point> [<sound.out>]]
+//   game <copy> <buttons> <frames.out> [<start point> [<sound.out> [<lists.out>]]]
 //
 // <copy> is the player's copy, or, on a console whose games come on discs, their disc: an ISO, a BIN, a .cue with its
 // files beside it, a CSO, a ZSO or a CHD.
@@ -12,7 +12,8 @@
 // lowest byte. The save memory is kept beside it, in <frames.out>.sav. <start point> is the words the page's address
 // would give the game, such as later=500, which kit_start_point reads, or "" for none. With <sound.out>, it also gets
 // each frame's sound as the proof tools hear it (proof.js `heard`): the samples a frame's time holds at the console's
-// rate, left and right, as 16-bit numbers, 512 for each 1.
+// rate, left and right, as 16-bit numbers, 512 for each 1. With <lists.out>, it also gets each frame's draw list
+// hash, draw list count, sound list hash and sound list count as four 32-bit little-endian numbers.
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -36,6 +37,12 @@ int dp_width(void);
 int dp_height(void);
 float *dp_sound_render(int count);
 int dp_sound_render_max(void);
+#ifdef KIT_MODULE
+uint32_t dp_draw_list(void);
+uint32_t dp_draw_list_count(void);
+uint32_t dp_sound_list(void);
+uint32_t dp_sound_list_count(void);
+#endif
 
 static void fail(const char *what, const char *path) {
   fprintf(stderr, "%s: %s\n", what, path);
@@ -61,6 +68,21 @@ static void put32(FILE *out, uint32_t v) {
   uint8_t b[4] = { (uint8_t)v, (uint8_t)(v >> 8), (uint8_t)(v >> 16), (uint8_t)(v >> 24) };
   fwrite(b, 1, 4, out);
 }
+static void put_pixels(FILE *out, const uint32_t *frame, long count) {
+  uint8_t chunk[1024 * 4];
+  for (long done = 0; done < count;) {
+    long now = count - done < 1024 ? count - done : 1024;
+    for (long i = 0; i < now; i++) {
+      uint32_t v = frame[done + i];
+      chunk[i * 4] = (uint8_t)v;
+      chunk[i * 4 + 1] = (uint8_t)(v >> 8);
+      chunk[i * 4 + 2] = (uint8_t)(v >> 16);
+      chunk[i * 4 + 3] = (uint8_t)(v >> 24);
+    }
+    fwrite(chunk, 4, (size_t)now, out);
+    done += now;
+  }
+}
 // JavaScript's Math.floor and Math.round, as proof.js counts and keeps the samples
 static long long floor_of(double v) {
   long long n = (long long)v;
@@ -68,8 +90,8 @@ static long long floor_of(double v) {
 }
 
 int main(int argc, char **argv) {
-  if (argc < 4 || argc > 6) {
-    fprintf(stderr, "Usage: %s <copy> <buttons> <frames.out> [<start point> [<sound.out>]]\n", argv[0]);
+  if (argc < 4 || argc > 7) {
+    fprintf(stderr, "Usage: %s <copy> <buttons> <frames.out> [<start point> [<sound.out> [<lists.out>]]]\n", argv[0]);
     return 2;
   }
   char save[4096];
@@ -86,8 +108,10 @@ int main(int argc, char **argv) {
   if (!buttons) fail("Can't read the buttons", argv[2]);
   if (!out) fail("Can't write the frames", argv[3]);
   kit_host_start_point(argc >= 5 ? argv[4] : "");
-  FILE *heard = argc == 6 ? fopen(argv[5], "wb") : NULL;
-  if (argc == 6 && !heard) fail("Can't write the sound", argv[5]);
+  FILE *heard = argc >= 6 ? fopen(argv[5], "wb") : NULL;
+  if (argc >= 6 && !heard) fail("Can't write the sound", argv[5]);
+  FILE *lists = argc == 7 ? fopen(argv[6], "wb") : NULL;
+  if (argc == 7 && !lists) fail("Can't write the lists", argv[6]);
   dp_start();
   if (STOPPED()) stop();
   // what the game asked of its disc as it started, before its first frame, as the page gives it (kit/c/game.js)
@@ -109,6 +133,18 @@ int main(int argc, char **argv) {
     int went = kit_host_frame((uint32_t)held, disc ? answer : NULL, NULL);
     if (went < 0 || !sectors() || STOPPED()) stop();
     again += went;
+    if (lists) {
+#ifdef KIT_MODULE
+      uint32_t dl = dp_draw_list(), dlc = dp_draw_list_count(), sl = dp_sound_list(), slc = dp_sound_list_count();
+      if (STOPPED()) stop();
+      put32(lists, dl);
+      put32(lists, dlc);
+      put32(lists, sl);
+      put32(lists, slc);
+#else
+      for (int i = 0; i < 4; i++) put32(lists, 0);
+#endif
+    }
     if (heard) {
       int count = (int)(floor_of((double)(played + 1) * step) - floor_of((double)played * step)), max = dp_sound_render_max();
       played++;
@@ -131,11 +167,12 @@ int main(int argc, char **argv) {
     int width = dp_width(), height = dp_height();
     put32(out, (uint32_t)width);
     put32(out, (uint32_t)height);
-    for (long i = 0; i < (long)width * height; i++) put32(out, frame[i]);
+    put_pixels(out, frame, (long)width * height);
   }
   fclose(buttons);
   fclose(out);
   if (heard) fclose(heard);
+  if (lists) fclose(lists);
   // what the tests read: how often a frame went on after a pause, and how often the save memory was kept
   printf("%lld frames went on after a pause, the save was kept %lu times\n", again, (unsigned long)kit_host_saves());
   // a save that couldn't be kept is said, as nothing a frame shows would say it
