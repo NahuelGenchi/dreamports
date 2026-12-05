@@ -10,10 +10,13 @@ Code in `launcher/` is under the [MIT License](LICENSE), matching the Dreamports
 | :--- | :--- |
 | [`module.h`](module.h) | Versioned C ABI (`DP_MODULE_ABI_VERSION`, currently `1`) shared by direct C modules and `wasm2c`-compiled modules |
 | [`loader.h`](loader.h), [`loader.c`](loader.c) | Cross-platform dynamic loader (`dlopen`/`dlsym`/`dlclose` on POSIX, `LoadLibraryA`/`GetProcAddress`/`FreeLibrary` on Windows) with strict ABI version and handshake validation |
-| [`host/host.h`](host/host.h), [`host/sdl3.c`](host/sdl3.c) | Isolated platform host interface and SDL3 backend (window, nearest-pixel scaling, pull-based audio stream, keyboard, Xbox-layout gamepad, and mouse touch) |
+| [`host/host.h`](host/host.h), [`host/sdl3.c`](host/sdl3.c) | Isolated platform host interface and SDL3 backend (window, nearest-pixel scaling, pull-based audio stream, drag-and-drop, file dialogs, keyboard, Xbox-layout gamepad, and mouse touch) |
 | [`audio.h`](audio.h), [`audio.c`](audio.c) | Standalone lock-free SPSC ring buffer, linear resampler, bounded +/-0.5% dynamic rate controller (~50 ms target, ~200 ms overrun cap), smooth underrun fade/recovery, and gain/mute controls |
+| [`disc_hash.h`](disc_hash.h), [`disc_hash.c`](disc_hash.c) | Standalone streaming SHA-1 and disc image hashing (.cue, CSO/ZSO, CHD v3-v5 codecs, ISO, BIN, GCM) matching dreamports.net verification |
+| [`copies.h`](copies.h), [`copies.c`](copies.c) | Copy slot verification, multi-file auto-matching, disabled-extras reporting when an optional copy is missing, and atomic remembered-path storage |
+| [`setup_ui.h`](setup_ui.h), [`setup_ui.c`](setup_ui.c) | Pixel-font interactive copy setup screen supporting keyboard, gamepad, mouse, drag-and-drop, file picker, Remember on device, Forget saved copies, and extras switches |
 | [`main.c`](main.c), [`build.mjs`](build.mjs) | CLI launcher executable and build helper (`buildLauncher` in `tools/lib/c.mjs`, using `libsdl3-dev`) |
-| [`test_loader.c`](test_loader.c), [`test_audio.c`](test_audio.c) | Headless tests for ABI handshake/execution/saves and pull-based audio resampling, clock-skew soaks, and two-thread SPSC concurrency |
+| [`test_loader.c`](test_loader.c), [`test_audio.c`](test_audio.c), [`test_copies.c`](test_copies.c) | Headless tests for ABI handshake/execution/saves, pull-based audio resampling/soaks, and copy/disc verification, persistence, and setup UI |
 
 ## Building and running
 
@@ -21,8 +24,10 @@ Install SDL3 (`libsdl3-dev` on Ubuntu/Debian) and build the launcher binary into
 
 ```bash
 node launcher/build.mjs
-.dreamports/launcher/dreamports-launcher <module.so> <copy> [--save <path>] [--start-point <words>] [--optional <slot>=<path>] [--extra <id>=0|1] [--integer-scale] [--volume <0..2>] [--mute]
+.dreamports/launcher/dreamports-launcher <module.so> [<copy>...] [--save <path>] [--copies-store <path>] [--setup] [--remember | --no-remember] [--forget-copies] [--start-point <words>] [--optional <slot>=<path>] [--extra <id>=0|1] [--integer-scale] [--volume <0..2>] [--mute]
 ```
+
+When remembered copies are already saved for a game, `<copy>` may be omitted to launch directly. Pass `--setup` (or omit required copies interactively) to open the pixel-font copy setup screen where files can be dropped onto the window or chosen per slot.
 
 Default controls follow [`kit/consoles.js`](../kit/consoles.js): arrow keys for directional pad or left stick, `Enter` for Start, `Backspace` for Select/Mode, `Z`, `X`, `A`, `S`, `C`, `D`, `Q`, `W`, `E`, `R` for face and shoulder inputs, Xbox-layout gamepads (DPAD, left stick, right stick, face buttons, shoulders, triggers), left mouse button for touch screens, `F11` to toggle integer scaling, and `Esc` to quit.
 
