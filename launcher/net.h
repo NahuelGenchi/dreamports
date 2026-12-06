@@ -1,0 +1,99 @@
+/*
+ * Portable pure-C11 HTTPS client, non-blocking 127.0.0.1 loopback HTTP
+ * callback listener, and PKCE crypto helpers. Zero SDL3 headers.
+ *
+ * Backends:
+ *   Linux   - OpenSSL + POSIX sockets
+ *   Windows - WinHTTP + Winsock2 + BCrypt
+ *   macOS   - Apple SDK libcurl + POSIX sockets
+ *
+ * SPDX-License-Identifier: MIT
+ */
+
+#ifndef DREAMPORTS_LAUNCHER_NET_H
+#define DREAMPORTS_LAUNCHER_NET_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define DP_NET_MAX_RESPONSE_BYTES (2u * 1024u * 1024u)
+#define DP_NET_DEFAULT_TIMEOUT_MS 10000
+
+typedef struct dp_http_req {
+  const char *method;       /* "GET" or "POST" */
+  const char *server_url;   /* Normalized/validated origin ("https://..." or loopback "http://...") */
+  const char *path_query;   /* Path + optional query starting with '/' */
+  const char *bearer_token; /* Optional bearer token sent only via Authorization header */
+  const char *json_body;    /* Optional request payload bytes */
+  size_t body_len;          /* Payload byte length (0 if empty or GET) */
+  int timeout_ms;           /* <= 0 selects DP_NET_DEFAULT_TIMEOUT_MS */
+} dp_http_req;
+
+typedef struct dp_http_res {
+  int status_code;
+  char *body;               /* Heap-allocated NUL-terminated response body; free with dp_http_res_free */
+  size_t body_len;
+} dp_http_res;
+
+typedef struct dp_loopback_server dp_loopback_server;
+
+/** Fills `out[0..len-1]` with OS CSPRNG bytes. Returns 1 on success. */
+int dp_net_random_bytes(uint8_t *out, size_t len);
+
+/** Computes SHA-256 digest of `data[0..len-1]` into `out_digest[32]`. */
+void dp_net_sha256(const void *data, size_t len, uint8_t out_digest[32]);
+
+/** Encodes `in[0..len-1]` as unpadded base64url into `out`. Returns encoded length (excluding NUL), or 0 on overflow. */
+size_t dp_net_base64url_encode(const uint8_t *in, size_t len, char *out, size_t out_size);
+
+/** Percent-encodes `in` using RFC 3986 unreserved characters. Returns 1 on success. */
+int dp_net_url_encode(const char *in, char *out, size_t out_size);
+
+/** Constant-time NUL-terminated string comparison. Returns 1 if equal, 0 otherwise. */
+int dp_net_consttime_eq(const char *a, const char *b);
+
+/**
+ * Performs an HTTPS (or loopback HTTP) request without following redirects.
+ * Returns 1 when an HTTP response status & body were received (even 4xx/5xx),
+ * or 0 on validation, TLS, timeout, or transport failure (`err` populated).
+ */
+int dp_http_request(const dp_http_req *req, dp_http_res *res, char *err, size_t err_size);
+
+/** Releases heap memory owned by `res`. */
+void dp_http_res_free(dp_http_res *res);
+
+/**
+ * Starts a non-blocking TCP listener bound to 127.0.0.1:0 (ephemeral port).
+ * Returns listener handle and writes `*out_port`, or NULL on failure.
+ */
+dp_loopback_server *dp_loopback_start(uint16_t *out_port, char *err, size_t err_size);
+
+/**
+ * Polls for the browser callback request `GET /callback?...`.
+ * Returns:
+ *   0  still waiting (no /callback yet)
+ *   1  received `code` and `state` (listener closed automatically)
+ *  -1  received `error` or invalid /callback (listener closed automatically; `out_error` set)
+ */
+int dp_loopback_poll(
+  dp_loopback_server *srv,
+  char *out_code,
+  size_t code_sz,
+  char *out_state,
+  size_t state_sz,
+  char *out_error,
+  size_t err_sz
+);
+
+/** Closes and frees `srv` cleanly (safe with NULL). */
+void dp_loopback_close(dp_loopback_server *srv);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

@@ -123,7 +123,10 @@ jobs:
           cc --version | head -1
           if [ "${{ steps.sdl3.outputs.cache-hit }}" != "true" ] || ! command -v cmake >/dev/null 2>&1; then
             sudo apt-get update
-            sudo apt-get install -y --no-install-recommends cmake libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxtst-dev
+            sudo apt-get install -y --no-install-recommends cmake libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxtst-dev libssl-dev ca-certificates
+          elif [ ! -f /usr/include/openssl/ssl.h ]; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends libssl-dev ca-certificates
           fi
           cmake --version | head -1
           node launcher/sdl3.mjs

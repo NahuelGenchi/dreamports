@@ -1,6 +1,6 @@
 /*
  * Interactive pixel-font Settings screen for the Dreamports native launcher
- * (theme, audio, scaling, controls shortcut, and profile export/import).
+ * (theme, audio, scaling, controls, portable archive, and profile sync).
  * Renders directly to 640x400 RGBA pixels with zero SDL3 dependencies.
  *
  * SPDX-License-Identifier: MIT
@@ -20,8 +20,16 @@ enum {
   ROW_CONTROLS = 4,
   ROW_EXPORT = 5,
   ROW_IMPORT = 6,
-  ROW_BACK = 7,
-  SETTINGS_FOCUS_COUNT = 8
+  ROW_SYNC_TOGGLE = 7,
+  ROW_SERVER = 8,
+  ROW_SIGN_IN_BROWSER = 9,
+  ROW_SIGN_IN_CODE = 10,
+  ROW_SYNC_NOW = 11,
+  ROW_SIGN_OUT = 12,
+  ROW_COUNT = 13,
+  ROW_BACK = 13,
+  SETTINGS_FOCUS_COUNT = 14,
+  VISIBLE_ROWS = 7
 };
 
 /* Standard 5x7 column-encoded bitmap font for printable ASCII (32..126). */
@@ -112,17 +120,27 @@ void dp_settings_ui_set_note(dp_settings_ui *ui, const char *note, int is_error)
   ui->note_is_error = is_error ? 1 : 0;
 }
 
+static void clamp_scroll(dp_settings_ui *ui) {
+  if (ui->focus < ROW_COUNT) {
+    if (ui->focus < ui->scroll_top) ui->scroll_top = ui->focus;
+    if (ui->focus >= ui->scroll_top + VISIBLE_ROWS) ui->scroll_top = ui->focus - VISIBLE_ROWS + 1;
+  }
+  int max_top = ROW_COUNT - VISIBLE_ROWS;
+  if (ui->scroll_top < 0) ui->scroll_top = 0;
+  if (ui->scroll_top > max_top) ui->scroll_top = max_top;
+}
+
 static void draw_setting_row(
   uint32_t *px,
   const dp_theme_palette *pal,
-  int row,
+  int vis_slot,
   int focused,
   const char *title,
   const char *subtitle,
   const char *chip_text,
   int is_accent
 ) {
-  int ry = 66 + row * 40;
+  int ry = 66 + vis_slot * 40;
   fill_rect(px, 20, ry, 600, 34, pal->card);
   stroke_rect(px, 20, ry, 600, 34, focused ? 2 : 1, focused ? pal->focus : pal->line);
   draw_text_clipped(px, 32, ry + 7, title, 1, pal->ink, 48);
@@ -136,6 +154,73 @@ static void draw_setting_row(
   draw_text_clipped(px, 476, ry + 13, chip_text, 1, fg, 20);
 }
 
+static void draw_volume_row(
+  uint32_t *px,
+  const dp_theme_palette *pal,
+  int vis_slot,
+  int focused,
+  float volume
+) {
+  int ry = 66 + vis_slot * 40;
+  fill_rect(px, 20, ry, 600, 34, pal->card);
+  stroke_rect(px, 20, ry, 600, 34, focused ? 2 : 1, focused ? pal->focus : pal->line);
+  draw_text_clipped(px, 32, ry + 7, "Sound volume", 1, pal->ink, 48);
+  draw_text_clipped(px, 32, ry + 20, "Use Left/Right or - / + to adjust playback volume", 1, pal->dim, 68);
+
+  fill_rect(px, 466, ry + 5, 32, 24, pal->chip);
+  stroke_rect(px, 466, ry + 5, 32, 24, 1, focused ? pal->focus : pal->line);
+  draw_text_clipped(px, 479, ry + 13, "-", 1, pal->on_chip, 2);
+
+  float clamped = isfinite(volume) ? volume : 1.0f;
+  if (clamped < 0.0f) clamped = 0.0f;
+  if (clamped > 2.0f) clamped = 2.0f;
+  int pct = (int)(clamped * 100.0f + 0.5f);
+  char vbuf[24];
+  snprintf(vbuf, sizeof vbuf, "%d%%", pct);
+  fill_rect(px, 502, ry + 5, 70, 24, pal->card_dim);
+  stroke_rect(px, 502, ry + 5, 70, 24, 1, pal->line);
+  draw_text_clipped(px, 522, ry + 13, vbuf, 1, pal->ink, 8);
+
+  fill_rect(px, 576, ry + 5, 32, 24, pal->chip);
+  stroke_rect(px, 576, ry + 5, 32, 24, 1, focused ? pal->focus : pal->line);
+  draw_text_clipped(px, 589, ry + 13, "+", 1, pal->on_chip, 2);
+}
+
+static void render_flow_card(uint32_t *px, const dp_theme_palette *pal, const dp_settings_view *v) {
+  fill_rect(px, 20, 76, 600, 248, pal->card);
+  stroke_rect(px, 20, 76, 600, 248, 2, pal->focus);
+
+  if (v->flow_kind == 1) {
+    draw_text_clipped(px, 44, 102, "Waiting for browser sign-in", 2, pal->ink, 36);
+    draw_text_clipped(px, 44, 136, "Approve this app in your browser, then return here.", 1, pal->dim, 84);
+    if (v->server_url && v->server_url[0]) {
+      char srv_line[128];
+      snprintf(srv_line, sizeof srv_line, "Server: %.96s", v->server_url);
+      draw_text_clipped(px, 44, 162, srv_line, 1, pal->dim, 84);
+    }
+  } else {
+    draw_text_clipped(px, 44, 98, "Sign in with device code", 2, pal->ink, 36);
+    if (v->flow_url && v->flow_url[0]) {
+      char url_line[160];
+      snprintf(url_line, sizeof url_line, "Open on your phone or PC: %.110s", v->flow_url);
+      draw_text_clipped(px, 44, 128, url_line, 1, pal->dim, 88);
+    }
+    if (v->flow_code && v->flow_code[0]) {
+      fill_rect(px, 160, 152, 320, 56, pal->card_dim);
+      stroke_rect(px, 160, 152, 320, 56, 2, pal->line);
+      int clen = (int)strlen(v->flow_code);
+      int cx = 320 - (clen * 18) / 2;
+      if (cx < 176) cx = 176;
+      draw_text_clipped(px, cx, 169, v->flow_code, 3, pal->ink, 16);
+    }
+    draw_text_clipped(px, 44, 224, "Checking automatically until you allow or cancel...", 1, pal->dim, 84);
+  }
+
+  fill_rect(px, 250, 268, 140, 30, pal->act);
+  stroke_rect(px, 250, 268, 140, 30, 2, pal->focus);
+  draw_text_clipped(px, 298, 279, "Cancel", 1, pal->on_act, 10);
+}
+
 void dp_settings_ui_render(
   dp_settings_ui *ui,
   const dp_settings_view *view,
@@ -145,13 +230,16 @@ void dp_settings_ui_render(
   const dp_theme_palette *pal = dp_theme_palette_for(ui->theme_mode);
   fill_rect(ui->pixels, 0, 0, DP_SETTINGS_UI_WIDTH, DP_SETTINGS_UI_HEIGHT, pal->page);
 
-  dp_settings_view def_view = { 1.0f, 0, 0, 0u, 0u, 0 };
+  dp_settings_view def_view;
+  memset(&def_view, 0, sizeof def_view);
+  def_view.volume = 1.0f;
   const dp_settings_view *v = view ? view : &def_view;
+  ui->flow_active = (v->flow_kind != 0) ? 1 : 0;
 
   draw_text_clipped(ui->pixels, 20, 14, "Settings", 2, pal->ink, 24);
-  draw_text_clipped(ui->pixels, 20, 34, "Appearance, sound, controls, and portable profile archive", 1, pal->dim, 78);
+  draw_text_clipped(ui->pixels, 20, 34, "Appearance, sound, controls, archive, and profile sync", 1, pal->dim, 78);
 
-  int back_foc = (ui->focus == ROW_BACK);
+  int back_foc = (!ui->flow_active && ui->focus == ROW_BACK);
   fill_rect(ui->pixels, 524, 14, 98, 26, pal->chip);
   stroke_rect(ui->pixels, 524, 14, 98, 26, back_foc ? 2 : 1, back_foc ? pal->focus : pal->line);
   draw_text_clipped(ui->pixels, 558, 23, "Back", 1, pal->on_chip, 8);
@@ -162,86 +250,90 @@ void dp_settings_ui_render(
     draw_text_clipped(ui->pixels, 28, 51, "Drop .dpprofile file to import saves, settings, controls, and trophies", 1, pal->ink, 96);
   }
 
-  /* Row 0: Appearance theme */
-  draw_setting_row(
-    ui->pixels, pal, ROW_THEME, ui->focus == ROW_THEME,
-    "Appearance theme", "Matches computer theme when set to System",
-    dp_theme_pref_label(ui->theme_pref), 0
-  );
+  if (ui->flow_active) {
+    render_flow_card(ui->pixels, pal, v);
+  } else {
+    clamp_scroll(ui);
+    const char *srv_disp = (v->server_url && v->server_url[0]) ? v->server_url : "https://dreamports.net";
+    for (int slot = 0; slot < VISIBLE_ROWS; slot++) {
+      int row = ui->scroll_top + slot;
+      int foc = (ui->focus == row);
+      if (row == ROW_THEME) {
+        draw_setting_row(ui->pixels, pal, slot, foc,
+                         "Appearance theme", "Matches computer theme when set to System",
+                         dp_theme_pref_label(ui->theme_pref), 0);
+      } else if (row == ROW_VOLUME) {
+        draw_volume_row(ui->pixels, pal, slot, foc, v->volume);
+      } else if (row == ROW_MUTE) {
+        draw_setting_row(ui->pixels, pal, slot, foc,
+                         "Mute sound", "Silence game audio without changing volume level",
+                         v->muted ? "Muted" : "Audible", v->muted ? 1 : 0);
+      } else if (row == ROW_SCALE) {
+        draw_setting_row(ui->pixels, pal, slot, foc,
+                         "Integer pixel scaling", "Keep crisp whole-pixel multiples on display (F11)",
+                         v->integer_scale ? "ON" : "OFF", v->integer_scale ? 1 : 0);
+      } else if (row == ROW_CONTROLS) {
+        draw_setting_row(ui->pixels, pal, slot, foc,
+                         "Controls", "Remap keyboard and Xbox controller buttons per console",
+                         "Customize", 0);
+      } else if (row == ROW_EXPORT) {
+        char stats_sub[128];
+        snprintf(stats_sub, sizeof stats_sub, "Current profile: %u save%s, %u troph%s (excludes copy paths)",
+                 (unsigned)v->save_count, v->save_count == 1u ? "" : "s",
+                 (unsigned)v->achievement_count, v->achievement_count == 1u ? "y" : "ies");
+        draw_setting_row(ui->pixels, pal, slot, foc,
+                         "Export profile", stats_sub, "Export .dpprofile", 1);
+      } else if (row == ROW_IMPORT) {
+        draw_setting_row(ui->pixels, pal, slot, foc,
+                         "Import profile", "Choose or drop a .dpprofile file (backs up displaced saves)",
+                         "Import .dpprofile", 0);
+      } else if (row == ROW_SYNC_TOGGLE) {
+        char sync_sub[160];
+        if (v->signed_in && v->player_name && v->player_name[0]) {
+          snprintf(sync_sub, sizeof sync_sub, "Signed in as %.40s on %.64s", v->player_name, srv_disp);
+        } else {
+          snprintf(sync_sub, sizeof sync_sub, "Off by default; keeps everything offline until turned on");
+        }
+        draw_setting_row(ui->pixels, pal, slot, foc,
+                         "Sync achievements", sync_sub,
+                         v->sync_enabled ? "ON" : "OFF", v->sync_enabled ? 1 : 0);
+      } else if (row == ROW_SERVER) {
+        char srv_sub[160];
+        snprintf(srv_sub, sizeof srv_sub, "Active origin: %.96s (--server-url to change)", srv_disp);
+        draw_setting_row(ui->pixels, pal, slot, foc,
+                         "Server address", srv_sub,
+                         strcmp(srv_disp, "https://dreamports.net") == 0 ? "dreamports.net" : "Reset default", 0);
+      } else if (row == ROW_SIGN_IN_BROWSER) {
+        draw_setting_row(ui->pixels, pal, slot, foc,
+                         "Sign in (browser)", "Opens your browser and returns safely to 127.0.0.1",
+                         v->signed_in ? "Reconnect" : "Open browser", 1);
+      } else if (row == ROW_SIGN_IN_CODE) {
+        draw_setting_row(ui->pixels, pal, slot, foc,
+                         "Sign in with code", "Shows a short 8-character code to enter on another device",
+                         "Get code", 0);
+      } else if (row == ROW_SYNC_NOW) {
+        draw_setting_row(ui->pixels, pal, slot, foc,
+                         "Sync now", "Join unlocked achievements from both this device and profile",
+                         v->signed_in ? "Sync now" : "Sign in first", v->signed_in ? 1 : 0);
+      } else if (row == ROW_SIGN_OUT) {
+        draw_setting_row(ui->pixels, pal, slot, foc,
+                         "Sign out", "Takes away this app's token while keeping local achievements",
+                         v->signed_in ? "Sign out" : "Signed out", 0);
+      }
+    }
 
-  /* Row 1: Sound volume */
-  {
-    int ry = 66 + ROW_VOLUME * 40;
-    int foc = (ui->focus == ROW_VOLUME);
-    fill_rect(ui->pixels, 20, ry, 600, 34, pal->card);
-    stroke_rect(ui->pixels, 20, ry, 600, 34, foc ? 2 : 1, foc ? pal->focus : pal->line);
-    draw_text_clipped(ui->pixels, 32, ry + 7, "Sound volume", 1, pal->ink, 48);
-    draw_text_clipped(ui->pixels, 32, ry + 20, "Use Left/Right or - / + to adjust playback volume", 1, pal->dim, 68);
-
-    fill_rect(ui->pixels, 466, ry + 5, 32, 24, pal->chip);
-    stroke_rect(ui->pixels, 466, ry + 5, 32, 24, 1, foc ? pal->focus : pal->line);
-    draw_text_clipped(ui->pixels, 479, ry + 13, "-", 1, pal->on_chip, 2);
-
-    float clamped = isfinite(v->volume) ? v->volume : 1.0f;
-    if (clamped < 0.0f) clamped = 0.0f;
-    if (clamped > 2.0f) clamped = 2.0f;
-    int pct = (int)(clamped * 100.0f + 0.5f);
-    char vbuf[24];
-    snprintf(vbuf, sizeof vbuf, "%d%%", pct);
-    fill_rect(ui->pixels, 502, ry + 5, 70, 24, pal->card_dim);
-    stroke_rect(ui->pixels, 502, ry + 5, 70, 24, 1, pal->line);
-    draw_text_clipped(ui->pixels, 522, ry + 13, vbuf, 1, pal->ink, 8);
-
-    fill_rect(ui->pixels, 576, ry + 5, 32, 24, pal->chip);
-    stroke_rect(ui->pixels, 576, ry + 5, 32, 24, 1, foc ? pal->focus : pal->line);
-    draw_text_clipped(ui->pixels, 589, ry + 13, "+", 1, pal->on_chip, 2);
+    if (ui->scroll_top > 0) draw_text_clipped(ui->pixels, 608, 54, "^", 1, pal->dim, 2);
+    if (ui->scroll_top + VISIBLE_ROWS < ROW_COUNT) draw_text_clipped(ui->pixels, 608, 344, "v", 1, pal->dim, 2);
   }
-
-  /* Row 2: Mute sound */
-  draw_setting_row(
-    ui->pixels, pal, ROW_MUTE, ui->focus == ROW_MUTE,
-    "Mute sound", "Silence game audio without changing volume level",
-    v->muted ? "Muted" : "Audible", v->muted ? 1 : 0
-  );
-
-  /* Row 3: Integer pixel scaling */
-  draw_setting_row(
-    ui->pixels, pal, ROW_SCALE, ui->focus == ROW_SCALE,
-    "Integer pixel scaling", "Keep crisp whole-pixel multiples on display (F11)",
-    v->integer_scale ? "ON" : "OFF", v->integer_scale ? 1 : 0
-  );
-
-  /* Row 4: Controls */
-  draw_setting_row(
-    ui->pixels, pal, ROW_CONTROLS, ui->focus == ROW_CONTROLS,
-    "Controls", "Remap keyboard and Xbox controller buttons per console",
-    "Customize", 0
-  );
-
-  /* Row 5: Export profile */
-  char stats_sub[128];
-  snprintf(stats_sub, sizeof stats_sub, "Current profile: %u save%s, %u troph%s (excludes copy paths)",
-           (unsigned)v->save_count, v->save_count == 1u ? "" : "s",
-           (unsigned)v->achievement_count, v->achievement_count == 1u ? "y" : "ies");
-  draw_setting_row(
-    ui->pixels, pal, ROW_EXPORT, ui->focus == ROW_EXPORT,
-    "Export profile", stats_sub,
-    "Export .dpprofile", 1
-  );
-
-  /* Row 6: Import profile */
-  draw_setting_row(
-    ui->pixels, pal, ROW_IMPORT, ui->focus == ROW_IMPORT,
-    "Import profile", "Choose or drop a .dpprofile file (backs up displaced saves)",
-    "Import .dpprofile", 0
-  );
 
   if (ui->note[0]) {
     draw_text_clipped(ui->pixels, 20, 356, ui->note, 1, ui->note_is_error ? pal->err : pal->ok, 98);
   }
   draw_text_clipped(
     ui->pixels, 20, 378,
-    "Up/Down: Move   Left/Right: Change   Enter/A: Select   Drop .dpprofile   B/Esc: Back",
+    ui->flow_active
+      ? "Enter/A or B/Esc: Cancel sign-in"
+      : "Up/Down: Scroll   Left/Right: Change   Enter/A: Select   B/Esc: Back",
     1, pal->dim, 98
   );
 
@@ -262,6 +354,12 @@ static int action_for_row(int row, int delta) {
     case ROW_CONTROLS: return DP_SETTINGS_ACT_CONTROLS;
     case ROW_EXPORT: return DP_SETTINGS_ACT_EXPORT;
     case ROW_IMPORT: return DP_SETTINGS_ACT_IMPORT;
+    case ROW_SYNC_TOGGLE: return DP_SETTINGS_ACT_SYNC_TOGGLE;
+    case ROW_SERVER: return DP_SETTINGS_ACT_SERVER_RESET;
+    case ROW_SIGN_IN_BROWSER: return DP_SETTINGS_ACT_SIGN_IN_BROWSER;
+    case ROW_SIGN_IN_CODE: return DP_SETTINGS_ACT_SIGN_IN_CODE;
+    case ROW_SYNC_NOW: return DP_SETTINGS_ACT_SYNC_NOW;
+    case ROW_SIGN_OUT: return DP_SETTINGS_ACT_SIGN_OUT;
     case ROW_BACK: return DP_SETTINGS_ACT_BACK;
     default: return DP_SETTINGS_ACT_NONE;
   }
@@ -276,6 +374,14 @@ int dp_settings_ui_step_input(
 ) {
   if (!ui) return DP_SETTINGS_ACT_NONE;
 
+  if (ui->flow_active) {
+    if ((ui_keys & (DP_UI_BACK | DP_UI_ACTIVATE)) ||
+        (mouse_clicked && point_in_box(mouse_x, mouse_y, 250, 268, 140, 30))) {
+      return DP_SETTINGS_ACT_FLOW_CANCEL;
+    }
+    return DP_SETTINGS_ACT_NONE;
+  }
+
   if (ui_keys & DP_UI_BACK) return DP_SETTINGS_ACT_BACK;
   if (ui_keys & DP_UI_THEME) return DP_SETTINGS_ACT_THEME;
 
@@ -288,8 +394,10 @@ int dp_settings_ui_step_input(
       ui->focus = ROW_BACK;
       if (mouse_clicked) return DP_SETTINGS_ACT_BACK;
     } else {
-      for (int row = 0; row < 7; row++) {
-        int ry = 66 + row * 40;
+      for (int slot = 0; slot < VISIBLE_ROWS; slot++) {
+        int row = ui->scroll_top + slot;
+        if (row >= ROW_COUNT) break;
+        int ry = 66 + slot * 40;
         if (point_in_box(mouse_x, mouse_y, 20, ry, 600, 34)) {
           ui->focus = row;
           if (mouse_clicked) {
@@ -307,22 +415,24 @@ int dp_settings_ui_step_input(
 
   if (ui_keys & DP_UI_UP) {
     ui->focus = (ui->focus + SETTINGS_FOCUS_COUNT - 1) % SETTINGS_FOCUS_COUNT;
+    clamp_scroll(ui);
     return DP_SETTINGS_ACT_NONE;
   }
   if (ui_keys & DP_UI_DOWN) {
     ui->focus = (ui->focus + 1) % SETTINGS_FOCUS_COUNT;
+    clamp_scroll(ui);
     return DP_SETTINGS_ACT_NONE;
   }
   if (ui_keys & DP_UI_LEFT) {
     if (ui->focus == ROW_VOLUME) return DP_SETTINGS_ACT_VOLUME_DOWN;
-    if (ui->focus == ROW_THEME || ui->focus == ROW_MUTE || ui->focus == ROW_SCALE) {
+    if (ui->focus == ROW_THEME || ui->focus == ROW_MUTE || ui->focus == ROW_SCALE || ui->focus == ROW_SYNC_TOGGLE) {
       return action_for_row(ui->focus, -1);
     }
     return DP_SETTINGS_ACT_NONE;
   }
   if (ui_keys & DP_UI_RIGHT) {
     if (ui->focus == ROW_VOLUME) return DP_SETTINGS_ACT_VOLUME_UP;
-    if (ui->focus == ROW_THEME || ui->focus == ROW_MUTE || ui->focus == ROW_SCALE) {
+    if (ui->focus == ROW_THEME || ui->focus == ROW_MUTE || ui->focus == ROW_SCALE || ui->focus == ROW_SYNC_TOGGLE) {
       return action_for_row(ui->focus, 1);
     }
     return DP_SETTINGS_ACT_NONE;
