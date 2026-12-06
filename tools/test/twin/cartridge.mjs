@@ -81,6 +81,8 @@ export const STAMPED = { Stamp: 0x08001200 };
 // a function that acts on what another gives back, which needs two values that fit each other, and that one, in a file
 // of their own (answered.c)
 export const ANSWERED = { Ask: 0x08001280, Judge: 0x08001300 };
+// a function that takes seven arguments, one pointing into its own stack arguments, in a file of its own (stacked.c)
+export const STACK_ARGS = { StackArgs: 0x08001400 };
 
 // The made-up cartridge, from the assembly the compiler wrote: a header and a loop that does nothing, each function's
 // bytes where FUNCTIONS says, with each place the assembler left filled in, and the few bytes the program doesn't define.
@@ -280,4 +282,11 @@ export function withGives(rom, assembly) {
   const given = Buffer.from(rom);
   place(given, assembly, GIVES);
   return given;
+}
+
+// The same cartridge with the function of twin/stacked.c, which takes seven arguments.
+export function withStackArgs(rom, assembly) {
+  const stacked = Buffer.from(rom);
+  place(stacked, assembly, STACK_ARGS);
+  return stacked;
 }

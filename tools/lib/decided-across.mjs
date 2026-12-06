@@ -247,6 +247,18 @@ const keyOf = s => `${s.base}/${s.splits.map(([pc, v]) => `${pc}:${v}`).join(','
 // the registers that hold one number each, and which, but those `freed` and those not in `live`, a mask of r0 to r12
 const signature = (s, freed, live) => s.r.slice(0, 13).map((v, i) => (freed.has(i) || !(live >> i & 1) || known(v) === null ? '' : `${i}=${known(v)}`)).join(',');
 
+function joinFlags(aState, bState, merge) {
+  const a = aState.flags, b = bState.flags;
+  if (!a || !b) return null;
+  if (same(a, b)) return a;
+  if (a.kind !== b.kind || a.pc !== b.pc) return null;
+  const x = merge(a.a, b.a), y = a.kind === 'value' ? undefined : merge(a.b, b.b);
+  if (!x || (a.kind !== 'value' && !y)) return null;
+  const ra = a.ra !== null && a.ra === b.ra && same(aState.r[a.ra], a.a) && same(bState.r[b.ra], b.a) ? a.ra : null;
+  const rb = a.rb !== null && a.rb === b.rb && same(aState.r[a.rb], a.b) && same(bState.r[b.rb], b.b) ? a.rb : null;
+  return { kind: a.kind, a: x, ...(a.kind === 'value' ? {} : { b: y }), ra, rb, pc: a.pc };
+}
+
 function joinStates(a, b, widening) {
   const s = clone(a);
   const merge = (x, y) => (widening ? widen(x, join(x, y)) : join(x, y));
@@ -256,7 +268,7 @@ function joinStates(a, b, widening) {
   s.sp = a.sp === b.sp ? a.sp : null;
   s.slots = new Map();
   if (s.sp !== null) for (const [at, slot] of a.slots) { const o = b.slots.get(at); if (o && o.size === slot.size) s.slots.set(at, { size: slot.size, value: merge(slot.value, o.value) }); }
-  s.flags = a.flags && b.flags && same(a.flags, b.flags) ? a.flags : null;
+  s.flags = joinFlags(a, b, merge);
   s.lost = a.lost || b.lost;
   s.dma = new Map([...a.dma].filter(([k, v]) => same(v, b.dma.get(k))));
   s.passed = new Map([...a.passed, ...b.passed]);
@@ -563,6 +575,14 @@ function stepAll(s, pc, u16, size, address, rom, reads) {
   return [[null, s]];
 }
 
+// whether unsigned 32-bit `q` can be one of the values `v` represents
+function contains(v, q) {
+  if (!v) return true;
+  if (v.stack !== undefined) return false;
+  if (v.set) return v.set.includes(q);
+  return wrap(q - v.lo) <= v.hi - v.lo;
+}
+
 // what a branch going one way says of the register its comparison read: the numbers of it that go that way
 function refined(s, cond, taken) {
   const f = s.flags;
@@ -572,11 +592,21 @@ function refined(s, cond, taken) {
     const mine = side ? f.b : f.a, other = side ? f.a : f.b;
     if (!same(s.r[reg], mine)) continue;
     const x = listOf(mine), y = listOf(other);
-    if (!x || !y || x.length * y.length > FEW * FEW) continue;
-    const kept = x.filter(p => y.some(q => holdsWith(cond, flagsOf(f.kind, side ? q : p, side ? p : q)) === taken));
-    if (kept.length && kept.length < x.length) {
-      s.r[reg] = few(kept);
-      s.flags = { ...f, [side ? 'b' : 'a']: s.r[reg] };
+    if (x && y && x.length * y.length <= FEW * FEW) {
+      const kept = x.filter(p => y.some(q => holdsWith(cond, flagsOf(f.kind, side ? q : p, side ? p : q)) === taken));
+      if (kept.length && kept.length < x.length) {
+        s.r[reg] = few(kept);
+        s.flags = { ...f, [side ? 'b' : 'a']: s.r[reg] };
+      }
+    } else if (f.kind === 'sub' && y && ((cond === 0x0 && taken) || (cond === 0x1 && !taken)) && mine?.stack === undefined) {
+      const kept = y.filter(q => contains(mine, q));
+      if (kept.length) {
+        const next = few(kept);
+        if (!same(s.r[reg], next)) {
+          s.r[reg] = next;
+          s.flags = { ...f, [side ? 'b' : 'a']: s.r[reg] };
+        }
+      }
     }
   }
   return s;

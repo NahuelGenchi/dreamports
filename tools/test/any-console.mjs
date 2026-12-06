@@ -80,7 +80,7 @@ const lastLine = ({ out }) => out.trim().split('\n').at(-1);
 // the game's own code, which does what the made-up console's cartridge says, as a Dreamport does what its original does.
 // `change` makes a game that differs from it somewhere. `size` is the screen it works out, and `shape` the size it says that
 // picture has, when it says another. `upAndDown` changes the screen as the cartridge's Up and Down do
-const GAME_CODE = ({ colourB = 'colours[2]', loud = '0.5', unseen = false, size = [64, 48], shape = null, upAndDown = false } = {}) => `function createGame() {
+const GAME_CODE = ({ colourB = 'colours[2]', loud = '0.5', unseen = false, size = [64, 48], shape = null, upAndDown = false, stopAt = -1 } = {}) => `function createGame() {
   const colours = Array.from(new Uint16Array(rom.buffer.slice(6, 22)));
   let frame = Number(new URLSearchParams(location.search).get('later')), pressed = -1, phase = 0, [width, height] = ${JSON.stringify(size)};
   proof?.listen((left, right) => {
@@ -90,6 +90,7 @@ const GAME_CODE = ({ colourB = 'colours[2]', loud = '0.5', unseen = false, size 
   return {
     size: ${JSON.stringify(shape ?? size)},
     step() {
+      ${stopAt >= 0 ? `if (frame === ${stopAt}) throw new Error('stopped partway');` : ''}
       pressed = input.a ? 1 : input.b ? 2 : input.start ? 3 : -1;${unseen ? " if (globalThis.dreamportsProof) dreamportsProof.neverInPlay = 'it says so';" : ''}
       ${upAndDown ? `if (input.up) [width, height] = [64, 48]; else if (input.down) [width, height] = ${JSON.stringify(size)};
       this.size = [width, height];` : ''}
@@ -270,6 +271,12 @@ async function main() {
 
   run = dp('prove', GAME, 'buttons', '--quick', '--stills', '200');
   check(run.status !== 0 && existsSync(join(resultFolder(GAME, 'buttons'), 'stills', 'frame-200.png')), '--quick still goes on to a frame asked for, past the first that differs');
+
+  writeFileSync(join(proofFolder(GAME), 'recordings', 'early-stop.json'), `${JSON.stringify({ about: 'A clip past where it stops.', frames: 1000, clip: { at: 700, frames: 300 }, held: [[0, []], [100, ['A']], [120, []]] }, null, 2)}\n`);
+  writeGame(GAME_CODE({ stopAt: 650 }));
+  run = dp('prove', GAME, 'early-stop');
+  const stoppedEarly = report('early-stop');
+  check(run.status !== 0 && stoppedEarly.stopped?.frame === 650 && stoppedEarly.clip?.frames === 300 && stoppedEarly.clip?.from === 0 && stoppedEarly.clip?.to === 299, `a recording whose clip sits past where the game stops still keeps five seconds of what matched: ${JSON.stringify(stoppedEarly.clip)}`);
 
   writeGame(GAME_CODE());
   const presses = join(WORK, 'presses.json');
