@@ -15,7 +15,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CONSOLES } from '../../kit/consoles.js';
@@ -1022,23 +1022,59 @@ export async function buildGameModule(folder, out, { way = null, meta = null, ta
   return buildModule([...parts.own, ...parts.libraries.flatMap(library => library.files), ...parts.kit.launcherHost.direct], out, { ...parts.kit, folders: parts.folders, computerFlags: [...(parts.kit.computerFlags ?? []), ...defines], meta: fullMeta, target });
 }
 
-/** Checks pkg-config for SDL3 (`{ version, cflags, libs }`), returning null when libsdl3-dev is absent. */
+/** Finds SDL3 headers and link flags via SDL3_PREFIX / .dreamports/sdl3/ or pkg-config. */
 export function sdl3Flags() {
+  const prefixCandidates = [process.env.SDL3_PREFIX, join(LOCAL, 'sdl3')].filter(Boolean);
+  for (const prefix of prefixCandidates) {
+    const inc = join(prefix, 'include');
+    if (!existsSync(join(inc, 'SDL3', 'SDL.h'))) continue;
+    const libDir = ['lib', 'lib64']
+      .map(sub => join(prefix, sub))
+      .find(dir => existsSync(dir) && readdirSync(dir).some(name => /^libSDL3\b/.test(name)));
+    if (!libDir) continue;
+    const pc = join(libDir, 'pkgconfig', 'sdl3.pc');
+    const verMatch = existsSync(pc) ? /^Version:\s*(.+)$/m.exec(readFileSync(pc, 'utf8')) : null;
+    const version = verMatch ? verMatch[1].trim() : '3.4.22';
+    const binDir = join(prefix, 'bin');
+    const dllPath = existsSync(join(binDir, 'SDL3.dll')) ? join(binDir, 'SDL3.dll') : null;
+    const rpath = process.platform === 'linux' || process.platform === 'darwin' ? [`-Wl,-rpath,${libDir}`] : [];
+    return {
+      version,
+      prefix,
+      libDir,
+      binDir: existsSync(binDir) ? binDir : null,
+      dllPath,
+      cflags: ['-I', inc],
+      libs: ['-L', libDir, '-lSDL3', ...rpath],
+    };
+  }
   const ver = spawnSync('pkg-config', ['--modversion', 'sdl3'], { encoding: 'utf8' });
   if (ver.error || ver.status !== 0) return null;
   const cf = spawnSync('pkg-config', ['--cflags', 'sdl3'], { encoding: 'utf8' });
   const lb = spawnSync('pkg-config', ['--libs', 'sdl3'], { encoding: 'utf8' });
   if (cf.status !== 0 || lb.status !== 0) return null;
   const split = text => text.trim().split(/\s+/).filter(Boolean);
-  return { version: ver.stdout.trim(), cflags: split(cf.stdout), libs: split(lb.stdout) };
+  const libs = split(lb.stdout).filter(flag => flag !== '-mwindows');
+  let dllPath = null;
+  if (process.platform === 'win32') {
+    const varBin = spawnSync('pkg-config', ['--variable=bindir', 'sdl3'], { encoding: 'utf8' });
+    const cand = varBin.status === 0 && varBin.stdout.trim() ? join(varBin.stdout.trim(), 'SDL3.dll') : null;
+    if (cand && existsSync(cand)) dllPath = cand;
+  }
+  return { version: ver.stdout.trim(), cflags: split(cf.stdout), libs, dllPath };
 }
 
-/** Compiles the native SDL3 CLI launcher (`launcher/main.c`) into `out`. Requires `libsdl3-dev`. */
+/** Compiles the native SDL3 CLI launcher (`launcher/main.c`) into `out`. Requires SDL3. */
 export function buildLauncher(out) {
   const sdl = sdl3Flags();
-  if (!sdl) throw new Error('SDL3 (libsdl3-dev) is required to build the launcher: pkg-config could not find sdl3.');
+  if (!sdl) throw new Error('SDL3 is required to build the launcher: run node launcher/sdl3.mjs or install libsdl3-dev.');
   mkdirSync(dirname(out), { recursive: true });
-  const libs = [...sdl.libs, '-lm', ...(process.platform === 'linux' ? ['-ldl'] : [])];
+  const libs = [
+    ...sdl.libs,
+    '-lm',
+    ...(process.platform === 'linux' ? ['-ldl'] : []),
+    ...(process.platform === 'win32' ? ['-lbcrypt'] : []),
+  ];
   compile([
     ...FLAGS, ...COMPUTER_FLAGS,
     '-I', LAUNCHER_DIR,
@@ -1059,6 +1095,9 @@ export function buildLauncher(out) {
     join(LAUNCHER_DIR, 'host', 'sdl3.c'),
     ...libs,
   ]);
+  if (process.platform === 'win32' && sdl.dllPath && existsSync(sdl.dllPath)) {
+    copyFileSync(sdl.dllPath, join(dirname(out), 'SDL3.dll'));
+  }
   return out;
 }
 

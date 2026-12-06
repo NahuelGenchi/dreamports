@@ -332,6 +332,9 @@ static int ensure_parent_dir(const char *file_path) {
 
   for (char *p = buf + 1; *p; p++) {
     if (*p == '/' || *p == '\\') {
+#ifdef _WIN32
+      if (p == buf + 2 && buf[1] == ':') continue;
+#endif
       char saved = *p;
       *p = '\0';
 #ifdef _WIN32

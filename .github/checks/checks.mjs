@@ -169,6 +169,7 @@ export const WORKFLOWS = {
   'mac.yml': { of: ['ps2'], also: ['tools/lib/sound.mjs'] },
   'psp.yml': { of: ['psp'], also: ['tools/lib/part-functions.mjs', 'tools/lib/proofs.mjs', 'tools/lib/wasm-fold.mjs', 'tools/ps2/twin.mjs'] },
   'gamecube.yml': { of: ['gamecube'], also: ['kit/copy/', 'tools/lib/jobs.mjs', 'tools/lib/run-reference.mjs'] },
+  'launcher.yml': { of: [], owns: ['launcher/', 'tools/test/launcher-same.mjs'], also: ['tools/gba/windows.mjs', 'tools/lib/download.mjs', 'tools/lib/jobs.mjs', 'tools/lib/wasm2c.mjs', 'tools/lib/binaryen.mjs'] },
 };
 
 // Shared code that counts on every system, for a console's workflow: what every tool finds its files and its consoles
@@ -366,10 +367,10 @@ export function targets(repo) {
     const entries = script?.startsWith('test:') ? entriesOf(script, scripts) : [];
     return { ...command, part, of: command.of ?? [], reaches: reached(entries, repo), served: true, everything: EVERYTHING, games: true };
   }));
-  const workflows = Object.entries(WORKFLOWS).map(([name, { of, also = [] }]) => {
+  const workflows = Object.entries(WORKFLOWS).map(([name, { of, owns = [], also = [] }]) => {
     const file = `.github/workflows/${name}`;
     const entries = workflowEntries(repo.text(file) ?? '', scripts);
-    return { workflow: name, file, of, reaches: near(entries, repo, of), served: false, everything: [...INSTALLED, file, ...also], games: false };
+    return { workflow: name, file, of, owns, reaches: near(entries, repo, of), served: false, everything: [...INSTALLED, file, ...also], games: false };
   });
   return { commands, workflows };
 }
@@ -462,6 +463,7 @@ export function starts(file, target, repo) {
   if (under(file, LIGHT) || file.endsWith('.md')) return false;
   if (file.startsWith('launcher/')) {
     if (file.endsWith('/LICENSE')) return false;
+    if (target.owns && under(file, target.owns)) return true;
     return buildsForComputer(target, repo);
   }
   return true;
@@ -493,7 +495,7 @@ export function partsFor(changed, repo, { commands } = targets(repo)) {
  * Game Boy Advance's: one rule, and main tries the rest on every system as soon as they merge.
  */
 export function ownOf(file, workflow, repo) {
-  const own = file === workflow.file || consolesOwning(file).some(id => workflow.of.includes(id));
+  const own = file === workflow.file || (workflow.owns && under(file, workflow.owns)) || consolesOwning(file).some(id => workflow.of.includes(id));
   return own && starts(file, workflow, repo);
 }
 
