@@ -75,7 +75,8 @@ enum {
   DP_UI_ACTIVATE = 1u << 4,
   DP_UI_SECONDARY = 1u << 5,
   DP_UI_PLAY = 1u << 6,
-  DP_UI_BACK = 1u << 7
+  DP_UI_BACK = 1u << 7,
+  DP_UI_NEXT_PANE = 1u << 8
 };
 
 #ifdef __cplusplus

@@ -1,0 +1,1040 @@
+/*
+ * Game catalog discovery and entry.md frontmatter parser for the Dreamports
+ * native launcher. Zero SDL3 dependencies; MIT licensed.
+ *
+ * SPDX-License-Identifier: MIT
+ */
+
+#if defined(__APPLE__)
+#define _DARWIN_C_SOURCE 1
+#elif !defined(_WIN32)
+#define _POSIX_C_SOURCE 200809L
+#define _FILE_OFFSET_BITS 64
+#endif
+
+#include "catalog.h"
+#include "loader.h"
+
+#include <ctype.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
+#include <dirent.h>
+#include <sys/stat.h>
+#endif
+
+#define DP_ENTRY_MAX_FILE_BYTES (256u * 1024u)
+
+static void copy_str(char *dst, size_t dst_size, const char *src) {
+  if (!dst || dst_size == 0u) return;
+  if (!src) {
+    dst[0] = '\0';
+    return;
+  }
+  size_t len = strlen(src);
+  if (len >= dst_size) len = dst_size - 1u;
+  if (len > 0u) memcpy(dst, src, len);
+  dst[len] = '\0';
+}
+
+static void append_text_bounded(char *dst, size_t dst_size, const char *src) {
+  if (!dst || dst_size == 0u || !src || !src[0]) return;
+  size_t cur = strlen(dst);
+  if (cur + 1u >= dst_size) return;
+  size_t add = strlen(src);
+  if (cur + add >= dst_size) add = dst_size - 1u - cur;
+  if (add > 0u) {
+    memcpy(dst + cur, src, add);
+    dst[cur + add] = '\0';
+  }
+}
+
+static int ci_cmp(const char *a, const char *b) {
+  const unsigned char *pa = (const unsigned char *)(a ? a : "");
+  const unsigned char *pb = (const unsigned char *)(b ? b : "");
+  while (*pa && *pb) {
+    int ca = tolower(*pa);
+    int cb = tolower(*pb);
+    if (ca != cb) return ca < cb ? -1 : 1;
+    pa++;
+    pb++;
+  }
+  if (*pa == *pb) return 0;
+  return *pa ? 1 : -1;
+}
+
+static int ci_eq(const char *a, const char *b) {
+  return ci_cmp(a, b) == 0;
+}
+
+static void slugify_ascii(const char *in, char *out, size_t out_size) {
+  if (!out || out_size == 0u) return;
+  out[0] = '\0';
+  if (!in) return;
+  size_t pos = 0u;
+  int last_dash = 1;
+  for (const unsigned char *p = (const unsigned char *)in; *p && pos + 1u < out_size; p++) {
+    if (isalnum(*p)) {
+      out[pos++] = (char)tolower(*p);
+      last_dash = 0;
+    } else if (!last_dash) {
+      out[pos++] = '-';
+      last_dash = 1;
+    }
+  }
+  if (pos > 0u && out[pos - 1u] == '-') pos--;
+  out[pos] = '\0';
+}
+
+static int parse_hex_nibble(char c) {
+  if (c >= '0' && c <= '9') return c - '0';
+  if (c >= 'a' && c <= 'f') return 10 + (c - 'a');
+  if (c >= 'A' && c <= 'F') return 10 + (c - 'A');
+  return -1;
+}
+
+static int parse_glow_hex(const char *s, uint32_t *out_rgba) {
+  if (!s || !out_rgba) return 0;
+  if (s[0] == '#') s++;
+  size_t len = strlen(s);
+  if (len == 3u) {
+    int r = parse_hex_nibble(s[0]);
+    int g = parse_hex_nibble(s[1]);
+    int b = parse_hex_nibble(s[2]);
+    if (r < 0 || g < 0 || b < 0) return 0;
+    r = (r << 4) | r;
+    g = (g << 4) | g;
+    b = (b << 4) | b;
+    *out_rgba = 0xFF000000u | ((uint32_t)b << 16) | ((uint32_t)g << 8) | (uint32_t)r;
+    return 1;
+  }
+  if (len == 6u) {
+    int n[6];
+    for (int i = 0; i < 6; i++) {
+      n[i] = parse_hex_nibble(s[i]);
+      if (n[i] < 0) return 0;
+    }
+    uint32_t r = (uint32_t)((n[0] << 4) | n[1]);
+    uint32_t g = (uint32_t)((n[2] << 4) | n[3]);
+    uint32_t b = (uint32_t)((n[4] << 4) | n[5]);
+    *out_rgba = 0xFF000000u | (b << 16) | (g << 8) | r;
+    return 1;
+  }
+  return 0;
+}
+
+static int is_regular_file(const char *path) {
+  if (!path || !path[0]) return 0;
+#ifdef _WIN32
+  DWORD attr = GetFileAttributesA(path);
+  return attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY) == 0;
+#else
+  struct stat st;
+  if (stat(path, &st) != 0) return 0;
+  return S_ISREG(st.st_mode) ? 1 : 0;
+#endif
+}
+
+static const char *native_lib_ext(void) {
+#if defined(_WIN32)
+  return ".dll";
+#elif defined(__APPLE__)
+  return ".dylib";
+#else
+  return ".so";
+#endif
+}
+
+static int has_native_lib_ext(const char *name) {
+  if (!name || !name[0] || name[0] == '.') return 0;
+  if (strstr(name, ".tmp") != NULL) return 0;
+  const char *ext = native_lib_ext();
+  size_t nlen = strlen(name);
+  size_t elen = strlen(ext);
+  if (nlen <= elen) return 0;
+  return ci_eq(name + (nlen - elen), ext);
+}
+
+static int is_delim_line(const char *line, size_t len, const char *delim3) {
+  size_t s = 0u;
+  while (s < len && (line[s] == ' ' || line[s] == '\t')) s++;
+  size_t e = len;
+  while (e > s && (line[e - 1u] == ' ' || line[e - 1u] == '\t')) e--;
+  return (e - s) == 3u && memcmp(line + s, delim3, 3u) == 0;
+}
+
+typedef struct yaml_line {
+  size_t indent;
+  const char *text;
+  size_t len;
+} yaml_line;
+
+static void parse_scalar_value(const char *raw, size_t raw_len, char *out, size_t out_size, int *out_block_mode) {
+  if (out_block_mode) *out_block_mode = 0;
+  if (!out || out_size == 0u) return;
+  out[0] = '\0';
+
+  size_t s = 0u;
+  while (s < raw_len && (raw[s] == ' ' || raw[s] == '\t')) s++;
+  size_t e = raw_len;
+  while (e > s && (raw[e - 1u] == ' ' || raw[e - 1u] == '\t')) e--;
+  if (s >= e) return;
+
+  char q = raw[s];
+  if (q == '"' || q == '\'') {
+    size_t pos = 0u;
+    size_t i = s + 1u;
+    while (i < e && pos + 1u < out_size) {
+      if (q == '\'') {
+        if (raw[i] == '\'') {
+          if (i + 1u < e && raw[i + 1u] == '\'') {
+            out[pos++] = '\'';
+            i += 2u;
+            continue;
+          }
+          break;
+        }
+        out[pos++] = raw[i++];
+      } else {
+        if (raw[i] == '"') break;
+        if (raw[i] == '\\' && i + 1u < e) {
+          char esc = raw[i + 1u];
+          if (esc == 'n' || esc == 'r') out[pos++] = ' ';
+          else if (esc == 't') out[pos++] = ' ';
+          else if (esc == '"' || esc == '\\' || esc == '/') out[pos++] = esc;
+          else out[pos++] = esc;
+          i += 2u;
+          continue;
+        }
+        out[pos++] = raw[i++];
+      }
+    }
+    out[pos] = '\0';
+    return;
+  }
+
+  if (q == '>' || q == '|') {
+    int ok = 1;
+    for (size_t k = s + 1u; k < e; k++) {
+      if (raw[k] == '#') break;
+      if (raw[k] != '-' && raw[k] != '+' && raw[k] != ' ' && raw[k] != '\t' && !isdigit((unsigned char)raw[k])) {
+        ok = 0;
+        break;
+      }
+    }
+    if (ok && out_block_mode) {
+      *out_block_mode = (q == '|') ? 2 : 1;
+      return;
+    }
+  }
+
+  if (raw[s] == '#' && (s + 1u == e || raw[s + 1u] == ' ' || raw[s + 1u] == '\t')) return;
+
+  /* Strip unquoted YAML inline comments preceded by whitespace, preserving '#hex'. */
+  size_t end = e;
+  for (size_t i = s + 1u; i < e; i++) {
+    if (raw[i] == '#' && (raw[i - 1u] == ' ' || raw[i - 1u] == '\t')) {
+      end = i;
+      break;
+    }
+  }
+  while (end > s && (raw[end - 1u] == ' ' || raw[end - 1u] == '\t')) end--;
+  size_t copy_len = end - s;
+  if (copy_len >= out_size) copy_len = out_size - 1u;
+  if (copy_len > 0u) memcpy(out, raw + s, copy_len);
+  out[copy_len] = '\0';
+}
+
+static size_t collect_block_scalar(
+  const yaml_line *lines,
+  size_t line_count,
+  size_t idx,
+  size_t parent_indent,
+  char *out,
+  size_t out_size
+) {
+  if (!out || out_size == 0u) return idx;
+  out[0] = '\0';
+  size_t i = idx;
+  size_t content_indent = 0u;
+  while (i < line_count) {
+    const yaml_line *ln = &lines[i];
+    if (ln->len == 0u) {
+      if (out[0]) append_text_bounded(out, out_size, " ");
+      i++;
+      continue;
+    }
+    if (ln->indent <= parent_indent) break;
+    if (content_indent == 0u) content_indent = ln->indent;
+    size_t skip = ln->indent >= content_indent ? content_indent : ln->indent;
+    const char *p = ln->text + skip;
+    size_t plen = ln->len - skip;
+    while (plen > 0u && (*p == ' ' || *p == '\t')) {
+      p++;
+      plen--;
+    }
+    while (plen > 0u && (p[plen - 1u] == ' ' || p[plen - 1u] == '\t')) plen--;
+    if (plen > 0u) {
+      if (out[0]) append_text_bounded(out, out_size, " ");
+      char seg[512];
+      size_t slen = plen < sizeof seg - 1u ? plen : sizeof seg - 1u;
+      memcpy(seg, p, slen);
+      seg[slen] = '\0';
+      append_text_bounded(out, out_size, seg);
+    }
+    i++;
+  }
+  return i;
+}
+
+static int split_kv(const char *s, size_t len, char *key, size_t key_size, const char **val, size_t *val_len) {
+  size_t colon = 0u;
+  int found = 0;
+  for (size_t i = 0u; i < len; i++) {
+    if (s[i] == ':' && (i + 1u == len || s[i + 1u] == ' ' || s[i + 1u] == '\t')) {
+      colon = i;
+      found = 1;
+      break;
+    }
+  }
+  if (!found || colon == 0u) return 0;
+  size_t kend = colon;
+  while (kend > 0u && (s[kend - 1u] == ' ' || s[kend - 1u] == '\t')) kend--;
+  size_t kstart = 0u;
+  while (kstart < kend && (s[kstart] == ' ' || s[kstart] == '\t')) kstart++;
+  if (kend <= kstart) return 0;
+  size_t klen = kend - kstart;
+  if (klen >= key_size) klen = key_size - 1u;
+  memcpy(key, s + kstart, klen);
+  key[klen] = '\0';
+  *val = s + colon + 1u;
+  *val_len = len - (colon + 1u);
+  return 1;
+}
+
+int dp_entry_parse_text(const char *text, size_t len, dp_entry_meta *out) {
+  if (!out) return 0;
+  memset(out, 0, sizeof *out);
+  if (!text || len == 0u) return 0;
+
+  /* Strip optional UTF-8 BOM. */
+  if (len >= 3u && (unsigned char)text[0] == 0xEFu &&
+      (unsigned char)text[1] == 0xBBu && (unsigned char)text[2] == 0xBFu) {
+    text += 3u;
+    len -= 3u;
+  }
+
+  size_t line_cap = 256u;
+  yaml_line *lines = (yaml_line *)calloc(line_cap, sizeof(yaml_line));
+  if (!lines) return 0;
+
+  size_t pos = 0u;
+  /* Find opening `---` line cleanly. */
+  int found_open = 0;
+  while (pos < len) {
+    size_t lstart = pos;
+    while (pos < len && text[pos] != '\n' && text[pos] != '\r') pos++;
+    size_t llen = pos - lstart;
+    if (pos < len && text[pos] == '\r') pos++;
+    if (pos < len && text[pos] == '\n') pos++;
+
+    size_t t = 0u;
+    while (t < llen && (text[lstart + t] == ' ' || text[lstart + t] == '\t')) t++;
+    if (t == llen) continue;
+    if (is_delim_line(text + lstart, llen, "---")) {
+      found_open = 1;
+    }
+    break;
+  }
+
+  if (!found_open) {
+    free(lines);
+    return 0;
+  }
+
+  size_t nlines = 0u;
+  int found_close = 0;
+  while (pos < len) {
+    size_t lstart = pos;
+    while (pos < len && text[pos] != '\n' && text[pos] != '\r') pos++;
+    size_t llen = pos - lstart;
+    if (pos < len && text[pos] == '\r') pos++;
+    if (pos < len && text[pos] == '\n') pos++;
+
+    if (is_delim_line(text + lstart, llen, "---") || is_delim_line(text + lstart, llen, "...")) {
+      found_close = 1;
+      break;
+    }
+
+    size_t indent = 0u;
+    while (indent < llen && (text[lstart + indent] == ' ' || text[lstart + indent] == '\t')) indent++;
+    if (nlines == line_cap) {
+      size_t new_cap = line_cap * 2u;
+      if (new_cap > 8192u) break;
+      yaml_line *grown = (yaml_line *)realloc(lines, new_cap * sizeof(yaml_line));
+      if (!grown) break;
+      lines = grown;
+      line_cap = new_cap;
+    }
+    lines[nlines].indent = indent;
+    lines[nlines].text = text + lstart;
+    lines[nlines].len = (indent == llen) ? 0u : llen;
+    nlines++;
+  }
+
+  if (!found_close) {
+    free(lines);
+    return 0;
+  }
+
+  out->has_frontmatter = 1;
+
+  enum { SEC_TOP = 0, SEC_OWN_COPY = 1, SEC_EXTRAS = 2, SEC_IGNORE = 3 } section = SEC_TOP;
+  size_t section_indent = 0u;
+  size_t extra_item_indent = 0u;
+  size_t extra_field_indent = 0u;
+  int have_extra_field_indent = 0;
+  int cur_extra = -1;
+
+  size_t i = 0u;
+  while (i < nlines) {
+    const yaml_line *ln = &lines[i];
+    if (ln->len == 0u) {
+      i++;
+      continue;
+    }
+    const char *content = ln->text + ln->indent;
+    size_t clen = ln->len - ln->indent;
+    if (content[0] == '#') {
+      i++;
+      continue;
+    }
+
+    if (ln->indent == 0u && content[0] != '-') {
+      section = SEC_TOP;
+      cur_extra = -1;
+      char key[64];
+      const char *val = NULL;
+      size_t vlen = 0u;
+      if (!split_kv(content, clen, key, sizeof key, &val, &vlen)) {
+        i++;
+        continue;
+      }
+
+      char parsed[512];
+      int block_mode = 0;
+      parse_scalar_value(val, vlen, parsed, sizeof parsed, &block_mode);
+      if (block_mode != 0) {
+        i = collect_block_scalar(lines, nlines, i + 1u, 0u, parsed, sizeof parsed);
+      } else {
+        i++;
+      }
+
+      if (strcmp(key, "title") == 0) copy_str(out->title, sizeof out->title, parsed);
+      else if (strcmp(key, "platform") == 0) copy_str(out->platform, sizeof out->platform, parsed);
+      else if (strcmp(key, "year") == 0) copy_str(out->year, sizeof out->year, parsed);
+      else if (strcmp(key, "developer") == 0) copy_str(out->developer, sizeof out->developer, parsed);
+      else if (strcmp(key, "publisher") == 0) copy_str(out->publisher, sizeof out->publisher, parsed);
+      else if (strcmp(key, "summary") == 0) copy_str(out->summary, sizeof out->summary, parsed);
+      else if (strcmp(key, "needs") == 0) copy_str(out->needs, sizeof out->needs, parsed);
+      else if (strcmp(key, "glow") == 0) {
+        if (parse_glow_hex(parsed, &out->glow_rgba)) out->has_glow = 1;
+      } else if (strcmp(key, "ownCopy") == 0 && !parsed[0]) {
+        section = SEC_OWN_COPY;
+        section_indent = 0u;
+      } else if (strcmp(key, "extras") == 0 && !parsed[0]) {
+        section = SEC_EXTRAS;
+        section_indent = 0u;
+        extra_item_indent = 0u;
+        have_extra_field_indent = 0;
+        cur_extra = -1;
+      } else if (!parsed[0]) {
+        section = SEC_IGNORE;
+        section_indent = 0u;
+      }
+      continue;
+    }
+
+    if (section == SEC_OWN_COPY) {
+      if (section_indent == 0u) section_indent = ln->indent;
+      if (ln->indent == section_indent && content[0] != '-') {
+        char key[64];
+        const char *val = NULL;
+        size_t vlen = 0u;
+        if (split_kv(content, clen, key, sizeof key, &val, &vlen)) {
+          char parsed[256];
+          int block_mode = 0;
+          parse_scalar_value(val, vlen, parsed, sizeof parsed, &block_mode);
+          if (block_mode != 0) i = collect_block_scalar(lines, nlines, i + 1u, ln->indent, parsed, sizeof parsed);
+          else i++;
+          if (strcmp(key, "confirm") == 0 && parsed[0]) {
+            copy_str(out->own_copy_confirm, sizeof out->own_copy_confirm, parsed);
+          }
+          continue;
+        }
+      }
+      i++;
+      continue;
+    }
+
+    if (section == SEC_EXTRAS) {
+      if (content[0] == '-' && (clen == 1u || content[1] == ' ' || content[1] == '\t')) {
+        if (extra_item_indent == 0u || ln->indent <= extra_item_indent) {
+          extra_item_indent = ln->indent;
+          have_extra_field_indent = 0;
+          if (out->extra_count < DP_ENTRY_MAX_EXTRAS) {
+            cur_extra = (int)out->extra_count++;
+            memset(&out->extras[cur_extra], 0, sizeof out->extras[cur_extra]);
+          } else {
+            cur_extra = -1;
+          }
+          const char *rest = content + 1u;
+          size_t rlen = clen - 1u;
+          while (rlen > 0u && (*rest == ' ' || *rest == '\t')) {
+            extra_field_indent = (size_t)(rest - ln->text) + 1u;
+            rest++;
+            rlen--;
+          }
+          have_extra_field_indent = (rlen > 0u) ? 1 : 0;
+          char key[64];
+          const char *val = NULL;
+          size_t vlen = 0u;
+          if (cur_extra >= 0 && split_kv(rest, rlen, key, sizeof key, &val, &vlen)) {
+            char parsed[512];
+            int block_mode = 0;
+            parse_scalar_value(val, vlen, parsed, sizeof parsed, &block_mode);
+            if (block_mode != 0) {
+              i = collect_block_scalar(lines, nlines, i + 1u, extra_field_indent, parsed, sizeof parsed);
+            } else {
+              i++;
+            }
+            if (strcmp(key, "name") == 0) copy_str(out->extras[cur_extra].name, sizeof out->extras[cur_extra].name, parsed);
+            else if (strcmp(key, "text") == 0) copy_str(out->extras[cur_extra].text, sizeof out->extras[cur_extra].text, parsed);
+            else if (strcmp(key, "needs") == 0) copy_str(out->extras[cur_extra].needs, sizeof out->extras[cur_extra].needs, parsed);
+            continue;
+          }
+        }
+        i++;
+        continue;
+      }
+
+      if (cur_extra >= 0 && (!have_extra_field_indent || ln->indent == extra_field_indent)) {
+        if (!have_extra_field_indent && ln->indent > extra_item_indent) {
+          extra_field_indent = ln->indent;
+          have_extra_field_indent = 1;
+        }
+        char key[64];
+        const char *val = NULL;
+        size_t vlen = 0u;
+        if (split_kv(content, clen, key, sizeof key, &val, &vlen)) {
+          char parsed[512];
+          int block_mode = 0;
+          parse_scalar_value(val, vlen, parsed, sizeof parsed, &block_mode);
+          if (block_mode != 0) {
+            i = collect_block_scalar(lines, nlines, i + 1u, ln->indent, parsed, sizeof parsed);
+          } else {
+            i++;
+          }
+          if (strcmp(key, "name") == 0) copy_str(out->extras[cur_extra].name, sizeof out->extras[cur_extra].name, parsed);
+          else if (strcmp(key, "text") == 0) copy_str(out->extras[cur_extra].text, sizeof out->extras[cur_extra].text, parsed);
+          else if (strcmp(key, "needs") == 0) copy_str(out->extras[cur_extra].needs, sizeof out->extras[cur_extra].needs, parsed);
+          continue;
+        }
+      }
+      i++;
+      continue;
+    }
+
+    (void)section_indent;
+    i++;
+  }
+
+  free(lines);
+  return 1;
+}
+
+int dp_entry_load_file(const char *path, dp_entry_meta *out) {
+  if (!out) return 0;
+  memset(out, 0, sizeof *out);
+  if (!is_regular_file(path)) return 0;
+
+  FILE *f = fopen(path, "rb");
+  if (!f) return 0;
+  if (fseek(f, 0, SEEK_END) != 0) {
+    fclose(f);
+    return 0;
+  }
+  long raw_sz = ftell(f);
+  if (raw_sz <= 0) {
+    fclose(f);
+    return 0;
+  }
+  size_t read_sz = (size_t)raw_sz;
+  if (read_sz > DP_ENTRY_MAX_FILE_BYTES) read_sz = DP_ENTRY_MAX_FILE_BYTES;
+  rewind(f);
+
+  char *buf = (char *)malloc(read_sz + 1u);
+  if (!buf) {
+    fclose(f);
+    return 0;
+  }
+  size_t got = fread(buf, 1u, read_sz, f);
+  fclose(f);
+  buf[got] = '\0';
+
+  int ok = dp_entry_parse_text(buf, got, out);
+  free(buf);
+  return ok;
+}
+
+static int valid_game_id(const char *game_id) {
+  if (!game_id || !game_id[0]) return 0;
+  if (strstr(game_id, "..") != NULL) return 0;
+  if (strchr(game_id, '/') != NULL || strchr(game_id, '\\') != NULL) return 0;
+  return 1;
+}
+
+static void dir_of_path(const char *path, char *out, size_t out_size) {
+  if (!out || out_size == 0u) return;
+  out[0] = '\0';
+  if (!path) return;
+  const char *s1 = strrchr(path, '/');
+  const char *s2 = strrchr(path, '\\');
+  const char *sep = (!s1 || (s2 && s2 > s1)) ? s2 : s1;
+  if (!sep) return;
+  size_t len = (size_t)(sep - path);
+  if (len == 0u) len = 1u;
+  if (len >= out_size) len = out_size - 1u;
+  memcpy(out, path, len);
+  out[len] = '\0';
+}
+
+int dp_catalog_find_entry(
+  const char *game_id,
+  const char *module_path,
+  const char *entries_dir,
+  char *out_path,
+  size_t out_size
+) {
+  if (out_path && out_size > 0u) out_path[0] = '\0';
+  if (!valid_game_id(game_id) || !out_path || out_size == 0u) return 0;
+
+  char mod_dir[DP_CATALOG_PATH_MAX];
+  dir_of_path(module_path, mod_dir, sizeof mod_dir);
+
+  char cand[DP_CATALOG_PATH_MAX];
+  if (mod_dir[0]) {
+    if (snprintf(cand, sizeof cand, "%s/%s.entry.md", mod_dir, game_id) < (int)sizeof cand && is_regular_file(cand)) {
+      copy_str(out_path, out_size, cand);
+      return 1;
+    }
+  }
+  if (entries_dir && entries_dir[0]) {
+    if (snprintf(cand, sizeof cand, "%s/%s/entry.md", entries_dir, game_id) < (int)sizeof cand && is_regular_file(cand)) {
+      copy_str(out_path, out_size, cand);
+      return 1;
+    }
+    if (snprintf(cand, sizeof cand, "%s/%s.entry.md", entries_dir, game_id) < (int)sizeof cand && is_regular_file(cand)) {
+      copy_str(out_path, out_size, cand);
+      return 1;
+    }
+  }
+  if (snprintf(cand, sizeof cand, "games/%s/entry.md", game_id) < (int)sizeof cand && is_regular_file(cand)) {
+    copy_str(out_path, out_size, cand);
+    return 1;
+  }
+  return 0;
+}
+
+void dp_catalog_init(dp_catalog *cat) {
+  if (!cat) return;
+  memset(cat, 0, sizeof *cat);
+}
+
+void dp_catalog_free(dp_catalog *cat) {
+  if (!cat) return;
+  free(cat->games);
+  if (cat->warnings) {
+    for (uint32_t i = 0u; i < cat->warning_count; i++) free(cat->warnings[i]);
+    free(cat->warnings);
+  }
+  memset(cat, 0, sizeof *cat);
+}
+
+static void add_warning(dp_catalog *cat, const char *msg) {
+  if (!cat || !msg || !msg[0]) return;
+  if (cat->warning_count == cat->warning_capacity) {
+    uint32_t new_cap = cat->warning_capacity ? cat->warning_capacity * 2u : 16u;
+    char **grown = (char **)realloc(cat->warnings, (size_t)new_cap * sizeof(char *));
+    if (!grown) return;
+    cat->warnings = grown;
+    cat->warning_capacity = new_cap;
+  }
+  size_t len = strlen(msg);
+  char *cp = (char *)malloc(len + 1u);
+  if (!cp) return;
+  memcpy(cp, msg, len + 1u);
+  cat->warnings[cat->warning_count++] = cp;
+}
+
+static dp_catalog_game *append_game(dp_catalog *cat) {
+  if (!cat) return NULL;
+  if (cat->count == cat->capacity) {
+    uint32_t new_cap = cat->capacity ? cat->capacity * 2u : 16u;
+    dp_catalog_game *grown = (dp_catalog_game *)realloc(cat->games, (size_t)new_cap * sizeof(dp_catalog_game));
+    if (!grown) return NULL;
+    cat->games = grown;
+    cat->capacity = new_cap;
+  }
+  dp_catalog_game *g = &cat->games[cat->count++];
+  memset(g, 0, sizeof *g);
+  return g;
+}
+
+static int has_game_id(const dp_catalog *cat, const char *game_id) {
+  if (!cat || !game_id || !game_id[0]) return 0;
+  for (uint32_t i = 0u; i < cat->count; i++) {
+    if (strcmp(cat->games[i].game_id, game_id) == 0) return 1;
+  }
+  return 0;
+}
+
+static const dp_entry_extra *find_matching_entry_extra(const dp_entry_meta *entry, const dp_extra_desc *ex) {
+  if (!entry || !entry->has_frontmatter || !ex) return NULL;
+  for (uint32_t i = 0u; i < entry->extra_count; i++) {
+    const dp_entry_extra *ee = &entry->extras[i];
+    if (ex->name && ex->name[0] && ci_eq(ee->name, ex->name)) return ee;
+    char slug[128];
+    slugify_ascii(ee->name, slug, sizeof slug);
+    if (ex->id && ex->id[0] && slug[0] && ci_eq(slug, ex->id)) return ee;
+  }
+  return NULL;
+}
+
+void dp_catalog_sync_game_from_copies(
+  dp_catalog_game *game,
+  const dp_copies_state *copies,
+  const dp_profile *profile
+) {
+  if (!game || !copies) return;
+  game->copies_ready = dp_copies_ready(copies);
+
+  game->missing_copies[0] = '\0';
+  for (uint32_t i = 0u; i < copies->slot_count; i++) {
+    const dp_copy_slot_state *s = &copies->slots[i];
+    if (s->required && !s->ready) {
+      if (game->missing_copies[0]) append_text_bounded(game->missing_copies, sizeof game->missing_copies, ", ");
+      append_text_bounded(game->missing_copies, sizeof game->missing_copies, s->label);
+    }
+  }
+
+  dp_copies_disabled_extras_summary(copies, NULL, game->disabled_extras, sizeof game->disabled_extras);
+
+  uint32_t lim = game->extra_count < copies->extra_count ? game->extra_count : copies->extra_count;
+  for (uint32_t i = 0u; i < lim; i++) {
+    dp_catalog_extra *ce = &game->extras[i];
+    ce->available = dp_copies_extra_available(copies, i);
+    int enabled = copies->extra_enabled[i] ? 1 : 0;
+    if (profile) {
+      int stored = 0;
+      if (dp_profile_get_extra(&profile->settings, game->game_id, ce->id, &stored)) {
+        enabled = stored ? 1 : 0;
+      }
+    }
+    ce->enabled = ce->available ? enabled : 0;
+    if (!ce->needs_copy_label[0] && ce->needs_copy[0]) {
+      int sidx = dp_copies_find_slot(copies, ce->needs_copy);
+      copy_str(
+        ce->needs_copy_label,
+        sizeof ce->needs_copy_label,
+        sidx >= 0 ? copies->slots[sidx].label : ce->needs_copy
+      );
+    }
+  }
+}
+
+int dp_catalog_toggle_extra(
+  dp_catalog_game *game,
+  uint32_t extra_index,
+  dp_profile *profile,
+  char *err,
+  size_t err_size
+) {
+  if (err && err_size > 0u) err[0] = '\0';
+  if (!game || extra_index >= game->extra_count) {
+    if (err && err_size > 0u) copy_str(err, err_size, "Unknown game extra.");
+    return 0;
+  }
+  dp_catalog_extra *ce = &game->extras[extra_index];
+  if (!ce->available) {
+    if (err && err_size > 0u) {
+      if (ce->needs_copy_label[0]) {
+        snprintf(err, err_size, "%s needs %s.", ce->name, ce->needs_copy_label);
+      } else {
+        snprintf(err, err_size, "%s is locked until its optional copy is attached.", ce->name);
+      }
+    }
+    return 0;
+  }
+
+  ce->enabled = !ce->enabled;
+  if (profile) {
+    if (!dp_profile_set_extra(&profile->settings, game->game_id, ce->id, ce->enabled) ||
+        !dp_profile_save_settings(profile, err, err_size)) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+static void inspect_module_file(
+  dp_catalog *cat,
+  const char *mod_path,
+  const char *entries_dir,
+  const dp_profile *profile,
+  const char *copies_store_path
+) {
+  dp_loaded_module mod;
+  char err[512];
+  if (!dp_loader_open(mod_path, &mod, err, sizeof err)) {
+    add_warning(cat, err);
+    return;
+  }
+
+  const dp_module_info *info = mod.api->info ? mod.api->info() : NULL;
+  if (!info || !info->game_id || !info->game_id[0]) {
+    char w[DP_CATALOG_PATH_MAX + 64u];
+    snprintf(w, sizeof w, "Skipping module with missing game_id: %s", mod_path);
+    add_warning(cat, w);
+    dp_loader_close(&mod);
+    return;
+  }
+
+  if (has_game_id(cat, info->game_id)) {
+    dp_loader_close(&mod);
+    return;
+  }
+
+  dp_entry_meta entry;
+  memset(&entry, 0, sizeof entry);
+  char epath[DP_CATALOG_PATH_MAX];
+  int found_entry = dp_catalog_find_entry(info->game_id, mod_path, entries_dir, epath, sizeof epath);
+  if (found_entry) {
+    (void)dp_entry_load_file(epath, &entry);
+  }
+
+  dp_copies_state *copies = (dp_copies_state *)calloc(1u, sizeof *copies);
+  if (!copies) {
+    dp_loader_close(&mod);
+    return;
+  }
+  const char *store = (copies_store_path && copies_store_path[0])
+    ? copies_store_path
+    : ((profile && profile->copies_path[0]) ? profile->copies_path : NULL);
+  dp_copies_init(copies, info, store);
+  (void)dp_copies_load_remembered(copies, err, sizeof err);
+  if (profile) dp_profile_apply_extras(profile, copies);
+
+  dp_catalog_game *g = append_game(cat);
+  if (!g) {
+    free(copies);
+    dp_loader_close(&mod);
+    return;
+  }
+
+  copy_str(g->game_id, sizeof g->game_id, info->game_id);
+  copy_str(g->module_path, sizeof g->module_path, mod_path);
+  if (found_entry && entry.has_frontmatter) {
+    g->has_entry = 1;
+    copy_str(g->entry_path, sizeof g->entry_path, epath);
+  }
+
+  copy_str(g->title, sizeof g->title,
+           (entry.title[0]) ? entry.title : (info->title && info->title[0] ? info->title : info->game_id));
+  copy_str(g->platform, sizeof g->platform,
+           (entry.platform[0]) ? entry.platform : (info->console_name && info->console_name[0] ? info->console_name : info->console_id));
+  copy_str(g->year, sizeof g->year, entry.year);
+  copy_str(g->developer, sizeof g->developer, entry.developer);
+  copy_str(g->publisher, sizeof g->publisher, entry.publisher);
+  copy_str(g->summary, sizeof g->summary, entry.summary);
+  if (entry.needs[0]) {
+    copy_str(g->needs, sizeof g->needs, entry.needs);
+  } else if (info->copy_count > 0u && info->copies && info->copies[0].label) {
+    copy_str(g->needs, sizeof g->needs, info->copies[0].label);
+  }
+  if (entry.own_copy_confirm[0]) {
+    copy_str(g->own_copy_confirm, sizeof g->own_copy_confirm, entry.own_copy_confirm);
+  } else {
+    snprintf(g->own_copy_confirm, sizeof g->own_copy_confirm, "I own this game");
+  }
+  if (entry.has_glow) {
+    g->glow_rgba = entry.glow_rgba;
+    g->has_glow = 1;
+  }
+
+  g->screen_width = info->screen_width;
+  g->screen_height = info->screen_height;
+  g->copy_count = info->copy_count;
+
+  /* Strictly expose ONLY the extras declared by the C module ABI (never JS-only extras). */
+  uint32_t ecount = info->extra_count;
+  if (ecount > DP_CATALOG_MAX_EXTRAS) ecount = DP_CATALOG_MAX_EXTRAS;
+  g->extra_count = info->extras ? ecount : 0u;
+  for (uint32_t i = 0u; i < g->extra_count; i++) {
+    const dp_extra_desc *ex = &info->extras[i];
+    dp_catalog_extra *ce = &g->extras[i];
+    copy_str(ce->id, sizeof ce->id, ex->id);
+    copy_str(ce->name, sizeof ce->name, (ex->name && ex->name[0]) ? ex->name : ex->id);
+    if (ex->description && ex->description[0]) {
+      copy_str(ce->description, sizeof ce->description, ex->description);
+    } else {
+      const dp_entry_extra *match = find_matching_entry_extra(&entry, ex);
+      if (match && match->text[0]) copy_str(ce->description, sizeof ce->description, match->text);
+    }
+    copy_str(ce->needs_copy, sizeof ce->needs_copy, ex->needs_copy);
+    ce->default_on = ex->default_on ? 1 : 0;
+  }
+
+  dp_catalog_sync_game_from_copies(g, copies, profile);
+  free(copies);
+  dp_loader_close(&mod);
+}
+
+static int compare_names_ci(const void *a, const void *b) {
+  const char *sa = *(const char *const *)a;
+  const char *sb = *(const char *const *)b;
+  return strcmp(sa, sb);
+}
+
+static int compare_games_ci(const void *a, const void *b) {
+  const dp_catalog_game *ga = (const dp_catalog_game *)a;
+  const dp_catalog_game *gb = (const dp_catalog_game *)b;
+  int r = ci_cmp(ga->title, gb->title);
+  if (r != 0) return r;
+  return strcmp(ga->game_id, gb->game_id);
+}
+
+static void scan_one_dir(
+  dp_catalog *cat,
+  const char *dir,
+  const char *entries_dir,
+  const dp_profile *profile,
+  const char *copies_store_path
+) {
+  if (!dir || !dir[0]) return;
+
+  size_t cap = 16u;
+  size_t cnt = 0u;
+  char **names = (char **)calloc(cap, sizeof(char *));
+  if (!names) return;
+
+#ifdef _WIN32
+  char pattern[DP_CATALOG_PATH_MAX];
+  if (snprintf(pattern, sizeof pattern, "%s/*", dir) >= (int)sizeof pattern) {
+    free(names);
+    return;
+  }
+  WIN32_FIND_DATAA fd;
+  HANDLE h = FindFirstFileA(pattern, &fd);
+  if (h == INVALID_HANDLE_VALUE) {
+    free(names);
+    return;
+  }
+  do {
+    if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) continue;
+    if (!has_native_lib_ext(fd.cFileName)) continue;
+    if (cnt == cap) {
+      size_t ncap = cap * 2u;
+      char **grown = (char **)realloc(names, ncap * sizeof(char *));
+      if (!grown) break;
+      names = grown;
+      cap = ncap;
+    }
+    size_t len = strlen(fd.cFileName);
+    char *cp = (char *)malloc(len + 1u);
+    if (cp) {
+      memcpy(cp, fd.cFileName, len + 1u);
+      names[cnt++] = cp;
+    }
+  } while (FindNextFileA(h, &fd));
+  FindClose(h);
+#else
+  DIR *d = opendir(dir);
+  if (!d) {
+    free(names);
+    return;
+  }
+  struct dirent *ent = NULL;
+  while ((ent = readdir(d)) != NULL) {
+    if (!has_native_lib_ext(ent->d_name)) continue;
+    char full[DP_CATALOG_PATH_MAX];
+    if (snprintf(full, sizeof full, "%s/%s", dir, ent->d_name) >= (int)sizeof full) continue;
+    if (!is_regular_file(full)) continue;
+    if (cnt == cap) {
+      size_t ncap = cap * 2u;
+      char **grown = (char **)realloc(names, ncap * sizeof(char *));
+      if (!grown) break;
+      names = grown;
+      cap = ncap;
+    }
+    size_t len = strlen(ent->d_name);
+    char *cp = (char *)malloc(len + 1u);
+    if (cp) {
+      memcpy(cp, ent->d_name, len + 1u);
+      names[cnt++] = cp;
+    }
+  }
+  closedir(d);
+#endif
+
+  if (cnt > 1u) qsort(names, cnt, sizeof(char *), compare_names_ci);
+  for (size_t i = 0u; i < cnt; i++) {
+    char full[DP_CATALOG_PATH_MAX];
+    if (snprintf(full, sizeof full, "%s/%s", dir, names[i]) < (int)sizeof full) {
+      inspect_module_file(cat, full, entries_dir, profile, copies_store_path);
+    }
+    free(names[i]);
+  }
+  free(names);
+}
+
+int dp_catalog_scan_dirs(
+  dp_catalog *cat,
+  const char *const *module_dirs,
+  int dir_count,
+  const char *entries_dir,
+  const dp_profile *profile,
+  const char *copies_store_path
+) {
+  if (!cat) return 0;
+  dp_catalog_free(cat);
+  dp_catalog_init(cat);
+
+  if (module_dirs && dir_count > 0) {
+    for (int i = 0; i < dir_count; i++) {
+      scan_one_dir(cat, module_dirs[i], entries_dir, profile, copies_store_path);
+    }
+  }
+  if (cat->count > 1u) {
+    qsort(cat->games, cat->count, sizeof(dp_catalog_game), compare_games_ci);
+  }
+  return 1;
+}
+
+int dp_catalog_scan(
+  dp_catalog *cat,
+  const char *modules_dir,
+  const char *entries_dir,
+  const dp_profile *profile,
+  const char *copies_store_path
+) {
+  const char *dirs[1] = { modules_dir };
+  return dp_catalog_scan_dirs(cat, dirs, modules_dir ? 1 : 0, entries_dir, profile, copies_store_path);
+}

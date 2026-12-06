@@ -15,9 +15,11 @@ Code in `launcher/` is under the [MIT License](LICENSE), matching the Dreamports
 | [`disc_hash.h`](disc_hash.h), [`disc_hash.c`](disc_hash.c) | Standalone streaming SHA-1 and disc image hashing (.cue, CSO/ZSO, CHD v3-v5 codecs, ISO, BIN, GCM) matching dreamports.net verification |
 | [`copies.h`](copies.h), [`copies.c`](copies.c) | Copy slot verification, multi-file auto-matching, disabled-extras reporting when an optional copy is missing, and atomic remembered-path storage |
 | [`profile.h`](profile.h), [`profile.c`](profile.c) | Self-contained profile folder (`saves/`, `copies.tsv`, atomic `settings.tsv`), OS path resolution (`--profile`, `DREAMPORTS_PROFILE`, OS defaults), legacy copy-store migration, and external save `.sav.bak` guard |
+| [`catalog.h`](catalog.h), [`catalog.c`](catalog.c) | Shared-library directory discovery, safe `entry.md` YAML frontmatter parser, ABI-mismatch warning isolation, and strict C-module extras filtering (no JavaScript-only extras) |
+| [`catalog_ui.h`](catalog_ui.h), [`catalog_ui.c`](catalog_ui.c) | Pixel-font interactive Game Catalog screen with game details, copy status badges, C-module extra switches, and Copies/Play actions |
 | [`setup_ui.h`](setup_ui.h), [`setup_ui.c`](setup_ui.c) | Pixel-font interactive copy setup screen supporting keyboard, gamepad, mouse, drag-and-drop, file picker, Remember on device, Forget saved copies, and extras switches |
-| [`main.c`](main.c), [`build.mjs`](build.mjs) | CLI launcher executable and build helper (`buildLauncher` in `tools/lib/c.mjs`, using `libsdl3-dev`) |
-| [`test_loader.c`](test_loader.c), [`test_audio.c`](test_audio.c), [`test_copies.c`](test_copies.c), [`test_profile.c`](test_profile.c) | Headless tests for ABI handshake/execution/saves, pull-based audio resampling/soaks, copy/disc verification and setup UI, and profile folder/settings/save-guard persistence |
+| [`main.c`](main.c), [`build.mjs`](build.mjs) | CLI and catalog launcher executable plus build helper (`buildLauncher`, `--module <game>`, `--all-modules`) |
+| [`test_loader.c`](test_loader.c), [`test_audio.c`](test_audio.c), [`test_copies.c`](test_copies.c), [`test_profile.c`](test_profile.c), [`test_catalog.c`](test_catalog.c) | Headless tests for ABI handshake/execution/saves, pull-based audio resampling/soaks, copy/disc verification and setup UI, profile persistence, and catalog discovery/frontmatter parsing |
 
 ## Building and running
 
@@ -25,12 +27,14 @@ Install SDL3 (`libsdl3-dev` on Ubuntu/Debian) and build the launcher binary into
 
 ```bash
 node launcher/build.mjs
+node launcher/build.mjs --module <game>
+.dreamports/launcher/dreamports-launcher [--modules-dir <dir>] [--entries-dir <dir>] [--profile <dir>]
 .dreamports/launcher/dreamports-launcher <module.so> [<copy>...] [--profile <dir>] [--save <path>] [--copies-store <path>] [--setup] [--remember | --no-remember] [--forget-copies] [--start-point <words>] [--optional <slot>=<path>] [--extra <id>=0|1] [--integer-scale] [--volume <0..2>] [--mute]
 ```
 
-When remembered copies are already saved for a game, `<copy>` may be omitted to launch directly. Pass `--setup` (or omit required copies interactively) to open the pixel-font copy setup screen where files can be dropped onto the window or chosen per slot.
+Running with no positional module path opens the Game Catalog screen from `<profile>/modules`, `<exe_dir>/modules`, or `--modules-dir`. Pressing `Esc` during gameplay launched from the catalog shuts down that module, flushes saves, and returns to the catalog; closing the window exits the launcher. When remembered copies are already saved for a game, `<copy>` may be omitted in direct mode to launch immediately. Pass `--setup` (or omit required copies interactively) to open the pixel-font copy setup screen where files can be dropped onto the window or chosen per slot.
 
-Default controls follow [`kit/consoles.js`](../kit/consoles.js): arrow keys for directional pad or left stick, `Enter` for Start, `Backspace` for Select/Mode, `Z`, `X`, `A`, `S`, `C`, `D`, `Q`, `W`, `E`, `R` for face and shoulder inputs, Xbox-layout gamepads (DPAD, left stick, right stick, face buttons, shoulders, triggers), left mouse button for touch screens, `F11` to toggle integer scaling, and `Esc` to quit.
+Default controls follow [`kit/consoles.js`](../kit/consoles.js): arrow keys for directional pad or left stick, `Enter` for Start (and activating UI controls), `Tab` or `LB`/`RB` to switch panes in the catalog, `Backspace` for Select/Mode (and opening Copies/ROMs on the catalog list), `Z`, `X`, `A`, `S`, `C`, `D`, `Q`, `W`, `E`, `R` for face and shoulder inputs, Xbox-layout gamepads (DPAD, left stick, right stick, face buttons, shoulders, triggers), left mouse button for UI and touch screens, `F11` to toggle integer scaling, and `Esc` (or gamepad Guide) to step back to the catalog or exit.
 
 For headless verification without opening a visible window, run with `SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy --headless --frames <n> --buttons <path> --dump <frames> --dump-sound <sound>`.
 

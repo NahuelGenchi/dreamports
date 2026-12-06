@@ -41,6 +41,7 @@ typedef struct dp_host_config {
 /** Input and window state produced once per frame by dp_host_poll(). */
 typedef struct dp_host_events {
   int quit;
+  int escape_pressed;
   dp_input input;
   uint32_t ui_keys;
   int mouse_x;
@@ -58,6 +59,15 @@ typedef struct dp_host_events {
  * Returns NULL on failure and writes a human-readable message to error_buf.
  */
 dp_host *dp_host_open(const dp_host_config *config, char *error_buf, size_t error_size);
+
+/**
+ * Updates window title, resolution, scaling, touch bounds, button map, and
+ * sound input rate on an already-open host cleanly. Returns 1 on success.
+ */
+int dp_host_reconfigure(dp_host *host, const dp_host_config *config, char *error_buf, size_t error_size);
+
+/** Silences and drains buffered audio cleanly when returning to a menu. */
+void dp_host_clear_audio(dp_host *host);
 
 /** Drains window/input events and samples current keyboard, gamepad, and mouse state. */
 void dp_host_poll(dp_host *host, dp_host_events *out);
