@@ -87,6 +87,42 @@ for (const game of await getGames()) {
       </form>
 
       <div class="pf-state" id="pf-in" hidden>
+        <div class="set-list pf-app" id="pf-app" hidden>
+          <div class="set-row" id="pf-app-consent" hidden>
+            <div class="set-text">
+              <span class="set-label" id="pf-app-title"></span>
+              <span class="set-desc" id="pf-app-desc"></span>
+            </div>
+            <div class="pf-buttons">
+              <button type="button" class="btn btn--alt" id="pf-app-cancel">Cancel</button>
+              <button type="button" class="btn" id="pf-app-allow">Allow</button>
+            </div>
+          </div>
+          <form class="set-row pf-app-code-row" id="pf-app-code-form" novalidate hidden>
+            <div class="set-text">
+              <label class="set-label" for="pf-app-code">Enter your device code</label>
+              <span class="set-desc">Type the 8-character code shown on the app.</span>
+            </div>
+            <div class="pf-app-code-controls">
+              <input
+                class="pf-input pf-app-code-input"
+                id="pf-app-code"
+                name="code"
+                type="text"
+                maxlength="12"
+                autocomplete="off"
+                autocapitalize="characters"
+                spellcheck="false"
+                placeholder="ABCD-EFGH"
+                enterkeyhint="next"
+              />
+              <div class="pf-buttons">
+                <button type="button" class="btn btn--alt" id="pf-app-code-cancel">Cancel</button>
+                <button type="submit" class="btn" id="pf-app-continue">Continue</button>
+              </div>
+            </div>
+          </form>
+        </div>
         <p class="pf-since" id="pf-since"></p>
         <div class="set-list">
           <div class="set-row">
@@ -125,6 +161,8 @@ for (const game of await getGames()) {
             ))
           }
         </div>
+        <h3 class="pf-heading">Apps</h3>
+        <div class="set-list pf-apps" id="pf-apps"></div>
         <p class="card-note">
           <a class="linkish" href="/api/me/data" download>Download my data</a> ·{' '}
           <button type="button" class="linkish" id="pf-sign-out">Sign out</button> ·{' '}
