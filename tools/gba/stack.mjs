@@ -395,9 +395,42 @@ export function withStack({ file, text, tree, map, matched, addressOf, starts = 
       return low + 1;
     },
   };
+  // whether a global VarDecl's own value cannot change at runtime, so a direct byte/halfword read matches the original
+  const isConstData = decl => {
+    const t = decl?.type?.desugaredQualType ?? decl?.type?.qualType ?? '';
+    if (!t || /\bvolatile\b/.test(t)) return false;
+    if (t.includes('*')) return /\*\s*const\b[^*]*$/.test(t);
+    return /\bconst\b/.test(t);
+  };
+  const constGlobals = new Set();
+  {
+    const globalsByName = new Map();
+    for (const decl of kids(tree)) {
+      if (decl.kind !== 'VarDecl' || !decl.name) continue;
+      if (!globalsByName.has(decl.name)) globalsByName.set(decl.name, []);
+      globalsByName.get(decl.name).push(decl);
+    }
+    for (const [name, decls] of globalsByName) {
+      if (decls.every(isConstData)) constGlobals.add(name);
+    }
+  }
+  const constReadCode = (v, shadowed) => {
+    if (without.has('reads') || !v.read || (v.bytes !== 1 && v.bytes !== 2) || !constGlobals.has(v.read.symbol) || shadowed.has(v.read.symbol)) return null;
+    const byte = offset => `((uint32_t)((const uint8_t *)&${v.read.symbol})[${v.read.add + offset}])`;
+    if (v.bytes === 1) return v.signed ? `((uint32_t)(int32_t)(int8_t)${byte(0)})` : byte(0);
+    const u = `(${byte(0)} | (${byte(1)} << 8))`;
+    return v.signed ? `((uint32_t)(int32_t)(int16_t)${u})` : u;
+  };
+  const canValue = (v, shadowed = new Set()) => {
+    if (!v || 'unknown' in v) return false;
+    if (v.const !== undefined || v.symbol !== undefined || v.param !== undefined || v.sp !== undefined) return true;
+    if (v.read !== undefined) return !without.has('reads') && (v.bytes === 1 || v.bytes === 2) && constGlobals.has(v.read.symbol) && !shadowed.has(v.read.symbol);
+    if (v.shift !== undefined) return !without.has('reads') && canValue(v.value, shadowed) && canValue(v.by, shadowed);
+    return false;
+  };
   // a pointer of the C's goes on the stack as the console's address of what it points to
   const pointer = code => (without.has('pointers') ? code : `gba_stack_address(${code})`);
-  const value = (v, where, pointers = new Set()) => {
+  const value = (v, where, pointers = new Set(), shadowed = new Set()) => {
     if (v.const !== undefined) return hex(v.const);
     if (v.symbol !== undefined) {
       const add = v.add ? ` + ${hex(v.add)}` : '';
@@ -409,6 +442,23 @@ export function withStack({ file, text, tree, map, matched, addressOf, starts = 
       return v.add ? `(${whole} + ${hex(v.add)})` : whole;
     }
     if (v.sp !== undefined) return `(gba_stack_sp() + ${hex(v.sp)})`;
+    if (v.read !== undefined) {
+      const code = constReadCode(v, shadowed);
+      if (code !== null) return code;
+      gaps.push(`${where}: a load from memory`);
+      return null;
+    }
+    if (v.shift !== undefined) {
+      if (!canValue(v, shadowed)) {
+        gaps.push(`${where}: a load from memory`);
+        return null;
+      }
+      const val = value(v.value, where, pointers, shadowed);
+      const by = value(v.by, where, pointers, shadowed);
+      if (v.shift === 'lsl') return `(((${by}) & 0xFFu) >= 32u ? 0u : ((uint32_t)(${val}) << ((${by}) & 0xFFu)))`;
+      if (v.shift === 'lsr') return `(((${by}) & 0xFFu) >= 32u ? 0u : ((uint32_t)(${val}) >> ((${by}) & 0xFFu)))`;
+      return `((uint32_t)((int32_t)(${val}) >> (((${by}) & 0xFFu) >= 31u ? 31u : ((${by}) & 0xFFu))))`;
+    }
     gaps.push(`${where}: ${v.unknown ?? 'a value the C doesn\'t give'}`);
     return null;
   };
@@ -437,7 +487,8 @@ export function withStack({ file, text, tree, map, matched, addressOf, starts = 
     const pushes = info.pushes.map(p => `{ ${REGISTER[p.reg]}, ${p.slot} }`).join(', ');
     header.push(`static const gba_push gba_pushes_${fn.name}[] = { ${pushes || '{ 0, 0 }'} };`);
     header.push(`static const gba_frame gba_frame_${fn.name} = { ${info.pushes.length}, gba_pushes_${fn.name}, ${info.frame}, ${proven ? 'GBA_STACK_PROVEN' : started ? 'GBA_STACK_START_PROVEN' : 'GBA_STACK_UNPROVEN'} };`);
-    edits.push({ at: body.place.begin + 1, cut: 0, put: ` uint32_t gba_stack_in_ __attribute__((cleanup(gba_stack_leave))) = gba_stack_enter(&gba_frame_${fn.name});` });
+    const enterEdit = { at: body.place.begin + 1, cut: 0, put: ` uint32_t gba_stack_in_ __attribute__((cleanup(gba_stack_leave))) = gba_stack_enter(&gba_frame_${fn.name});` };
+    edits.push(enterEdit);
     if (started) {
       gaps.push(`${fn.name}: proven only at its start, so its ${info.pushes.length} pushes are kept, and its own registers, its locals and where its calls go back to are left out`);
       continue;
@@ -447,6 +498,24 @@ export function withStack({ file, text, tree, map, matched, addressOf, starts = 
       continue;
     }
     const pointers = new Set(kids(fn).filter(node => node.kind === 'ParmVarDecl' && isPointer(node)).map(node => node.name));
+    const shadowed = new Set([...everything(fn)].filter(node => node.kind === 'ParmVarDecl' || node.kind === 'VarDecl').map(node => node.name));
+    // Unconditional straight-line compiler spill stores into non-local frame slots run right after entering the frame.
+    const overlaps = (a, ab, b, bb) => a < b + bb && b < a + ab;
+    const entryStores = new Set();
+    if (!without.has('spills') && info.frame > 0) {
+      const stores = info.stores ?? [];
+      for (const store of stores) {
+        if (!store.entry || store.fbreg === null || store.fbreg < 0 || store.fbreg + store.bytes > info.frame) continue;
+        if ((info.locals ?? []).some(l => l.bytes && overlaps(store.fbreg, store.bytes, l.fbreg, l.bytes))) continue;
+        if (stores.some(other => other !== store && other.fbreg !== null && overlaps(store.fbreg, store.bytes, other.fbreg, other.bytes))) continue;
+        if (!canValue(store.value, shadowed)) continue;
+        const c = value(store.value, `${fn.name} entry, its store at frame ${store.fbreg}`, pointers, shadowed);
+        if (c !== null) {
+          entryStores.add(store);
+          enterEdit.put += ` gba_stack_store(${store.fbreg}, ${c}, ${store.bytes});`;
+        }
+      }
+    }
     const held = without.has('locals') ? new Map() : heldLocals(body, info, text, file, without.has('params') ? null : fn);
     // a field the C reads into a register, read again into a variable of the copy's own right after its statement, for
     // each call it's kept across (#2218): each variable by the statement and the read, declared where the body starts
@@ -532,7 +601,8 @@ export function withStack({ file, text, tree, map, matched, addressOf, starts = 
       for (const [reg, v] of Object.entries(site.regs ?? {})) {
         // a register the arithmetic can't follow may still be a local's own
         const writers = site.writers?.[reg] ?? [{ entry: true }];
-        const local = v.unknown !== undefined && v.caller === undefined
+        const known = canValue(v, shadowed);
+        const local = !known && v.caller === undefined
           ? (held.get(reg) ?? []).filter(l => call.place.begin >= l.scope.begin && call.place.end <= l.scope.end && l.lines.every(r => line < r.from || line > r.to)
             && l.uses.some(at => at >= call.place.begin) && writers.every(w => !w.entry && l.lines.some(r => w.line >= r.from && w.line <= r.to) && (!w.file || w.file.split('/').pop() === file.split('/').pop())))
           : [];
@@ -543,19 +613,19 @@ export function withStack({ file, text, tree, map, matched, addressOf, starts = 
           continue;
         }
         // or, loaded from memory, a field the C reads in the statement that load is in (#2218)
-        const read = local.length !== 1 && v.unknown !== undefined && v.caller === undefined ? fieldOf(site.loads?.[reg]) : null;
+        const read = local.length !== 1 && !known && v.caller === undefined ? fieldOf(site.loads?.[reg]) : null;
         const c = local.length === 1
           ? (local[0].pointer ? pointer(`((uint32_t)(uintptr_t)(${local[0].name}))`) : `((uint32_t)(${local[0].name}))`)
-          : read ?? value(v, `${fn.name} line ${line}, ${reg} at its call of ${called}`, pointers);
+          : read ?? value(v, `${fn.name} line ${line}, ${reg} at its call of ${called}`, pointers, shadowed);
         hooks.push(c === null ? `gba_stack_unknown(${REGISTER[reg]});` : `gba_stack_reg(${REGISTER[reg]}, ${c});`);
       }
       // r2 as the call leaves it to a function that hands it on as it is, as a BIOS stub does to its swi (#2120)
       if (!pointed && keeps.get(name)?.includes(2) && !without.has('bios r2')) {
-        const c = site.args?.r2 && !('unknown' in site.args.r2) ? value(site.args.r2, `${fn.name} line ${line}, r2 at its call of ${called}`, pointers) : null;
+        const c = site.args?.r2 && canValue(site.args.r2, shadowed) ? value(site.args.r2, `${fn.name} line ${line}, r2 at its call of ${called}`, pointers, shadowed) : null;
         if (c !== null) hooks.push(`gba_stack_reg(2, ${c});`);
       }
-      for (const store of (info.stores ?? []).filter(s => s.line === line)) {
-        const c = value(store.value, `${fn.name} line ${line}, its store at frame ${store.fbreg}`, pointers);
+      for (const store of (info.stores ?? []).filter(s => s.line === line && !entryStores.has(s))) {
+        const c = value(store.value, `${fn.name} line ${line}, its store at frame ${store.fbreg}`, pointers, shadowed);
         if (c !== null) hooks.push(`gba_stack_store(${store.fbreg}, ${c}, ${store.bytes});`);
       }
       edits.push({ call, hooks: hooks.join(' ') });
