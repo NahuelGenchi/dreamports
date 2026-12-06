@@ -434,7 +434,7 @@ function runShell(cmd, args, what, cwd = REPO) {
   });
   if (res.error) throw new Error(`${what} failed to run ${cmd}: ${res.error.message}`);
   if (res.status !== 0) {
-    const tail = `${res.stdout ?? ''}\n${res.stderr ?? ''}`.trim().split('\n').slice(-40).join('\n');
+    const tail = `${res.stdout ?? ''}\n${res.stderr ?? ''}`.trim().split('\n').slice(-100).join('\n');
     throw new Error(`${what} failed (${cmd}):\n${tail}`);
   }
   return res;
@@ -475,7 +475,7 @@ function emitTargetScript({ target, plan, workDir, artifactOut, inContainer }) {
       'export PATH="$DEVKITPRO/tools/bin:$DEVKITARM/bin:$PATH"'
     );
     cc = 'arm-none-eabi-gcc';
-    cflags = '-std=gnu11 -O2 -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft -mword-relocations -ffunction-sections -fdata-sections -D_3DS -D__3DS__ -fwrapv -ffp-contract=off -Wall -Wextra -Wno-unused-parameter -I "$DEVKITPRO/libctru/include"';
+    cflags = '-std=gnu11 -O2 -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft -mword-relocations -fno-ivopts -fno-section-anchors -ffunction-sections -fdata-sections -D_3DS -D__3DS__ -fwrapv -ffp-contract=off -Wall -Wextra -Wno-unused-parameter -I "$DEVKITPRO/libctru/include"';
     lflags = '-specs=3dsx.specs -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft -Wl,--gc-sections -L "$DEVKITPRO/libctru/lib" -lctru -lm';
   }
 
@@ -515,9 +515,12 @@ function emitTargetScript({ target, plan, workDir, artifactOut, inContainer }) {
     writeFileSync(icon, makeHandheldIconPng(48, 48));
     lines.push(
       `smdhtool --create ${shQuote(plan.meta.title)} ${shQuote('Dreamports GBA Dreamport')} ${shQuote('Dreamports')} ${shQuote(toContainer(icon))} ${shQuote(toContainer(smdh))}`,
-      `if ! 3dsxtool ${shQuote(toContainer(elf))} ${shQuote(toContainer(artifactOut))} --smdh=${shQuote(toContainer(smdh))}; then`,
-      `  arm-none-eabi-readelf -lW ${shQuote(toContainer(elf))} >&2 || true`,
-      `  arm-none-eabi-readelf -SW ${shQuote(toContainer(elf))} >&2 || true`,
+      `if ! out=$(3dsxtool ${shQuote(toContainer(elf))} ${shQuote(toContainer(artifactOut))} --smdh=${shQuote(toContainer(smdh))} 2>&1); then`,
+      `  printf '%s\\n' "$out" >&2`,
+      `  hex=$(printf '%s\\n' "$out" | sed -n 's/.*relSrc=\\([0-9A-Fa-f]*\\).*/\\1/p' | head -n 1)`,
+      `  if [ -n "$hex" ]; then`,
+      `    arm-none-eabi-objdump -dr ${shQuote(toContainer(elf))} | grep -B 4 -A 4 -i "$hex" | head -n 40 >&2 || true`,
+      `  fi`,
       `  exit 1`,
       `fi`
     );
