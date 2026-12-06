@@ -556,15 +556,15 @@ void dp_catalog_ui_render(dp_catalog_ui *ui, const dp_catalog *cat, dp_frame *ou
                ui->logo_pose, ui->logo_colour, ui->theme_mode, 1);
   draw_text_clipped(ui->pixels, 48, 17, "Dreamports", 1, pal->ink, 12);
 
-  /* Compact top bar: console filters, Search, Trophies, Theme, Settings */
+  /* Compact top bar: console filters, Get, Search, Trophies, Theme, Settings */
   char filters[MAX_FILTER_CONSOLES][24];
   int fcount = build_console_filters(cat, ui->early_dreamports, filters);
   if (ui->filter_idx >= fcount) ui->filter_idx = 0;
   int px_x = 122;
-  for (int f = 0; f < fcount && px_x < 296; f++) {
+  for (int f = 0; f < fcount && px_x < 246; f++) {
     int len = (int)strlen(filters[f]);
     int pw = len * 6 + 12;
-    if (px_x + pw > 300) break;
+    if (px_x + pw > 250) break;
     int active = (ui->filter_console[0] ? ci_eq_s(ui->filter_console, filters[f]) : (f == 0));
     fill_rect(ui->pixels, px_x, 14, pw, 22, active ? pal->act : pal->chip);
     stroke_rect(ui->pixels, px_x, 14, pw, 22, 1, active ? pal->focus : pal->line);
@@ -572,7 +572,11 @@ void dp_catalog_ui_render(dp_catalog_ui *ui, const dp_catalog *cat, dp_frame *ou
     px_x += pw + 4;
   }
 
-  /* Search / Trophies / Theme / Settings top-right buttons */
+  /* Get / Search / Trophies / Theme / Settings top-right buttons */
+  fill_rect(ui->pixels, 254, 14, 44, 22, pal->act);
+  stroke_rect(ui->pixels, 254, 14, 44, 22, 1, pal->line);
+  draw_text_clipped(ui->pixels, 261, 21, "Get G", 1, pal->on_act, 6);
+
   fill_rect(ui->pixels, 306, 14, 68, 22, ui->search_active ? pal->act : pal->chip);
   stroke_rect(ui->pixels, 306, 14, 68, 22, 1, ui->search_active ? pal->focus : pal->line);
   draw_text_clipped(ui->pixels, 314, 21, ui->search_active ? "Search*" : "Search/", 1,
@@ -589,7 +593,7 @@ void dp_catalog_ui_render(dp_catalog_ui *ui, const dp_catalog *cat, dp_frame *ou
 
   fill_rect(ui->pixels, 540, 14, 84, 22, pal->chip);
   stroke_rect(ui->pixels, 540, 14, 84, 22, 1, pal->line);
-  draw_text_clipped(ui->pixels, 548, 21, "Settings (G)", 1, pal->on_chip, 12);
+  draw_text_clipped(ui->pixels, 548, 21, "Settings (S)", 1, pal->on_chip, 12);
 
   int vis[256];
   int vis_count = collect_visible_games(ui, cat, vis, 256);
@@ -610,14 +614,17 @@ void dp_catalog_ui_render(dp_catalog_ui *ui, const dp_catalog *cat, dp_frame *ou
     }
 
     if (vis_count == 0) {
-      fill_rect(ui->pixels, 120, 108, 400, 108, pal->card);
-      stroke_rect(ui->pixels, 120, 108, 400, 108, 1, pal->line);
-      draw_text_clipped(ui->pixels, 150, 134,
+      fill_rect(ui->pixels, 120, 108, 400, 114, pal->card);
+      stroke_rect(ui->pixels, 120, 108, 400, 114, 1, pal->line);
+      draw_text_clipped(ui->pixels, 150, 128,
                         (!cat || cat->count == 0u) ? "No games found in modules folder." : "No games match the active filter.",
                         1, pal->ink, 52);
-      draw_text_clipped(ui->pixels, 150, 154,
-                        "Place game libraries in <profile>/modules or clear filter/search.",
-                        1, pal->dim, 58);
+      draw_text_clipped(ui->pixels, 150, 148,
+                        "Download signed Dreamports (no account needed) or place modules locally.",
+                        1, pal->dim, 60);
+      fill_rect(ui->pixels, 240, 178, 160, 26, pal->act);
+      stroke_rect(ui->pixels, 240, 178, 160, 26, 1, pal->focus);
+      draw_text_clipped(ui->pixels, 274, 187, "Get games (G)", 1, pal->on_act, 16);
     } else {
       int vpos = find_visible_pos(vis, vis_count, ui->selected);
       if (ui->motion == DP_MOTION_CALM) ui->cam_x = (float)vpos * (float)ROW_CARD_STEP;
@@ -824,6 +831,10 @@ int dp_catalog_ui_step_input(
     if (vis_count > 0 && out_game_index) *out_game_index = ui->selected;
     return DP_CATALOG_ACT_SETTINGS;
   }
+  if (ui_keys & DP_UI_GET_GAMES) {
+    ui->last_sound = DP_UI_SND_SELECT;
+    return DP_CATALOG_ACT_GET_GAMES;
+  }
   if (ui_keys & DP_UI_THEME) {
     ui->last_sound = DP_UI_SND_TOGGLE;
     return DP_CATALOG_ACT_THEME;
@@ -851,6 +862,14 @@ int dp_catalog_ui_step_input(
   }
 
   if (mouse_clicked) {
+    if (point_in_box(mouse_x, mouse_y, 254, 14, 44, 22)) {
+      ui->last_sound = DP_UI_SND_SELECT;
+      return DP_CATALOG_ACT_GET_GAMES;
+    }
+    if (vis_count == 0 && point_in_box(mouse_x, mouse_y, 240, 178, 160, 26)) {
+      ui->last_sound = DP_UI_SND_SELECT;
+      return DP_CATALOG_ACT_GET_GAMES;
+    }
     if (point_in_box(mouse_x, mouse_y, 306, 14, 68, 22)) {
       ui->search_active = !ui->search_active;
       ui->pane = DP_CATALOG_VIEW_ROW;
@@ -874,10 +893,10 @@ int dp_catalog_ui_step_input(
     char filters[MAX_FILTER_CONSOLES][24];
     int fcount = build_console_filters(cat, ui->early_dreamports, filters);
     int px_x = 122;
-    for (int f = 0; f < fcount && px_x < 296; f++) {
+    for (int f = 0; f < fcount && px_x < 246; f++) {
       int len = (int)strlen(filters[f]);
       int pw = len * 6 + 12;
-      if (px_x + pw > 300) break;
+      if (px_x + pw > 250) break;
       if (point_in_box(mouse_x, mouse_y, px_x, 14, pw, 22)) {
         ui->filter_idx = f;
         if (f == 0) ui->filter_console[0] = '\0';

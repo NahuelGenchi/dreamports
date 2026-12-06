@@ -56,6 +56,7 @@ static void defaults_of(dp_profile_settings *s) {
   snprintf(s->logo_colour, sizeof s->logo_colour, "deep");
   s->sync_enabled = 0;
   snprintf(s->server_url, sizeof s->server_url, "%s", DP_PROFILE_DEFAULT_SERVER);
+  snprintf(s->releases_url, sizeof s->releases_url, "%s", DP_PROFILE_DEFAULT_RELEASES);
 }
 
 void dp_profile_forget_choices(dp_profile_settings *s) {
@@ -415,7 +416,7 @@ static int eq_nocase_n(const char *a, const char *b, size_t n) {
   return 1;
 }
 
-int dp_profile_normalize_server_url(const char *raw, char *out, size_t out_size) {
+static int normalize_url_common(const char *raw, int allow_path, char *out, size_t out_size) {
   if (!raw || !out || out_size < 16u) return 0;
   out[0] = '\0';
 
@@ -447,10 +448,25 @@ int dp_profile_normalize_server_url(const char *raw, char *out, size_t out_size)
   size_t rest_len = (size_t)((raw + raw_len) - rest);
   const char *slash = (const char *)memchr(rest, '/', rest_len);
   size_t auth_len = slash ? (size_t)(slash - rest) : rest_len;
+  char clean_path[224];
+  clean_path[0] = '\0';
   if (slash) {
-    /* Only an optional single trailing slash with no path segments is permitted. */
     size_t tail_len = (size_t)((rest + rest_len) - slash);
-    if (tail_len > 1u) return 0;
+    if (!allow_path) {
+      if (tail_len > 1u) return 0;
+    } else {
+      while (tail_len > 0u && slash[tail_len - 1u] == '/') tail_len--;
+      if (tail_len >= sizeof clean_path) return 0;
+      for (size_t i = 0; i < tail_len; i++) {
+        unsigned char ch = (unsigned char)slash[i];
+        if (!isalnum(ch) && ch != '/' && ch != '-' && ch != '_' && ch != '.') return 0;
+      }
+      if (tail_len > 0u) {
+        memcpy(clean_path, slash, tail_len);
+        clean_path[tail_len] = '\0';
+        if (strstr(clean_path, "..") != NULL || strstr(clean_path, "//") != NULL) return 0;
+      }
+    }
   }
   if (auth_len == 0u || auth_len >= 240u) return 0;
 
@@ -488,15 +504,23 @@ int dp_profile_normalize_server_url(const char *raw, char *out, size_t out_size)
 
   int n;
   if ((is_https && port == 443) || (!is_https && port == 80)) {
-    n = snprintf(out, out_size, "%s://%s", is_https ? "https" : "http", host);
+    n = snprintf(out, out_size, "%s://%s%s", is_https ? "https" : "http", host, clean_path);
   } else {
-    n = snprintf(out, out_size, "%s://%s:%d", is_https ? "https" : "http", host, port);
+    n = snprintf(out, out_size, "%s://%s:%d%s", is_https ? "https" : "http", host, port, clean_path);
   }
   if (n <= 0 || (size_t)n >= out_size || (size_t)n >= 256u) {
     out[0] = '\0';
     return 0;
   }
   return 1;
+}
+
+int dp_profile_normalize_server_url(const char *raw, char *out, size_t out_size) {
+  return normalize_url_common(raw, 0, out, out_size);
+}
+
+int dp_profile_normalize_releases_url(const char *raw, char *out, size_t out_size) {
+  return normalize_url_common(raw, 1, out, out_size);
 }
 
 static int parse_settings_line(dp_profile_settings *s, char *line) {
@@ -556,6 +580,11 @@ static int parse_settings_line(dp_profile_settings *s, char *line) {
     char norm[256];
     if (dp_profile_normalize_server_url(val, norm, sizeof norm)) {
       snprintf(s->server_url, sizeof s->server_url, "%s", norm);
+    }
+  } else if (strcmp(key, "releases_url") == 0) {
+    char norm[256];
+    if (dp_profile_normalize_releases_url(val, norm, sizeof norm)) {
+      snprintf(s->releases_url, sizeof s->releases_url, "%s", norm);
     }
   } else if (strncmp(key, "extra.", 6) == 0) {
     const char *rest = key + 6;
@@ -664,6 +693,9 @@ int dp_profile_save_settings(const dp_profile *profile, char *err, size_t err_si
   fprintf(f, "sync_enabled\t%d\n", s->sync_enabled ? 1 : 0);
   fputs("server_url\t", f);
   write_escaped(f, s->server_url[0] ? s->server_url : DP_PROFILE_DEFAULT_SERVER);
+  fputc('\n', f);
+  fputs("releases_url\t", f);
+  write_escaped(f, s->releases_url[0] ? s->releases_url : DP_PROFILE_DEFAULT_RELEASES);
   fputc('\n', f);
 
   for (uint32_t i = 0; i < s->extra_count; i++) {

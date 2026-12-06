@@ -21,6 +21,7 @@ extern "C" {
 #define DP_PROFILE_MAX_EXTRAS 256u
 #define DP_PROFILE_MAX_UNKNOWN 256u
 #define DP_PROFILE_DEFAULT_SERVER "https://dreamports.net"
+#define DP_PROFILE_DEFAULT_RELEASES "https://dreamports.net/releases"
 
 typedef enum dp_profile_os {
   DP_PROFILE_OS_LINUX = 0,
@@ -62,6 +63,7 @@ typedef struct dp_profile_settings {
   char logo_colour[16];
   int sync_enabled;
   char server_url[256];
+  char releases_url[256];
   dp_profile_extra_pref extras[DP_PROFILE_MAX_EXTRAS];
   uint32_t extra_count;
   dp_profile_kv unknown[DP_PROFILE_MAX_UNKNOWN];
@@ -143,6 +145,9 @@ void dp_profile_forget_choices(dp_profile_settings *s);
 
 /** Validates and normalizes `raw` server origin (`https://...`, or `http://127.0.0.1|localhost`). */
 int dp_profile_normalize_server_url(const char *raw, char *out, size_t out_size);
+
+/** Validates and normalizes `raw` release base URL (`https://host[/path]` or loopback `http://...`). */
+int dp_profile_normalize_releases_url(const char *raw, char *out, size_t out_size);
 
 /** Loads `<profile>/auth.tsv` cleanly; clears `out` and returns 1 when absent/invalid. */
 int dp_profile_load_auth(const dp_profile *profile, dp_profile_auth *out, char *err, size_t err_size);

@@ -96,7 +96,8 @@ enum {
   DP_UI_ZOOM = 1u << 16,
   DP_UI_PAGE_PREV = 1u << 17,
   DP_UI_PAGE_NEXT = 1u << 18,
-  DP_UI_SEARCH = 1u << 19
+  DP_UI_SEARCH = 1u << 19,
+  DP_UI_GET_GAMES = 1u << 20
 };
 
 #ifdef __cplusplus

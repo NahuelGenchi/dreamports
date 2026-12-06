@@ -21,16 +21,21 @@ extern "C" {
 #endif
 
 #define DP_NET_MAX_RESPONSE_BYTES (2u * 1024u * 1024u)
+#define DP_NET_MAX_DOWNLOAD_BYTES (64u * 1024u * 1024u)
+#define DP_NET_MAX_REDIRECTS 5
 #define DP_NET_DEFAULT_TIMEOUT_MS 10000
 
 typedef struct dp_http_req {
-  const char *method;       /* "GET" or "POST" */
-  const char *server_url;   /* Normalized/validated origin ("https://..." or loopback "http://...") */
-  const char *path_query;   /* Path + optional query starting with '/' */
-  const char *bearer_token; /* Optional bearer token sent only via Authorization header */
-  const char *json_body;    /* Optional request payload bytes */
-  size_t body_len;          /* Payload byte length (0 if empty or GET) */
-  int timeout_ms;           /* <= 0 selects DP_NET_DEFAULT_TIMEOUT_MS */
+  const char *method;        /* "GET" or "POST" */
+  const char *server_url;    /* Normalized/validated origin ("https://..." or loopback "http://...") */
+  const char *path_query;    /* Path + optional query starting with '/' */
+  const char *bearer_token;  /* Optional bearer token sent only via Authorization header */
+  const char *json_body;     /* Optional request payload bytes */
+  size_t body_len;           /* Payload byte length (0 if empty or GET) */
+  int timeout_ms;            /* <= 0 selects DP_NET_DEFAULT_TIMEOUT_MS */
+  int max_redirects;         /* 0 = never follow redirects; >0 allowed ONLY for unauthenticated GET */
+  size_t max_response_bytes; /* 0 = DP_NET_MAX_RESPONSE_BYTES; max DP_NET_MAX_DOWNLOAD_BYTES */
+  const char *accept;        /* Optional Accept header (defaults to "application/json") */
 } dp_http_req;
 
 typedef struct dp_http_res {
@@ -57,9 +62,28 @@ int dp_net_url_encode(const char *in, char *out, size_t out_size);
 int dp_net_consttime_eq(const char *a, const char *b);
 
 /**
- * Performs an HTTPS (or loopback HTTP) request without following redirects.
+ * Resolves and validates a `Location` redirect target cleanly against `prev_origin` and `prev_path`.
+ * Strictly refuses HTTPS -> HTTP downgrades, non-loopback HTTP, and non-HTTP schemes.
+ * Returns 1 and writes normalized `out_origin` + `out_path`, or 0 with `err` populated.
+ */
+int dp_net_resolve_redirect(
+  const char *prev_origin,
+  const char *prev_path,
+  const char *location,
+  char *out_origin,
+  size_t origin_sz,
+  char *out_path,
+  size_t path_sz,
+  char *err,
+  size_t err_size
+);
+
+/**
+ * Performs an HTTPS (or loopback HTTP) request.
+ * Follows up to `min(req->max_redirects, DP_NET_MAX_REDIRECTS)` safe redirects ONLY
+ * when `method == "GET"` and `bearer_token == NULL`.
  * Returns 1 when an HTTP response status & body were received (even 4xx/5xx),
- * or 0 on validation, TLS, timeout, or transport failure (`err` populated).
+ * or 0 on validation, TLS, redirect downgrade, timeout, or transport failure.
  */
 int dp_http_request(const dp_http_req *req, dp_http_res *res, char *err, size_t err_size);
 

@@ -1,0 +1,770 @@
+/*
+ * Account-free, forge-independent signed module downloader for Dreamports.
+ * Verifies manifest and module Ed25519 signatures BEFORE installing into
+ * <profile>/modules/. Pure C11, MIT licensed, zero SDL3 headers.
+ *
+ * SPDX-License-Identifier: MIT
+ */
+
+#include "downloads.h"
+#include "ed25519.h"
+#include "module.h"
+#include "net.h"
+#include "profile.h"
+
+#include <ctype.h>
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <direct.h>
+#include <windows.h>
+#else
+#include <unistd.h>
+#endif
+
+static void set_err(char *buf, size_t sz, const char *msg) {
+  if (!buf || sz == 0u) return;
+  snprintf(buf, sz, "%s", msg ? msg : "Download failed.");
+}
+
+static int ensure_dir_private(const char *path) {
+  if (!path || !path[0]) return 0;
+#ifdef _WIN32
+  if (_mkdir(path) == 0 || errno == EEXIST) return 1;
+#else
+  if (mkdir(path, 0700) == 0 || errno == EEXIST) return 1;
+#endif
+  return 0;
+}
+
+static int atomic_move_file(const char *src, const char *dst) {
+#ifdef _WIN32
+  return MoveFileExA(src, dst, MOVEFILE_REPLACE_EXISTING) ? 1 : 0;
+#else
+  return rename(src, dst) == 0 ? 1 : 0;
+#endif
+}
+
+int dp_downloads_valid_game_id(const char *s) {
+  if (!s || !s[0]) return 0;
+  size_t len = strlen(s);
+  if (len == 0u || len > 64u) return 0;
+  if (!((s[0] >= 'a' && s[0] <= 'z') || (s[0] >= '0' && s[0] <= '9'))) return 0;
+  for (size_t i = 1u; i < len; i++) {
+    char c = s[i];
+    if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-')) return 0;
+  }
+  return 1;
+}
+
+int dp_downloads_valid_filename(const char *s) {
+  if (!s || !s[0]) return 0;
+  const char *dot = strrchr(s, '.');
+  if (!dot || dot == s) return 0;
+  if (strcmp(dot, ".so") != 0 && strcmp(dot, ".dylib") != 0 && strcmp(dot, ".dll") != 0) return 0;
+  size_t stem_len = (size_t)(dot - s);
+  if (stem_len == 0u || stem_len > 64u) return 0;
+  if (!((s[0] >= 'a' && s[0] <= 'z') || (s[0] >= '0' && s[0] <= '9'))) return 0;
+  for (size_t i = 1u; i < stem_len; i++) {
+    char c = s[i];
+    if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-')) return 0;
+  }
+  return 1;
+}
+
+static int valid_sha256_hex(const char *s, char out[65]) {
+  if (!s) return 0;
+  for (size_t i = 0u; i < 64u; i++) {
+    char c = s[i];
+    if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) out[i] = c;
+    else if (c >= 'A' && c <= 'F') out[i] = (char)(c - 'A' + 'a');
+    else return 0;
+  }
+  if (s[64] != '\0') return 0;
+  out[64] = '\0';
+  return 1;
+}
+
+static int eq_nocase_prefix(const char *s, const char *p) {
+  while (*p) {
+    if (tolower((unsigned char)*s) != tolower((unsigned char)*p)) return 0;
+    s++;
+    p++;
+  }
+  return 1;
+}
+
+/* Splits a full release/asset URL into validated server origin + path/query, refusing downgrades. */
+static int split_url_checked(
+  const char *full_url,
+  const char *base_hint,
+  char *out_origin,
+  size_t origin_sz,
+  char *out_path,
+  size_t path_sz
+) {
+  if (!full_url || !full_url[0] || !out_origin || !out_path) return 0;
+  int base_https = base_hint && eq_nocase_prefix(base_hint, "https://");
+
+  int is_https = eq_nocase_prefix(full_url, "https://");
+  int is_http = eq_nocase_prefix(full_url, "http://");
+  if (!is_https && !is_http) return 0;
+  if (base_https && !is_https) return 0;
+
+  const char *rest = full_url + (is_https ? 8u : 7u);
+  const char *slash = strchr(rest, '/');
+  size_t auth_len = slash ? (size_t)(slash - rest) : strlen(rest);
+  if (auth_len == 0u || auth_len >= 240u) return 0;
+
+  char raw_origin[256];
+  snprintf(raw_origin, sizeof raw_origin, "%s://%.*s", is_https ? "https" : "http", (int)auth_len, rest);
+  if (!dp_profile_normalize_server_url(raw_origin, out_origin, origin_sz)) return 0;
+
+  const char *path = slash ? slash : "/";
+  if (strlen(path) >= path_sz) return 0;
+  snprintf(out_path, path_sz, "%s", path);
+  return 1;
+}
+
+/* --- Strict Minimal JSON Scanner for Signed modules-manifest.json ---------------------- */
+
+static const char *skip_ws(const char *p, const char *end) {
+  while (p < end && (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')) p++;
+  return p;
+}
+
+static int parse_json_string(const char **pp, const char *end, char *out, size_t cap) {
+  const char *p = skip_ws(*pp, end);
+  if (p >= end || *p != '"') return 0;
+  p++;
+  size_t out_len = 0u;
+  while (p < end) {
+    char c = *p++;
+    if (c == '"') {
+      if (out && cap > 0u) out[out_len < cap ? out_len : cap - 1u] = '\0';
+      *pp = p;
+      return 1;
+    }
+    if (c == '\\') {
+      if (p >= end) return 0;
+      char esc = *p++;
+      if (esc == '"' || esc == '\\' || esc == '/') c = esc;
+      else if (esc == 'n') c = '\n';
+      else if (esc == 'r') c = '\r';
+      else if (esc == 't') c = '\t';
+      else if (esc == 'u') {
+        if (p + 4 > end) return 0;
+        unsigned val = 0u;
+        for (int k = 0; k < 4; k++) {
+          char h = p[k];
+          unsigned d;
+          if (h >= '0' && h <= '9') d = (unsigned)(h - '0');
+          else if (h >= 'a' && h <= 'f') d = 10u + (unsigned)(h - 'a');
+          else if (h >= 'A' && h <= 'F') d = 10u + (unsigned)(h - 'A');
+          else return 0;
+          val = (val << 4) | d;
+        }
+        p += 4;
+        c = (val >= 0x20u && val < 0x7Fu) ? (char)val : ' ';
+      } else {
+        return 0;
+      }
+    }
+    if (out && out_len + 1u < cap) out[out_len++] = c;
+  }
+  return 0;
+}
+
+static int parse_json_u64(const char **pp, const char *end, uint64_t *out) {
+  const char *p = skip_ws(*pp, end);
+  if (p >= end || !isdigit((unsigned char)*p)) return 0;
+  uint64_t v = 0u;
+  while (p < end && isdigit((unsigned char)*p)) {
+    uint64_t d = (uint64_t)(*p - '0');
+    if (v > (UINT64_MAX - d) / 10u) return 0;
+    v = v * 10u + d;
+    p++;
+  }
+  *pp = p;
+  *out = v;
+  return 1;
+}
+
+static int skip_json_value(const char **pp, const char *end) {
+  const char *p = skip_ws(*pp, end);
+  if (p >= end) return 0;
+  if (*p == '"') return parse_json_string(pp, end, NULL, 0u);
+  if (*p == '{' || *p == '[') {
+    char close = (*p == '{') ? '}' : ']';
+    int depth = 0;
+    int in_str = 0;
+    while (p < end) {
+      char c = *p++;
+      if (in_str) {
+        if (c == '\\') {
+          if (p >= end) return 0;
+          p++;
+        } else if (c == '"') {
+          in_str = 0;
+        }
+      } else {
+        if (c == '"') in_str = 1;
+        else if (c == '{' || c == '[') depth++;
+        else if (c == '}' || c == ']') {
+          depth--;
+          if (depth == 0) {
+            if (c != close) return 0;
+            *pp = p;
+            return 1;
+          }
+        }
+      }
+    }
+    return 0;
+  }
+  if (isdigit((unsigned char)*p) || *p == '-') {
+    if (*p == '-') p++;
+    if (p >= end || !isdigit((unsigned char)*p)) return 0;
+    while (p < end && (isdigit((unsigned char)*p) || *p == '.' || *p == 'e' || *p == 'E' || *p == '+' || *p == '-')) p++;
+    *pp = p;
+    return 1;
+  }
+  if (p + 4 <= end && memcmp(p, "true", 4) == 0) { *pp = p + 4; return 1; }
+  if (p + 5 <= end && memcmp(p, "false", 5) == 0) { *pp = p + 5; return 1; }
+  if (p + 4 <= end && memcmp(p, "null", 4) == 0) { *pp = p + 4; return 1; }
+  return 0;
+}
+
+static void sanitize_single_line(char *s) {
+  if (!s) return;
+  for (size_t i = 0u; s[i]; i++) {
+    if ((unsigned char)s[i] < 0x20u) s[i] = ' ';
+  }
+}
+
+static int parse_module_object(
+  const char **pp,
+  const char *end,
+  const char *base_hint,
+  dp_download_item *out,
+  char *err,
+  size_t err_size
+) {
+  memset(out, 0, sizeof *out);
+  const char *p = skip_ws(*pp, end);
+  if (p >= end || *p != '{') return 0;
+  p++;
+  p = skip_ws(p, end);
+  int first = 1;
+  while (p < end && *p != '}') {
+    if (!first) {
+      if (*p != ',') return 0;
+      p = skip_ws(p + 1, end);
+    }
+    first = 0;
+    char key[64];
+    if (!parse_json_string(&p, end, key, sizeof key)) return 0;
+    p = skip_ws(p, end);
+    if (p >= end || *p != ':') return 0;
+    p = skip_ws(p + 1, end);
+
+    if (strcmp(key, "game_id") == 0) {
+      if (!parse_json_string(&p, end, out->game_id, sizeof out->game_id)) return 0;
+    } else if (strcmp(key, "title") == 0) {
+      if (!parse_json_string(&p, end, out->title, sizeof out->title)) return 0;
+    } else if (strcmp(key, "platform") == 0) {
+      if (!parse_json_string(&p, end, out->platform, sizeof out->platform)) return 0;
+    } else if (strcmp(key, "year") == 0) {
+      if (!parse_json_string(&p, end, out->year, sizeof out->year)) return 0;
+    } else if (strcmp(key, "developer") == 0) {
+      if (!parse_json_string(&p, end, out->developer, sizeof out->developer)) return 0;
+    } else if (strcmp(key, "summary") == 0) {
+      if (!parse_json_string(&p, end, out->summary, sizeof out->summary)) return 0;
+    } else if (strcmp(key, "glow") == 0) {
+      if (!parse_json_string(&p, end, out->glow, sizeof out->glow)) return 0;
+    } else if (strcmp(key, "target") == 0) {
+      if (!parse_json_string(&p, end, out->target, sizeof out->target)) return 0;
+    } else if (strcmp(key, "abi_version") == 0) {
+      uint64_t av = 0u;
+      if (!parse_json_u64(&p, end, &av)) return 0;
+      out->abi_version = (uint32_t)av;
+    } else if (strcmp(key, "filename") == 0) {
+      if (!parse_json_string(&p, end, out->filename, sizeof out->filename)) return 0;
+    } else if (strcmp(key, "url") == 0) {
+      if (!parse_json_string(&p, end, out->url, sizeof out->url)) return 0;
+    } else if (strcmp(key, "sig_url") == 0) {
+      if (!parse_json_string(&p, end, out->sig_url, sizeof out->sig_url)) return 0;
+    } else if (strcmp(key, "size_bytes") == 0) {
+      if (!parse_json_u64(&p, end, &out->size_bytes)) return 0;
+    } else if (strcmp(key, "sha256") == 0) {
+      char raw_hex[80];
+      if (!parse_json_string(&p, end, raw_hex, sizeof raw_hex)) return 0;
+      if (!valid_sha256_hex(raw_hex, out->sha256)) {
+        set_err(err, err_size, "Release manifest contains invalid module sha256.");
+        return 0;
+      }
+    } else {
+      if (!skip_json_value(&p, end)) return 0;
+    }
+    p = skip_ws(p, end);
+  }
+  if (p >= end || *p != '}') return 0;
+  *pp = p + 1;
+
+  if (!dp_downloads_valid_game_id(out->game_id) ||
+      !dp_downloads_valid_filename(out->filename) ||
+      out->size_bytes == 0u || out->size_bytes > DP_VERIFY_MAX_MODULE_BYTES ||
+      !out->sha256[0]) {
+    set_err(err, err_size, "Release manifest rejected: unsafe module filename or invalid entry fields.");
+    return 0;
+  }
+
+  char orig[256];
+  char *path_buf = (char *)malloc(1024u);
+  if (!path_buf) return 0;
+  int urls_ok = split_url_checked(out->url, base_hint, orig, sizeof orig, path_buf, 1024u) &&
+                split_url_checked(out->sig_url, base_hint, orig, sizeof orig, path_buf, 1024u);
+  free(path_buf);
+  if (!urls_ok) {
+    set_err(err, err_size, "Release manifest rejected: unsafe asset download URL.");
+    return 0;
+  }
+
+  sanitize_single_line(out->title);
+  sanitize_single_line(out->platform);
+  sanitize_single_line(out->year);
+  sanitize_single_line(out->developer);
+  sanitize_single_line(out->summary);
+  sanitize_single_line(out->glow);
+  if (!out->title[0]) snprintf(out->title, sizeof out->title, "%s", out->game_id);
+  return 1;
+}
+
+static int parse_manifest_json(
+  const char *json,
+  size_t len,
+  const char *base_hint,
+  const char *target_triple,
+  dp_download_list *out,
+  char *err,
+  size_t err_size
+) {
+  const char *p = skip_ws(json, json + len);
+  const char *end = json + len;
+  if (p >= end || *p != '{') {
+    set_err(err, err_size, "Malformed release manifest JSON.");
+    return 0;
+  }
+  p = skip_ws(p + 1, end);
+
+  uint64_t version = 0u;
+  int saw_modules = 0;
+  int first = 1;
+  dp_download_item *tmp_item = (dp_download_item *)malloc(sizeof *tmp_item);
+  if (!tmp_item) return 0;
+
+  while (p < end && *p != '}') {
+    if (!first) {
+      if (*p != ',') { free(tmp_item); return 0; }
+      p = skip_ws(p + 1, end);
+    }
+    first = 0;
+    char key[64];
+    if (!parse_json_string(&p, end, key, sizeof key)) {
+      free(tmp_item);
+      set_err(err, err_size, "Malformed release manifest key.");
+      return 0;
+    }
+    p = skip_ws(p, end);
+    if (p >= end || *p != ':') { free(tmp_item); return 0; }
+    p = skip_ws(p + 1, end);
+
+    if (strcmp(key, "version") == 0) {
+      if (!parse_json_u64(&p, end, &version)) { free(tmp_item); return 0; }
+    } else if (strcmp(key, "modules") == 0) {
+      saw_modules = 1;
+      if (p >= end || *p != '[') { free(tmp_item); return 0; }
+      p = skip_ws(p + 1, end);
+      int af = 1;
+      while (p < end && *p != ']') {
+        if (!af) {
+          if (*p != ',') { free(tmp_item); return 0; }
+          p = skip_ws(p + 1, end);
+        }
+        af = 0;
+        if (!parse_module_object(&p, end, base_hint, tmp_item, err, err_size)) {
+          free(tmp_item);
+          return 0;
+        }
+        if (strcmp(tmp_item->target, target_triple) == 0 &&
+            tmp_item->abi_version == DP_MODULE_ABI_VERSION &&
+            out->count < DP_DOWNLOADS_MAX) {
+          out->items[out->count++] = *tmp_item;
+        }
+        p = skip_ws(p, end);
+      }
+      if (p >= end || *p != ']') { free(tmp_item); return 0; }
+      p++;
+    } else {
+      if (!skip_json_value(&p, end)) { free(tmp_item); return 0; }
+    }
+    p = skip_ws(p, end);
+  }
+  free(tmp_item);
+  if (p >= end || *p != '}' || version != 1u || !saw_modules) {
+    set_err(err, err_size, "Unsupported or malformed release manifest version.");
+    return 0;
+  }
+  return 1;
+}
+
+static int fetch_url_bytes(
+  const char *full_url,
+  const char *accept,
+  size_t max_bytes,
+  dp_http_res *out,
+  char *err,
+  size_t err_size
+) {
+  char orig[256];
+  char *path_q = (char *)malloc(1024u);
+  if (!path_q) {
+    set_err(err, err_size, "Out of memory building download URL.");
+    return 0;
+  }
+  if (!split_url_checked(full_url, full_url, orig, sizeof orig, path_q, 1024u)) {
+    free(path_q);
+    set_err(err, err_size, "Invalid or insecure release URL.");
+    return 0;
+  }
+  dp_http_req req;
+  memset(&req, 0, sizeof req);
+  req.method = "GET";
+  req.server_url = orig;
+  req.path_query = path_q;
+  req.max_redirects = DP_NET_MAX_REDIRECTS;
+  req.max_response_bytes = max_bytes;
+  req.accept = accept;
+  req.timeout_ms = 20000;
+  int ok = dp_http_request(&req, out, err, err_size);
+  free(path_q);
+  return ok;
+}
+
+static int try_fetch_from_base(
+  const char *base_url,
+  const dp_verify_policy *pol,
+  dp_download_list *out,
+  int *out_sig_failed,
+  char *err,
+  size_t err_size
+) {
+  if (out_sig_failed) *out_sig_failed = 0;
+  char *man_url = (char *)malloc(512u);
+  char *sig_url = (char *)malloc(512u);
+  if (!man_url || !sig_url) {
+    free(man_url);
+    free(sig_url);
+    return 0;
+  }
+  snprintf(man_url, 512u, "%s/modules-manifest.json", base_url);
+  snprintf(sig_url, 512u, "%s/modules-manifest.json.sig", base_url);
+
+  dp_http_res man_res, sig_res;
+  memset(&man_res, 0, sizeof man_res);
+  memset(&sig_res, 0, sizeof sig_res);
+
+  if (!fetch_url_bytes(man_url, "application/json", DP_NET_MAX_RESPONSE_BYTES, &man_res, err, err_size)) {
+    free(man_url); free(sig_url);
+    return 0;
+  }
+  if (man_res.status_code != 200) {
+    int code = man_res.status_code;
+    dp_http_res_free(&man_res);
+    free(man_url); free(sig_url);
+    if (err && err_size > 0u) {
+      snprintf(err, err_size, "Release server returned HTTP %d for manifest.", code);
+    }
+    return 0;
+  }
+
+  if (!fetch_url_bytes(sig_url, "text/plain", DP_VERIFY_MAX_SIG_FILE_BYTES, &sig_res, err, err_size)) {
+    dp_http_res_free(&man_res);
+    free(man_url); free(sig_url);
+    return 0;
+  }
+  free(man_url);
+  free(sig_url);
+
+  if (sig_res.status_code != 200) {
+    if (out_sig_failed) *out_sig_failed = 1;
+    dp_http_res_free(&man_res);
+    dp_http_res_free(&sig_res);
+    set_err(err, err_size, "Release manifest signature file is missing from server.");
+    return 0;
+  }
+
+  /* Verify Ed25519 signature strictly BEFORE parsing a single byte of manifest JSON. */
+  if (!dp_verify_manifest_bytes(man_res.body, man_res.body_len, sig_res.body, sig_res.body_len, pol, err, err_size)) {
+    if (out_sig_failed) *out_sig_failed = 1;
+    dp_http_res_free(&man_res);
+    dp_http_res_free(&sig_res);
+    return 0;
+  }
+  dp_http_res_free(&sig_res);
+
+  const char *target = (pol && pol->target_triple && pol->target_triple[0])
+    ? pol->target_triple : dp_verify_target_triple();
+  int parsed = parse_manifest_json(man_res.body, man_res.body_len, base_url, target, out, err, err_size);
+  dp_http_res_free(&man_res);
+  if (!parsed) {
+    if (out_sig_failed) *out_sig_failed = 1;
+    return 0;
+  }
+  snprintf(out->source_url, sizeof out->source_url, "%s", base_url);
+  return 1;
+}
+
+int dp_downloads_fetch_manifest(
+  const char *releases_url_opt,
+  const dp_verify_policy *policy,
+  dp_download_list *out,
+  char *err,
+  size_t err_size
+) {
+  if (!out) return 0;
+  memset(out, 0, sizeof *out);
+  const dp_verify_policy *pol = policy ? policy : dp_verify_global_policy();
+
+  char norm_custom[256];
+  const char *cands[3];
+  int n_cands = 0;
+
+  if (releases_url_opt && releases_url_opt[0] &&
+      strcmp(releases_url_opt, DP_PROFILE_DEFAULT_RELEASES) != 0) {
+    if (!dp_profile_normalize_releases_url(releases_url_opt, norm_custom, sizeof norm_custom)) {
+      set_err(err, err_size, "Releases URL must use https:// (or http://127.0.0.1 / localhost).");
+      return 0;
+    }
+    cands[n_cands++] = norm_custom;
+  } else {
+    cands[n_cands++] = DP_PROFILE_DEFAULT_RELEASES;
+    cands[n_cands++] = "https://github.com/NahuelGenchi/dreamports/releases/latest/download";
+    cands[n_cands++] = "https://codeberg.org/dreamports/dreamports/releases/latest/download";
+  }
+
+  for (int i = 0; i < n_cands; i++) {
+    int sig_fail = 0;
+    out->count = 0u;
+    if (try_fetch_from_base(cands[i], pol, out, &sig_fail, err, err_size)) return 1;
+    /* Never mask a tampered/invalid manifest signature by falling back cleanly without error. */
+    if (sig_fail) return 0;
+  }
+  return 0;
+}
+
+static int file_sha256_hex(const char *path, char out[65]) {
+  FILE *f = fopen(path, "rb");
+  if (!f) return 0;
+  if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return 0; }
+  long sz = ftell(f);
+  if (sz <= 0 || (unsigned long)sz > DP_VERIFY_MAX_MODULE_BYTES || fseek(f, 0, SEEK_SET) != 0) {
+    fclose(f);
+    return 0;
+  }
+  uint8_t *buf = (uint8_t *)malloc((size_t)sz);
+  if (!buf) { fclose(f); return 0; }
+  size_t got = fread(buf, 1u, (size_t)sz, f);
+  fclose(f);
+  if (got != (size_t)sz) { free(buf); return 0; }
+  uint8_t d[32];
+  dp_net_sha256(buf, got, d);
+  free(buf);
+  dp_ed25519_bytes_to_hex(d, sizeof d, out);
+  return 1;
+}
+
+void dp_downloads_compare_installed(dp_download_list *list, const char *modules_dir) {
+  if (!list) return;
+  for (uint32_t i = 0u; i < list->count; i++) {
+    dp_download_item *it = &list->items[i];
+    if (!modules_dir || !modules_dir[0] || !dp_downloads_valid_filename(it->filename)) {
+      it->state = DP_DL_STATE_AVAILABLE;
+      continue;
+    }
+    char *path = (char *)malloc(2048u);
+    if (!path) {
+      it->state = DP_DL_STATE_AVAILABLE;
+      continue;
+    }
+    snprintf(path, 2048u, "%s/%s", modules_dir, it->filename);
+    char hex[65];
+    if (!file_sha256_hex(path, hex)) {
+      it->state = DP_DL_STATE_AVAILABLE;
+    } else if (strcmp(hex, it->sha256) == 0) {
+      it->state = DP_DL_STATE_INSTALLED;
+    } else {
+      it->state = DP_DL_STATE_UPDATE;
+    }
+    free(path);
+  }
+}
+
+static int write_exact_file(const char *path, const void *data, size_t len) {
+  FILE *f = fopen(path, "wb");
+  if (!f) return 0;
+  size_t w = len > 0u ? fwrite(data, 1u, len, f) : 0u;
+  int ok = (w == len) && (fflush(f) == 0);
+  if (fclose(f) != 0) ok = 0;
+  if (!ok) remove(path);
+  return ok;
+}
+
+int dp_downloads_install_game(
+  const dp_download_item *item,
+  const char *modules_dir,
+  const dp_verify_policy *policy,
+  char *err,
+  size_t err_size
+) {
+  if (!item || !modules_dir || !modules_dir[0]) {
+    set_err(err, err_size, "Download target or modules directory missing.");
+    return 0;
+  }
+  if (!dp_downloads_valid_game_id(item->game_id) || !dp_downloads_valid_filename(item->filename)) {
+    set_err(err, err_size, "Refused invalid module name or game ID.");
+    return 0;
+  }
+  if (item->size_bytes == 0u || item->size_bytes > DP_VERIFY_MAX_MODULE_BYTES) {
+    set_err(err, err_size, "Refused module with invalid size limit.");
+    return 0;
+  }
+
+  char *staging_dir = (char *)malloc(2048u);
+  char *st_bin = (char *)malloc(2048u);
+  char *st_sig = (char *)malloc(2048u);
+  char *st_ent = (char *)malloc(2048u);
+  char *dst_bin = (char *)malloc(2048u);
+  char *dst_sig = (char *)malloc(2048u);
+  char *dst_ent = (char *)malloc(2048u);
+  if (!staging_dir || !st_bin || !st_sig || !st_ent || !dst_bin || !dst_sig || !dst_ent) {
+    free(staging_dir); free(st_bin); free(st_sig); free(st_ent);
+    free(dst_bin); free(dst_sig); free(dst_ent);
+    set_err(err, err_size, "Out of memory preparing module install.");
+    return 0;
+  }
+
+  snprintf(staging_dir, 2048u, "%s/.staging", modules_dir);
+  if (!ensure_dir_private(modules_dir) || !ensure_dir_private(staging_dir)) {
+    free(staging_dir); free(st_bin); free(st_sig); free(st_ent);
+    free(dst_bin); free(dst_sig); free(dst_ent);
+    set_err(err, err_size, "Could not create modules staging folder.");
+    return 0;
+  }
+
+  snprintf(st_bin, 2048u, "%s/%s", staging_dir, item->filename);
+  snprintf(st_sig, 2048u, "%s/%s.sig", staging_dir, item->filename);
+  snprintf(st_ent, 2048u, "%s/%s.entry.md", staging_dir, item->game_id);
+  snprintf(dst_bin, 2048u, "%s/%s", modules_dir, item->filename);
+  snprintf(dst_sig, 2048u, "%s/%s.sig", modules_dir, item->filename);
+  snprintf(dst_ent, 2048u, "%s/%s.entry.md", modules_dir, item->game_id);
+  remove(st_bin);
+  remove(st_sig);
+  remove(st_ent);
+
+  dp_http_res bin_res, sig_res;
+  memset(&bin_res, 0, sizeof bin_res);
+  memset(&sig_res, 0, sizeof sig_res);
+  int ok = 0;
+
+  if (!fetch_url_bytes(item->url, "application/octet-stream", DP_VERIFY_MAX_MODULE_BYTES, &bin_res, err, err_size)) {
+    goto cleanup;
+  }
+  if (bin_res.status_code != 200) {
+    if (err && err_size > 0u) {
+      snprintf(err, err_size, "Server returned HTTP %d downloading %s.", bin_res.status_code, item->filename);
+    }
+    goto cleanup;
+  }
+  if ((uint64_t)bin_res.body_len != item->size_bytes) {
+    set_err(err, err_size, "Downloaded module byte size did not match signed manifest.");
+    goto cleanup;
+  }
+  {
+    uint8_t digest[32];
+    char hex[65];
+    dp_net_sha256(bin_res.body, bin_res.body_len, digest);
+    dp_ed25519_bytes_to_hex(digest, sizeof digest, hex);
+    if (strcmp(hex, item->sha256) != 0) {
+      set_err(err, err_size, "Downloaded module SHA-256 did not match signed manifest.");
+      goto cleanup;
+    }
+  }
+
+  if (!fetch_url_bytes(item->sig_url, "text/plain", DP_VERIFY_MAX_SIG_FILE_BYTES, &sig_res, err, err_size)) {
+    goto cleanup;
+  }
+  if (sig_res.status_code != 200) {
+    if (err && err_size > 0u) {
+      snprintf(err, err_size, "Server returned HTTP %d downloading %s.sig.", sig_res.status_code, item->filename);
+    }
+    goto cleanup;
+  }
+
+  if (!write_exact_file(st_bin, bin_res.body, bin_res.body_len) ||
+      !write_exact_file(st_sig, sig_res.body, sig_res.body_len)) {
+    set_err(err, err_size, "Failed writing downloaded module to staging folder.");
+    goto cleanup;
+  }
+
+  /* Verify Ed25519 module signature BEFORE moving out of .staging/. */
+  if (!dp_verify_module_file(st_bin, st_sig, policy, err, err_size)) {
+    goto cleanup;
+  }
+
+  if (item->title[0] || item->platform[0] || item->glow[0]) {
+    FILE *ef = fopen(st_ent, "wb");
+    if (ef) {
+      fputs("---\n", ef);
+      if (item->title[0]) fprintf(ef, "title: %s\n", item->title);
+      if (item->platform[0]) fprintf(ef, "platform: %s\n", item->platform);
+      if (item->year[0]) fprintf(ef, "year: %s\n", item->year);
+      if (item->developer[0]) fprintf(ef, "developer: %s\n", item->developer);
+      if (item->summary[0]) fprintf(ef, "summary: %s\n", item->summary);
+      if (item->glow[0]) fprintf(ef, "glow: \"%s\"\n", item->glow);
+      fputs("---\n", ef);
+      fclose(ef);
+    }
+  }
+
+  if (!atomic_move_file(st_sig, dst_sig) || !atomic_move_file(st_bin, dst_bin)) {
+    set_err(err, err_size, "Failed moving verified module into modules directory.");
+    goto cleanup;
+  }
+  if (item->title[0] || item->platform[0] || item->glow[0]) {
+    (void)atomic_move_file(st_ent, dst_ent);
+  }
+  ok = 1;
+
+cleanup:
+  remove(st_bin);
+  remove(st_sig);
+  remove(st_ent);
+#ifdef _WIN32
+  _rmdir(staging_dir);
+#else
+  rmdir(staging_dir);
+#endif
+  dp_http_res_free(&bin_res);
+  dp_http_res_free(&sig_res);
+  free(staging_dir); free(st_bin); free(st_sig); free(st_ent);
+  free(dst_bin); free(dst_sig); free(dst_ent);
+  return ok;
+}

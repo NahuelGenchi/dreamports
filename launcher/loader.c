@@ -42,12 +42,25 @@ static int valid_api(const dp_module_api *api) {
     api->clear_error && api->shutdown;
 }
 
-int dp_loader_open(const char *path, dp_loaded_module *out, char *error_buf, size_t error_size) {
+int dp_loader_open_with_policy(
+  const char *path,
+  const dp_verify_policy *policy,
+  dp_loaded_module *out,
+  char *error_buf,
+  size_t error_size
+) {
   if (!out || !path || !path[0]) {
     set_error(error_buf, error_size, "module path is required");
     return 0;
   }
   memset(out, 0, sizeof *out);
+
+  const dp_verify_policy *pol = policy ? policy : dp_verify_global_policy();
+  if (!pol->allow_unsigned) {
+    if (!dp_verify_module_file(path, NULL, pol, error_buf, error_size)) {
+      return 0;
+    }
+  }
 
   void *handle = NULL;
   dp_module_describe_fn describe = NULL;
@@ -123,6 +136,10 @@ int dp_loader_open(const char *path, dp_loaded_module *out, char *error_buf, siz
     out->assets_fn = assets_fn;
   }
   return 1;
+}
+
+int dp_loader_open(const char *path, dp_loaded_module *out, char *error_buf, size_t error_size) {
+  return dp_loader_open_with_policy(path, dp_verify_global_policy(), out, error_buf, error_size);
 }
 
 void dp_loader_close(dp_loaded_module *mod) {

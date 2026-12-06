@@ -1,0 +1,246 @@
+// Offline Ed25519 release signing tool for Dreamports native game modules and manifests.
+// Keeps private keys outside the repository (only .dreamports/tmp/ is permitted for test keys).
+//
+// SPDX-License-Identifier: MIT
+
+import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign as cryptoSign, verify as cryptoVerify } from 'node:crypto';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { basename, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { LOCAL, REPO } from '../tools/lib/paths.mjs';
+
+const VALID_TARGETS = new Set([
+  'linux-x64',
+  'linux-arm64',
+  'windows-x64',
+  'windows-arm64',
+  'macos-arm64',
+  'macos-x64',
+]);
+
+function isUnderDir(candidate, root) {
+  const rel = relative(resolve(root), resolve(candidate));
+  return rel === '' || (!rel.startsWith('..') && !rel.startsWith(sep) && !rel.includes(`..${sep}`));
+}
+
+export function assertSafeKeyPath(keyPath) {
+  const abs = resolve(keyPath);
+  const testTmp = join(LOCAL, 'tmp');
+  if (isUnderDir(abs, REPO) && !isUnderDir(abs, testTmp)) {
+    throw new Error(`Refusing private key path inside repository: ${abs} (keep release keys outside the repo or in .dreamports/tmp/ for tests).`);
+  }
+  return abs;
+}
+
+export function defaultTargetForExt(filename) {
+  if (filename.endsWith('.dll')) return 'windows-x64';
+  if (filename.endsWith('.dylib')) return 'macos-arm64';
+  return 'linux-x64';
+}
+
+export function moduleSigningPayload(moduleBytes, targetTriple, moduleFilename) {
+  if (!VALID_TARGETS.has(targetTriple)) {
+    throw new Error(`Invalid target triple "${targetTriple}". Expected one of: ${[...VALID_TARGETS].join(', ')}`);
+  }
+  const digest = createHash('sha512').update(moduleBytes).digest();
+  return Buffer.concat([
+    Buffer.from('dreamports-module-v1\0', 'utf8'),
+    Buffer.from(`${targetTriple}\0`, 'utf8'),
+    Buffer.from(`${moduleFilename}\0`, 'utf8'),
+    digest,
+  ]);
+}
+
+export function manifestSigningPayload(manifestBytes) {
+  const digest = createHash('sha512').update(manifestBytes).digest();
+  return Buffer.concat([
+    Buffer.from('dreamports-manifest-v1\0', 'utf8'),
+    digest,
+  ]);
+}
+
+export function keygenOffline(outDir) {
+  const safeDir = assertSafeKeyPath(outDir);
+  mkdirSync(safeDir, { recursive: true });
+  const keyFile = join(safeDir, 'dreamports-release.key');
+  const pubFile = join(safeDir, 'dreamports-release.pub');
+  assertSafeKeyPath(keyFile);
+
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+  const pem = privateKey.export({ format: 'pem', type: 'pkcs8' });
+  const rawPub = publicKey.export({ format: 'der', type: 'spki' }).subarray(-32);
+  const hexPub = rawPub.toString('hex');
+
+  writeFileSync(keyFile, pem, { mode: 0o600 });
+  try {
+    chmodSync(keyFile, 0o600);
+  } catch {
+    // Ignore on filesystems without POSIX modes
+  }
+  writeFileSync(pubFile, `${hexPub}\n`);
+  return { keyFile, pubFile, hexPub, rawPub };
+}
+
+function loadPrivateKey(keyPath) {
+  const safePath = assertSafeKeyPath(keyPath);
+  const pem = readFileSync(safePath, 'utf8');
+  return createPrivateKey(pem);
+}
+
+export function signModuleFile(modulePath, targetTriple, keyPath) {
+  const absMod = resolve(modulePath);
+  const bytes = readFileSync(absMod);
+  const fname = basename(absMod);
+  const key = loadPrivateKey(keyPath);
+  const payload = moduleSigningPayload(bytes, targetTriple, fname);
+  const sig = cryptoSign(null, payload, key);
+  const sigPath = `${absMod}.sig`;
+  writeFileSync(sigPath, `${sig.toString('hex')}\n`);
+  return { modulePath: absMod, sigPath, sigHex: sig.toString('hex'), payload };
+}
+
+function parseEntryFrontmatter(entryPath) {
+  if (!existsSync(entryPath)) return {};
+  const text = readFileSync(entryPath, 'utf8').replace(/^\uFEFF/, '');
+  const m = text.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+  if (!m) return {};
+  const meta = {};
+  for (const line of m[1].split(/\r?\n/)) {
+    const kv = line.match(/^([a-zA-Z0-9_]+):\s*(.+)$/);
+    if (!kv) continue;
+    let val = kv[2].trim();
+    if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+      val = val.slice(1, -1);
+    }
+    if (val === '>' || val === '|') continue;
+    meta[kv[1]] = val;
+  }
+  return meta;
+}
+
+export function signManifestDir({ modulesDir, baseUrl, keyPath, entriesDir = null, target = null, outDir = null }) {
+  const key = loadPrivateKey(keyPath);
+  const pubKey = createPublicKey(key);
+  const absDir = resolve(modulesDir);
+  const absOut = outDir ? resolve(outDir) : absDir;
+  mkdirSync(absOut, { recursive: true });
+  const baseClean = baseUrl.replace(/\/+$/, '');
+
+  const files = readdirSync(absDir).sort();
+  const entries = [];
+  for (const name of files) {
+    if (!/^[a-z0-9][a-z0-9-]{0,63}\.(so|dylib|dll)$/.test(name)) continue;
+    const modPath = join(absDir, name);
+    if (!statSync(modPath).isFile()) continue;
+    const sigPath = `${modPath}.sig`;
+    if (!existsSync(sigPath)) {
+      throw new Error(`Module ${name} has no .sig file (${sigPath}). Sign modules before generating the manifest.`);
+    }
+    const targetTriple = target || defaultTargetForExt(name);
+    const modBytes = readFileSync(modPath);
+    const sigHex = readFileSync(sigPath, 'utf8').trim();
+    const sigBuf = /^[0-9a-fA-F]{128}$/.test(sigHex) ? Buffer.from(sigHex, 'hex') : readFileSync(sigPath);
+    const modPayload = moduleSigningPayload(modBytes, targetTriple, name);
+    if (!cryptoVerify(null, modPayload, pubKey, sigBuf)) {
+      throw new Error(`Signature check failed for ${name} under target "${targetTriple}" with key ${keyPath}.`);
+    }
+
+    const gameId = name.replace(/\.(so|dylib|dll)$/, '');
+    let meta = {};
+    if (entriesDir) {
+      const p1 = join(resolve(entriesDir), gameId, 'entry.md');
+      const p2 = join(resolve(entriesDir), `${gameId}.entry.md`);
+      if (existsSync(p1)) meta = parseEntryFrontmatter(p1);
+      else if (existsSync(p2)) meta = parseEntryFrontmatter(p2);
+    }
+
+    entries.push({
+      game_id: gameId,
+      title: meta.title || gameId,
+      platform: meta.platform || '',
+      year: meta.year || '',
+      developer: meta.developer || '',
+      summary: meta.summary || '',
+      glow: meta.glow || '',
+      target: targetTriple,
+      abi_version: 2,
+      filename: name,
+      url: `${baseClean}/${name}`,
+      sig_url: `${baseClean}/${name}.sig`,
+      size_bytes: modBytes.length,
+      sha256: createHash('sha256').update(modBytes).digest('hex'),
+    });
+  }
+
+  const manifestObj = {
+    version: 1,
+    generated_at: new Date().toISOString(),
+    modules: entries,
+  };
+  const manifestText = `${JSON.stringify(manifestObj, null, 2)}\n`;
+  const manifestPath = join(absOut, 'modules-manifest.json');
+  const manifestSigPath = join(absOut, 'modules-manifest.json.sig');
+  writeFileSync(manifestPath, manifestText);
+  const sig = cryptoSign(null, manifestSigningPayload(Buffer.from(manifestText, 'utf8')), key);
+  writeFileSync(manifestSigPath, `${sig.toString('hex')}\n`);
+  return { manifestPath, manifestSigPath, entries };
+}
+
+function usage() {
+  console.error([
+    'Usage:',
+    '  node launcher/sign.mjs --keygen <dir-outside-repo>',
+    '  node launcher/sign.mjs --module <file> --target <triple> --key <keyfile>',
+    '  node launcher/sign.mjs --manifest <dir> --base-url <url> --key <keyfile> [--entries-dir <dir>] [--target <triple>] [--out <dir>]',
+  ].join('\n'));
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))) {
+  const args = process.argv.slice(2);
+  const get = (flag) => {
+    const idx = args.indexOf(flag);
+    return idx >= 0 && idx + 1 < args.length ? args[idx + 1] : null;
+  };
+  try {
+    const keygenDir = get('--keygen');
+    const modPath = get('--module');
+    const manifestDir = get('--manifest');
+    if (keygenDir) {
+      const res = keygenOffline(keygenDir);
+      console.log(`Private key written (mode 0600, keep offline): ${res.keyFile}`);
+      console.log(`Public key hex: ${res.hexPub}`);
+      console.log(`DP_RELEASE_PUBKEY initializer:\n${[...res.rawPub].map(b => `0x${b.toString(16).padStart(2, '0')}u`).join(', ')}`);
+    } else if (modPath) {
+      const target = get('--target');
+      const key = get('--key');
+      if (!target || !key) {
+        usage();
+        process.exit(2);
+      }
+      const res = signModuleFile(modPath, target, key);
+      console.log(`Signed ${res.modulePath} -> ${res.sigPath}`);
+    } else if (manifestDir) {
+      const baseUrl = get('--base-url');
+      const key = get('--key');
+      if (!baseUrl || !key) {
+        usage();
+        process.exit(2);
+      }
+      const res = signManifestDir({
+        modulesDir: manifestDir,
+        baseUrl,
+        keyPath: key,
+        entriesDir: get('--entries-dir'),
+        target: get('--target'),
+        outDir: get('--out'),
+      });
+      console.log(`Wrote signed manifest (${res.entries.length} modules): ${res.manifestPath}`);
+    } else {
+      usage();
+      process.exit(2);
+    }
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : String(err));
+    process.exit(1);
+  }
+}

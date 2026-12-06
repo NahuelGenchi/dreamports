@@ -12,6 +12,8 @@
 #include "controls.h"
 #include "controls_ui.h"
 #include "copies.h"
+#include "downloads.h"
+#include "downloads_ui.h"
 #include "host/host.h"
 #include "loader.h"
 #include "mark.h"
@@ -24,6 +26,7 @@
 #include "setup_ui.h"
 #include "sync.h"
 #include "theme.h"
+#include "verify.h"
 #include "viewer.h"
 #include "viewer_ui.h"
 
@@ -102,6 +105,14 @@ typedef struct launcher_opts {
   int show_viewer;
   int viewer_info;
   const char *dump_viewer_path;
+  int allow_unsigned;
+  char trust_pubkey_hex[65];
+  int trust_pubkey_set;
+  char releases_url_arg[256];
+  int releases_url_set;
+  int show_get_games;
+  const char *install_game_id;
+  const char *dump_downloads_path;
   int remember_opt;
   int forget_copies;
   int window_scale;
@@ -206,6 +217,8 @@ static void usage(const char *prog) {
     "          [--remember | --no-remember] [--forget-copies] [--achievements-store <path>]\n"
     "          [--export-profile <file>] [--import-profile <file>]\n"
     "          [--server-url <url>] [--sync] [--sign-out] [--sync-enable | --sync-disable]\n"
+    "          [--get-games] [--install-game <id>] [--releases-url <url>] [--dump-downloads <path>]\n"
+    "          [--allow-unsigned] [--trust-pubkey <64-hex>]\n"
     "          [--save-report <reason> <path>] [--send-report <reason>]\n"
     "          [--drop <path>] [--ui-keys <seq>] [--capture-keys <list>]\n"
     "          [--dump-catalog <path>] [--dump-setup <path>] [--dump-controls <path>]\n"
@@ -241,6 +254,7 @@ static uint32_t parse_script_key(char c) {
     case '[': return DP_UI_PAGE_PREV;
     case ']': return DP_UI_PAGE_NEXT;
     case '/': return DP_UI_SEARCH;
+    case 'I': case 'i': return DP_UI_GET_GAMES;
     default: return 0u;
   }
 }
@@ -2622,6 +2636,147 @@ static int launch_catalog_game(
   );
 }
 
+static void resolve_primary_modules_dir(
+  const launcher_opts *opts,
+  const dp_profile *profile,
+  int use_profile,
+  char *out,
+  size_t out_sz
+) {
+  if (opts && opts->modules_dir_count > 0 && opts->modules_dirs[0] && opts->modules_dirs[0][0]) {
+    snprintf(out, out_sz, "%s", opts->modules_dirs[0]);
+  } else if (use_profile && profile && profile->dir[0]) {
+    size_t plen = strlen(profile->dir);
+    if (plen + sizeof("/modules") <= out_sz) {
+      memcpy(out, profile->dir, plen);
+      memcpy(out + plen, "/modules", sizeof("/modules"));
+    } else if (out_sz > 0u) {
+      out[0] = '\0';
+    }
+  } else {
+    snprintf(out, out_sz, "modules");
+  }
+}
+
+static int run_downloads_screen(
+  dp_host *host,
+  const char *releases_url,
+  const char *modules_dir,
+  launcher_theme_state *theme,
+  const launcher_opts *opts,
+  size_t *io_script_pos,
+  FILE *dump_dl_file,
+  int *out_installed_any,
+  int *out_window_closed
+) {
+  if (out_installed_any) *out_installed_any = 0;
+  if (out_window_closed) *out_window_closed = 0;
+
+  dp_host_config mcfg;
+  menu_host_config(opts, theme, "Get Dreamports", &mcfg);
+  char err[512];
+  if (!dp_host_reconfigure(host, &mcfg, err, sizeof err)) {
+    fprintf(stderr, "%s\n", err);
+    return -1;
+  }
+
+  dp_downloads_ui *ui = (dp_downloads_ui *)malloc(sizeof *ui);
+  dp_download_list *list = (dp_download_list *)calloc(1u, sizeof *list);
+  if (!ui || !list) {
+    free(ui);
+    free(list);
+    return -1;
+  }
+  dp_downloads_ui_init(ui);
+  theme_state_sync_from_host(theme, host, NULL);
+  if (theme) dp_downloads_ui_set_theme(ui, theme->pref, theme->mode);
+
+  const dp_verify_policy *pol = dp_verify_global_policy();
+  if (dp_downloads_fetch_manifest(releases_url, pol, list, err, sizeof err)) {
+    dp_downloads_compare_installed(list, modules_dir);
+    char note[256];
+    snprintf(note, sizeof note, "%u signed Dreamport%s ready for %s",
+             (unsigned)list->count, list->count == 1u ? "" : "s", pol->target_triple);
+    dp_downloads_ui_set_note(ui, note, 0);
+  } else {
+    dp_downloads_ui_set_note(ui, err[0] ? err : "Could not reach release mirror.", 1);
+  }
+
+  size_t script_len = opts->ui_keys_script ? strlen(opts->ui_keys_script) : 0u;
+  int result = 0;
+
+  for (;;) {
+    dp_host_events ev;
+    dp_host_poll(host, &ev);
+    theme_state_sync_from_host(theme, host, &ev);
+    if (theme) dp_downloads_ui_set_theme(ui, theme->pref, theme->mode);
+    if (ev.quit) {
+      if (out_window_closed) *out_window_closed = 1;
+      result = 0;
+      break;
+    }
+
+    uint32_t keys = ev.ui_keys;
+    if (script_len > 0u && io_script_pos) {
+      if (*io_script_pos < script_len) {
+        keys |= parse_script_key(opts->ui_keys_script[(*io_script_pos)++]);
+      } else {
+        result = 0;
+        break;
+      }
+    }
+
+    int idx = -1;
+    dp_downloads_action act = dp_downloads_ui_step_input(
+      ui, list, keys, ev.mouse_x, ev.mouse_y, ev.mouse_clicked, &idx
+    );
+    if (act == DP_DOWNLOADS_ACT_THEME && theme) {
+      char tnote[128];
+      theme_state_cycle(theme, host, tnote, sizeof tnote);
+      dp_downloads_ui_set_theme(ui, theme->pref, theme->mode);
+      dp_downloads_ui_set_note(ui, tnote, 0);
+    } else if (act == DP_DOWNLOADS_ACT_REFRESH) {
+      if (dp_downloads_fetch_manifest(releases_url, pol, list, err, sizeof err)) {
+        dp_downloads_compare_installed(list, modules_dir);
+        char note[256];
+        snprintf(note, sizeof note, "Refreshed (%u available)", (unsigned)list->count);
+        dp_downloads_ui_set_note(ui, note, 0);
+      } else {
+        dp_downloads_ui_set_note(ui, err[0] ? err : "Refresh failed.", 1);
+      }
+    } else if (act == DP_DOWNLOADS_ACT_INSTALL && idx >= 0 && (uint32_t)idx < list->count) {
+      if (dp_downloads_install_game(&list->items[idx], modules_dir, pol, err, sizeof err)) {
+        dp_downloads_compare_installed(list, modules_dir);
+        if (out_installed_any) *out_installed_any = 1;
+        char note[256];
+        snprintf(note, sizeof note, "Installed %s (Ed25519 verified).",
+                 list->items[idx].title[0] ? list->items[idx].title : list->items[idx].game_id);
+        dp_downloads_ui_set_note(ui, note, 0);
+      } else {
+        dp_downloads_ui_set_note(ui, err[0] ? err : "Signature verification failed.", 1);
+      }
+    }
+
+    dp_frame frame;
+    dp_downloads_ui_render(ui, list, pol->target_triple, &frame);
+    if (!dp_host_present(host, &frame)) {
+      result = -1;
+      break;
+    }
+    if (dump_dl_file) write_frame_pixels(dump_dl_file, &frame);
+
+    if (act == DP_DOWNLOADS_ACT_BACK) {
+      result = 0;
+      break;
+    }
+    if (!opts->ui_keys_script) dp_host_delay_ns(16000000ULL);
+  }
+
+  free(list);
+  free(ui);
+  return result;
+}
+
 static void dir_from_argv0(const char *argv0, char *out, size_t out_size) {
   if (!out || out_size == 0u) return;
   out[0] = '\0';
@@ -2727,6 +2882,7 @@ static int run_catalog_mode(
   FILE *settings_dump = opts->dump_settings_path ? fopen(opts->dump_settings_path, "wb") : NULL;
   FILE *report_dump = opts->dump_report_path ? fopen(opts->dump_report_path, "wb") : NULL;
   FILE *viewer_dump = opts->dump_viewer_path ? fopen(opts->dump_viewer_path, "wb") : NULL;
+  FILE *dl_dump = opts->dump_downloads_path ? fopen(opts->dump_downloads_path, "wb") : NULL;
   FILE *game_dump = opts->dump_path ? fopen(opts->dump_path, "wb") : NULL;
   FILE *game_sound = opts->dump_sound_path ? fopen(opts->dump_sound_path, "wb") : NULL;
   if ((opts->dump_catalog_path && !cat_dump) ||
@@ -2736,6 +2892,7 @@ static int run_catalog_mode(
       (opts->dump_settings_path && !settings_dump) ||
       (opts->dump_report_path && !report_dump) ||
       (opts->dump_viewer_path && !viewer_dump) ||
+      (opts->dump_downloads_path && !dl_dump) ||
       (opts->dump_path && !game_dump) ||
       (opts->dump_sound_path && !game_sound)) {
     fprintf(stderr, "can't open launcher output file\n");
@@ -2746,6 +2903,7 @@ static int run_catalog_mode(
     if (settings_dump) fclose(settings_dump);
     if (report_dump) fclose(report_dump);
     if (viewer_dump) fclose(viewer_dump);
+    if (dl_dump) fclose(dl_dump);
     if (game_dump) fclose(game_dump);
     if (game_sound) fclose(game_sound);
     free(ui);
@@ -2865,6 +3023,38 @@ static int run_catalog_mode(
       if (closed || cres < 0) {
         if (cres < 0) exit_code = 1;
         break;
+      }
+      catalog_host_config(opts, theme, &hcfg);
+      if (!dp_host_reconfigure(host, &hcfg, err, sizeof err)) {
+        fprintf(stderr, "%s\n", err);
+        exit_code = 1;
+        break;
+      }
+      continue;
+    }
+
+    if (act == DP_CATALOG_ACT_GET_GAMES) {
+      char mod_target_dir[4096];
+      resolve_primary_modules_dir(opts, profile, use_profile, mod_target_dir, sizeof mod_target_dir);
+      const char *rurl = opts->releases_url_set
+        ? opts->releases_url_arg
+        : (use_profile ? profile->settings.releases_url : DP_PROFILE_DEFAULT_RELEASES);
+      int closed = 0;
+      int installed_any = 0;
+      int dres = run_downloads_screen(
+        host, rurl, mod_target_dir, theme, opts, &script_pos, dl_dump, &installed_any, &closed
+      );
+      if (closed || dres < 0) {
+        if (dres < 0) exit_code = 1;
+        break;
+      }
+      if (installed_any) {
+        dp_catalog_scan_dirs(&cat, scan_dirs, scan_count, opts->entries_dir, use_profile ? profile : NULL, store_path);
+        dp_catalog_sync_achievements(&cat, achievements);
+        dp_catalog_ui_init(ui, &cat);
+        if (theme) dp_catalog_ui_set_theme(ui, theme->pref, theme->mode);
+        sync_catalog_ui_look(ui, profile, use_profile);
+        dp_catalog_ui_set_note(ui, "Signed module installed.", 0);
       }
       catalog_host_config(opts, theme, &hcfg);
       if (!dp_host_reconfigure(host, &hcfg, err, sizeof err)) {
@@ -3040,6 +3230,7 @@ static int run_catalog_mode(
   if (settings_dump) fclose(settings_dump);
   if (report_dump) fclose(report_dump);
   if (viewer_dump) fclose(viewer_dump);
+  if (dl_dump) fclose(dl_dump);
   if (game_dump) fclose(game_dump);
   if (game_sound) fclose(game_sound);
   dp_report_session_free(last_session);
@@ -3123,6 +3314,24 @@ int main(int argc, char **argv) {
       opts->dump_report_path = argv[++i];
     } else if (strcmp(argv[i], "--dump-viewer") == 0 && i + 1 < argc) {
       opts->dump_viewer_path = argv[++i];
+    } else if (strcmp(argv[i], "--allow-unsigned") == 0) {
+      opts->allow_unsigned = 1;
+    } else if (strcmp(argv[i], "--trust-pubkey") == 0 && i + 1 < argc) {
+      snprintf(opts->trust_pubkey_hex, sizeof opts->trust_pubkey_hex, "%s", argv[++i]);
+      opts->trust_pubkey_set = 1;
+    } else if (strcmp(argv[i], "--releases-url") == 0 && i + 1 < argc) {
+      if (!dp_profile_normalize_releases_url(argv[++i], opts->releases_url_arg, sizeof opts->releases_url_arg)) {
+        fprintf(stderr, "invalid --releases-url (use https://... or http://127.0.0.1/localhost)\n");
+        rc = 2;
+        goto done;
+      }
+      opts->releases_url_set = 1;
+    } else if (strcmp(argv[i], "--get-games") == 0) {
+      opts->show_get_games = 1;
+    } else if (strcmp(argv[i], "--install-game") == 0 && i + 1 < argc) {
+      opts->install_game_id = argv[++i];
+    } else if (strcmp(argv[i], "--dump-downloads") == 0 && i + 1 < argc) {
+      opts->dump_downloads_path = argv[++i];
     } else if (strcmp(argv[i], "--save-report") == 0 && i + 2 < argc) {
       if (!dp_report_reason_parse(argv[i + 1], &opts->save_report_reason)) {
         fprintf(stderr, "invalid --save-report reason (expected looked, sounded, stopped, or other)\n");
@@ -3286,11 +3495,21 @@ int main(int argc, char **argv) {
     }
   }
 
+  char err[512];
+  dp_verify_policy vpol;
+  dp_verify_policy_default(&vpol);
+  vpol.allow_unsigned = opts->allow_unsigned ? 1 : 0;
+  if (opts->trust_pubkey_set && !dp_verify_policy_set_hex_pubkey(&vpol, opts->trust_pubkey_hex, err, sizeof err)) {
+    fprintf(stderr, "%s\n", err);
+    rc = 2;
+    goto done;
+  }
+  dp_verify_set_global_policy(&vpol);
+
   const char *env_profile = getenv("DREAMPORTS_PROFILE");
   int use_profile = (opts->profile_arg && opts->profile_arg[0]) || (env_profile && env_profile[0]) ||
                     (!opts->headless) || opts->export_profile_path || opts->import_profile_path ||
                     opts->sync_now || opts->sign_out_cmd || opts->sync_enable_cmd || opts->sync_disable_cmd;
-  char err[512];
   if (use_profile) {
     char pdir[DP_PROFILE_PATH_MAX];
     int archive_cli_only = (opts->export_profile_path || opts->import_profile_path) ? 1 : 0;
@@ -3306,6 +3525,10 @@ int main(int argc, char **argv) {
       int settings_dirty = 0;
       if (opts->server_url_set && strcmp(profile->settings.server_url, opts->server_url_arg) != 0) {
         snprintf(profile->settings.server_url, sizeof profile->settings.server_url, "%s", opts->server_url_arg);
+        settings_dirty = 1;
+      }
+      if (opts->releases_url_set && strcmp(profile->settings.releases_url, opts->releases_url_arg) != 0) {
+        snprintf(profile->settings.releases_url, sizeof profile->settings.releases_url, "%s", opts->releases_url_arg);
         settings_dirty = 1;
       }
       if (opts->sync_enable_cmd && !profile->settings.sync_enabled) {
@@ -3430,7 +3653,77 @@ int main(int argc, char **argv) {
   theme.use_profile = use_profile;
   theme_state_refresh(&theme);
 
-  if (!opts->module_path && opts->show_settings) {
+  if (!opts->module_path && opts->install_game_id) {
+    char mod_target_dir[4096];
+    resolve_primary_modules_dir(opts, profile, use_profile, mod_target_dir, sizeof mod_target_dir);
+    const char *rurl = opts->releases_url_set
+      ? opts->releases_url_arg
+      : (use_profile ? profile->settings.releases_url : DP_PROFILE_DEFAULT_RELEASES);
+    dp_download_list *dlist = (dp_download_list *)calloc(1u, sizeof *dlist);
+    if (!dlist) {
+      rc = 1;
+      goto done;
+    }
+    if (!dp_downloads_fetch_manifest(rurl, dp_verify_global_policy(), dlist, err, sizeof err)) {
+      fprintf(stderr, "%s\n", err[0] ? err : "failed fetching signed release manifest");
+      free(dlist);
+      rc = 1;
+      goto done;
+    }
+    const dp_download_item *match = NULL;
+    for (uint32_t di = 0u; di < dlist->count; di++) {
+      if (strcmp(dlist->items[di].game_id, opts->install_game_id) == 0) {
+        match = &dlist->items[di];
+        break;
+      }
+    }
+    if (!match) {
+      fprintf(stderr, "game %s is not listed for %s in release manifest\n",
+              opts->install_game_id, dp_verify_global_policy()->target_triple);
+      free(dlist);
+      rc = 1;
+      goto done;
+    }
+    if (!dp_downloads_install_game(match, mod_target_dir, dp_verify_global_policy(), err, sizeof err)) {
+      fprintf(stderr, "%s\n", err[0] ? err : "module signature verification failed");
+      free(dlist);
+      rc = 1;
+      goto done;
+    }
+    printf("Installed %s into %s/%s (Ed25519 verified)\n",
+           match->game_id, mod_target_dir, match->filename);
+    free(dlist);
+    rc = 0;
+    goto done;
+  }
+
+  if (!opts->module_path && opts->show_get_games) {
+    char mod_target_dir[4096];
+    resolve_primary_modules_dir(opts, profile, use_profile, mod_target_dir, sizeof mod_target_dir);
+    const char *rurl = opts->releases_url_set
+      ? opts->releases_url_arg
+      : (use_profile ? profile->settings.releases_url : DP_PROFILE_DEFAULT_RELEASES);
+    dp_host_config mcfg;
+    menu_host_config(opts, &theme, "Get Dreamports", &mcfg);
+    dp_host *host = dp_host_open(&mcfg, err, sizeof err);
+    if (!host) {
+      fprintf(stderr, "%s\n", err);
+      rc = 1;
+      goto done;
+    }
+    dp_host_set_volume(host, opts->volume);
+    dp_host_set_muted(host, opts->muted);
+    theme_state_sync_from_host(&theme, host, NULL);
+    size_t spos = 0u;
+    FILE *ddump = opts->dump_downloads_path ? fopen(opts->dump_downloads_path, "wb") : NULL;
+    int installed_any = 0, closed = 0;
+    int dres = run_downloads_screen(
+      host, rurl, mod_target_dir, &theme, opts, &spos, ddump, &installed_any, &closed
+    );
+    if (ddump) fclose(ddump);
+    dp_host_close(host);
+    rc = dres < 0 ? 1 : 0;
+  } else if (!opts->module_path && opts->show_settings) {
     dp_host_config mcfg;
     menu_host_config(opts, &theme, "Settings - Dreamports", &mcfg);
     dp_host *host = dp_host_open(&mcfg, err, sizeof err);
