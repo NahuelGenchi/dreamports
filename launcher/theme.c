@@ -10,7 +10,8 @@
 #include <ctype.h>
 #include <stddef.h>
 
-#define RGBA(r, g, b) (0xFF000000u | ((uint32_t)(b) << 16) | ((uint32_t)(g) << 8) | (uint32_t)(r))
+#define RGBA_A(r, g, b, a) (((uint32_t)(a) << 24) | ((uint32_t)(b) << 16) | ((uint32_t)(g) << 8) | (uint32_t)(r))
+#define RGBA(r, g, b) RGBA_A((r), (g), (b), 255u)
 
 /* Exact tokens from src/styles/global.css (:root Light). */
 static const dp_theme_palette PALETTE_LIGHT = {
@@ -33,7 +34,15 @@ static const dp_theme_palette PALETTE_LIGHT = {
   /* warn      */ RGBA(168, 72, 6),
   /* err       */ RGBA(185, 28, 28),
   /* listen_bg */ RGBA(143, 209, 255), /* #8fd1ff */
-  /* listen_fg */ RGBA(10, 23, 56)     /* #0a1738 */
+  /* listen_fg */ RGBA(10, 23, 56),    /* #0a1738 */
+  /* faint     */ RGBA_A(10, 23, 56, 117), /* rgba(10, 23, 56, 0.46) */
+  /* tint      */ RGBA_A(10, 23, 56, 26),  /* rgba(10, 23, 56, 0.10) */
+  /* hollow    */ RGBA(238, 247, 255), /* #eef7ff */
+  /* page_glow */ RGBA(221, 239, 255), /* #ddefff */
+  /* mk_b1     */ RGBA(124, 203, 255), /* #7ccbff */
+  /* mk_b2     */ RGBA(31, 95, 208),   /* #1f5fd0 */
+  /* mk_b3     */ RGBA(10, 42, 102),   /* #0a2a66 */
+  /* glow_o    */ 0.62f
 };
 
 /* Exact tokens from src/styles/global.css (:root[data-theme='dark']). */
@@ -57,7 +66,15 @@ static const dp_theme_palette PALETTE_DARK = {
   /* warn      */ RGBA(255, 168, 96),
   /* err       */ RGBA(255, 126, 126),
   /* listen_bg */ RGBA(26, 79, 176),   /* #1a4fb0 */
-  /* listen_fg */ RGBA(238, 244, 255)  /* #eef4ff */
+  /* listen_fg */ RGBA(238, 244, 255), /* #eef4ff */
+  /* faint     */ RGBA_A(169, 184, 230, 153), /* rgba(169, 184, 230, 0.60) */
+  /* tint      */ RGBA_A(238, 244, 255, 31),  /* rgba(238, 244, 255, 0.12) */
+  /* hollow    */ RGBA_A(127, 180, 255, 13),  /* rgba(127, 180, 255, 0.05) */
+  /* page_glow */ RGBA(26, 60, 184),   /* #1a3cb8 */
+  /* mk_b1     */ RGBA(181, 226, 255), /* #b5e2ff */
+  /* mk_b2     */ RGBA(79, 141, 240),  /* #4f8df0 */
+  /* mk_b3     */ RGBA(26, 79, 176),   /* #1a4fb0 */
+  /* glow_o    */ 0.34f
 };
 
 static int eq_nocase(const char *a, const char *b) {

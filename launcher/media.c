@@ -586,6 +586,53 @@ int dp_media_decode_png(
   return 1;
 }
 
+static int read_bounded_image_file(
+  const char *path,
+  uint8_t **out_buf,
+  size_t *out_sz,
+  char *err,
+  size_t err_size
+) {
+  *out_buf = NULL;
+  *out_sz = 0u;
+  if (!path || !path[0]) {
+    set_err(err, err_size, "Missing image path.");
+    return 0;
+  }
+  FILE *f = fopen(path, "rb");
+  if (!f) {
+    set_err(err, err_size, "Can't open image file.");
+    return 0;
+  }
+  if (fseek(f, 0, SEEK_END) != 0) {
+    fclose(f);
+    set_err(err, err_size, "Can't seek image file.");
+    return 0;
+  }
+  long sz = ftell(f);
+  if (sz <= 0 || (unsigned long)sz > DP_MEDIA_MAX_PNG_BYTES || fseek(f, 0, SEEK_SET) != 0) {
+    fclose(f);
+    set_err(err, err_size, "Invalid or oversized image file.");
+    return 0;
+  }
+  uint8_t *buf = (uint8_t *)malloc((size_t)sz);
+  if (!buf) {
+    fclose(f);
+    set_err(err, err_size, "Out of memory reading image.");
+    return 0;
+  }
+  size_t got = fread(buf, 1u, (size_t)sz, f);
+  fclose(f);
+  if (got != (size_t)sz) {
+    free(buf);
+    set_err(err, err_size, "Failed reading image file.");
+    return 0;
+  }
+  *out_buf = buf;
+  *out_sz = (size_t)sz;
+  return 1;
+}
+
 int dp_media_load_png_file(
   const char *path,
   dp_media_frame *out,
@@ -593,40 +640,798 @@ int dp_media_load_png_file(
   size_t err_size
 ) {
   if (out) memset(out, 0, sizeof *out);
-  if (!path || !path[0]) {
-    set_err(err, err_size, "Missing PNG path.");
+  uint8_t *buf = NULL;
+  size_t sz = 0u;
+  if (!read_bounded_image_file(path, &buf, &sz, err, err_size)) return 0;
+  int ok = dp_media_decode_png(buf, sz, out, err, err_size);
+  free(buf);
+  return ok;
+}
+
+/* --- Pure-C11 Lossless WebP (RIFF WEBPVP8L, RFC 9649) Decoder ---------------------------- */
+
+typedef struct vp8l_br {
+  const uint8_t *data;
+  size_t size;
+  size_t byte_pos;
+  uint64_t bit_buf;
+  int bit_cnt;
+} vp8l_br;
+
+static void vp8l_fill(vp8l_br *br, int n) {
+  while (br->bit_cnt < n && br->byte_pos < br->size) {
+    br->bit_buf |= (uint64_t)br->data[br->byte_pos++] << br->bit_cnt;
+    br->bit_cnt += 8;
+  }
+}
+
+static int vp8l_read(vp8l_br *br, int n, uint32_t *out) {
+  if (n == 0) {
+    *out = 0u;
+    return 1;
+  }
+  vp8l_fill(br, n);
+  if (br->bit_cnt < n) return 0;
+  *out = (uint32_t)(br->bit_buf & ((1ULL << n) - 1ULL));
+  br->bit_buf >>= n;
+  br->bit_cnt -= n;
+  return 1;
+}
+
+typedef struct vp8l_htree {
+  int is_single;
+  uint16_t single_sym;
+  uint16_t counts[16];
+  uint16_t *syms;
+  uint32_t fast[256];
+} vp8l_htree;
+
+static void vp8l_htree_free(vp8l_htree *h) {
+  if (!h) return;
+  free(h->syms);
+  h->syms = NULL;
+}
+
+static uint32_t bitrev_n(uint32_t v, int bits) {
+  uint32_t r = 0u;
+  for (int i = 0; i < bits; i++) {
+    r = (r << 1) | (v & 1u);
+    v >>= 1;
+  }
+  return r;
+}
+
+static int vp8l_htree_build(vp8l_htree *h, const uint8_t *lens, int nsyms) {
+  memset(h, 0, sizeof *h);
+  int nz = 0;
+  int last_sym = 0;
+  for (int i = 0; i < nsyms; i++) {
+    if (lens[i] > 15u) return 0;
+    if (lens[i] > 0u) {
+      h->counts[lens[i]]++;
+      nz++;
+      last_sym = i;
+    }
+  }
+  if (nz == 0) return 0;
+  if (nz == 1 && lens[last_sym] == 0u) return 0;
+
+  h->syms = (uint16_t *)malloc((size_t)nz * sizeof(uint16_t));
+  if (!h->syms) return 0;
+
+  uint16_t offs[16];
+  offs[0] = 0u;
+  int left = 1;
+  for (int b = 1; b <= 15; b++) {
+    left <<= 1;
+    left -= (int)h->counts[b];
+    if (left < 0) {
+      vp8l_htree_free(h);
+      return 0;
+    }
+    offs[b] = (uint16_t)(offs[b - 1] + h->counts[b - 1]);
+  }
+  /* Allow single-symbol trees in VP8L, reject multi-symbol incomplete trees only if invalid. */
+  uint16_t write_offs[16];
+  memcpy(write_offs, offs, sizeof write_offs);
+  for (int i = 0; i < nsyms; i++) {
+    uint8_t l = lens[i];
+    if (l > 0u) h->syms[write_offs[l]++] = (uint16_t)i;
+  }
+
+  /* Populate 8-bit LSB-first fast table cleanly. */
+  uint32_t first_code = 0u;
+  int idx = 0;
+  for (int len = 1; len <= 8; len++) {
+    uint32_t cnt = h->counts[len];
+    uint32_t step = 1u << len;
+    for (uint32_t k = 0u; k < cnt; k++) {
+      uint32_t rev = bitrev_n(first_code + k, len);
+      uint32_t entry = ((uint32_t)len << 16) | (uint32_t)h->syms[idx + (int)k];
+      for (uint32_t fill = rev; fill < 256u; fill += step) {
+        h->fast[fill] = entry;
+      }
+    }
+    idx += (int)cnt;
+    first_code = (first_code + cnt) << 1;
+  }
+  return 1;
+}
+
+static int vp8l_decode_sym(vp8l_br *br, const vp8l_htree *h, uint16_t *out) {
+  if (h->is_single) {
+    *out = h->single_sym;
+    return 1;
+  }
+  vp8l_fill(br, 8);
+  if (br->bit_cnt > 0) {
+    uint32_t entry = h->fast[(uint32_t)(br->bit_buf & 0xFFu)];
+    if (entry != 0u) {
+      int len = (int)(entry >> 16);
+      if (len <= br->bit_cnt) {
+        br->bit_buf >>= len;
+        br->bit_cnt -= len;
+        *out = (uint16_t)(entry & 0xFFFFu);
+        return 1;
+      }
+    }
+  }
+  uint32_t code = 0u;
+  int first = 0;
+  int index = 0;
+  for (int len = 1; len <= 15; len++) {
+    uint32_t b = 0u;
+    if (!vp8l_read(br, 1, &b)) return 0;
+    code |= b;
+    int cnt = (int)h->counts[len];
+    if ((int)code - cnt < first) {
+      *out = h->syms[index + ((int)code - first)];
+      return 1;
+    }
+    index += cnt;
+    first = (first + cnt) << 1;
+    code <<= 1;
+  }
+  return 0;
+}
+
+static int vp8l_read_htree(vp8l_br *br, int alphabet_size, vp8l_htree *h) {
+  static const uint8_t CL_ORDER[19] = {
+    17, 18, 0, 1, 2, 3, 4, 5, 16, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15
+  };
+  memset(h, 0, sizeof *h);
+  if (alphabet_size <= 0) return 0;
+
+  uint32_t simple = 0u;
+  if (!vp8l_read(br, 1, &simple)) return 0;
+  if (simple) {
+    uint32_t nsyms_m1 = 0u, first_8 = 0u, sym0 = 0u;
+    if (!vp8l_read(br, 1, &nsyms_m1) || !vp8l_read(br, 1, &first_8)) return 0;
+    if (!vp8l_read(br, first_8 ? 8 : 1, &sym0)) return 0;
+    if ((int)sym0 >= alphabet_size) return 0;
+    if (nsyms_m1 == 0u) {
+      h->is_single = 1;
+      h->single_sym = (uint16_t)sym0;
+      return 1;
+    }
+    uint32_t sym1 = 0u;
+    if (!vp8l_read(br, 8, &sym1) || (int)sym1 >= alphabet_size) return 0;
+    uint8_t *lens = (uint8_t *)calloc((size_t)alphabet_size, 1u);
+    if (!lens) return 0;
+    lens[sym0] = 1u;
+    lens[sym1] = 1u;
+    if (sym0 == sym1) {
+      free(lens);
+      return 0;
+    }
+    int ok = vp8l_htree_build(h, lens, alphabet_size);
+    free(lens);
+    return ok;
+  }
+
+  uint32_t ncl_m4 = 0u;
+  if (!vp8l_read(br, 4, &ncl_m4)) return 0;
+  int ncl = (int)ncl_m4 + 4;
+  if (ncl > 19) return 0;
+  uint8_t cl_lens[19];
+  memset(cl_lens, 0, sizeof cl_lens);
+  int cl_nz = 0, cl_only = 0;
+  for (int i = 0; i < ncl; i++) {
+    uint32_t v = 0u;
+    if (!vp8l_read(br, 3, &v)) return 0;
+    cl_lens[CL_ORDER[i]] = (uint8_t)v;
+    if (v > 0u) {
+      cl_nz++;
+      cl_only = (int)CL_ORDER[i];
+    }
+  }
+  if (cl_nz == 0) return 0;
+
+  vp8l_htree cl_tree;
+  if (cl_nz == 1) {
+    memset(&cl_tree, 0, sizeof cl_tree);
+    cl_tree.is_single = 1;
+    cl_tree.single_sym = (uint16_t)cl_only;
+  } else if (!vp8l_htree_build(&cl_tree, cl_lens, 19)) {
     return 0;
   }
-  FILE *f = fopen(path, "rb");
-  if (!f) {
-    set_err(err, err_size, "Can't open PNG file.");
+
+  uint32_t use_max = 0u;
+  if (!vp8l_read(br, 1, &use_max)) {
+    vp8l_htree_free(&cl_tree);
     return 0;
   }
-  if (fseek(f, 0, SEEK_END) != 0) {
-    fclose(f);
-    set_err(err, err_size, "Can't seek PNG file.");
+  int max_sym = alphabet_size;
+  if (use_max) {
+    uint32_t nb = 0u, ms = 0u;
+    if (!vp8l_read(br, 3, &nb) || !vp8l_read(br, 2 + 2 * (int)nb, &ms)) {
+      vp8l_htree_free(&cl_tree);
+      return 0;
+    }
+    max_sym = (int)ms + 2;
+    if (max_sym > alphabet_size) {
+      vp8l_htree_free(&cl_tree);
+      return 0;
+    }
+  }
+
+  uint8_t *lens = (uint8_t *)calloc((size_t)alphabet_size, 1u);
+  if (!lens) {
+    vp8l_htree_free(&cl_tree);
     return 0;
   }
-  long sz = ftell(f);
-  if (sz <= 0 || (unsigned long)sz > DP_MEDIA_MAX_PNG_BYTES || fseek(f, 0, SEEK_SET) != 0) {
-    fclose(f);
-    set_err(err, err_size, "Invalid or oversized PNG file.");
+
+  int sym_idx = 0;
+  uint8_t prev_len = 8u;
+  int ok = 1;
+  while (sym_idx < alphabet_size && max_sym > 0) {
+    uint16_t cs = 0u;
+    if (!vp8l_decode_sym(br, &cl_tree, &cs)) {
+      ok = 0;
+      break;
+    }
+    max_sym--;
+    if (cs < 16u) {
+      lens[sym_idx++] = (uint8_t)cs;
+      if (cs != 0u) prev_len = (uint8_t)cs;
+    } else {
+      uint32_t extra = 0u;
+      int rep = 0;
+      uint8_t val = 0u;
+      if (cs == 16u) {
+        if (!vp8l_read(br, 2, &extra)) { ok = 0; break; }
+        rep = 3 + (int)extra;
+        val = prev_len;
+      } else if (cs == 17u) {
+        if (!vp8l_read(br, 3, &extra)) { ok = 0; break; }
+        rep = 3 + (int)extra;
+      } else {
+        if (!vp8l_read(br, 7, &extra)) { ok = 0; break; }
+        rep = 11 + (int)extra;
+      }
+      if (sym_idx + rep > alphabet_size) {
+        ok = 0;
+        break;
+      }
+      for (int r = 0; r < rep; r++) lens[sym_idx++] = val;
+    }
+  }
+  vp8l_htree_free(&cl_tree);
+  if (ok) ok = vp8l_htree_build(h, lens, alphabet_size);
+  free(lens);
+  return ok;
+}
+
+typedef struct vp8l_htree_group {
+  vp8l_htree trees[5];
+} vp8l_htree_group;
+
+static int vp8l_read_copy_dist(vp8l_br *br, int prefix_code, uint32_t *out) {
+  if (prefix_code < 4) {
+    *out = (uint32_t)(prefix_code + 1);
+    return 1;
+  }
+  int extra_bits = (prefix_code - 2) >> 1;
+  if (extra_bits > 24) return 0;
+  uint32_t extra = 0u;
+  if (!vp8l_read(br, extra_bits, &extra)) return 0;
+  uint32_t offset = (2u + (uint32_t)(prefix_code & 1)) << extra_bits;
+  *out = offset + extra + 1u;
+  return 1;
+}
+
+static size_t vp8l_plane_dist(uint32_t dist_code, int width) {
+  static const int8_t DIST_MAP[120][2] = {
+    {0,1}, {1,0}, {1,1}, {-1,1}, {0,2}, {2,0}, {1,2}, {-1,2},
+    {2,1}, {-2,1}, {2,2}, {-2,2}, {0,3}, {3,0}, {1,3}, {-1,3},
+    {3,1}, {-3,1}, {2,3}, {-2,3}, {3,2}, {-3,2}, {0,4}, {4,0},
+    {1,4}, {-1,4}, {4,1}, {-4,1}, {3,3}, {-3,3}, {2,4}, {-2,4},
+    {4,2}, {-4,2}, {0,5}, {3,4}, {-3,4}, {4,3}, {-4,3}, {5,0},
+    {1,5}, {-1,5}, {5,1}, {-5,1}, {2,5}, {-2,5}, {5,2}, {-5,2},
+    {4,4}, {-4,4}, {3,5}, {-3,5}, {5,3}, {-5,3}, {0,6}, {6,0},
+    {1,6}, {-1,6}, {6,1}, {-6,1}, {2,6}, {-2,6}, {6,2}, {-6,2},
+    {4,5}, {-4,5}, {5,4}, {-5,4}, {3,6}, {-3,6}, {6,3}, {-6,3},
+    {0,7}, {7,0}, {1,7}, {-1,7}, {5,5}, {-5,5}, {7,1}, {-7,1},
+    {4,6}, {-4,6}, {6,4}, {-6,4}, {2,7}, {-2,7}, {7,2}, {-7,2},
+    {3,7}, {-3,7}, {7,3}, {-7,3}, {5,6}, {-5,6}, {6,5}, {-6,5},
+    {8,0}, {4,7}, {-4,7}, {7,4}, {-7,4}, {8,1}, {8,2}, {6,6},
+    {-6,6}, {8,3}, {5,7}, {-5,7}, {7,5}, {-7,5}, {8,4}, {6,7},
+    {-6,7}, {7,6}, {-7,6}, {8,5}, {7,7}, {-7,7}, {8,6}, {8,7}
+  };
+  if (dist_code > 120u) return (size_t)(dist_code - 120u);
+  int dx = (int)DIST_MAP[dist_code - 1u][0];
+  int dy = (int)DIST_MAP[dist_code - 1u][1];
+  int d = dy * width + dx;
+  return d < 1 ? 1u : (size_t)d;
+}
+
+static int vp8l_decode_image_data(vp8l_br *br, int width, int height, int allow_meta, uint32_t **out_argb) {
+  *out_argb = NULL;
+  if (width <= 0 || height <= 0 || (uint32_t)width > DP_MEDIA_MAX_DIM || (uint32_t)height > DP_MEDIA_MAX_DIM) {
     return 0;
   }
-  uint8_t *buf = (uint8_t *)malloc((size_t)sz);
-  if (!buf) {
-    fclose(f);
-    set_err(err, err_size, "Out of memory reading PNG.");
+  size_t npixels = (size_t)width * (size_t)height;
+
+  uint32_t has_cache = 0u;
+  if (!vp8l_read(br, 1, &has_cache)) return 0;
+  int cache_bits = 0;
+  uint32_t *cache = NULL;
+  if (has_cache) {
+    uint32_t cb = 0u;
+    if (!vp8l_read(br, 4, &cb) || cb < 1u || cb > 11u) return 0;
+    cache_bits = (int)cb;
+    cache = (uint32_t *)calloc((size_t)1u << cache_bits, sizeof(uint32_t));
+    if (!cache) return 0;
+  }
+
+  int huff_bits = 0;
+  int meta_w = 0;
+  uint32_t *meta_img = NULL;
+  size_t num_groups = 1u;
+  if (allow_meta) {
+    uint32_t use_meta = 0u;
+    if (!vp8l_read(br, 1, &use_meta)) { free(cache); return 0; }
+    if (use_meta) {
+      uint32_t hb = 0u;
+      if (!vp8l_read(br, 3, &hb)) { free(cache); return 0; }
+      huff_bits = (int)hb + 2;
+      int blk = 1 << huff_bits;
+      meta_w = (width + blk - 1) >> huff_bits;
+      int meta_h = (height + blk - 1) >> huff_bits;
+      if (!vp8l_decode_image_data(br, meta_w, meta_h, 0, &meta_img)) {
+        free(cache);
+        return 0;
+      }
+      size_t meta_n = (size_t)meta_w * (size_t)meta_h;
+      uint32_t max_id = 0u;
+      for (size_t i = 0u; i < meta_n; i++) {
+        uint32_t id = (meta_img[i] >> 8) & 0xFFFFu;
+        if (id > max_id) max_id = id;
+      }
+      num_groups = (size_t)max_id + 1u;
+      if (num_groups > meta_n + 1u || num_groups > 16384u) {
+        free(meta_img);
+        free(cache);
+        return 0;
+      }
+    }
+  }
+
+  vp8l_htree_group *groups = (vp8l_htree_group *)calloc(num_groups, sizeof *groups);
+  if (!groups) {
+    free(meta_img);
+    free(cache);
     return 0;
   }
-  size_t got = fread(buf, 1u, (size_t)sz, f);
-  fclose(f);
-  if (got != (size_t)sz) {
-    free(buf);
-    set_err(err, err_size, "Failed reading PNG file.");
+
+  int green_alpha = 256 + 24 + (cache_bits > 0 ? (1 << cache_bits) : 0);
+  int alphas[5] = { green_alpha, 256, 256, 256, 40 };
+  for (size_t g = 0u; g < num_groups; g++) {
+    for (int t = 0; t < 5; t++) {
+      if (!vp8l_read_htree(br, alphas[t], &groups[g].trees[t])) {
+        for (size_t gg = 0u; gg <= g; gg++) {
+          for (int tt = 0; tt < 5; tt++) vp8l_htree_free(&groups[gg].trees[tt]);
+        }
+        free(groups);
+        free(meta_img);
+        free(cache);
+        return 0;
+      }
+    }
+  }
+
+  uint32_t *argb = (uint32_t *)malloc(npixels * sizeof(uint32_t));
+  if (!argb) {
+    for (size_t g = 0u; g < num_groups; g++) {
+      for (int t = 0; t < 5; t++) vp8l_htree_free(&groups[g].trees[t]);
+    }
+    free(groups);
+    free(meta_img);
+    free(cache);
     return 0;
   }
-  int ok = dp_media_decode_png(buf, (size_t)sz, out, err, err_size);
+
+  size_t pos = 0u;
+  int x = 0, y = 0;
+  int ok = 1;
+  while (pos < npixels) {
+    size_t gidx = 0u;
+    if (meta_img) {
+      gidx = (meta_img[(size_t)(y >> huff_bits) * (size_t)meta_w + (size_t)(x >> huff_bits)] >> 8) & 0xFFFFu;
+    }
+    const vp8l_htree_group *grp = &groups[gidx];
+    uint16_t sym_g = 0u;
+    if (!vp8l_decode_sym(br, &grp->trees[0], &sym_g)) { ok = 0; break; }
+
+    if (sym_g < 256u) {
+      uint16_t sym_r = 0u, sym_b = 0u, sym_a = 0u;
+      if (!vp8l_decode_sym(br, &grp->trees[1], &sym_r) ||
+          !vp8l_decode_sym(br, &grp->trees[2], &sym_b) ||
+          !vp8l_decode_sym(br, &grp->trees[3], &sym_a)) {
+        ok = 0;
+        break;
+      }
+      uint32_t px = ((uint32_t)sym_a << 24) | ((uint32_t)sym_r << 16) |
+                    ((uint32_t)sym_g << 8) | (uint32_t)sym_b;
+      argb[pos++] = px;
+      if (cache) cache[(0x1e35a7bdu * px) >> (32 - cache_bits)] = px;
+      if (++x == width) { x = 0; y++; }
+    } else if (sym_g < 280u) {
+      uint32_t len = 0u, dist_sym_val = 0u;
+      uint16_t dist_code = 0u;
+      if (!vp8l_read_copy_dist(br, (int)sym_g - 256, &len) ||
+          !vp8l_decode_sym(br, &grp->trees[4], &dist_code) ||
+          !vp8l_read_copy_dist(br, (int)dist_code, &dist_sym_val)) {
+        ok = 0;
+        break;
+      }
+      size_t dist = vp8l_plane_dist(dist_sym_val, width);
+      if (dist > pos || pos + (size_t)len > npixels) {
+        ok = 0;
+        break;
+      }
+      for (uint32_t k = 0u; k < len; k++) {
+        uint32_t px = argb[pos - dist];
+        argb[pos++] = px;
+        if (cache) cache[(0x1e35a7bdu * px) >> (32 - cache_bits)] = px;
+        if (++x == width) { x = 0; y++; }
+      }
+    } else {
+      int cidx = (int)sym_g - 280;
+      if (!cache || cidx >= (1 << cache_bits)) { ok = 0; break; }
+      uint32_t px = cache[cidx];
+      argb[pos++] = px;
+      if (++x == width) { x = 0; y++; }
+    }
+  }
+
+  for (size_t g = 0u; g < num_groups; g++) {
+    for (int t = 0; t < 5; t++) vp8l_htree_free(&groups[g].trees[t]);
+  }
+  free(groups);
+  free(meta_img);
+  free(cache);
+  if (!ok) {
+    free(argb);
+    return 0;
+  }
+  *out_argb = argb;
+  return 1;
+}
+
+typedef struct vp8l_transform {
+  int type;
+  int size_bits;
+  int bw;
+  int orig_w;
+  int width_bits;
+  int palette_size;
+  uint32_t *data;
+} vp8l_transform;
+
+static uint32_t vp8l_add_argb(uint32_t a, uint32_t b) {
+  uint32_t c0 = ((a & 0xFFu) + (b & 0xFFu)) & 0xFFu;
+  uint32_t c1 = (((a >> 8) & 0xFFu) + ((b >> 8) & 0xFFu)) & 0xFFu;
+  uint32_t c2 = (((a >> 16) & 0xFFu) + ((b >> 16) & 0xFFu)) & 0xFFu;
+  uint32_t c3 = (((a >> 24) & 0xFFu) + ((b >> 24) & 0xFFu)) & 0xFFu;
+  return (c3 << 24) | (c2 << 16) | (c1 << 8) | c0;
+}
+
+static uint32_t vp8l_avg2(uint32_t a, uint32_t b) {
+  return (a & b) + (((a ^ b) & 0xFEFEFEFEu) >> 1);
+}
+
+static uint8_t vp8l_clamp255(int v) {
+  return v < 0 ? 0u : (v > 255 ? 255u : (uint8_t)v);
+}
+
+static uint32_t vp8l_select(uint32_t a, uint32_t b, uint32_t c) {
+  int pa = 0, pb = 0;
+  for (int sh = 0; sh < 32; sh += 8) {
+    int ca = (int)((a >> sh) & 0xFFu);
+    int cb = (int)((b >> sh) & 0xFFu);
+    int cc = (int)((c >> sh) & 0xFFu);
+    int pc = ca + cb - cc;
+    int da = pc - ca; if (da < 0) da = -da;
+    int db = pc - cb; if (db < 0) db = -db;
+    pa += da;
+    pb += db;
+  }
+  return pa < pb ? a : b;
+}
+
+static uint32_t vp8l_clamp_add_sub_full(uint32_t a, uint32_t b, uint32_t c) {
+  uint32_t out = 0u;
+  for (int sh = 0; sh < 32; sh += 8) {
+    int v = (int)((a >> sh) & 0xFFu) + (int)((b >> sh) & 0xFFu) - (int)((c >> sh) & 0xFFu);
+    out |= (uint32_t)vp8l_clamp255(v) << sh;
+  }
+  return out;
+}
+
+static uint32_t vp8l_clamp_add_sub_half(uint32_t a, uint32_t b) {
+  uint32_t out = 0u;
+  for (int sh = 0; sh < 32; sh += 8) {
+    int va = (int)((a >> sh) & 0xFFu);
+    int vb = (int)((b >> sh) & 0xFFu);
+    out |= (uint32_t)vp8l_clamp255(va + (va - vb) / 2) << sh;
+  }
+  return out;
+}
+
+static int vp8l_apply_inverse_transforms(
+  const vp8l_transform *tfs,
+  int n_tfs,
+  int height,
+  uint32_t **argb_io,
+  int *width_io
+) {
+  uint32_t *px = *argb_io;
+  int w = *width_io;
+
+  for (int ti = n_tfs - 1; ti >= 0; ti--) {
+    const vp8l_transform *tf = &tfs[ti];
+    if (tf->type == 2) {
+      size_t n = (size_t)w * (size_t)height;
+      for (size_t i = 0u; i < n; i++) {
+        uint32_t c = px[i];
+        uint32_t g = (c >> 8) & 0xFFu;
+        uint32_t r = (((c >> 16) & 0xFFu) + g) & 0xFFu;
+        uint32_t b = ((c & 0xFFu) + g) & 0xFFu;
+        px[i] = (c & 0xFF00FF00u) | (r << 16) | b;
+      }
+    } else if (tf->type == 1) {
+      for (int y = 0; y < height; y++) {
+        const uint32_t *trow = tf->data + (size_t)(y >> tf->size_bits) * (size_t)tf->bw;
+        uint32_t *row = px + (size_t)y * (size_t)w;
+        for (int x = 0; x < w; x++) {
+          uint32_t m = trow[x >> tf->size_bits];
+          int8_t g_to_r = (int8_t)(m & 0xFFu);
+          int8_t g_to_b = (int8_t)((m >> 8) & 0xFFu);
+          int8_t r_to_b = (int8_t)((m >> 16) & 0xFFu);
+          uint32_t c = row[x];
+          uint32_t a = (c >> 24) & 0xFFu;
+          int8_t sg = (int8_t)((c >> 8) & 0xFFu);
+          uint32_t r = (((c >> 16) & 0xFFu) + (uint32_t)(((int)g_to_r * (int)sg) >> 5)) & 0xFFu;
+          int8_t sr = (int8_t)r;
+          int db = (((int)g_to_b * (int)sg) >> 5) + (((int)r_to_b * (int)sr) >> 5);
+          uint32_t b = ((c & 0xFFu) + (uint32_t)db) & 0xFFu;
+          row[x] = (a << 24) | (r << 16) | (((c >> 8) & 0xFFu) << 8) | b;
+        }
+      }
+    } else if (tf->type == 0) {
+      if (w <= 0 || height <= 0) return 0;
+      px[0] = vp8l_add_argb(px[0], 0xFF000000u);
+      for (int x = 1; x < w; x++) {
+        px[x] = vp8l_add_argb(px[x], px[x - 1]);
+      }
+      for (int y = 1; y < height; y++) {
+        const uint32_t *trow = tf->data + (size_t)(y >> tf->size_bits) * (size_t)tf->bw;
+        uint32_t *row = px + (size_t)y * (size_t)w;
+        uint32_t *prev = px + (size_t)(y - 1) * (size_t)w;
+        row[0] = vp8l_add_argb(row[0], prev[0]);
+        for (int x = 1; x < w; x++) {
+          uint32_t mode = (trow[x >> tf->size_bits] >> 8) & 0xFFu;
+          uint32_t L = row[x - 1];
+          uint32_t T = prev[x];
+          uint32_t TL = prev[x - 1];
+          uint32_t TR = (x + 1 < w) ? prev[x + 1] : row[0];
+          uint32_t pred = 0xFF000000u;
+          switch (mode) {
+            case 0: pred = 0xFF000000u; break;
+            case 1: pred = L; break;
+            case 2: pred = T; break;
+            case 3: pred = TR; break;
+            case 4: pred = TL; break;
+            case 5: pred = vp8l_avg2(vp8l_avg2(L, TR), T); break;
+            case 6: pred = vp8l_avg2(L, TL); break;
+            case 7: pred = vp8l_avg2(L, T); break;
+            case 8: pred = vp8l_avg2(TL, T); break;
+            case 9: pred = vp8l_avg2(T, TR); break;
+            case 10: pred = vp8l_avg2(vp8l_avg2(L, TL), vp8l_avg2(T, TR)); break;
+            case 11: pred = vp8l_select(L, T, TL); break;
+            case 12: pred = vp8l_clamp_add_sub_full(L, T, TL); break;
+            case 13: pred = vp8l_clamp_add_sub_half(vp8l_avg2(L, T), TL); break;
+            default: return 0;
+          }
+          row[x] = vp8l_add_argb(row[x], pred);
+        }
+      }
+    } else if (tf->type == 3) {
+      int ow = tf->orig_w;
+      int bits = 8 >> tf->width_bits;
+      uint32_t mask = (1u << bits) - 1u;
+      uint32_t *out_px = (uint32_t *)malloc((size_t)ow * (size_t)height * sizeof(uint32_t));
+      if (!out_px) return 0;
+      for (int y = 0; y < height; y++) {
+        const uint32_t *srow = px + (size_t)y * (size_t)w;
+        uint32_t *drow = out_px + (size_t)y * (size_t)ow;
+        if (tf->width_bits == 0) {
+          for (int x = 0; x < ow; x++) {
+            uint32_t idx = (srow[x] >> 8) & 0xFFu;
+            drow[x] = idx < (uint32_t)tf->palette_size ? tf->data[idx] : 0u;
+          }
+        } else {
+          int ppw = 1 << tf->width_bits;
+          for (int x = 0; x < ow; x++) {
+            uint32_t packed = (srow[x >> tf->width_bits] >> 8) & 0xFFu;
+            uint32_t idx = (packed >> ((x & (ppw - 1)) * bits)) & mask;
+            drow[x] = idx < (uint32_t)tf->palette_size ? tf->data[idx] : 0u;
+          }
+        }
+      }
+      free(px);
+      px = out_px;
+      w = ow;
+    }
+  }
+
+  *argb_io = px;
+  *width_io = w;
+  return 1;
+}
+
+static uint32_t rd32le(const uint8_t *p) {
+  return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+int dp_media_decode_webp_lossless(
+  const uint8_t *data,
+  size_t size,
+  dp_media_frame *out,
+  char *err,
+  size_t err_size
+) {
+  if (out) memset(out, 0, sizeof *out);
+  if (!data || !out || size < 20u || size > DP_MEDIA_MAX_PNG_BYTES) {
+    set_err(err, err_size, "Invalid WebP buffer.");
+    return 0;
+  }
+  if (memcmp(data, "RIFF", 4u) != 0 || memcmp(data + 8u, "WEBP", 4u) != 0) {
+    set_err(err, err_size, "Not a RIFF/WEBP stream.");
+    return 0;
+  }
+
+  const uint8_t *vp8l = NULL;
+  size_t vp8l_len = 0u;
+  size_t pos = 12u;
+  while (pos + 8u <= size) {
+    const uint8_t *tag = data + pos;
+    uint32_t csize = rd32le(data + pos + 4u);
+    pos += 8u;
+    if ((size_t)csize > size - pos) {
+      set_err(err, err_size, "Truncated WEBP chunk.");
+      return 0;
+    }
+    if (memcmp(tag, "VP8 ", 4u) == 0) {
+      set_err(err, err_size, "Lossy VP8 WebP is unsupported.");
+      return 0;
+    }
+    if (memcmp(tag, "VP8L", 4u) == 0) {
+      vp8l = data + pos;
+      vp8l_len = (size_t)csize;
+      break;
+    }
+    pos += (size_t)csize + ((size_t)csize & 1u);
+  }
+  if (!vp8l || vp8l_len < 5u || vp8l[0] != 0x2Fu) {
+    set_err(err, err_size, "Missing valid VP8L bitstream.");
+    return 0;
+  }
+
+  uint32_t hdr = rd32le(vp8l + 1u);
+  int width = (int)(hdr & 0x3FFFu) + 1;
+  int height = (int)((hdr >> 14) & 0x3FFFu) + 1;
+  int version = (int)((hdr >> 29) & 7u);
+  if (version != 0 || width <= 0 || height <= 0 ||
+      (uint32_t)width > DP_MEDIA_MAX_DIM || (uint32_t)height > DP_MEDIA_MAX_DIM) {
+    set_err(err, err_size, "Invalid VP8L header dimensions or version.");
+    return 0;
+  }
+
+  vp8l_br br = { vp8l + 5u, vp8l_len - 5u, 0u, 0u, 0 };
+  vp8l_transform tfs[4];
+  memset(tfs, 0, sizeof tfs);
+  int n_tfs = 0;
+  int cur_w = width;
+  int seen_mask = 0;
+  int ok = 1;
+
+  for (;;) {
+    uint32_t has_tf = 0u;
+    if (!vp8l_read(&br, 1, &has_tf)) { ok = 0; break; }
+    if (!has_tf) break;
+    if (n_tfs >= 4) { ok = 0; break; }
+    uint32_t ttype = 0u;
+    if (!vp8l_read(&br, 2, &ttype) || (seen_mask & (1 << (int)ttype)) != 0) { ok = 0; break; }
+    seen_mask |= (1 << (int)ttype);
+    vp8l_transform *tf = &tfs[n_tfs++];
+    tf->type = (int)ttype;
+    tf->orig_w = cur_w;
+    if (ttype == 0u || ttype == 1u) {
+      uint32_t sb = 0u;
+      if (!vp8l_read(&br, 3, &sb)) { ok = 0; break; }
+      tf->size_bits = (int)sb + 2;
+      int blk = 1 << tf->size_bits;
+      tf->bw = (cur_w + blk - 1) >> tf->size_bits;
+      int bh = (height + blk - 1) >> tf->size_bits;
+      if (!vp8l_decode_image_data(&br, tf->bw, bh, 0, &tf->data)) { ok = 0; break; }
+    } else if (ttype == 3u) {
+      uint32_t psm1 = 0u;
+      if (!vp8l_read(&br, 8, &psm1)) { ok = 0; break; }
+      tf->palette_size = (int)psm1 + 1;
+      if (!vp8l_decode_image_data(&br, tf->palette_size, 1, 0, &tf->data)) { ok = 0; break; }
+      for (int i = 1; i < tf->palette_size; i++) {
+        tf->data[i] = vp8l_add_argb(tf->data[i - 1], tf->data[i]);
+      }
+      tf->width_bits = tf->palette_size <= 2 ? 3 : (tf->palette_size <= 4 ? 2 : (tf->palette_size <= 16 ? 1 : 0));
+      int ppw = 1 << tf->width_bits;
+      cur_w = (cur_w + ppw - 1) >> tf->width_bits;
+    }
+  }
+
+  uint32_t *argb = NULL;
+  if (ok) ok = vp8l_decode_image_data(&br, cur_w, height, 1, &argb);
+  if (ok) ok = vp8l_apply_inverse_transforms(tfs, n_tfs, height, &argb, &cur_w);
+  for (int i = 0; i < n_tfs; i++) free(tfs[i].data);
+
+  if (!ok || !argb || cur_w != width) {
+    free(argb);
+    set_err(err, err_size, "Malformed VP8L pixel stream.");
+    return 0;
+  }
+
+  size_t total = (size_t)width * (size_t)height;
+  for (size_t i = 0u; i < total; i++) {
+    uint32_t c = argb[i];
+    uint8_t a = (uint8_t)((c >> 24) & 0xFFu);
+    uint8_t r = (uint8_t)((c >> 16) & 0xFFu);
+    uint8_t g = (uint8_t)((c >> 8) & 0xFFu);
+    uint8_t b = (uint8_t)(c & 0xFFu);
+    argb[i] = rgba_pack(r, g, b, a);
+  }
+  out->pixels = argb;
+  out->width = width;
+  out->height = height;
+  return 1;
+}
+
+int dp_media_load_image_file(
+  const char *path,
+  dp_media_frame *out,
+  char *err,
+  size_t err_size
+) {
+  if (out) memset(out, 0, sizeof *out);
+  uint8_t *buf = NULL;
+  size_t sz = 0u;
+  if (!read_bounded_image_file(path, &buf, &sz, err, err_size)) return 0;
+  int ok = 0;
+  if (sz >= 12u && memcmp(buf, "RIFF", 4u) == 0 && memcmp(buf + 8, "WEBP", 4u) == 0) {
+    ok = dp_media_decode_webp_lossless(buf, sz, out, err, err_size);
+  } else {
+    ok = dp_media_decode_png(buf, sz, out, err, err_size);
+  }
   free(buf);
   return ok;
 }
@@ -812,16 +1617,19 @@ int dp_media_load_clip(
       if (out->frame_count > 0u) return 1;
     }
 
-    /* 3. Co-located real capture still: <mod_dir>/<game_id>.png */
-    snprintf(path, sizeof path, "%s/%s.png", mod_dir, game_id);
-    if (dp_media_load_png_file(path, &strip, NULL, 0u)) {
-      (void)try_append_frame(out, &strip);
-      dp_media_frame_free(&strip);
-      if (out->frame_count > 0u) return 1;
+    /* 3. Co-located real capture still: <mod_dir>/<game_id>.webp or .png */
+    static const char *const mod_exts[2] = { "webp", "png" };
+    for (int e = 0; e < 2; e++) {
+      snprintf(path, sizeof path, "%s/%s.%s", mod_dir, game_id, mod_exts[e]);
+      if (dp_media_load_image_file(path, &strip, NULL, 0u)) {
+        (void)try_append_frame(out, &strip);
+        dp_media_frame_free(&strip);
+        if (out->frame_count > 0u) return 1;
+      }
     }
   }
 
-  /* 4. Public media share capture still (explicit --media-dir, next to entries, or repo root). */
+  /* 4. Public media real capture stills (WebP stills prioritized ahead of share PNGs). */
   const char *cand_dirs[4];
   int n_cands = 0;
   char ent_parent[2048];
@@ -836,22 +1644,36 @@ int dp_media_load_clip(
   }
   cand_dirs[n_cands++] = "public/media";
 
+  static const char *const suffixes[5] = {
+    "-dreamport-still.webp",
+    "-still.webp",
+    ".webp",
+    "-dreamport-share.png",
+    ".png"
+  };
+
   for (int i = 0; i < n_cands; i++) {
-    dp_media_frame still;
-    snprintf(path, sizeof path, "%s/%s-dreamport-share.png", cand_dirs[i], game_id);
-    if (dp_media_load_png_file(path, &still, NULL, 0u)) {
-      (void)try_append_frame(out, &still);
-      dp_media_frame_free(&still);
-      if (out->frame_count > 0u) return 1;
-    }
-    snprintf(path, sizeof path, "%s/%s.png", cand_dirs[i], game_id);
-    if (dp_media_load_png_file(path, &still, NULL, 0u)) {
-      (void)try_append_frame(out, &still);
-      dp_media_frame_free(&still);
-      if (out->frame_count > 0u) return 1;
+    for (int s = 0; s < 5; s++) {
+      dp_media_frame still;
+      snprintf(path, sizeof path, "%s/%s%s", cand_dirs[i], game_id, suffixes[s]);
+      if (dp_media_load_image_file(path, &still, NULL, 0u)) {
+        (void)try_append_frame(out, &still);
+        dp_media_frame_free(&still);
+        if (out->frame_count > 0u) return 1;
+      }
     }
   }
   return 0;
+}
+
+int dp_media_load_preview(
+  const char *game_id,
+  const char *module_path,
+  const char *entries_dir,
+  const char *media_dir,
+  dp_media_clip *out
+) {
+  return dp_media_load_clip(game_id, module_path, entries_dir, media_dir, out);
 }
 
 void dp_media_blit_scaled(

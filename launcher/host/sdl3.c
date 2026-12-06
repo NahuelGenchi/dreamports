@@ -69,6 +69,7 @@ struct dp_host {
   int tex_width;
   int tex_height;
   int integer_scale;
+  int native_ui;
   int headless;
   dp_gpu_mode gpu_mode;
   dp_gpu_backend *gpu;
@@ -320,6 +321,17 @@ static void open_first_gamepad(dp_host *host) {
   SDL_free(ids);
 }
 
+static int update_logical_presentation(dp_host *host) {
+  if (!host || !host->renderer) return 0;
+  if (host->native_ui) {
+    return SDL_SetRenderLogicalPresentation(host->renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
+  }
+  SDL_RendererLogicalPresentation mode = host->integer_scale
+    ? SDL_LOGICAL_PRESENTATION_INTEGER_SCALE
+    : SDL_LOGICAL_PRESENTATION_LETTERBOX;
+  return SDL_SetRenderLogicalPresentation(host->renderer, host->tex_width, host->tex_height, mode);
+}
+
 static int apply_presentation(dp_host *host, int w, int h) {
   if (w <= 0 || h <= 0) return 0;
   if (host->texture) {
@@ -331,10 +343,7 @@ static int apply_presentation(dp_host *host, int w, int h) {
   SDL_SetTextureScaleMode(host->texture, SDL_SCALEMODE_NEAREST);
   host->tex_width = w;
   host->tex_height = h;
-  SDL_RendererLogicalPresentation mode = host->integer_scale
-    ? SDL_LOGICAL_PRESENTATION_INTEGER_SCALE
-    : SDL_LOGICAL_PRESENTATION_LETTERBOX;
-  return SDL_SetRenderLogicalPresentation(host->renderer, w, h, mode);
+  return update_logical_presentation(host);
 }
 
 static int choose_scale(int w, int h, int requested) {
@@ -422,6 +431,21 @@ static void get_host_window_size(const dp_host *host, int *out_w, int *out_h) {
   if (h <= 0) h = 400;
   *out_w = w;
   *out_h = h;
+}
+
+void dp_host_window_size(const dp_host *host, int *out_w, int *out_h) {
+  int w = 0, h = 0;
+  get_host_window_size(host, &w, &h);
+  if (out_w) *out_w = w;
+  if (out_h) *out_h = h;
+}
+
+void dp_host_set_native_ui(dp_host *host, int enabled) {
+  if (!host) return;
+  int next = enabled ? 1 : 0;
+  if (host->native_ui == next) return;
+  host->native_ui = next;
+  (void)update_logical_presentation(host);
 }
 
 static int touch_overlay_active(const dp_host *host) {
@@ -779,6 +803,7 @@ dp_host *dp_host_open(const dp_host_config *config, char *error_buf, size_t erro
   }
 
   host->integer_scale = config->integer_scale ? 1 : 0;
+  host->native_ui = config->native_ui ? 1 : 0;
   host->headless = config->headless ? 1 : 0;
   host->gpu_mode = config->gpu_mode;
   host->has_touch = config->has_touch ? 1 : 0;
@@ -865,6 +890,7 @@ int dp_host_reconfigure(dp_host *host, const dp_host_config *config, char *error
   if (host->window) SDL_SetWindowTitle(host->window, title);
 
   host->integer_scale = config->integer_scale ? 1 : 0;
+  host->native_ui = config->native_ui ? 1 : 0;
   if (host->gpu_mode != config->gpu_mode) {
     dp_gpu_backend_destroy(host->gpu);
     host->gpu = NULL;
@@ -903,10 +929,7 @@ int dp_host_reconfigure(dp_host *host, const dp_host_config *config, char *error
       return 0;
     }
   } else {
-    SDL_RendererLogicalPresentation mode = host->integer_scale
-      ? SDL_LOGICAL_PRESENTATION_INTEGER_SCALE
-      : SDL_LOGICAL_PRESENTATION_LETTERBOX;
-    SDL_SetRenderLogicalPresentation(host->renderer, host->tex_width, host->tex_height, mode);
+    (void)update_logical_presentation(host);
   }
   refresh_touch_layout(host);
 
@@ -1454,10 +1477,7 @@ int dp_host_present(dp_host *host, const dp_frame *frame) {
   }
 
   if (host->touch_present_mode) {
-    SDL_RendererLogicalPresentation mode = host->integer_scale
-      ? SDL_LOGICAL_PRESENTATION_INTEGER_SCALE
-      : SDL_LOGICAL_PRESENTATION_LETTERBOX;
-    SDL_SetRenderLogicalPresentation(host->renderer, host->tex_width, host->tex_height, mode);
+    (void)update_logical_presentation(host);
     host->touch_present_mode = 0;
   }
 

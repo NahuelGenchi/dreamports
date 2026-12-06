@@ -1,0 +1,307 @@
+/*
+ * Pure C11 Monocraft font renderer over baked glyph alpha atlases.
+ * Zero SDL3 headers.
+ *
+ * SPDX-License-Identifier: MIT
+ */
+
+#include "font.h"
+#include "monocraft_font.h"
+
+#include <string.h>
+
+static const dp_monocraft_face *get_face(dp_font_style style) {
+  int idx = (int)style;
+  if (idx < 0 || idx >= (int)DP_FONT_STYLE_COUNT) idx = (int)DP_FONT_MD;
+  return &dp_monocraft_faces[idx];
+}
+
+static uint32_t decode_utf8(const char **p, const char *end) {
+  const unsigned char *s = (const unsigned char *)(*p);
+  const unsigned char *limit = (const unsigned char *)end;
+  if (!s || (limit && s >= limit) || *s == 0u) return 0u;
+
+  unsigned char c = s[0];
+  if (c < 0x80u) {
+    *p = (const char *)(s + 1);
+    return (uint32_t)c;
+  }
+  if ((c & 0xE0u) == 0xC0u) {
+    if ((!limit || s + 1 < limit) && (s[1] & 0xC0u) == 0x80u) {
+      uint32_t cp = ((uint32_t)(c & 0x1Fu) << 6) | (uint32_t)(s[1] & 0x3Fu);
+      *p = (const char *)(s + 2);
+      return cp >= 0x80u ? cp : (uint32_t)'?';
+    }
+  } else if ((c & 0xF0u) == 0xE0u) {
+    if ((!limit || s + 2 < limit) && (s[1] & 0xC0u) == 0x80u && (s[2] & 0xC0u) == 0x80u) {
+      uint32_t cp = ((uint32_t)(c & 0x0Fu) << 12) |
+                    ((uint32_t)(s[1] & 0x3Fu) << 6) |
+                    (uint32_t)(s[2] & 0x3Fu);
+      *p = (const char *)(s + 3);
+      return cp >= 0x800u ? cp : (uint32_t)'?';
+    }
+  } else if ((c & 0xF8u) == 0xF0u) {
+    if ((!limit || s + 3 < limit) && (s[1] & 0xC0u) == 0x80u &&
+        (s[2] & 0xC0u) == 0x80u && (s[3] & 0xC0u) == 0x80u) {
+      uint32_t cp = ((uint32_t)(c & 0x07u) << 18) |
+                    ((uint32_t)(s[1] & 0x3Fu) << 12) |
+                    ((uint32_t)(s[2] & 0x3Fu) << 6) |
+                    (uint32_t)(s[3] & 0x3Fu);
+      *p = (const char *)(s + 4);
+      return cp >= 0x10000u ? cp : (uint32_t)'?';
+    }
+  }
+
+  *p = (const char *)(s + 1);
+  return (uint32_t)'?';
+}
+
+static const dp_monocraft_glyph *find_glyph(const dp_monocraft_face *face, uint32_t cp) {
+  size_t lo = 0u;
+  size_t hi = face->count;
+  while (lo < hi) {
+    size_t mid = lo + (hi - lo) / 2u;
+    uint32_t mcp = face->glyphs[mid].codepoint;
+    if (mcp == cp) return &face->glyphs[mid];
+    if (mcp < cp) lo = mid + 1u;
+    else hi = mid;
+  }
+  return NULL;
+}
+
+static const dp_monocraft_glyph *resolve_glyph(const dp_monocraft_face *face, uint32_t cp) {
+  if (cp == (uint32_t)'\t') cp = (uint32_t)' ';
+  const dp_monocraft_glyph *g = find_glyph(face, cp);
+  if (g) return g;
+  g = find_glyph(face, (uint32_t)'?');
+  if (g) return g;
+  return face->count > 0u ? &face->glyphs[0] : NULL;
+}
+
+static void draw_glyph(uint32_t *fb, int fb_w, int fb_h, int pen_x, int pen_y,
+                       const dp_monocraft_glyph *g, uint32_t rgba) {
+  if (!fb || fb_w <= 0 || fb_h <= 0 || !g || g->width == 0u || g->height == 0u) return;
+  uint32_t fg_a = (rgba >> 24) & 0xFFu;
+  if (fg_a == 0u) return;
+  uint32_t fg_r = rgba & 0xFFu;
+  uint32_t fg_g = (rgba >> 8) & 0xFFu;
+  uint32_t fg_b = (rgba >> 16) & 0xFFu;
+
+  int gx0 = pen_x + (int)g->x_off;
+  int gy0 = pen_y + (int)g->y_off;
+  int gw = (int)g->width;
+  int gh = (int)g->height;
+
+  const uint8_t *alpha = dp_monocraft_alpha + g->data_off;
+  for (int row = 0; row < gh; row++) {
+    int dy = gy0 + row;
+    if (dy < 0 || dy >= fb_h) continue;
+    uint32_t *dst_row = fb + (size_t)dy * (size_t)fb_w;
+    const uint8_t *arow = alpha + (size_t)row * (size_t)gw;
+    for (int col = 0; col < gw; col++) {
+      int dx = gx0 + col;
+      if (dx < 0 || dx >= fb_w) continue;
+      uint32_t ga = (uint32_t)arow[col];
+      if (ga == 0u) continue;
+      uint32_t eff_a = (ga * fg_a + 127u) / 255u;
+      if (eff_a == 0u) continue;
+      if (eff_a == 255u) {
+        dst_row[dx] = 0xFF000000u | (fg_b << 16) | (fg_g << 8) | fg_r;
+      } else {
+        uint32_t dst = dst_row[dx];
+        uint32_t inv_a = 255u - eff_a;
+        uint32_t dr = ((fg_r * eff_a) + ((dst & 0xFFu) * inv_a) + 127u) / 255u;
+        uint32_t dg = ((fg_g * eff_a) + (((dst >> 8) & 0xFFu) * inv_a) + 127u) / 255u;
+        uint32_t db = ((fg_b * eff_a) + (((dst >> 16) & 0xFFu) * inv_a) + 127u) / 255u;
+        uint32_t da = eff_a + ((((dst >> 24) & 0xFFu) * inv_a + 127u) / 255u);
+        if (da > 255u) da = 255u;
+        dst_row[dx] = (da << 24) | (db << 16) | (dg << 8) | dr;
+      }
+    }
+  }
+}
+
+int dp_font_line_height(dp_font_style style) {
+  return get_face(style)->line_height;
+}
+
+int dp_font_measure_n(dp_font_style style, const char *utf8, size_t max_bytes) {
+  if (!utf8 || max_bytes == 0u) return 0;
+  const dp_monocraft_face *face = get_face(style);
+  const char *p = utf8;
+  const char *end = utf8 + max_bytes;
+  int width = 0;
+  while (p < end && *p != '\0') {
+    uint32_t cp = decode_utf8(&p, end);
+    if (cp == 0u) break;
+    if (cp == (uint32_t)'\n' || cp == (uint32_t)'\r') continue;
+    const dp_monocraft_glyph *g = resolve_glyph(face, cp);
+    if (g) width += (int)g->x_adv;
+  }
+  return width;
+}
+
+int dp_font_measure(dp_font_style style, const char *utf8) {
+  if (!utf8) return 0;
+  return dp_font_measure_n(style, utf8, strlen(utf8));
+}
+
+static void draw_span(uint32_t *fb, int fb_w, int fb_h, int x, int y,
+                      dp_font_style style, uint32_t rgba,
+                      const char *utf8, size_t nbytes, int append_ellipsis) {
+  const dp_monocraft_face *face = get_face(style);
+  const char *p = utf8;
+  const char *end = utf8 + nbytes;
+  int pen_x = x;
+  while (p < end && *p != '\0') {
+    uint32_t cp = decode_utf8(&p, end);
+    if (cp == 0u) break;
+    if (cp == (uint32_t)'\n' || cp == (uint32_t)'\r') continue;
+    const dp_monocraft_glyph *g = resolve_glyph(face, cp);
+    if (!g) continue;
+    draw_glyph(fb, fb_w, fb_h, pen_x, y, g, rgba);
+    pen_x += (int)g->x_adv;
+  }
+  if (append_ellipsis) {
+    const dp_monocraft_glyph *eg = resolve_glyph(face, 0x2026u);
+    if (eg) draw_glyph(fb, fb_w, fb_h, pen_x, y, eg, rgba);
+  }
+}
+
+void dp_font_draw(uint32_t *fb, int fb_w, int fb_h, int x, int y,
+                  dp_font_style style, uint32_t rgba, const char *utf8) {
+  if (!fb || fb_w <= 0 || fb_h <= 0 || !utf8) return;
+  draw_span(fb, fb_w, fb_h, x, y, style, rgba, utf8, strlen(utf8), 0);
+}
+
+void dp_font_draw_clipped(uint32_t *fb, int fb_w, int fb_h, int x, int y,
+                          int max_w, dp_font_style style, uint32_t rgba,
+                          const char *utf8) {
+  if (!fb || fb_w <= 0 || fb_h <= 0 || !utf8 || max_w <= 0) return;
+  const dp_monocraft_face *face = get_face(style);
+  size_t len = strlen(utf8);
+  if (dp_font_measure_n(style, utf8, len) <= max_w) {
+    draw_span(fb, fb_w, fb_h, x, y, style, rgba, utf8, len, 0);
+    return;
+  }
+
+  const dp_monocraft_glyph *eg = resolve_glyph(face, 0x2026u);
+  int ell_w = eg ? (int)eg->x_adv : 0;
+  if (ell_w > max_w) return;
+
+  const char *p = utf8;
+  const char *end = utf8 + len;
+  const char *fit_end = utf8;
+  int used_w = 0;
+  while (p < end && *p != '\0') {
+    const char *prev = p;
+    uint32_t cp = decode_utf8(&p, end);
+    if (cp == 0u) break;
+    if (cp == (uint32_t)'\n' || cp == (uint32_t)'\r') {
+      fit_end = p;
+      continue;
+    }
+    const dp_monocraft_glyph *g = resolve_glyph(face, cp);
+    int adv = g ? (int)g->x_adv : 0;
+    if (used_w + adv + ell_w > max_w) {
+      fit_end = prev;
+      break;
+    }
+    used_w += adv;
+    fit_end = p;
+  }
+  draw_span(fb, fb_w, fb_h, x, y, style, rgba, utf8, (size_t)(fit_end - utf8), 1);
+}
+
+int dp_font_draw_wrapped(uint32_t *fb, int fb_w, int fb_h, int x, int y,
+                         int max_w, int max_lines, int line_gap,
+                         dp_font_style style, uint32_t rgba, const char *utf8) {
+  if (!utf8 || max_w <= 0) return 0;
+  const dp_monocraft_face *face = get_face(style);
+  int lh = face->line_height;
+  int step_y = lh + (line_gap > 0 ? line_gap : 0);
+  int lines_drawn = 0;
+
+  const char *p = utf8;
+  const char *end = utf8 + strlen(utf8);
+  while (p < end && *p != '\0') {
+    if (max_lines > 0 && lines_drawn >= max_lines) break;
+
+    if (max_lines > 0 && lines_drawn == max_lines - 1) {
+      /* Final allowed line: clip remainder cleanly with ellipsis if needed. */
+      const char *nl = (const char *)memchr(p, '\n', (size_t)(end - p));
+      if (!nl && dp_font_measure_n(style, p, (size_t)(end - p)) <= max_w) {
+        draw_span(fb, fb_w, fb_h, x, y + lines_drawn * step_y, style, rgba, p, (size_t)(end - p), 0);
+      } else {
+        /* Force ellipsis if there is a newline before end OR width exceeds max_w. */
+        size_t span_len = nl ? (size_t)(nl - p) : (size_t)(end - p);
+        if (nl && dp_font_measure_n(style, p, span_len) <= max_w) {
+          draw_span(fb, fb_w, fb_h, x, y + lines_drawn * step_y, style, rgba, p, span_len, 1);
+        } else {
+          dp_font_draw_clipped(fb, fb_w, fb_h, x, y + lines_drawn * step_y, max_w, style, rgba, p);
+        }
+      }
+      lines_drawn++;
+      break;
+    }
+
+    const char *line_start = p;
+    const char *last_space = NULL;
+    const char *after_space = NULL;
+    const char *scan = p;
+    const char *fit_end = p;
+    int width = 0;
+    int hit_nl = 0;
+
+    while (scan < end && *scan != '\0') {
+      const char *cur = scan;
+      uint32_t cp = decode_utf8(&scan, end);
+      if (cp == 0u) break;
+      if (cp == (uint32_t)'\r') {
+        fit_end = scan;
+        continue;
+      }
+      if (cp == (uint32_t)'\n') {
+        fit_end = cur;
+        p = scan;
+        hit_nl = 1;
+        break;
+      }
+      const dp_monocraft_glyph *g = resolve_glyph(face, cp);
+      int adv = g ? (int)g->x_adv : 0;
+      if (width + adv > max_w && cur > line_start) {
+        if (last_space && last_space > line_start) {
+          fit_end = last_space;
+          p = after_space;
+        } else {
+          fit_end = cur;
+          p = cur;
+        }
+        break;
+      }
+      width += adv;
+      fit_end = scan;
+      if (cp == (uint32_t)' ') {
+        last_space = cur;
+        after_space = scan;
+      }
+    }
+
+    if (!hit_nl && scan >= end) p = end;
+    /* Trim trailing spaces when wrapping mid-line. */
+    if (!hit_nl && p == scan && scan < end) {
+      while (fit_end > line_start && fit_end[-1] == ' ') fit_end--;
+    }
+
+    draw_span(fb, fb_w, fb_h, x, y + lines_drawn * step_y, style, rgba,
+              line_start, (size_t)(fit_end - line_start), 0);
+    lines_drawn++;
+
+    if (!hit_nl) {
+      while (p < end && *p == ' ') p++;
+    }
+  }
+
+  if (lines_drawn == 0) return 0;
+  return lines_drawn * step_y - (line_gap > 0 ? line_gap : 0);
+}
