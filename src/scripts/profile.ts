@@ -749,7 +749,7 @@ function startProfile(card: HTMLDialogElement) {
         clearAppPending();
         renderAppBox();
         say(`Sending you back to ${pending.label}…`);
-        window.location.assign(data.redirect);
+        window.location.replace(data.redirect);
         return;
       }
       if (pending.kind === 'code' && pending.code) {
