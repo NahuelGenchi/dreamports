@@ -22,7 +22,7 @@ extern struct Carrier gCarrier;
 extern s32 gEdge;
 extern struct Node *gChain[4];
 
-/** Span, 0x08001400: bumps the ball's hits when the carried box crosses gEdge on both sides. */
+/** Span, 0x08001480: bumps the ball's hits when the carried box crosses gEdge on both sides. */
 void Span(void) {
   s32 x = gCarrier.x >> 8;
   if (x > gEdge
@@ -32,7 +32,7 @@ void Span(void) {
   }
 }
 
-/** Walk, 0x08001480: counts set flags along four node pointers and marks gFrame = 99 when all four exist. */
+/** Walk, 0x08001500: counts set flags along four node pointers and marks gFrame = 99 when all four exist. */
 void Walk(void) {
   u8 i = 0;
   if (gChain[0] != 0) {
