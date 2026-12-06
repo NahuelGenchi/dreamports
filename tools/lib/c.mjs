@@ -1089,6 +1089,14 @@ export function sdl3Flags() {
 }
 
 /** Compiles the native SDL3 CLI launcher (`launcher/main.c`) into `out`. Requires SDL3. */
+/** Linker flags for pure-C HTTPS, TLS, sockets, and OS CSPRNG inside launcher/. */
+export function launcherNetLibs() {
+  if (process.platform === 'linux') return ['-lssl', '-lcrypto'];
+  if (process.platform === 'darwin') return ['-lcurl'];
+  if (process.platform === 'win32') return ['-lwinhttp', '-lws2_32', '-lbcrypt'];
+  return [];
+}
+
 export function buildLauncher(out) {
   const sdl = sdl3Flags();
   if (!sdl) throw new Error('SDL3 is required to build the launcher: run node launcher/sdl3.mjs or install libsdl3-dev.');
@@ -1097,7 +1105,7 @@ export function buildLauncher(out) {
     ...sdl.libs,
     '-lm',
     ...(process.platform === 'linux' ? ['-ldl'] : []),
-    ...(process.platform === 'win32' ? ['-lbcrypt'] : []),
+    ...launcherNetLibs(),
   ];
   compile([
     ...FLAGS, ...COMPUTER_FLAGS,
@@ -1111,6 +1119,8 @@ export function buildLauncher(out) {
     join(LAUNCHER_DIR, 'copies.c'),
     join(LAUNCHER_DIR, 'profile.c'),
     join(LAUNCHER_DIR, 'profile_archive.c'),
+    join(LAUNCHER_DIR, 'net.c'),
+    join(LAUNCHER_DIR, 'sync.c'),
     join(LAUNCHER_DIR, 'controls.c'),
     join(LAUNCHER_DIR, 'controls_ui.c'),
     join(LAUNCHER_DIR, 'catalog.c'),

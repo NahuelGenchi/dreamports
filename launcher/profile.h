@@ -20,6 +20,7 @@ extern "C" {
 #define DP_PROFILE_PATH_MAX 4096u
 #define DP_PROFILE_MAX_EXTRAS 256u
 #define DP_PROFILE_MAX_UNKNOWN 256u
+#define DP_PROFILE_DEFAULT_SERVER "https://dreamports.net"
 
 typedef enum dp_profile_os {
   DP_PROFILE_OS_LINUX = 0,
@@ -53,11 +54,20 @@ typedef struct dp_profile_settings {
   int window_scale;
   int integer_scale;
   char theme[16];
+  int sync_enabled;
+  char server_url[256];
   dp_profile_extra_pref extras[DP_PROFILE_MAX_EXTRAS];
   uint32_t extra_count;
   dp_profile_kv unknown[DP_PROFILE_MAX_UNKNOWN];
   uint32_t unknown_count;
 } dp_profile_settings;
+
+typedef struct dp_profile_auth {
+  char server_url[256];
+  char player_name[128];
+  char token[128];
+  int64_t expires_ms;
+} dp_profile_auth;
 
 typedef struct dp_profile {
   char dir[DP_PROFILE_PATH_MAX];
@@ -66,6 +76,7 @@ typedef struct dp_profile {
   char settings_path[DP_PROFILE_PATH_MAX];
   char controls_path[DP_PROFILE_PATH_MAX];
   char achievements_path[DP_PROFILE_PATH_MAX];
+  char auth_path[DP_PROFILE_PATH_MAX];
   dp_profile_settings settings;
 } dp_profile;
 
@@ -117,6 +128,18 @@ int dp_profile_load_settings(dp_profile *profile, char *err, size_t err_size);
 
 /** Atomically saves `<profile>/settings.tsv` while preserving other games' extras and unknown keys. */
 int dp_profile_save_settings(const dp_profile *profile, char *err, size_t err_size);
+
+/** Validates and normalizes `raw` server origin (`https://...`, or `http://127.0.0.1|localhost`). */
+int dp_profile_normalize_server_url(const char *raw, char *out, size_t out_size);
+
+/** Loads `<profile>/auth.tsv` cleanly; clears `out` and returns 1 when absent/invalid. */
+int dp_profile_load_auth(const dp_profile *profile, dp_profile_auth *out, char *err, size_t err_size);
+
+/** Atomically saves `<profile>/auth.tsv` with mode 0600 on POSIX. */
+int dp_profile_save_auth(const dp_profile *profile, const dp_profile_auth *auth, char *err, size_t err_size);
+
+/** Removes `<profile>/auth.tsv` cleanly if present. */
+int dp_profile_clear_auth(const dp_profile *profile, char *err, size_t err_size);
 
 /** Reads stored toggle for `(game_id, extra_id)`. Returns 1 and writes `*out_enabled` if stored, 0 otherwise. */
 int dp_profile_get_extra(const dp_profile_settings *s, const char *game_id, const char *extra_id, int *out_enabled);

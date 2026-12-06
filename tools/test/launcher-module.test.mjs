@@ -2,11 +2,13 @@
 // version handshake rejection, copy slots, toggleable extras with optional-copy dependencies, and atomic saves.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { LAUNCHER_DIR, buildLauncher, buildModule, buildWasm, cKit, gameModuleMeta, moduleMetaHeader, sdl3Flags, sharedLibExt } from '../lib/c.mjs';
+import { LAUNCHER_DIR, buildLauncher, buildModule, buildWasm, cKit, gameModuleMeta, launcherNetLibs, moduleMetaHeader, sdl3Flags, sharedLibExt } from '../lib/c.mjs';
 import { LOCAL, REPO } from '../lib/paths.mjs';
 import { readAnyCopy } from '../lib/read-copy.mjs';
 import { cdFrames, madeUpPs2Disc, madeUpSound, toRaw, writeChd, writeChdV4, writeCso } from './made-up-disc.mjs';
@@ -1649,6 +1651,317 @@ test('portable profile export and import exclude copy paths, back up differing s
     assert.ok(statSync(catDump).size >= 8 + 640 * 400 * 4);
     assert.ok(statSync(setCatDump).size >= 8 + 640 * 400 * 4);
   } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test('HTTPS/loopback sync signs in via loopback and device code, joins unlocks both ways, handles 401 revocation, and stays offline by default', async () => {
+  const work = join(LOCAL, 'tmp', `launcher-sync-${process.pid}`);
+  rmSync(work, { recursive: true, force: true });
+  mkdirSync(work, { recursive: true });
+
+  const testSyncBin = join(work, process.platform === 'win32' ? 'test_sync.exe' : 'test_sync');
+  runCompile([
+    '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
+    '-I', LAUNCHER_DIR,
+    '-o', testSyncBin,
+    join(LAUNCHER_DIR, 'test_sync.c'),
+    join(LAUNCHER_DIR, 'sync.c'),
+    join(LAUNCHER_DIR, 'net.c'),
+    join(LAUNCHER_DIR, 'profile.c'),
+    join(LAUNCHER_DIR, 'profile_archive.c'),
+    join(LAUNCHER_DIR, 'achievements.c'),
+    join(LAUNCHER_DIR, 'copies.c'),
+    join(LAUNCHER_DIR, 'controls.c'),
+    join(LAUNCHER_DIR, 'disc_hash.c'),
+    '-lm',
+    ...launcherNetLibs(),
+  ]);
+
+  const selfTmp = join(work, 'self');
+  mkdirSync(selfTmp, { recursive: true });
+  const unitRes = spawnSync(testSyncBin, ['--self-test', selfTmp], { encoding: 'utf8' });
+  assert.equal(unitRes.status, 0, unitRes.stderr || unitRes.stdout);
+  assert.ok(unitRes.stdout.includes('sync tests passed'), unitRes.stdout);
+
+  // Spin up the real bundled Worker + SQLite D1 over loopback HTTP
+  const { build } = await import('esbuild');
+  const workerBundle = join(work, 'worker-bundle.mjs');
+  await build({
+    entryPoints: [join(REPO, 'worker', 'index.ts')],
+    bundle: true,
+    format: 'esm',
+    platform: 'browser',
+    outfile: workerBundle,
+  });
+  const worker = (await import(`file://${workerBundle}`)).default;
+
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec('PRAGMA foreign_keys = ON');
+  const makeStmt = (sql, binds = []) => ({
+    bind(...args) { return makeStmt(sql, args); },
+    async first(col) {
+      const row = sqlite.prepare(sql).get(...binds);
+      if (row === undefined) return null;
+      return col ? (row[col] ?? null) : row;
+    },
+    async all() {
+      return { results: sqlite.prepare(sql).all(...binds) };
+    },
+    async run() {
+      const info = sqlite.prepare(sql).run(...binds);
+      return { meta: { changes: Number(info.changes ?? 0) } };
+    },
+    _isSelect: /^\s*SELECT\b/i.test(sql),
+  });
+  const db = {
+    prepare(sql) { return makeStmt(sql); },
+    async batch(stmts) {
+      sqlite.exec('BEGIN');
+      try {
+        const out = [];
+        for (const s of stmts) out.push(s._isSelect ? await s.all() : await s.run());
+        sqlite.exec('COMMIT');
+        return out;
+      } catch (e) {
+        sqlite.exec('ROLLBACK');
+        throw e;
+      }
+    },
+  };
+
+  const sha256B64 = (s) => Buffer.from(createHash('sha256').update(s).digest()).toString('base64url');
+  const knownLists = {
+    'sonic-advance': [
+      { id: 'first-ring', title: 'First Ring', description: 'Ring' },
+      { id: 'zone-one', title: 'Zone One', description: 'Clear zone 1' },
+      { id: 'zone-two', title: 'Zone Two', description: 'Clear zone 2' },
+    ],
+    'mega-man': [
+      { id: 'cut-man', title: 'Cut Man', description: 'Clear Cut Man' },
+    ],
+  };
+
+  let requestHits = 0;
+  let evilHits = 0;
+  let serverOrigin = '';
+  const evilServer = createServer((_req, res) => {
+    evilHits++;
+    res.writeHead(200);
+    res.end('nope');
+  });
+  await new Promise((r) => evilServer.listen(0, '127.0.0.1', r));
+  const evilOrigin = `http://127.0.0.1:${evilServer.address().port}`;
+
+  const workerEnv = {
+    DB: db,
+    ASSETS: {
+      async fetch(req) {
+        const u = req instanceof URL ? req : new URL(typeof req === 'string' ? req : req.url);
+        const m = /^\/achievements\/([a-z0-9-]+)\.json$/.exec(u.pathname);
+        if (m && knownLists[m[1]]) {
+          return new Response(JSON.stringify(knownLists[m[1]]), {
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        return new Response('Not found', { status: 404 });
+      },
+    },
+  };
+
+  const server = createServer(async (req, res) => {
+    requestHits++;
+    if (req.url === '/redir') {
+      res.writeHead(302, { Location: `${evilOrigin}/steal` });
+      res.end();
+      return;
+    }
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    const body = Buffer.concat(chunks);
+    const headers = new Headers();
+    for (const [k, v] of Object.entries(req.headers)) {
+      if (v !== undefined) headers.set(k, Array.isArray(v) ? v.join(', ') : v);
+    }
+    const wReq = new Request(`${serverOrigin}${req.url}`, {
+      method: req.method,
+      headers,
+      body: req.method === 'GET' || req.method === 'HEAD' ? undefined : body,
+    });
+    const wRes = await worker.fetch(wReq, workerEnv);
+    const outBuf = Buffer.from(await wRes.arrayBuffer());
+    res.writeHead(wRes.status, { 'Content-Type': wRes.headers.get('Content-Type') || 'application/json' });
+    res.end(outBuf);
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  serverOrigin = `http://127.0.0.1:${server.address().port}`;
+
+  try {
+    // Seed D1 tables and player Alice with pre-existing remote unlocks
+    await worker.fetch(new Request(`${serverOrigin}/api/me`), workerEnv);
+    const now = Date.now();
+    const sessionSecret = 'S'.repeat(43);
+    const aliceCookie = `__Host-dreamports=${sessionSecret}`;
+    sqlite.prepare('INSERT INTO players (id, name, name_key, public, created) VALUES (?, ?, ?, 1, ?)').run('p_alice', 'alice', 'alice', now - 10000);
+    sqlite.prepare('INSERT INTO ways (way, account, player, created, used) VALUES (?, ?, ?, ?, ?)').run('github', 'gh_1', 'p_alice', now - 9000, now - 5000);
+    sqlite.prepare('INSERT INTO sessions (hash, player, created, expires) VALUES (?, ?, ?, ?)').run(sha256B64(sessionSecret), 'p_alice', now - 5000, now + 86_400_000);
+    sqlite.prepare('INSERT INTO achievements (player, game, id, earned) VALUES (?, ?, ?, ?)').run('p_alice', 'mega-man', 'cut-man', 1770000100000);
+    sqlite.prepare('INSERT INTO achievements (player, game, id, earned) VALUES (?, ?, ?, ?)').run('p_alice', 'sonic-advance', 'first-ring', 1770000900000);
+
+    const runAsync = (bin, args, opts = {}) => new Promise((resolve) => {
+      const child = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'], ...opts });
+      let stdout = '';
+      let stderr = '';
+      child.stdout.on('data', (c) => { stdout += c.toString(); });
+      child.stderr.on('data', (c) => { stderr += c.toString(); });
+      child.on('close', (code) => resolve({ status: code, stdout, stderr }));
+    });
+
+    // 1. Live redirect refusal check (302 returned, target server untouched)
+    const redirRes = await runAsync(testSyncBin, ['--check-redirect', serverOrigin]);
+    assert.equal(redirRes.status, 0, redirRes.stderr);
+    assert.equal(evilHits, 0, 'HTTP redirect must never be followed');
+
+    // Helper to spawn test_sync e2e command and react to first stdout line
+    const runLineDriven = (args, onLine) => new Promise((resolve, reject) => {
+      const child = spawn(testSyncBin, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+      let stdout = '';
+      let stderr = '';
+      let handled = false;
+      child.stdout.on('data', async (chunk) => {
+        stdout += chunk.toString();
+        if (!handled && stdout.includes('\n')) {
+          handled = true;
+          try {
+            await onLine(stdout);
+          } catch (err) {
+            child.kill();
+            reject(err);
+          }
+        }
+      });
+      child.stderr.on('data', (chunk) => { stderr += chunk.toString(); });
+      child.on('close', (code) => resolve({ status: code, stdout, stderr }));
+    });
+
+    // 2. End-to-end Loopback PKCE sign-in + bidirectional union sync
+    const p1 = join(work, 'prof1');
+    mkdirSync(p1, { recursive: true });
+    writeFileSync(join(p1, 'achievements.jsonl'), [
+      JSON.stringify({ game: 'sonic-advance', id: 'first-ring', timestamp: 1770000200000 }),
+      JSON.stringify({ game: 'sonic-advance', id: 'zone-one', timestamp: 1770000300000 }),
+    ].join('\n') + '\n');
+
+    const lbRes = await runLineDriven(['--e2e-loopback', p1, serverOrigin], async (out) => {
+      const m = /^OPEN_URL=(\S+)/m.exec(out);
+      assert.ok(m, `missing OPEN_URL in:\n${out}`);
+      const openUrl = new URL(m[1]);
+      assert.equal(openUrl.pathname, '/profile/');
+      assert.equal(openUrl.searchParams.get('app'), 'loopback');
+      const approveRes = await fetch(`${serverOrigin}/api/app/loopback/approve`, {
+        method: 'POST',
+        headers: { Origin: serverOrigin, Cookie: aliceCookie, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          port: Number(openUrl.searchParams.get('port')),
+          state: openUrl.searchParams.get('state'),
+          challenge: openUrl.searchParams.get('challenge'),
+          label: openUrl.searchParams.get('label'),
+        }),
+      });
+      assert.equal(approveRes.status, 200);
+      const { redirect } = await approveRes.json();
+      const cbRes = await fetch(redirect);
+      assert.equal(cbRes.status, 200);
+      assert.ok(cbRes.headers.get('content-security-policy'));
+    });
+    assert.equal(lbRes.status, 0, lbRes.stderr || lbRes.stdout);
+    assert.ok(existsSync(join(p1, 'auth.tsv')), 'auth.tsv created after loopback sign-in');
+    if (process.platform !== 'win32') {
+      assert.equal(statSync(join(p1, 'auth.tsv')).mode & 0o777, 0o600, 'auth.tsv must be 0600');
+    }
+    const p1Ach = readFileSync(join(p1, 'achievements.jsonl'), 'utf8');
+    assert.ok(p1Ach.includes('"cut-man"'), 'remote mega-man achievement pulled locally');
+    const rowFirstRing = sqlite.prepare('SELECT earned FROM achievements WHERE player = ? AND game = ? AND id = ?').get('p_alice', 'sonic-advance', 'first-ring');
+    assert.equal(rowFirstRing.earned, 1770000200000, 'earlier local timestamp won on remote');
+
+    // 3. End-to-end Device-Code sign-in
+    const p2 = join(work, 'prof2');
+    mkdirSync(p2, { recursive: true });
+    const devRes = await runLineDriven(['--e2e-device', p2, serverOrigin], async (out) => {
+      const m = /^USER_CODE=([A-Z0-9-]+)/m.exec(out);
+      assert.ok(m, `missing USER_CODE in:\n${out}`);
+      const code = m[1];
+      const lkup = await fetch(`${serverOrigin}/api/app/device/lookup`, {
+        method: 'POST',
+        headers: { Origin: serverOrigin, Cookie: aliceCookie, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code }),
+      });
+      assert.equal(lkup.status, 200);
+      const appv = await fetch(`${serverOrigin}/api/app/device/approve`, {
+        method: 'POST',
+        headers: { Origin: serverOrigin, Cookie: aliceCookie, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code }),
+      });
+      assert.equal(appv.status, 200);
+    });
+    assert.equal(devRes.status, 0, devRes.stderr || devRes.stdout);
+    assert.ok(existsSync(join(p2, 'auth.tsv')), 'auth.tsv created after device sign-in');
+    const p2Ach = readFileSync(join(p2, 'achievements.jsonl'), 'utf8');
+    assert.ok(p2Ach.includes('"zone-one"') && p2Ach.includes('"cut-man"'), 'device profile received all remote achievements');
+
+    // 4. Full dreamports-launcher CLI sync, offline guard, Settings scroll render, and 401 revocation
+    if (sdl3Flags()) {
+      const launcher = buildLauncher(join(work, process.platform === 'win32' ? 'dreamports-launcher.exe' : 'dreamports-launcher'));
+      const envDummy = { ...process.env, SDL_VIDEODRIVER: 'dummy', SDL_AUDIODRIVER: 'dummy' };
+
+      // 4a. Offline default stays zero-network even with --sync
+      const pOff = join(work, 'prof_off');
+      mkdirSync(pOff, { recursive: true });
+      const hitsBeforeOff = requestHits;
+      const offSync = await runAsync(launcher, [
+        '--headless', '--profile', pOff, '--server-url', serverOrigin, '--sync',
+      ], { env: envDummy });
+      assert.equal(offSync.status, 0, offSync.stderr);
+      assert.equal(requestHits, hitsBeforeOff, 'sync_enabled=0 must make zero HTTP requests');
+
+      // 4b. Bidirectional union via dreamports-launcher --sync
+      writeFileSync(join(p2, 'achievements.jsonl'), readFileSync(join(p2, 'achievements.jsonl'), 'utf8') +
+        JSON.stringify({ game: 'sonic-advance', id: 'zone-two', timestamp: 1770000400000 }) + '\n');
+      const cliSync = await runAsync(launcher, [
+        '--headless', '--profile', p2, '--server-url', serverOrigin, '--sync',
+      ], { env: envDummy });
+      assert.equal(cliSync.status, 0, cliSync.stderr || cliSync.stdout);
+      const rowZoneTwo = sqlite.prepare('SELECT earned FROM achievements WHERE player = ? AND game = ? AND id = ?').get('p_alice', 'sonic-advance', 'zone-two');
+      assert.equal(rowZoneTwo.earned, 1770000400000, 'launcher CLI --sync pushed new achievement to Worker');
+
+      // 4c. Headless Settings screen scrolls cleanly through sync rows
+      const settingsDump = join(work, 'settings-sync.bin');
+      const setRes = await runAsync(launcher, [
+        '--headless', '--settings', '--profile', p2, '--dump-settings', settingsDump, '--ui-keys', 'DDDDDDDDB',
+      ], { env: envDummy });
+      assert.equal(setRes.status, 0, setRes.stderr);
+      assert.ok(statSync(settingsDump).size >= 8 + 640 * 400 * 4);
+
+      // 4d. Token revocation on site (401 clears local auth.tsv)
+      const meRes = await fetch(`${serverOrigin}/api/me`, { headers: { Cookie: aliceCookie } });
+      const { player } = await meRes.json();
+      assert.ok(player.apps.length >= 2);
+      for (const app of player.apps) {
+        const del = await fetch(`${serverOrigin}/api/me/apps/${app.id}`, {
+          method: 'DELETE',
+          headers: { Origin: serverOrigin, Cookie: aliceCookie },
+        });
+        assert.equal(del.status, 200);
+      }
+      const revokedSync = await runAsync(launcher, [
+        '--headless', '--profile', p2, '--server-url', serverOrigin, '--sync',
+      ], { env: envDummy });
+      assert.notEqual(revokedSync.status, 0, 'revoked token sync should fail clearly');
+      assert.equal(existsSync(join(p2, 'auth.tsv')), false, '401 revocation must remove local auth.tsv');
+    }
+  } finally {
+    server.close();
+    evilServer.close();
     rmSync(work, { recursive: true, force: true });
   }
 });

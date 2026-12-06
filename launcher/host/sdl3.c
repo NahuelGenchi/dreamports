@@ -961,6 +961,11 @@ void dp_host_clear_dialog(dp_host *host) {
   free_string_list(host->dialog_paths, &host->dialog_count);
 }
 
+int dp_host_open_url(dp_host *host, const char *url) {
+  if (!host || host->headless || !url || !url[0]) return 0;
+  return SDL_OpenURL(url) ? 1 : 0;
+}
+
 uint64_t dp_host_now_ns(void) { return SDL_GetTicksNS(); }
 void dp_host_delay_ns(uint64_t ns) { SDL_DelayPrecise(ns); }
 

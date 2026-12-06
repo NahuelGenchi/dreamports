@@ -18,6 +18,7 @@
 #include "profile_archive.h"
 #include "settings_ui.h"
 #include "setup_ui.h"
+#include "sync.h"
 #include "theme.h"
 
 #include <math.h>
@@ -72,6 +73,12 @@ typedef struct launcher_opts {
   const char *achievements_store_arg;
   const char *export_profile_path;
   const char *import_profile_path;
+  char server_url_arg[256];
+  int server_url_set;
+  int sync_now;
+  int sign_out_cmd;
+  int sync_enable_cmd;
+  int sync_disable_cmd;
   const char *buttons_path;
   const char *dump_path;
   const char *dump_sound_path;
@@ -181,6 +188,7 @@ static void usage(const char *prog) {
     "          [--setup] [--controls] [--achievements] [--settings] [--remember | --no-remember]\n"
     "          [--forget-copies] [--achievements-store <path>]\n"
     "          [--export-profile <file>] [--import-profile <file>]\n"
+    "          [--server-url <url>] [--sync] [--sign-out] [--sync-enable | --sync-disable]\n"
     "          [--drop <path>] [--ui-keys <seq>] [--capture-keys <list>]\n"
     "          [--dump-catalog <path>] [--dump-setup <path>] [--dump-controls <path>]\n"
     "          [--dump-achievements <path>] [--dump-settings <path>]\n"
@@ -764,6 +772,7 @@ static int run_settings_screen(
   dp_host *host,
   launcher_opts *opts,
   dp_profile *profile,
+  dp_profile_auth *auth,
   int use_profile,
   dp_controls_store *controls,
   dp_achievements_store *achievements,
@@ -789,7 +798,12 @@ static int run_settings_screen(
   }
 
   dp_settings_ui *ui = (dp_settings_ui *)malloc(sizeof *ui);
-  if (!ui) return -1;
+  dp_sync_flow *flow = (dp_sync_flow *)calloc(1u, sizeof *flow);
+  if (!ui || !flow) {
+    free(ui);
+    free(flow);
+    return -1;
+  }
   dp_settings_ui_init(ui);
   theme_state_sync_from_host(theme, host, NULL);
   if (theme) dp_settings_ui_set_theme(ui, theme->pref, theme->mode);
@@ -877,6 +891,27 @@ static int run_settings_screen(
         }
       }
       dp_host_clear_dialog(host);
+    }
+
+    if (use_profile && flow->kind == DP_SYNC_FLOW_LOOPBACK) {
+      dp_sync_result sres;
+      int pr = dp_sync_poll_loopback(flow, profile, auth, achievements, &sres, err, sizeof err);
+      if (pr > 0) {
+        if (cat) dp_catalog_sync_achievements(cat, achievements);
+        dp_settings_ui_set_note(ui, sres.message, 0);
+      } else if (pr < 0) {
+        dp_settings_ui_set_note(ui, err[0] ? err : "Browser sign-in failed.", 1);
+      }
+    } else if (use_profile && flow->kind == DP_SYNC_FLOW_DEVICE) {
+      dp_sync_result sres;
+      int64_t now_ms = (int64_t)(dp_host_now_ns() / 1000000ULL);
+      int pr = dp_sync_poll_device(flow, now_ms, profile, auth, achievements, &sres, err, sizeof err);
+      if (pr > 0) {
+        if (cat) dp_catalog_sync_achievements(cat, achievements);
+        dp_settings_ui_set_note(ui, sres.message, 0);
+      } else if (pr < 0) {
+        dp_settings_ui_set_note(ui, err[0] ? err : "Device sign-in failed.", 1);
+      }
     }
 
     uint32_t keys = ev.ui_keys;
@@ -968,6 +1003,88 @@ static int run_settings_screen(
       } else if (!dp_host_open_file_dialog(host, "Dreamports profile", "dpprofile", 0, SETTINGS_DIALOG_IMPORT)) {
         dp_settings_ui_set_note(ui, "Use --import-profile <file> or drop .dpprofile when headless.", 0);
       }
+    } else if (act == DP_SETTINGS_ACT_FLOW_CANCEL) {
+      dp_sync_flow_cancel(flow);
+      dp_settings_ui_set_note(ui, "Sign-in cancelled.", 0);
+    } else if (act == DP_SETTINGS_ACT_SYNC_TOGGLE) {
+      if (!use_profile) {
+        dp_settings_ui_set_note(ui, "Sync needs an active profile folder.", 1);
+      } else {
+        profile->settings.sync_enabled = !profile->settings.sync_enabled;
+        (void)dp_profile_save_settings(profile, err, sizeof err);
+        if (profile->settings.sync_enabled &&
+            dp_sync_is_signed_in_for_server(auth, profile->settings.server_url)) {
+          dp_sync_result sres;
+          if (dp_sync_achievements(profile, auth, achievements, &sres, err, sizeof err)) {
+            if (cat) dp_catalog_sync_achievements(cat, achievements);
+            dp_settings_ui_set_note(ui, sres.message, 0);
+          } else {
+            dp_settings_ui_set_note(ui, err[0] ? err : "Sync failed.", 1);
+          }
+        } else {
+          dp_settings_ui_set_note(
+            ui,
+            profile->settings.sync_enabled ? "Sync turned on. Sign in to sync with your profile."
+                                           : "Sync turned off. Everything stays offline on this device.",
+            0
+          );
+        }
+      }
+    } else if (act == DP_SETTINGS_ACT_SERVER_RESET) {
+      if (!use_profile) {
+        dp_settings_ui_set_note(ui, "Use --profile <dir> --server-url <url> to set server address.", 0);
+      } else if (strcmp(profile->settings.server_url, DP_PROFILE_DEFAULT_SERVER) == 0) {
+        dp_settings_ui_set_note(ui, "Using dreamports.net. Pass --server-url <url> to change.", 0);
+      } else {
+        snprintf(profile->settings.server_url, sizeof profile->settings.server_url, "%s", DP_PROFILE_DEFAULT_SERVER);
+        (void)dp_profile_save_settings(profile, err, sizeof err);
+        dp_settings_ui_set_note(ui, "Server address reset to https://dreamports.net.", 0);
+      }
+    } else if (act == DP_SETTINGS_ACT_SIGN_IN_BROWSER) {
+      if (!use_profile) {
+        dp_settings_ui_set_note(ui, "Sign-in needs an active profile folder.", 1);
+      } else if (!dp_sync_begin_loopback(flow, profile->settings.server_url, err, sizeof err)) {
+        dp_settings_ui_set_note(ui, err[0] ? err : "Could not start browser sign-in.", 1);
+      } else if (!dp_host_open_url(host, flow->open_url)) {
+        dp_settings_ui_set_note(ui, "Running headless; browser launch suppressed.", 0);
+      } else {
+        dp_settings_ui_set_note(ui, "Complete sign-in in your browser.", 0);
+      }
+    } else if (act == DP_SETTINGS_ACT_SIGN_IN_CODE) {
+      if (!use_profile) {
+        dp_settings_ui_set_note(ui, "Sign-in needs an active profile folder.", 1);
+      } else {
+        int64_t now_ms = (int64_t)(dp_host_now_ns() / 1000000ULL);
+        if (!dp_sync_begin_device(flow, profile->settings.server_url, now_ms, err, sizeof err)) {
+          dp_settings_ui_set_note(ui, err[0] ? err : "Could not request a device code.", 1);
+        } else {
+          dp_settings_ui_set_note(ui, "Enter the code shown above on your phone or browser.", 0);
+        }
+      }
+    } else if (act == DP_SETTINGS_ACT_SYNC_NOW) {
+      if (!use_profile) {
+        dp_settings_ui_set_note(ui, "Sync needs an active profile folder.", 1);
+      } else if (!profile->settings.sync_enabled) {
+        dp_settings_ui_set_note(ui, "Turn on Sync achievements first.", 0);
+      } else {
+        dp_sync_result sres;
+        if (dp_sync_achievements(profile, auth, achievements, &sres, err, sizeof err)) {
+          if (cat) dp_catalog_sync_achievements(cat, achievements);
+          dp_settings_ui_set_note(ui, sres.message, 0);
+        } else {
+          dp_settings_ui_set_note(ui, err[0] ? err : "Sync failed.", 1);
+        }
+      }
+    } else if (act == DP_SETTINGS_ACT_SIGN_OUT) {
+      if (!use_profile) {
+        dp_settings_ui_set_note(ui, "No active profile folder.", 0);
+      } else if (!dp_sync_is_signed_in_for_server(auth, profile->settings.server_url)) {
+        dp_settings_ui_set_note(ui, "Already signed out.", 0);
+      } else if (dp_sync_sign_out(profile, auth, err, sizeof err)) {
+        dp_settings_ui_set_note(ui, "Signed out. Local achievements remain on this device.", 0);
+      } else {
+        dp_settings_ui_set_note(ui, err[0] ? err : "Failed clearing sign-in credential.", 1);
+      }
     }
 
     dp_settings_view view;
@@ -978,7 +1095,14 @@ static int run_settings_screen(
     view.drag_hover = ev.drag_hover;
     if (use_profile) {
       dp_profile_archive_stats(profile, &view.save_count, &view.achievement_count);
+      view.sync_enabled = profile->settings.sync_enabled;
+      view.server_url = profile->settings.server_url;
+      view.signed_in = dp_sync_is_signed_in_for_server(auth, profile->settings.server_url);
+      view.player_name = view.signed_in ? auth->player_name : "";
     }
+    view.flow_kind = (int)flow->kind;
+    view.flow_code = flow->user_code;
+    view.flow_url = flow->open_url;
 
     dp_frame frame;
     dp_settings_ui_render(ui, &view, &frame);
@@ -995,12 +1119,16 @@ static int run_settings_screen(
     if (!opts->ui_keys_script) dp_host_delay_ns(16000000ULL);
   }
 
+  dp_sync_flow_cancel(flow);
+  free(flow);
   free(ui);
   return result;
 }
 
 typedef struct unlock_hook_ctx {
   dp_achievements_store *store;
+  const dp_profile *profile;
+  dp_profile_auth *auth;
   const dp_module_info *info;
   dp_host *host;
   const launcher_theme_state *theme;
@@ -1032,6 +1160,13 @@ static void on_game_unlock(const char *id, void *userdata) {
   }
   if (rec == 0) return;
   ctx->unlocks++;
+  if (ctx->profile && ctx->profile->settings.sync_enabled &&
+      dp_sync_is_signed_in_for_server(ctx->auth, ctx->profile->settings.server_url)) {
+    int64_t ts = 0;
+    if (dp_achievements_earned_at(ctx->store, ctx->info->game_id, id, &ts) && ts > 0) {
+      (void)dp_sync_push_unlock(ctx->profile, ctx->auth, ctx->info->game_id, id, ts);
+    }
+  }
   if (ctx->host && ctx->toast_pixels) {
     const dp_achievement_desc *desc = dp_achievements_find_declared(
       ctx->info->achievements, ctx->info->achievement_count, id
@@ -1056,6 +1191,7 @@ static int run_game_module(
   const char *module_path,
   const launcher_opts *opts,
   dp_profile *profile,
+  dp_profile_auth *auth,
   int use_profile,
   const char *store_path,
   dp_controls_store *controls,
@@ -1377,6 +1513,8 @@ static int run_game_module(
   unlock_hook_ctx unlock_ctx;
   memset(&unlock_ctx, 0, sizeof unlock_ctx);
   unlock_ctx.store = achievements;
+  unlock_ctx.profile = use_profile ? profile : NULL;
+  unlock_ctx.auth = auth;
   unlock_ctx.info = info;
   unlock_ctx.host = host;
   unlock_ctx.theme = theme;
@@ -1698,6 +1836,7 @@ static int launch_catalog_game(
   dp_host *host,
   dp_catalog_game *game,
   dp_profile *profile,
+  dp_profile_auth *auth,
   int use_profile,
   const char *store_path,
   dp_controls_store *controls,
@@ -1713,7 +1852,7 @@ static int launch_catalog_game(
   play_opts.show_controls = 0;
   play_opts.show_achievements = 0;
   return run_game_module(
-    game->module_path, &play_opts, profile, use_profile, store_path,
+    game->module_path, &play_opts, profile, auth, use_profile, store_path,
     controls, achievements, theme, game, &host, game_dump_file, game_sound_file, 0, 1, out_window_closed
   );
 }
@@ -1737,6 +1876,7 @@ static int run_catalog_mode(
   const char *argv0,
   launcher_opts *opts,
   dp_profile *profile,
+  dp_profile_auth *auth,
   int use_profile,
   const char *store_path,
   dp_controls_store *controls,
@@ -1935,7 +2075,7 @@ static int run_catalog_mode(
     if (act == DP_CATALOG_ACT_SETTINGS) {
       int closed = 0;
       int sres = run_settings_screen(
-        host, opts, profile, use_profile, controls, achievements, ach_store_path, &cat,
+        host, opts, profile, auth, use_profile, controls, achievements, ach_store_path, &cat,
         theme, &script_pos, cap_steps, cap_count, &cap_pos, settings_dump, ctrl_dump, &closed
       );
       if (closed || sres < 0) {
@@ -1983,9 +2123,13 @@ static int run_catalog_mode(
       int should_play = (act == DP_CATALOG_ACT_SETUP_TO_PLAY && sres > 0 && cat.games[game_idx].copies_ready);
       if (should_play) {
         int rc = launch_catalog_game(
-          host, &cat.games[game_idx], profile, use_profile, store_path, controls, achievements, theme, opts,
+          host, &cat.games[game_idx], profile, auth, use_profile, store_path, controls, achievements, theme, opts,
           game_dump, game_sound, &closed
         );
+        if (use_profile && profile->settings.sync_enabled &&
+            dp_sync_is_signed_in_for_server(auth, profile->settings.server_url)) {
+          (void)dp_sync_achievements(profile, auth, achievements, NULL, err, sizeof err);
+        }
         dp_catalog_sync_achievements(&cat, achievements);
         if (rc != 0) exit_code = rc;
         if (closed || rc != 0) break;
@@ -2002,9 +2146,13 @@ static int run_catalog_mode(
     if (act == DP_CATALOG_ACT_PLAY && game_idx >= 0 && (uint32_t)game_idx < cat.count) {
       int closed = 0;
       int rc = launch_catalog_game(
-        host, &cat.games[game_idx], profile, use_profile, store_path, controls, achievements, theme, opts,
+        host, &cat.games[game_idx], profile, auth, use_profile, store_path, controls, achievements, theme, opts,
         game_dump, game_sound, &closed
       );
+      if (use_profile && profile->settings.sync_enabled &&
+          dp_sync_is_signed_in_for_server(auth, profile->settings.server_url)) {
+        (void)dp_sync_achievements(profile, auth, achievements, NULL, err, sizeof err);
+      }
       dp_catalog_sync_achievements(&cat, achievements);
       if (rc != 0) {
         exit_code = rc;
@@ -2046,7 +2194,9 @@ int main(int argc, char **argv) {
 
   launcher_opts *opts = (launcher_opts *)calloc(1u, sizeof *opts);
   dp_profile *profile = (dp_profile *)calloc(1u, sizeof *profile);
-  if (!opts || !profile) {
+  dp_profile_auth *auth = (dp_profile_auth *)calloc(1u, sizeof *auth);
+  if (!opts || !profile || !auth) {
+    free(auth);
     free(profile);
     free(opts);
     return 1;
@@ -2101,6 +2251,23 @@ int main(int argc, char **argv) {
       opts->export_profile_path = argv[++i];
     } else if (strcmp(argv[i], "--import-profile") == 0 && i + 1 < argc) {
       opts->import_profile_path = argv[++i];
+    } else if (strcmp(argv[i], "--server-url") == 0 && i + 1 < argc) {
+      if (!dp_profile_normalize_server_url(argv[++i], opts->server_url_arg, sizeof opts->server_url_arg)) {
+        fprintf(stderr, "invalid --server-url (use https://... or http://127.0.0.1/localhost)\n");
+        rc = 2;
+        goto done;
+      }
+      opts->server_url_set = 1;
+    } else if (strcmp(argv[i], "--sync") == 0) {
+      opts->sync_now = 1;
+    } else if (strcmp(argv[i], "--sign-out") == 0) {
+      opts->sign_out_cmd = 1;
+    } else if (strcmp(argv[i], "--sync-enable") == 0) {
+      opts->sync_enable_cmd = 1;
+      opts->sync_disable_cmd = 0;
+    } else if (strcmp(argv[i], "--sync-disable") == 0) {
+      opts->sync_disable_cmd = 1;
+      opts->sync_enable_cmd = 0;
     } else if (strcmp(argv[i], "--remember") == 0) {
       opts->remember_opt = 1;
     } else if (strcmp(argv[i], "--no-remember") == 0) {
@@ -2229,7 +2396,8 @@ int main(int argc, char **argv) {
 
   const char *env_profile = getenv("DREAMPORTS_PROFILE");
   int use_profile = (opts->profile_arg && opts->profile_arg[0]) || (env_profile && env_profile[0]) ||
-                    (!opts->headless) || opts->export_profile_path || opts->import_profile_path;
+                    (!opts->headless) || opts->export_profile_path || opts->import_profile_path ||
+                    opts->sync_now || opts->sign_out_cmd || opts->sync_enable_cmd || opts->sync_disable_cmd;
   char err[512];
   if (use_profile) {
     char pdir[DP_PROFILE_PATH_MAX];
@@ -2242,6 +2410,19 @@ int main(int argc, char **argv) {
       goto done;
     }
     if (!archive_cli_only) {
+      (void)dp_profile_load_auth(profile, auth, err, sizeof err);
+      int settings_dirty = 0;
+      if (opts->server_url_set && strcmp(profile->settings.server_url, opts->server_url_arg) != 0) {
+        snprintf(profile->settings.server_url, sizeof profile->settings.server_url, "%s", opts->server_url_arg);
+        settings_dirty = 1;
+      }
+      if (opts->sync_enable_cmd && !profile->settings.sync_enabled) {
+        profile->settings.sync_enabled = 1;
+        settings_dirty = 1;
+      } else if (opts->sync_disable_cmd && profile->settings.sync_enabled) {
+        profile->settings.sync_enabled = 0;
+        settings_dirty = 1;
+      }
       char legacy_copies[DP_COPIES_PATH_MAX];
       if (dp_copies_store_default_path(legacy_copies, sizeof legacy_copies)) {
         (void)dp_profile_migrate_legacy_copies(profile, legacy_copies, err, sizeof err);
@@ -2249,6 +2430,7 @@ int main(int argc, char **argv) {
       FILE *schk = fopen(profile->settings_path, "rb");
       if (schk) {
         fclose(schk);
+        if (settings_dirty) (void)dp_profile_save_settings(profile, err, sizeof err);
       } else {
         (void)dp_profile_save_settings(profile, err, sizeof err);
       }
@@ -2320,6 +2502,32 @@ int main(int argc, char **argv) {
     goto done;
   }
 
+  if (opts->sign_out_cmd || opts->sync_now) {
+    if (opts->sign_out_cmd) {
+      if (!dp_sync_sign_out(profile, auth, err, sizeof err)) {
+        fprintf(stderr, "%s\n", err[0] ? err : "failed to sign out");
+        rc = 1;
+        goto done;
+      }
+      printf("Signed out\n");
+    }
+    if (opts->sync_now) {
+      dp_sync_result sres;
+      if (!dp_sync_achievements(profile, auth, &achievements, &sres, err, sizeof err)) {
+        fprintf(stderr, "%s\n", err[0] ? err : "sync failed");
+        rc = 1;
+        goto done;
+      }
+      if (sres.synced) {
+        printf("Sync complete (%d new from profile)\n", sres.pulled_count);
+      } else {
+        printf("Sync is off (0 network requests)\n");
+      }
+    }
+    rc = 0;
+    goto done;
+  }
+
   launcher_theme_state theme;
   memset(&theme, 0, sizeof theme);
   theme.pref = use_profile ? dp_theme_pref_parse(profile->settings.theme, NULL) : DP_THEME_SYSTEM;
@@ -2350,7 +2558,7 @@ int main(int argc, char **argv) {
     FILE *cdump = opts->dump_controls_path ? fopen(opts->dump_controls_path, "wb") : NULL;
     int closed = 0;
     int sres = run_settings_screen(
-      host, opts, profile, use_profile, controls, &achievements, ach_store_path, NULL,
+      host, opts, profile, auth, use_profile, controls, &achievements, ach_store_path, NULL,
       &theme, &spos, caps, ccnt, &cpos, sdump, cdump, &closed
     );
     if (sdump) fclose(sdump);
@@ -2388,17 +2596,19 @@ int main(int argc, char **argv) {
     dp_host_close(host);
     rc = cres < 0 ? 1 : 0;
   } else if (!opts->module_path) {
-    rc = run_catalog_mode(argv[0], opts, profile, use_profile, store_path, controls, &achievements, ach_store_path, &theme);
+    rc = run_catalog_mode(argv[0], opts, profile, auth, use_profile, store_path, controls, &achievements, ach_store_path, &theme);
   } else {
     dp_host *host = NULL;
     rc = run_game_module(
-      opts->module_path, opts, profile, use_profile, store_path,
+      opts->module_path, opts, profile, auth, use_profile, store_path,
       controls, &achievements, &theme, NULL, &host, NULL, NULL, 1, 0, NULL
     );
   }
 
 done:
   if (achievements_inited) dp_achievements_free(&achievements);
+  memset(auth, 0, sizeof *auth);
+  free(auth);
   free(controls);
   free(profile);
   free(opts);

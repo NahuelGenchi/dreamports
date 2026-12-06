@@ -526,7 +526,14 @@ static int test_settings_ui(void) {
   CHECK(ui != NULL, "alloc settings_ui");
   dp_settings_ui_init(ui);
 
-  dp_settings_view view = { 0.80f, 0, 1, 2u, 5u, 1 };
+  dp_settings_view view = {
+    .volume = 0.80f,
+    .muted = 0,
+    .integer_scale = 1,
+    .save_count = 2u,
+    .achievement_count = 5u,
+    .drag_hover = 1
+  };
   dp_frame f_light, f_dark;
   dp_settings_ui_set_theme(ui, DP_THEME_LIGHT, DP_THEME_MODE_LIGHT);
   dp_settings_ui_render(ui, &view, &f_light);

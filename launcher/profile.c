@@ -30,6 +30,7 @@
 #include <sys/stat.h>
 #include <windows.h>
 #else
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -47,6 +48,8 @@ static void defaults_of(dp_profile_settings *s) {
   s->window_scale = 0;
   s->integer_scale = 0;
   snprintf(s->theme, sizeof s->theme, "system");
+  s->sync_enabled = 0;
+  snprintf(s->server_url, sizeof s->server_url, "%s", DP_PROFILE_DEFAULT_SERVER);
 }
 
 static char path_sep_of(dp_profile_os os_kind) {
@@ -203,7 +206,8 @@ int dp_profile_init(dp_profile *profile, const char *profile_dir, int create_dir
       !join_two(profile->copies_path, sizeof profile->copies_path, profile->dir, sep, "copies.tsv") ||
       !join_two(profile->settings_path, sizeof profile->settings_path, profile->dir, sep, "settings.tsv") ||
       !join_two(profile->controls_path, sizeof profile->controls_path, profile->dir, sep, "controls.tsv") ||
-      !join_two(profile->achievements_path, sizeof profile->achievements_path, profile->dir, sep, "achievements.jsonl")) {
+      !join_two(profile->achievements_path, sizeof profile->achievements_path, profile->dir, sep, "achievements.jsonl") ||
+      !join_two(profile->auth_path, sizeof profile->auth_path, profile->dir, sep, "auth.tsv")) {
     set_err(err, err_size, "Profile subpath too long.");
     return 0;
   }
@@ -386,6 +390,97 @@ static void record_unknown(dp_profile_settings *s, const char *key, const char *
   snprintf(dst->value, sizeof dst->value, "%s", val);
 }
 
+static int eq_nocase_n(const char *a, const char *b, size_t n) {
+  for (size_t i = 0; i < n; i++) {
+    if (tolower((unsigned char)a[i]) != tolower((unsigned char)b[i])) return 0;
+  }
+  return 1;
+}
+
+int dp_profile_normalize_server_url(const char *raw, char *out, size_t out_size) {
+  if (!raw || !out || out_size < 16u) return 0;
+  out[0] = '\0';
+
+  while (*raw && (*raw == ' ' || *raw == '\t' || *raw == '\r' || *raw == '\n')) raw++;
+  size_t raw_len = strlen(raw);
+  while (raw_len > 0u && (raw[raw_len - 1u] == ' ' || raw[raw_len - 1u] == '\t' ||
+                          raw[raw_len - 1u] == '\r' || raw[raw_len - 1u] == '\n')) {
+    raw_len--;
+  }
+  if (raw_len == 0u || raw_len >= 256u) return 0;
+
+  for (size_t i = 0; i < raw_len; i++) {
+    unsigned char ch = (unsigned char)raw[i];
+    if (ch <= 0x20u || ch == 0x7Fu || ch == '?' || ch == '#' || ch == '@') return 0;
+  }
+
+  int is_https = 0;
+  const char *rest = NULL;
+  if (raw_len > 8u && eq_nocase_n(raw, "https://", 8u)) {
+    is_https = 1;
+    rest = raw + 8u;
+  } else if (raw_len > 7u && eq_nocase_n(raw, "http://", 7u)) {
+    is_https = 0;
+    rest = raw + 7u;
+  } else {
+    return 0;
+  }
+
+  size_t rest_len = (size_t)((raw + raw_len) - rest);
+  const char *slash = (const char *)memchr(rest, '/', rest_len);
+  size_t auth_len = slash ? (size_t)(slash - rest) : rest_len;
+  if (slash) {
+    /* Only an optional single trailing slash with no path segments is permitted. */
+    size_t tail_len = (size_t)((rest + rest_len) - slash);
+    if (tail_len > 1u) return 0;
+  }
+  if (auth_len == 0u || auth_len >= 240u) return 0;
+
+  const char *colon = (const char *)memchr(rest, ':', auth_len);
+  size_t host_len = colon ? (size_t)(colon - rest) : auth_len;
+  if (host_len == 0u || host_len >= 200u) return 0;
+
+  char host[200];
+  for (size_t i = 0; i < host_len; i++) {
+    unsigned char ch = (unsigned char)rest[i];
+    if (!isalnum(ch) && ch != '.' && ch != '-') return 0;
+    host[i] = (char)tolower(ch);
+  }
+  host[host_len] = '\0';
+  if (host[0] == '.' || host[0] == '-' || host[host_len - 1u] == '.' || host[host_len - 1u] == '-') return 0;
+  if (strstr(host, "..") != NULL) return 0;
+
+  int port = is_https ? 443 : 80;
+  if (colon) {
+    size_t plen = auth_len - host_len - 1u;
+    if (plen == 0u || plen > 5u) return 0;
+    if (plen > 1u && colon[1] == '0') return 0;
+    int p = 0;
+    for (size_t i = 0; i < plen; i++) {
+      unsigned char ch = (unsigned char)colon[1u + i];
+      if (!isdigit(ch)) return 0;
+      p = p * 10 + (int)(ch - '0');
+    }
+    if (p < 1 || p > 65535) return 0;
+    port = p;
+  }
+
+  int is_loopback = (strcmp(host, "127.0.0.1") == 0 || strcmp(host, "localhost") == 0);
+  if (!is_https && !is_loopback) return 0;
+
+  int n;
+  if ((is_https && port == 443) || (!is_https && port == 80)) {
+    n = snprintf(out, out_size, "%s://%s", is_https ? "https" : "http", host);
+  } else {
+    n = snprintf(out, out_size, "%s://%s:%d", is_https ? "https" : "http", host, port);
+  }
+  if (n <= 0 || (size_t)n >= out_size || (size_t)n >= 256u) {
+    out[0] = '\0';
+    return 0;
+  }
+  return 1;
+}
+
 static int parse_settings_line(dp_profile_settings *s, char *line) {
   size_t len = strlen(line);
   while (len > 0u && (line[len - 1u] == '\n' || line[len - 1u] == '\r')) line[--len] = '\0';
@@ -416,6 +511,13 @@ static int parse_settings_line(dp_profile_settings *s, char *line) {
   } else if (strcmp(key, "theme") == 0) {
     if (strcmp(val, "system") == 0 || strcmp(val, "light") == 0 || strcmp(val, "dark") == 0) {
       snprintf(s->theme, sizeof s->theme, "%.15s", val);
+    }
+  } else if (strcmp(key, "sync_enabled") == 0) {
+    s->sync_enabled = atoi(val) ? 1 : 0;
+  } else if (strcmp(key, "server_url") == 0) {
+    char norm[256];
+    if (dp_profile_normalize_server_url(val, norm, sizeof norm)) {
+      snprintf(s->server_url, sizeof s->server_url, "%s", norm);
     }
   } else if (strncmp(key, "extra.", 6) == 0) {
     const char *rest = key + 6;
@@ -506,6 +608,10 @@ int dp_profile_save_settings(const dp_profile *profile, char *err, size_t err_si
   fprintf(f, "integer_scale\t%d\n", s->integer_scale ? 1 : 0);
   fputs("theme\t", f);
   write_escaped(f, s->theme[0] ? s->theme : "system");
+  fputc('\n', f);
+  fprintf(f, "sync_enabled\t%d\n", s->sync_enabled ? 1 : 0);
+  fputs("server_url\t", f);
+  write_escaped(f, s->server_url[0] ? s->server_url : DP_PROFILE_DEFAULT_SERVER);
   fputc('\n', f);
 
   for (uint32_t i = 0; i < s->extra_count; i++) {
@@ -744,4 +850,132 @@ int dp_save_guard_check_external(dp_save_guard *guard, char *err, size_t err_siz
   guard->have_snapshot = 1;
   guard->backup_created++;
   return 1;
+}
+
+/* --- Origin-Bound App Authentication (auth.tsv, mode 0600) -------------------------------- */
+
+static int valid_app_token_text(const char *tok) {
+  if (!tok || strncmp(tok, "dpa_", 4) != 0) return 0;
+  size_t len = strlen(tok);
+  if (len < 16u || len >= 120u) return 0;
+  for (size_t i = 4u; i < len; i++) {
+    unsigned char ch = (unsigned char)tok[i];
+    if (!isalnum(ch) && ch != '_' && ch != '-') return 0;
+  }
+  return 1;
+}
+
+int dp_profile_load_auth(const dp_profile *profile, dp_profile_auth *out, char *err, size_t err_size) {
+  if (!profile || !out || !profile->auth_path[0]) return 0;
+  memset(out, 0, sizeof *out);
+
+  FILE *f = fopen(profile->auth_path, "r");
+  if (!f) {
+    if (errno == ENOENT) return 1;
+    set_err(err, err_size, "Can't read profile auth.tsv.");
+    return 0;
+  }
+
+  dp_profile_auth parsed;
+  memset(&parsed, 0, sizeof parsed);
+  char line[1024];
+  while (fgets(line, sizeof line, f)) {
+    size_t len = strlen(line);
+    while (len > 0u && (line[len - 1u] == '\n' || line[len - 1u] == '\r')) line[--len] = '\0';
+    if (len == 0u || line[0] == '#' || strcmp(line, "dp-auth-v1") == 0) continue;
+    if (!strchr(line, '\t')) continue;
+
+    char key[128];
+    char val[512];
+    const char *p = read_escaped(line, key, sizeof key);
+    read_escaped(p, val, sizeof val);
+    if (strcmp(key, "server_url") == 0) {
+      char norm[256];
+      if (dp_profile_normalize_server_url(val, norm, sizeof norm)) {
+        snprintf(parsed.server_url, sizeof parsed.server_url, "%s", norm);
+      }
+    } else if (strcmp(key, "player_name") == 0) {
+      if (val[0]) snprintf(parsed.player_name, sizeof parsed.player_name, "%.127s", val);
+    } else if (strcmp(key, "token") == 0) {
+      if (valid_app_token_text(val)) snprintf(parsed.token, sizeof parsed.token, "%.127s", val);
+    } else if (strcmp(key, "expires_ms") == 0) {
+      char *end = NULL;
+      long long v = strtoll(val, &end, 10);
+      if (end && *end == '\0' && v > 0) parsed.expires_ms = (int64_t)v;
+    }
+    memset(val, 0, sizeof val);
+  }
+  memset(line, 0, sizeof line);
+  fclose(f);
+
+  if (parsed.server_url[0] && parsed.player_name[0] && valid_app_token_text(parsed.token)) {
+    *out = parsed;
+  }
+  memset(&parsed, 0, sizeof parsed);
+  return 1;
+}
+
+int dp_profile_save_auth(const dp_profile *profile, const dp_profile_auth *auth, char *err, size_t err_size) {
+  if (!profile || !auth || !profile->auth_path[0]) return 0;
+  char norm[256];
+  if (!dp_profile_normalize_server_url(auth->server_url, norm, sizeof norm) ||
+      !auth->player_name[0] || !valid_app_token_text(auth->token)) {
+    set_err(err, err_size, "Invalid auth credential fields.");
+    return 0;
+  }
+  if (!dp_profile_ensure_dirs(profile->dir, err, err_size)) return 0;
+
+  char tmp[DP_PROFILE_PATH_MAX + 8u];
+  if (snprintf(tmp, sizeof tmp, "%s.tmp", profile->auth_path) >= (int)sizeof tmp) {
+    set_err(err, err_size, "Profile auth path too long.");
+    return 0;
+  }
+
+  FILE *f = NULL;
+#ifdef _WIN32
+  f = fopen(tmp, "wb");
+#else
+  int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+  if (fd >= 0) {
+    (void)chmod(tmp, 0600);
+    f = fdopen(fd, "wb");
+    if (!f) close(fd);
+  }
+#endif
+  if (!f) {
+    set_err(err, err_size, "Can't write temporary auth file.");
+    return 0;
+  }
+
+  fputs("dp-auth-v1\n", f);
+  fputs("server_url\t", f);
+  write_escaped(f, norm);
+  fputc('\n', f);
+  fputs("player_name\t", f);
+  write_escaped(f, auth->player_name);
+  fputc('\n', f);
+  fputs("token\t", f);
+  write_escaped(f, auth->token);
+  fputc('\n', f);
+  fprintf(f, "expires_ms\t%lld\n", (long long)auth->expires_ms);
+
+  int ok = on_disk(f);
+  if (fclose(f) != 0) ok = 0;
+  if (ok && !atomic_replace_file(tmp, profile->auth_path)) ok = 0;
+#ifndef _WIN32
+  if (ok) (void)chmod(profile->auth_path, 0600);
+#endif
+  if (!ok) {
+    remove(tmp);
+    set_err(err, err_size, "Failed saving profile auth.tsv.");
+    return 0;
+  }
+  return 1;
+}
+
+int dp_profile_clear_auth(const dp_profile *profile, char *err, size_t err_size) {
+  if (!profile || !profile->auth_path[0]) return 0;
+  if (remove(profile->auth_path) == 0 || errno == ENOENT) return 1;
+  set_err(err, err_size, "Failed removing profile auth.tsv.");
+  return 0;
 }
