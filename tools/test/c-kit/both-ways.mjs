@@ -190,7 +190,8 @@ export async function bothWaysChecks({ work, check, exe }) {
     execFileSync(compiler, [
       '-std=c11', '-O2', '-Wall', '-Wextra', '-Wno-unused-parameter',
       '-I', LAUNCHER_DIR, '-o', out,
-      join(LAUNCHER_DIR, 'test_loader.c'), join(LAUNCHER_DIR, 'loader.c'), ...libs,
+      join(LAUNCHER_DIR, 'test_loader.c'), join(LAUNCHER_DIR, 'loader.c'),
+      join(LAUNCHER_DIR, 'verify.c'), join(LAUNCHER_DIR, 'ed25519.c'), ...libs,
     ], { encoding: 'utf8' });
     testLoaderExe = out;
     return out;
@@ -216,6 +217,7 @@ export async function bothWaysChecks({ work, check, exe }) {
       if (launcherBin) {
         said = execFileSync(launcherBin, [
           lib, disc ?? join(work, `${name}.copy`),
+          '--allow-unsigned',
           '--headless', '--frames', String(held.length),
           '--buttons', join(work, `${name}-buttons`),
           '--dump', outFile, '--dump-sound', soundFile,
@@ -223,7 +225,7 @@ export async function bothWaysChecks({ work, check, exe }) {
         ], { encoding: 'utf8', env: { ...process.env, SDL_VIDEODRIVER: 'dummy', SDL_AUDIODRIVER: 'dummy' } });
       } else {
         const loader = ensureLoader();
-        said = execFileSync(loader, ['--run', lib, disc ?? join(work, `${name}.copy`), join(work, `${name}-buttons`), outFile, words, soundFile], { encoding: 'utf8' });
+        said = execFileSync(loader, ['--allow-unsigned', '--run', lib, disc ?? join(work, `${name}.copy`), join(work, `${name}-buttons`), outFile, words, soundFile], { encoding: 'utf8' });
       }
     } else {
       const program = module ? await buildNative(kit.forModule, exe(name), { ...kit, module: computerModule, ...(pausedBy ? { paused: pausedBy } : {}) }) : buildNative([forComputer, ...kit.native], exe(name), kit);
@@ -1297,7 +1299,7 @@ export async function bothWaysChecks({ work, check, exe }) {
     const badSrc = join(work, 'launcher-bad-abi.c'), badLib = join(work, `launcher-bad-abi${sharedLibExt()}`);
     writeFileSync(badSrc, '#include "module.h"\nDP_MODULE_API int dp_module_describe(uint32_t host, uint32_t *mod, const dp_module_api **api) { if (mod) *mod = 999u; if (api) *api = NULL; (void)host; return 0; }\n');
     execFileSync(compiler, ['-std=c11', '-O2', '-Wall', '-Wextra', '-DDP_MODULE_BUILDING', '-I', LAUNCHER_DIR, ...shared, '-o', badLib, badSrc], { encoding: 'utf8' });
-    const refused = spawnSync(loader, ['--refuse', badLib], { encoding: 'utf8' });
+    const refused = spawnSync(loader, ['--allow-unsigned', '--refuse', badLib], { encoding: 'utf8' });
     check(refused.status === 0 && refused.stdout.includes('version 2, module reported version 999'), `launcher ABI version mismatch: ${refused.stdout.trim()}`);
 
     const game = fileURLToPath(new URL('../made-up-game.c', import.meta.url));
@@ -1335,7 +1337,7 @@ export async function bothWaysChecks({ work, check, exe }) {
     const bonusFile = join(work, 'shared-addon.mu');
     writeFileSync(bonusFile, Buffer.from([1, 2, 3, 4]));
     for (const [label, lib] of [['direct', join(work, `shared-direct${sharedLibExt()}`)], ['wasm2c', join(work, `shared-module${sharedLibExt()}`)]]) {
-      const inspected = execFileSync(loader, ['--inspect', lib, '--toggle', 'boost=1', '--attach', `addon=${bonusFile}`, '--toggle', 'boost=1'], { encoding: 'utf8' });
+      const inspected = execFileSync(loader, ['--allow-unsigned', '--inspect', lib, '--toggle', 'boost=1', '--attach', `addon=${bonusFile}`, '--toggle', 'boost=1'], { encoding: 'utf8' });
       const ok = inspected.includes(`build_way=${label === 'wasm2c' ? 'module' : 'direct'}`) &&
         inspected.includes(`copy=main:1:0:1:${cartSha1}`) &&
         inspected.includes('toggle=boost:0:0:0:') &&
