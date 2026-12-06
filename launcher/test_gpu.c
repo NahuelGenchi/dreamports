@@ -8,9 +8,11 @@
 
 #include "gpu.h"
 #include "host/gles2.h"
+#ifndef DP_NO_SDL3
 #include "host/sdl3_gpu.h"
-
 #include <SDL3/SDL.h>
+#endif
+
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
@@ -595,6 +597,7 @@ static void test_gles2_backend(void) {
          g_gl.live_fbos == 0 && g_gl.live_rbs == 0);
 }
 
+#ifndef DP_NO_SDL3
 static void test_sdl3_gpu_backend(void) {
   char err[256];
   assert(dp_gpu_sdl3_validate_shaders(err, sizeof err));
@@ -675,6 +678,7 @@ static void test_sdl3_gpu_backend(void) {
   dp_gpu_backend_destroy(gpu);
   SDL_Quit();
 }
+#endif
 
 int main(void) {
   test_modes();
@@ -682,7 +686,9 @@ int main(void) {
   test_software_rasterizer_features();
   test_more_software_modes();
   test_gles2_backend();
+#ifndef DP_NO_SDL3
   test_sdl3_gpu_backend();
+#endif
   printf("test_gpu passed\n");
   return 0;
 }

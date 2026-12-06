@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, copyFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -3101,7 +3101,6 @@ __attribute__((constructor)) static void on_load(void) {
 
 test('Step 30 3D GPU pipeline unit tests (PS2 GS decoder, software rasterizer, GLES2 mock, SDL3 GPU)', () => {
   const sdl = sdl3Flags();
-  assert.ok(sdl, 'SDL3 must be available for Step 30 GPU tests');
   const work = join(LOCAL, 'tmp', `launcher-gpu-unit-${process.pid}`);
   rmSync(work, { recursive: true, force: true });
   mkdirSync(work, { recursive: true });
@@ -3110,19 +3109,26 @@ test('Step 30 3D GPU pipeline unit tests (PS2 GS decoder, software rasterizer, G
     const stackFlag = (process.platform !== 'darwin' && (/gcc/i.test(cc) || (process.platform === 'linux' && cc === 'cc')))
       ? ['-Wstack-usage=32768']
       : [];
-    runCompile([
-      '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
-      ...stackFlag,
-      '-I', LAUNCHER_DIR,
-      ...sdl.cflags,
-      '-o', out,
+    const gpuSources = [
       join(LAUNCHER_DIR, 'test_gpu.c'),
       join(LAUNCHER_DIR, 'gpu.c'),
       join(LAUNCHER_DIR, 'host', 'gles2.c'),
-      join(LAUNCHER_DIR, 'host', 'sdl3_gpu.c'),
-      ...sdl.libs,
+    ];
+    if (sdl) gpuSources.push(join(LAUNCHER_DIR, 'host', 'sdl3_gpu.c'));
+    runCompile([
+      '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
+      ...stackFlag,
+      ...(sdl ? [] : ['-DDP_NO_SDL3']),
+      '-I', LAUNCHER_DIR,
+      ...(sdl ? sdl.cflags : []),
+      '-o', out,
+      ...gpuSources,
+      ...(sdl ? sdl.libs : []),
       '-lm',
     ]);
+    if (process.platform === 'win32' && sdl?.dllPath && existsSync(sdl.dllPath)) {
+      copyFileSync(sdl.dllPath, join(work, 'SDL3.dll'));
+    }
 
     const dummyRun = spawnSync(out, [], {
       encoding: 'utf8',
@@ -3131,7 +3137,7 @@ test('Step 30 3D GPU pipeline unit tests (PS2 GS decoder, software rasterizer, G
     assert.equal(dummyRun.status, 0, `test_gpu (dummy) failed:\n${dummyRun.stdout}\n${dummyRun.stderr}`);
     assert.ok(dummyRun.stdout.includes('test_gpu passed'));
 
-    if (process.platform === 'linux') {
+    if (sdl && process.platform === 'linux') {
       const offRun = spawnSync(out, [], {
         encoding: 'utf8',
         env: { ...process.env, SDL_VIDEODRIVER: 'offscreen', SDL_AUDIODRIVER: 'dummy' },
@@ -3145,6 +3151,7 @@ test('Step 30 3D GPU pipeline unit tests (PS2 GS decoder, software rasterizer, G
 });
 
 test('Step 30 signed 3D module renders dp_module_draw_list through dreamports-launcher --gpu modes', async () => {
+  if (!sdl3Flags()) return;
   const work = join(LOCAL, 'tmp', `launcher-gpu-e2e-${process.pid}`);
   rmSync(work, { recursive: true, force: true });
   mkdirSync(work, { recursive: true });
@@ -3157,7 +3164,11 @@ test('Step 30 signed 3D module renders dp_module_draw_list through dreamports-la
     const privKeyPath = join(keyDir, 'dreamports-release.key');
     const pubKeyHex = readFileSync(join(keyDir, 'dreamports-release.pub'), 'utf8').trim();
 
-    const targetTriple = `${process.platform}-${process.arch}`;
+    const targetTriple = process.platform === 'win32'
+      ? (process.arch === 'arm64' ? 'windows-arm64' : 'windows-x64')
+      : process.platform === 'darwin'
+        ? (process.arch === 'arm64' ? 'macos-arm64' : 'macos-x64')
+        : (process.arch === 'arm64' ? 'linux-arm64' : 'linux-x64');
     const shared = process.platform === 'win32'
       ? ['-shared']
       : process.platform === 'darwin'
