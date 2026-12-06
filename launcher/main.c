@@ -16,6 +16,8 @@
 #include "loader.h"
 #include "profile.h"
 #include "profile_archive.h"
+#include "report.h"
+#include "report_ui.h"
 #include "settings_ui.h"
 #include "setup_ui.h"
 #include "sync.h"
@@ -70,6 +72,12 @@ typedef struct launcher_opts {
   const char *dump_controls_path;
   const char *dump_achievements_path;
   const char *dump_settings_path;
+  const char *dump_report_path;
+  const char *save_report_path;
+  dp_report_reason save_report_reason;
+  int save_report_set;
+  dp_report_reason send_report_reason;
+  int send_report_set;
   const char *achievements_store_arg;
   const char *export_profile_path;
   const char *import_profile_path;
@@ -189,9 +197,10 @@ static void usage(const char *prog) {
     "          [--forget-copies] [--achievements-store <path>]\n"
     "          [--export-profile <file>] [--import-profile <file>]\n"
     "          [--server-url <url>] [--sync] [--sign-out] [--sync-enable | --sync-disable]\n"
+    "          [--save-report <reason> <path>] [--send-report <reason>]\n"
     "          [--drop <path>] [--ui-keys <seq>] [--capture-keys <list>]\n"
     "          [--dump-catalog <path>] [--dump-setup <path>] [--dump-controls <path>]\n"
-    "          [--dump-achievements <path>] [--dump-settings <path>]\n"
+    "          [--dump-achievements <path>] [--dump-settings <path>] [--dump-report <path>]\n"
     "          [--hold-key <id>] [--hold-pad <id>] [--scale <n>] [--integer-scale]\n"
     "          [--theme system|light|dark] [--system-theme light|dark]\n"
     "          [--volume <0..2>] [--mute] [--headless] [--frames <n>]\n"
@@ -214,6 +223,7 @@ static uint32_t parse_script_key(char c) {
     case 'M': case 'm': return DP_UI_THEME;
     case 'Y': case 'y': return DP_UI_TROPHIES;
     case 'G': case 'g': return DP_UI_SETTINGS;
+    case 'F': case 'f': return DP_UI_REPORT;
     default: return 0u;
   }
 }
@@ -667,6 +677,111 @@ static int run_achievements_screen(
     if (dump_ach_file) write_frame_pixels(dump_ach_file, &frame);
 
     if (act == DP_ACHIEVEMENTS_ACT_BACK) {
+      result = 0;
+      break;
+    }
+    if (!opts->ui_keys_script) dp_host_delay_ns(16000000ULL);
+  }
+
+  free(ui);
+  return result;
+}
+
+static const char *effective_server_url(
+  const launcher_opts *opts,
+  const dp_profile *profile,
+  int use_profile
+) {
+  if (opts && opts->server_url_set && opts->server_url_arg[0]) return opts->server_url_arg;
+  if (use_profile && profile && profile->settings.server_url[0]) return profile->settings.server_url;
+  return DP_PROFILE_DEFAULT_SERVER;
+}
+
+static int run_report_screen(
+  dp_host *host,
+  const dp_report_session *session,
+  dp_profile *profile,
+  int use_profile,
+  launcher_theme_state *theme,
+  const launcher_opts *opts,
+  int in_session,
+  size_t *io_script_pos,
+  FILE *dump_report_file,
+  int *out_window_closed
+) {
+  if (out_window_closed) *out_window_closed = 0;
+
+  dp_host_config mcfg;
+  menu_host_config(opts, theme, "Report a problem - Dreamports", &mcfg);
+  char err[512];
+  if (!dp_host_reconfigure(host, &mcfg, err, sizeof err)) {
+    fprintf(stderr, "%s\n", err);
+    return -1;
+  }
+
+  dp_report_ui *ui = (dp_report_ui *)malloc(sizeof *ui);
+  if (!ui) return -1;
+  dp_report_ui_init(ui, in_session);
+  if (theme) dp_report_ui_set_theme(ui, theme->pref, theme->mode);
+
+  size_t script_len = opts->ui_keys_script ? strlen(opts->ui_keys_script) : 0u;
+  int result = 0;
+
+  for (;;) {
+    dp_host_events ev;
+    dp_host_poll(host, &ev);
+    theme_state_sync_from_host(theme, host, &ev);
+    if (theme) dp_report_ui_set_theme(ui, theme->pref, theme->mode);
+    if (ev.quit) {
+      if (out_window_closed) *out_window_closed = 1;
+      result = 0;
+      break;
+    }
+
+    uint32_t keys = ev.ui_keys;
+    if (script_len > 0u) {
+      if (*io_script_pos < script_len) {
+        keys |= parse_script_key(opts->ui_keys_script[(*io_script_pos)++]);
+      } else {
+        result = 0;
+        break;
+      }
+    }
+
+    int act = dp_report_ui_step_input(ui, keys, ev.mouse_x, ev.mouse_y, ev.mouse_clicked);
+    if (act == DP_REPORT_ACT_THEME && theme) {
+      char tnote[128];
+      theme_state_cycle(theme, host, tnote, sizeof tnote);
+      dp_report_ui_set_theme(ui, theme->pref, theme->mode);
+      dp_report_ui_set_note(ui, tnote, 0);
+    } else if (act == DP_REPORT_ACT_SAVE_FILE) {
+      char saved[DP_PROFILE_PATH_MAX];
+      char serr[256];
+      const char *dir = (use_profile && profile && profile->reports_dir[0]) ? profile->reports_dir : ".";
+      if (dp_report_save_to_profile(session, ui->reason, dir, saved, sizeof saved, serr, sizeof serr)) {
+        char msg[256];
+        snprintf(msg, sizeof msg, "Saved: %.235s", saved);
+        dp_report_ui_set_note(ui, msg, 0);
+      } else {
+        dp_report_ui_set_note(ui, serr[0] ? serr : "Could not save report.", 1);
+      }
+    } else if (act == DP_REPORT_ACT_SEND) {
+      dp_report_send_result sres;
+      const char *srv = effective_server_url(opts, profile, use_profile);
+      const char *dir = (use_profile && profile && profile->reports_dir[0]) ? profile->reports_dir : NULL;
+      (void)dp_report_send(session, ui->reason, srv, dir, &sres);
+      dp_report_ui_set_note(ui, sres.message, sres.status != DP_REPORT_SEND_OK);
+    }
+
+    dp_frame frame;
+    dp_report_ui_render(ui, session, &frame);
+    if (!dp_host_present(host, &frame)) {
+      result = -1;
+      break;
+    }
+    if (dump_report_file) write_frame_pixels(dump_report_file, &frame);
+
+    if (act == DP_REPORT_ACT_BACK) {
       result = 0;
       break;
     }
@@ -1203,6 +1318,7 @@ static int run_game_module(
   FILE *game_sound_file,
   int print_summary,
   int catalog_mode,
+  dp_report_session **out_last_session,
   int *out_window_closed
 ) {
   if (out_window_closed) *out_window_closed = 0;
@@ -1226,6 +1342,12 @@ static int run_game_module(
   int owns_host = 0;
   dp_host *host = NULL;
   uint32_t *toast_pixels = NULL;
+  dp_report_session *rec = (dp_report_session *)calloc(1u, sizeof *rec);
+  if (!rec) {
+    free(copies);
+    dp_loader_close(&mod);
+    return 1;
+  }
 
   dp_copies_init(copies, info, store_path);
   copies->remember = opts->remember_opt;
@@ -1530,6 +1652,11 @@ static int run_game_module(
     fprintf(stderr, "%s\n", err);
     goto cleanup;
   }
+  if (!dp_report_session_init(rec, info, opts->start_point) ||
+      !dp_report_session_snapshot_save(rec, save_path)) {
+    fprintf(stderr, "failed to prepare report session\n");
+    goto cleanup;
+  }
   api->set_start_point(opts->start_point);
   if (!api->start() || api->stopped()) {
     fprintf(stderr, "%s\n", api->last_error() ? api->last_error() : "game start failed");
@@ -1585,6 +1712,28 @@ static int run_game_module(
     if (ev.escape_pressed) {
       break;
     }
+    if (ev.report_pressed) {
+      dp_host_clear_audio(host);
+      (void)dp_host_set_overlay(host, NULL, 0, 0);
+      unlock_ctx.toast_active = 0;
+      size_t rep_pos = 0u;
+      int rep_closed = 0;
+      FILE *rdump = opts->dump_report_path ? fopen(opts->dump_report_path, "wb") : NULL;
+      int rres = run_report_screen(
+        host, rec, profile, use_profile, theme, opts, 1, &rep_pos, rdump, &rep_closed
+      );
+      if (rdump) fclose(rdump);
+      if (rep_closed) {
+        if (out_window_closed) *out_window_closed = 1;
+        break;
+      }
+      if (rres < 0 || !dp_host_reconfigure(host, &hcfg, err, sizeof err)) {
+        exit_code = 1;
+        break;
+      }
+      next_frame_at = dp_host_now_ns();
+      continue;
+    }
 
     dp_input step_in = ev.input;
     if (buttons_file) {
@@ -1607,6 +1756,11 @@ static int run_game_module(
     }
     if (!api->step(&step_in) || api->stopped()) {
       fprintf(stderr, "%s\n", api->last_error() ? api->last_error() : "game step failed");
+      exit_code = 1;
+      break;
+    }
+    if (!dp_report_session_record_frame(rec, step_in.buttons)) {
+      fprintf(stderr, "out of memory recording report frames\n");
       exit_code = 1;
       break;
     }
@@ -1678,12 +1832,41 @@ static int run_game_module(
     fprintf(stderr, "%s\n", api->last_error());
     exit_code = 1;
   }
+  if (exit_code == 0 && opts->save_report_set && opts->save_report_path) {
+    char rerr[256];
+    if (!dp_report_save_files(rec, opts->save_report_reason, opts->save_report_path, rerr, sizeof rerr)) {
+      fprintf(stderr, "%s\n", rerr[0] ? rerr : "failed to save report");
+      exit_code = 1;
+    } else {
+      printf("report_saved=%s\n", opts->save_report_path);
+    }
+  }
+  if (exit_code == 0 && opts->send_report_set) {
+    dp_report_send_result sres;
+    const char *srv = effective_server_url(opts, profile, use_profile);
+    const char *dir = (use_profile && profile && profile->reports_dir[0]) ? profile->reports_dir : NULL;
+    if (!dp_report_send(rec, opts->send_report_reason, srv, dir, &sres)) {
+      fprintf(stderr, "%s\n", sres.message[0] ? sres.message : "failed to send report");
+      exit_code = 1;
+    }
+    printf("report_sent=%d saved=%s\n", (int)sres.status, sres.saved_json_path);
+  }
   if (print_summary && exit_code == 0 && (opts->headless || opts->max_frames >= 0)) {
     printf("frames=%lld saves=%u failed=%u unlocks=%u\n",
            frame_no, (unsigned)api->saves_written(), (unsigned)api->saves_failed(), (unsigned)unlock_ctx.unlocks);
   }
+  if (out_last_session) {
+    dp_report_session_free(*out_last_session);
+    free(*out_last_session);
+    *out_last_session = rec;
+    rec = NULL;
+  }
 
 cleanup:
+  if (rec) {
+    dp_report_session_free(rec);
+    free(rec);
+  }
   if (api && api->set_unlock_notify) api->set_unlock_notify(NULL, NULL);
   if (host) (void)dp_host_set_overlay(host, NULL, 0, 0);
   free(toast_pixels);
@@ -1845,6 +2028,7 @@ static int launch_catalog_game(
   const launcher_opts *opts,
   FILE *game_dump_file,
   FILE *game_sound_file,
+  dp_report_session **out_last_session,
   int *out_window_closed
 ) {
   launcher_opts play_opts = *opts;
@@ -1853,7 +2037,8 @@ static int launch_catalog_game(
   play_opts.show_achievements = 0;
   return run_game_module(
     game->module_path, &play_opts, profile, auth, use_profile, store_path,
-    controls, achievements, theme, game, &host, game_dump_file, game_sound_file, 0, 1, out_window_closed
+    controls, achievements, theme, game, &host, game_dump_file, game_sound_file,
+    0, 1, out_last_session, out_window_closed
   );
 }
 
@@ -1949,6 +2134,7 @@ static int run_catalog_mode(
   FILE *ctrl_dump = opts->dump_controls_path ? fopen(opts->dump_controls_path, "wb") : NULL;
   FILE *ach_dump = opts->dump_achievements_path ? fopen(opts->dump_achievements_path, "wb") : NULL;
   FILE *settings_dump = opts->dump_settings_path ? fopen(opts->dump_settings_path, "wb") : NULL;
+  FILE *report_dump = opts->dump_report_path ? fopen(opts->dump_report_path, "wb") : NULL;
   FILE *game_dump = opts->dump_path ? fopen(opts->dump_path, "wb") : NULL;
   FILE *game_sound = opts->dump_sound_path ? fopen(opts->dump_sound_path, "wb") : NULL;
   if ((opts->dump_catalog_path && !cat_dump) ||
@@ -1956,6 +2142,7 @@ static int run_catalog_mode(
       (opts->dump_controls_path && !ctrl_dump) ||
       (opts->dump_achievements_path && !ach_dump) ||
       (opts->dump_settings_path && !settings_dump) ||
+      (opts->dump_report_path && !report_dump) ||
       (opts->dump_path && !game_dump) ||
       (opts->dump_sound_path && !game_sound)) {
     fprintf(stderr, "can't open launcher output file\n");
@@ -1964,6 +2151,7 @@ static int run_catalog_mode(
     if (ctrl_dump) fclose(ctrl_dump);
     if (ach_dump) fclose(ach_dump);
     if (settings_dump) fclose(settings_dump);
+    if (report_dump) fclose(report_dump);
     if (game_dump) fclose(game_dump);
     if (game_sound) fclose(game_sound);
     free(ui);
@@ -1993,6 +2181,7 @@ static int run_catalog_mode(
   capture_step cap_steps[MAX_CAPTURES];
   int cap_count = parse_capture_list(opts->capture_keys_script, cap_steps, MAX_CAPTURES);
   int cap_pos = 0;
+  dp_report_session *last_session = NULL;
   int exit_code = 0;
 
   for (;;) {
@@ -2091,6 +2280,28 @@ static int run_catalog_mode(
       continue;
     }
 
+    if (act == DP_CATALOG_ACT_REPORT) {
+      if (!last_session || last_session->frames == 0u) {
+        dp_catalog_ui_set_note(ui, "Play a game first, then report a problem.", 1);
+      } else {
+        int closed = 0;
+        int rres = run_report_screen(
+          host, last_session, profile, use_profile, theme, opts, 0, &script_pos, report_dump, &closed
+        );
+        if (closed || rres < 0) {
+          if (rres < 0) exit_code = 1;
+          break;
+        }
+        catalog_host_config(opts, theme, &hcfg);
+        if (!dp_host_reconfigure(host, &hcfg, err, sizeof err)) {
+          fprintf(stderr, "%s\n", err);
+          exit_code = 1;
+          break;
+        }
+      }
+      continue;
+    }
+
     if (act == DP_CATALOG_ACT_ACHIEVEMENTS && game_idx >= 0 && (uint32_t)game_idx < cat.count) {
       int closed = 0;
       int ares = run_achievements_screen(
@@ -2124,7 +2335,7 @@ static int run_catalog_mode(
       if (should_play) {
         int rc = launch_catalog_game(
           host, &cat.games[game_idx], profile, auth, use_profile, store_path, controls, achievements, theme, opts,
-          game_dump, game_sound, &closed
+          game_dump, game_sound, &last_session, &closed
         );
         if (use_profile && profile->settings.sync_enabled &&
             dp_sync_is_signed_in_for_server(auth, profile->settings.server_url)) {
@@ -2147,7 +2358,7 @@ static int run_catalog_mode(
       int closed = 0;
       int rc = launch_catalog_game(
         host, &cat.games[game_idx], profile, auth, use_profile, store_path, controls, achievements, theme, opts,
-        game_dump, game_sound, &closed
+        game_dump, game_sound, &last_session, &closed
       );
       if (use_profile && profile->settings.sync_enabled &&
           dp_sync_is_signed_in_for_server(auth, profile->settings.server_url)) {
@@ -2176,8 +2387,11 @@ static int run_catalog_mode(
   if (ctrl_dump) fclose(ctrl_dump);
   if (ach_dump) fclose(ach_dump);
   if (settings_dump) fclose(settings_dump);
+  if (report_dump) fclose(report_dump);
   if (game_dump) fclose(game_dump);
   if (game_sound) fclose(game_sound);
+  dp_report_session_free(last_session);
+  free(last_session);
   free(ui);
   dp_host_close(host);
   dp_catalog_free(&cat);
@@ -2247,6 +2461,24 @@ int main(int argc, char **argv) {
       opts->dump_achievements_path = argv[++i];
     } else if (strcmp(argv[i], "--dump-settings") == 0 && i + 1 < argc) {
       opts->dump_settings_path = argv[++i];
+    } else if (strcmp(argv[i], "--dump-report") == 0 && i + 1 < argc) {
+      opts->dump_report_path = argv[++i];
+    } else if (strcmp(argv[i], "--save-report") == 0 && i + 2 < argc) {
+      if (!dp_report_reason_parse(argv[i + 1], &opts->save_report_reason)) {
+        fprintf(stderr, "invalid --save-report reason (expected looked, sounded, stopped, or other)\n");
+        rc = 2;
+        goto done;
+      }
+      opts->save_report_path = argv[i + 2];
+      opts->save_report_set = 1;
+      i += 2;
+    } else if (strcmp(argv[i], "--send-report") == 0 && i + 1 < argc) {
+      if (!dp_report_reason_parse(argv[++i], &opts->send_report_reason)) {
+        fprintf(stderr, "invalid --send-report reason (expected looked, sounded, stopped, or other)\n");
+        rc = 2;
+        goto done;
+      }
+      opts->send_report_set = 1;
     } else if (strcmp(argv[i], "--export-profile") == 0 && i + 1 < argc) {
       opts->export_profile_path = argv[++i];
     } else if (strcmp(argv[i], "--import-profile") == 0 && i + 1 < argc) {
@@ -2601,7 +2833,7 @@ int main(int argc, char **argv) {
     dp_host *host = NULL;
     rc = run_game_module(
       opts->module_path, opts, profile, auth, use_profile, store_path,
-      controls, &achievements, &theme, NULL, &host, NULL, NULL, 1, 0, NULL
+      controls, &achievements, &theme, NULL, &host, NULL, NULL, 1, 0, NULL, NULL
     );
   }
 

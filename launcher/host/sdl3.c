@@ -518,6 +518,7 @@ static uint32_t ui_key_from_scancode(SDL_Scancode sc) {
     case SDL_SCANCODE_M: return DP_UI_THEME;
     case SDL_SCANCODE_T: return DP_UI_TROPHIES;
     case SDL_SCANCODE_S: return DP_UI_SETTINGS;
+    case SDL_SCANCODE_R: return DP_UI_REPORT;
     default: return 0u;
   }
 }
@@ -550,6 +551,8 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
       if (cap != DP_KEY_NONE && out->captured_key == DP_KEY_NONE) out->captured_key = cap;
       if (ev.key.key == SDLK_ESCAPE) {
         out->escape_pressed = 1;
+      } else if (ev.key.key == SDLK_F9) {
+        out->report_pressed = 1;
       } else if (ev.key.key == SDLK_F11) {
         host->integer_scale = !host->integer_scale;
         SDL_RendererLogicalPresentation mode = host->integer_scale
@@ -611,6 +614,7 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
     if (SDL_SCANCODE_M < numkeys && keys[SDL_SCANCODE_M]) held_ui |= DP_UI_THEME;
     if (SDL_SCANCODE_T < numkeys && keys[SDL_SCANCODE_T]) held_ui |= DP_UI_TROPHIES;
     if (SDL_SCANCODE_S < numkeys && keys[SDL_SCANCODE_S]) held_ui |= DP_UI_SETTINGS;
+    if (SDL_SCANCODE_R < numkeys && keys[SDL_SCANCODE_R]) held_ui |= DP_UI_REPORT;
   }
 
   if (host->gamepad) {

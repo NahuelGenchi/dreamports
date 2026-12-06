@@ -596,6 +596,7 @@ const APP_CLIENT_ROUTES = new Set([
   '/api/app/device/poll',
   '/api/app/achievements',
   '/api/app/sign-out',
+  '/api/reports',
 ]);
 
 async function api(request: Request, env: Env, url: URL): Promise<Response> {

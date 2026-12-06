@@ -72,6 +72,7 @@ typedef struct dp_profile_auth {
 typedef struct dp_profile {
   char dir[DP_PROFILE_PATH_MAX];
   char saves_dir[DP_PROFILE_PATH_MAX];
+  char reports_dir[DP_PROFILE_PATH_MAX];
   char copies_path[DP_PROFILE_PATH_MAX];
   char settings_path[DP_PROFILE_PATH_MAX];
   char controls_path[DP_PROFILE_PATH_MAX];

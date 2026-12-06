@@ -12,6 +12,8 @@ As Send report is pressed the view shows the report going, then how it ended: se
 
 The kit keeps the presses in memory while the game runs (`kit/gba/session.js`) and sends nothing until the player presses Send (`kit/gba/ui/report-view.js`). What a report may hold, how its presses are packed and how one is checked are in one file all sides share, `kit/gba/report.js`.
 
+In the native C launcher (`launcher/report.c`, `launcher/report_ui.c`), pressing `F9` during play or opening **Report** (`R`) from the Game Catalog saves the same replayable recording JSON and starting save into `<profile>/reports/` (or via `--save-report <reason> <path>`), excluded from `.dpprofile` exports, and sends to `/api/reports` only when the player chooses **Send report** (or `--send-report <reason>`), keeping the local file if offline or when the site requires a browser Turnstile check.
+
 ## What the site does with one
 
 The Worker (`worker/index.ts`) takes a report at `POST /api/reports`. It reads it with the same check the tools use, and refuses anything that isn't presses for a named game: a change out of order, a button the report doesn't name, or more than about two hours of play. A save has to unpack to no more than a cartridge's biggest save memory, 128 KB, and is kept beside its report and deleted with it. It keeps it in the accounts' database, in a table of its own, with no address: the sender is kept only as a hash of their address with the day and a secret, so one sender can be counted for a day and never followed past it.

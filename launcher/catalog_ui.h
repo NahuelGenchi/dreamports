@@ -28,7 +28,8 @@ typedef enum dp_catalog_action {
   DP_CATALOG_ACT_CONTROLS = 5,
   DP_CATALOG_ACT_THEME = 6,
   DP_CATALOG_ACT_ACHIEVEMENTS = 7,
-  DP_CATALOG_ACT_SETTINGS = 8
+  DP_CATALOG_ACT_SETTINGS = 8,
+  DP_CATALOG_ACT_REPORT = 9
 } dp_catalog_action;
 
 typedef struct dp_catalog_ui {
