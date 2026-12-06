@@ -130,7 +130,7 @@ const DETOURS = 16, DETOUR_DEPTH = 6;
 const BENEATH_DEPTH = 24, BENEATH_LOOKS = 12;
 // how many structs, one through another, a call is made again with, each time it leaves through a pointer to one, and
 // how many times it's made again with another for each
-const MADE_UP = 3, MADE_AGAIN = 8;
+const MADE_UP = 5, MADE_AGAIN = 8;
 // After a function's calls, as many as a quarter of them more, each a call that came back after reading a pointer to
 // one of the game's own structs in the cartridge, made again with it made up in the work memory (#1759), or after
 // reading a pointer to a number or a pointer in a struct in the work memory, made again with it pointing into a struct
@@ -1094,15 +1094,25 @@ function movedAlong(witness, store, by, changed, kept, alongside) {
 // Branches to aim at the other way first, on the way to a comparison that no change to one value takes the way it's
 // aimed at (DETOURS): each of `compares` a call made, with the branch it goes by, at most four instructions on, gone
 // one way in that call, as `ran` says. Each is aimed at from that call, with the comparison's way still the aim.
-function detours(f, { target, targetCompare, compares, ran, call, madeAt, depth, onto = false, root = null }, bytesOf) {
+const originIn = compare => compare.from.some(origin => origin.kind) || (compare.also ?? []).some(origin => origin.kind);
+
+function aroundTarget(f, compares, when, branchWhere, bytesOf) {
+  const eligible = compare => originIn(compare) && (!bytesOf || ![undefined, branchWhere].includes(branchAfter(f, compare.pc, bytesOf)?.where));
+  const earlier = compares.filter(compare => compare.when < when && eligible(compare)).reverse();
+  const later = compares.filter(compare => compare.when > when && eligible(compare)).slice(0, 2);
+  return [...earlier, ...later];
+}
+
+function detours(f, { target, targetCompare, compares, ran, call, madeAt, depth, onto = false, root = null, anyWay = false }, bytesOf) {
   if (depth >= DETOUR_DEPTH) return;
   const ways = new Map(ran);
   for (const compare of compares.toReversed()) {
     const after = branchAfter(f, compare.pc, bytesOf);
     const way = after ? ways.get(after.where) ?? 0 : 0;
-    if ((way === 2 || way === 4) && after.where !== target.where) {
+    const went = way === 2 ? true : way === 4 ? false : anyWay && way === 6 ? holds(after.cond, compare.a, compare.b, compare.test) : null;
+    if (typeof went === 'boolean' && after.where !== target.where) {
       f.aim.detours.push({
-        witness: { ...call, madeAt, compare }, branch: { where: after.where, cond: after.cond, taken: way === 4 },
+        witness: { ...call, madeAt, compare }, branch: { where: after.where, cond: after.cond, taken: !went },
         target, targetCompare, madeAt, depth: depth + 1, onto, root,
       });
       if (f.aim.detours.length > DETOURS) f.aim.detours.shift();
@@ -1229,6 +1239,11 @@ export function detoursOf(f, aim, theirs, call, bytesOf) {
   }
   if (!reached) return;
   const before = new Set(aim.madeAt ?? []), made = theirs.compares.map(compare => compare.pc);
+  if (!originIn(aim.compare)) {
+    const compares = aroundTarget(f, theirs.compares, reached.when, aim.branch.where, bytesOf);
+    detours(f, { target: aim.branch, targetCompare: aim.compare, compares, ran: theirs.ran, call: call_, madeAt: made, depth: aim.depth ?? 0, onto: aim.onto, root: aim.root ?? aim.witness, anyWay: true }, bytesOf);
+    return;
+  }
   const compares = theirs.compares.filter(compare => compare.when < reached.when && !before.has(compare.pc));
   detours(f, { target: aim.branch, targetCompare: aim.compare, compares, ran: theirs.ran, call: call_, madeAt: made, depth: aim.depth ?? 0, onto: aim.onto, root: aim.root ?? aim.witness }, bytesOf);
 }
@@ -1240,11 +1255,12 @@ export function detoursFrom(f, branch, witness, bytesOf) {
   if (witness.detoured || !witness.compares) return;
   witness.detoured = true;
   const { compare } = witness, places = compare.from.filter(origin => origin.kind === 1).map(origin => origin.where);
+  const anyWay = !originIn(compare);
   // the tests made for a branch of their own, before it: not those made for this one, as an `and` before its `cmp`
   const earlier = witness.compares.filter(other => other.when < compare.when && ![undefined, branch.where].includes(branchAfter(f, other.pc, bytesOf)?.where));
   const same = earlier.filter(other => other.from.some(origin => origin.kind === 1 && places.includes(origin.where))).at(-1);
-  const between = earlier.filter(other => !same || other.when > same.when).reverse();
-  detours(f, { target: branch, targetCompare: compare, compares: between, ran: witness.ran, call: witness, madeAt: witness.madeAt, depth: 0 }, bytesOf);
+  const compares = anyWay ? aroundTarget(f, witness.compares, compare.when, branch.where, bytesOf) : earlier.filter(other => !same || other.when > same.when).reverse();
+  detours(f, { target: branch, targetCompare: compare, compares, ran: witness.ran, call: witness, madeAt: witness.madeAt, depth: 0, anyWay }, bytesOf);
 }
 
 // A call aimed at one of a function's branches its calls haven't taken both ways: a call that made the comparison
@@ -1477,7 +1493,7 @@ export async function compareCalls({ original, twins, start, functions, options,
     since++;
     // now and then a call aimed at a branch way no call took yet, from the memory a call that reached it started from
     // or the call before it again, with a struct made up for it
-    const aim = retry ? { args: retry.args, changed: [...retry.base, ...made], witness: retry }
+    const aim = retry ? { args: retry.args, changed: [...retry.base, ...made], witness: retry, forAim: retry.forAim ?? null }
       : changing && options.aim !== false && f.aim.branches.length && !choose.below(3) ? aimed(f, choose, address => memories?.heldAt?.(address) ?? [], bytesOf) : null;
     if (aim) {
       mirror = Buffer.from(aim.witness.start);
@@ -1562,6 +1578,15 @@ export async function compareCalls({ original, twins, start, functions, options,
     // keeps each of them a fair sample of all such calls, by a chooser of its own, so the calls made are the same
     if (theirs.ended === 0 && options.aim !== false) noteAlongside(f.aim.alongside, theirs);
     if (aim?.branch && !aim.beneath && (theirs.ended === 0 || theirs.ended === 2) && bytesOf && f.span) detoursOf(f, aim, theirs, { start: Buffer.from(startedFrom), changed: changed.map(change => [...change]), args: [...args], top, spare, based }, bytesOf);
+    if (aim?.forAim && !aim.branch && theirs.ended === 0 && bytesOf && f.span) {
+      const ways = new Map(theirs.ran), { target, targetCompare, onto, root } = aim.forAim;
+      const reached = !((ways.get(target.where) ?? 0) & (target.taken ? 2 : 4)) && theirs.compares.findLast(compare => compare.pc === targetCompare.pc);
+      if (reached) {
+        const call_ = { start: Buffer.from(startedFrom), changed: changed.map(change => [...change]), args: [...args], top, spare, based, stores: theirs.stores, ran: theirs.ran, compares: theirs.compares, loads: theirs.loads, reads: theirs.reads };
+        const compares = aroundTarget(f, theirs.compares, reached.when, target.where, bytesOf);
+        detours(f, { target, targetCompare, compares, ran: theirs.ran, call: call_, madeAt: theirs.compares.map(compare => compare.pc), depth: aim.forAim.depth ?? 0, onto, root: root ?? aim.witness, anyWay: true }, bytesOf);
+      }
+    }
     if (aim?.beneath && theirs.ended === 0 && bytesOf && f.span) belowOf(f, aim, theirs, { start: Buffer.from(startedFrom), changed: changed.map(change => [...change]), args: [...args], top, spare, based }, choose, bytesOf);
     if (theirs.ended === 0 && changing && options.aim !== false && bytesOf && f.span) {
       let call = null;
@@ -1642,6 +1667,7 @@ export async function compareCalls({ original, twins, start, functions, options,
           again = {
             f, start: startedFrom, args, base: changed.filter(([address]) => address !== slot.address), slot, top, spare, based,
             avoid: new Set(theirs.reads.map(([address]) => address & ~3)), depth: (retry?.depth ?? 0) + 1, tries: 0,
+            forAim: retry?.forAim ?? (aim?.branch && !aim.beneath ? { target: aim.branch, targetCompare: aim.compare, madeAt: aim.madeAt, depth: aim.depth ?? 0, onto: aim.onto, root: aim.root ?? aim.witness } : null),
           };
           // what was changed for it led it to where a struct is made up for it now, so it isn't held against those values
           lost++;

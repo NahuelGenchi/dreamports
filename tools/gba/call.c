@@ -399,11 +399,13 @@ static void carry(uint32_t op, const uint32_t* was, uint32_t pc, int mine) {
 		if (from[rs].kind) {
 			o = from[rs];
 			stepped(&o, STEP_ADD, byRn);
-			if (also[rs].kind) { o2 = also[rs]; stepped(&o2, STEP_ADD, byRn); }
-			else if (from[rn].kind) {
+			if (from[rn].kind) {
 				o2 = from[rn];
 				if (sub) stepped(&o2, STEP_NEG, 0);
 				stepped(&o2, STEP_ADD, was[rs]);
+			} else if (also[rs].kind) {
+				o2 = also[rs];
+				stepped(&o2, STEP_ADD, byRn);
 			}
 		} else if (from[rn].kind) {
 			o = from[rn];
@@ -424,8 +426,8 @@ static void carry(uint32_t op, const uint32_t* was, uint32_t pc, int mine) {
 		struct origin o = { 0 }, o2 = { 0 };
 		if (from[rd].kind) {
 			o = from[rd]; stepped(&o, STEP_ADD, was[rs]);
-			if (also[rd].kind) { o2 = also[rd]; stepped(&o2, STEP_ADD, was[rs]); }
-			else if (from[rs].kind) { o2 = from[rs]; stepped(&o2, STEP_ADD, was[rd]); }
+			if (from[rs].kind) { o2 = from[rs]; stepped(&o2, STEP_ADD, was[rd]); }
+			else if (also[rd].kind) { o2 = also[rd]; stepped(&o2, STEP_ADD, was[rs]); }
 		} else if (from[rs].kind) {
 			o = from[rs]; stepped(&o, STEP_ADD, was[rd]);
 			if (also[rs].kind) { o2 = also[rs]; stepped(&o2, STEP_ADD, was[rd]); }
