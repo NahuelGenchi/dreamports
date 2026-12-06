@@ -188,41 +188,49 @@ static int test_path_allowlist(void) {
 }
 
 static int test_round_trip_and_privacy(const char *root) {
+  int rc = 1;
   char src_dir[1024], dst_dir[1024], arch1[1024], arch2[1024], err[256];
   snprintf(src_dir, sizeof src_dir, "%s/src_prof", root);
   snprintf(dst_dir, sizeof dst_dir, "%s/dst_prof", root);
   snprintf(arch1, sizeof arch1, "%s/out1.dpprofile", root);
   snprintf(arch2, sizeof arch2, "%s/out2.dpprofile", root);
 
-  dp_profile src, dst;
-  CHECK(dp_profile_init(&src, src_dir, 1, err, sizeof err), "init src profile");
-  src.settings.volume = 0.70f;
-  src.settings.muted = 1;
-  src.settings.integer_scale = 1;
-  snprintf(src.settings.theme, sizeof src.settings.theme, "dark");
-  CHECK(dp_profile_set_extra(&src.settings, "sonic-advance", "widescreen", 1), "set extra");
-  CHECK(dp_profile_save_settings(&src, err, sizeof err), "save src settings");
+  dp_profile *src = (dp_profile *)calloc(1u, sizeof *src);
+  dp_profile *dst = (dp_profile *)calloc(1u, sizeof *dst);
+  dp_controls_store *cs = (dp_controls_store *)calloc(1u, sizeof *cs);
+  dp_controls_store *dst_cs = (dp_controls_store *)calloc(1u, sizeof *dst_cs);
+  uint8_t *raw1 = NULL, *raw2 = NULL;
+  if (!src || !dst || !cs || !dst_cs) goto out;
 
-  dp_controls_store cs;
-  dp_controls_store_init(&cs);
+  if (!dp_profile_init(src, src_dir, 1, err, sizeof err)) goto out;
+  src->settings.volume = 0.70f;
+  src->settings.muted = 1;
+  src->settings.integer_scale = 1;
+  snprintf(src->settings.theme, sizeof src->settings.theme, "dark");
+  if (!dp_profile_set_extra(&src->settings, "sonic-advance", "widescreen", 1)) goto out;
+  if (!dp_profile_save_settings(src, err, sizeof err)) goto out;
+
+  dp_controls_store_init(cs);
   dp_console_controls cc;
-  dp_controls_resolve(&cs, "gba", "Game Boy Advance", NULL, 0u, &cc);
-  CHECK(dp_controls_rebind_key(&cs, &cc, 0u, DP_KEY_K, NULL, 0u), "rebind gba A");
-  CHECK(dp_controls_save(&cs, src.controls_path, err, sizeof err), "save src controls");
+  dp_controls_resolve(cs, "gba", "Game Boy Advance", NULL, 0u, &cc);
+  if (!dp_controls_rebind_key(cs, &cc, 0u, DP_KEY_K, NULL, 0u)) goto out;
+  if (!dp_controls_save(cs, src->controls_path, err, sizeof err)) goto out;
 
   dp_achievements_store ach;
-  dp_achievements_init(&ach, src.achievements_path);
-  CHECK(dp_achievements_merge_unlock(&ach, "sonic-advance", "first-ring", 1000LL, err, sizeof err) == 1, "ach 1");
-  CHECK(dp_achievements_merge_unlock(&ach, "ghosts-n-goblins", "stage-1", 2500LL, err, sizeof err) == 1, "ach 2");
+  dp_achievements_init(&ach, src->achievements_path);
+  if (dp_achievements_merge_unlock(&ach, "sonic-advance", "first-ring", 1000LL, err, sizeof err) != 1 ||
+      dp_achievements_merge_unlock(&ach, "ghosts-n-goblins", "stage-1", 2500LL, err, sizeof err) != 1) {
+    dp_achievements_free(&ach);
+    goto out;
+  }
   dp_achievements_free(&ach);
 
   char save1[DP_PROFILE_PATH_MAX + 64u], save2[DP_PROFILE_PATH_MAX + 64u];
-  CHECK(dp_profile_save_path(&src, "sonic-advance", save1, sizeof save1), "save1 path");
-  CHECK(dp_profile_save_path(&src, "ghosts-n-goblins", save2, sizeof save2), "save2 path");
+  if (!dp_profile_save_path(src, "sonic-advance", save1, sizeof save1) ||
+      !dp_profile_save_path(src, "ghosts-n-goblins", save2, sizeof save2)) goto out;
   const uint8_t sv1[] = { 0x53, 0x41, 0x56, 0x31, 0xAA, 0xBB };
   const uint8_t sv2[] = { 0x47, 0x4E, 0x47, 0x32 };
-  CHECK(write_bytes(save1, sv1, sizeof sv1), "write save1");
-  CHECK(write_bytes(save2, sv2, sizeof sv2), "write save2");
+  if (!write_bytes(save1, sv1, sizeof sv1) || !write_bytes(save2, sv2, sizeof sv2)) goto out;
 
   /* Sensitive / non-portable files that MUST NEVER appear in exported bytes */
   const char *secret_copies = "/home/alice/secret-rom.gba\tsonic\tsha1\n";
@@ -230,145 +238,167 @@ static int test_round_trip_and_privacy(const char *root) {
   const char *secret_tmp = "TEMP_SECRET_DATA";
   const char *secret_tok = "AUTH_SECRET_TOKEN_XYZ";
   char bak_p[DP_PROFILE_PATH_MAX + 64u], tmp_p[DP_PROFILE_PATH_MAX + 64u], tok_p[DP_PROFILE_PATH_MAX + 64u];
-  snprintf(bak_p, sizeof bak_p, "%s/sonic-advance.sav.bak", src.saves_dir);
-  snprintf(tmp_p, sizeof tmp_p, "%s.tmp", src.settings_path);
-  snprintf(tok_p, sizeof tok_p, "%s/token.txt", src.dir);
-  CHECK(write_bytes(src.copies_path, secret_copies, strlen(secret_copies)), "write copies.tsv");
-  CHECK(write_bytes(bak_p, secret_bak, strlen(secret_bak)), "write .sav.bak");
-  CHECK(write_bytes(tmp_p, secret_tmp, strlen(secret_tmp)), "write .tmp");
-  CHECK(write_bytes(tok_p, secret_tok, strlen(secret_tok)), "write token.txt");
+  snprintf(bak_p, sizeof bak_p, "%s/sonic-advance.sav.bak", src->saves_dir);
+  snprintf(tmp_p, sizeof tmp_p, "%s.tmp", src->settings_path);
+  snprintf(tok_p, sizeof tok_p, "%s/token.txt", src->dir);
+  if (!write_bytes(src->copies_path, secret_copies, strlen(secret_copies)) ||
+      !write_bytes(bak_p, secret_bak, strlen(secret_bak)) ||
+      !write_bytes(tmp_p, secret_tmp, strlen(secret_tmp)) ||
+      !write_bytes(tok_p, secret_tok, strlen(secret_tok))) goto out;
 
 #ifndef _WIN32
   char outside_p[1024], symlink_save[DP_PROFILE_PATH_MAX + 64u];
   snprintf(outside_p, sizeof outside_p, "%s/outside.bin", root);
-  snprintf(symlink_save, sizeof symlink_save, "%s/sym-escape.sav", src.saves_dir);
-  CHECK(write_bytes(outside_p, "OUTSIDE_SYMLINK_SECRET", 22u), "write outside target");
-  CHECK(symlink(outside_p, symlink_save) == 0, "create symlink inside src saves");
+  snprintf(symlink_save, sizeof symlink_save, "%s/sym-escape.sav", src->saves_dir);
+  if (!write_bytes(outside_p, "OUTSIDE_SYMLINK_SECRET", 22u) || symlink(outside_p, symlink_save) != 0) goto out;
 #endif
 
   uint32_t st_saves = 0u, st_ach = 0u;
-  dp_profile_archive_stats(&src, &st_saves, &st_ach);
-  CHECK(st_saves == 2u && st_ach == 2u, "archive stats counts only valid non-symlink saves & unlocks");
+  dp_profile_archive_stats(src, &st_saves, &st_ach);
+  if (st_saves != 2u || st_ach != 2u) goto out;
 
   dp_profile_archive_summary exp_sum;
-  CHECK(dp_profile_export(&src, arch1, &exp_sum, err, sizeof err), "export archive");
-  CHECK(exp_sum.save_count == 2u && exp_sum.achievement_count == 2u, "export summary counts");
-  CHECK(exp_sum.has_settings == 1 && exp_sum.has_controls == 1 && exp_sum.has_achievements == 1, "export flags");
+  if (!dp_profile_export(src, arch1, &exp_sum, err, sizeof err)) goto out;
+  if (exp_sum.save_count != 2u || exp_sum.achievement_count != 2u ||
+      exp_sum.has_settings != 1 || exp_sum.has_controls != 1 || exp_sum.has_achievements != 1) goto out;
 
 #ifndef _WIN32
   struct stat st;
-  CHECK(stat(arch1, &st) == 0 && (st.st_mode & 0777) == 0600, "exported file mode 0600");
+  if (stat(arch1, &st) != 0 || (st.st_mode & 0777) != 0600) goto out;
 #endif
 
-  uint8_t *raw1 = NULL;
-  size_t len1 = 0u;
-  CHECK(read_bytes(arch1, &raw1, &len1), "read arch1 bytes");
-  CHECK(!buf_contains_ascii(raw1, len1, "/home/alice/secret-rom.gba"), "copies path never exported");
-  CHECK(!buf_contains_ascii(raw1, len1, "copies.tsv"), "copies.tsv never exported");
-  CHECK(!buf_contains_ascii(raw1, len1, "OLD_BACKUP_SECRET"), "bak never exported");
-  CHECK(!buf_contains_ascii(raw1, len1, "TEMP_SECRET_DATA"), "tmp never exported");
-  CHECK(!buf_contains_ascii(raw1, len1, "AUTH_SECRET_TOKEN_XYZ"), "token never exported");
+  size_t len1 = 0u, len2 = 0u;
+  if (!read_bytes(arch1, &raw1, &len1)) goto out;
+  if (buf_contains_ascii(raw1, len1, "/home/alice/secret-rom.gba") ||
+      buf_contains_ascii(raw1, len1, "copies.tsv") ||
+      buf_contains_ascii(raw1, len1, "OLD_BACKUP_SECRET") ||
+      buf_contains_ascii(raw1, len1, "TEMP_SECRET_DATA") ||
+      buf_contains_ascii(raw1, len1, "AUTH_SECRET_TOKEN_XYZ")) goto out;
 #ifndef _WIN32
-  CHECK(!buf_contains_ascii(raw1, len1, "OUTSIDE_SYMLINK_SECRET"), "symlink content never exported");
-  CHECK(!buf_contains_ascii(raw1, len1, "sym-escape.sav"), "symlink filename never exported");
+  if (buf_contains_ascii(raw1, len1, "OUTSIDE_SYMLINK_SECRET") ||
+      buf_contains_ascii(raw1, len1, "sym-escape.sav")) goto out;
 #endif
 
-  CHECK(dp_profile_init(&dst, dst_dir, 0, err, sizeof err), "init dst descriptor");
+  if (!dp_profile_init(dst, dst_dir, 0, err, sizeof err)) goto out;
   dp_profile_archive_summary imp_sum;
-  CHECK(dp_profile_import(&dst, arch1, &imp_sum, err, sizeof err), "import into fresh profile");
-  CHECK(imp_sum.save_count == 2u && imp_sum.achievement_added == 2u && imp_sum.backup_count == 0u, "fresh import summary");
+  if (!dp_profile_import(dst, arch1, &imp_sum, err, sizeof err)) goto out;
+  if (imp_sum.save_count != 2u || imp_sum.achievement_added != 2u || imp_sum.backup_count != 0u) goto out;
 
-  FILE *no_copies = fopen(dst.copies_path, "rb");
-  CHECK(no_copies == NULL, "copies.tsv absent on fresh import");
+  FILE *no_copies = fopen(dst->copies_path, "rb");
+  if (no_copies != NULL) {
+    fclose(no_copies);
+    goto out;
+  }
 
-  CHECK(dp_profile_load_settings(&dst, err, sizeof err), "load dst settings");
-  CHECK(dst.settings.muted == 1 && dst.settings.integer_scale == 1, "imported audio/scale settings");
-  CHECK(strcmp(dst.settings.theme, "dark") == 0, "imported theme");
+  if (!dp_profile_load_settings(dst, err, sizeof err)) goto out;
+  if (dst->settings.muted != 1 || dst->settings.integer_scale != 1 || strcmp(dst->settings.theme, "dark") != 0) goto out;
   int ex_on = 0;
-  CHECK(dp_profile_get_extra(&dst.settings, "sonic-advance", "widescreen", &ex_on) && ex_on == 1, "imported extra");
+  if (!dp_profile_get_extra(&dst->settings, "sonic-advance", "widescreen", &ex_on) || ex_on != 1) goto out;
 
-  dp_controls_store dst_cs;
-  dp_controls_store_init(&dst_cs);
-  CHECK(dp_controls_load(&dst_cs, dst.controls_path, err, sizeof err), "load dst controls");
+  dp_controls_store_init(dst_cs);
+  if (!dp_controls_load(dst_cs, dst->controls_path, err, sizeof err)) goto out;
   dp_console_controls dst_cc;
-  dp_controls_resolve(&dst_cs, "gba", "Game Boy Advance", NULL, 0u, &dst_cc);
-  CHECK(dst_cc.buttons[0].key == DP_KEY_K, "imported control binding");
+  dp_controls_resolve(dst_cs, "gba", "Game Boy Advance", NULL, 0u, &dst_cc);
+  if (dst_cc.buttons[0].key != DP_KEY_K) goto out;
 
   dp_profile_archive_summary exp2;
-  CHECK(dp_profile_export(&dst, arch2, &exp2, err, sizeof err), "deterministic re-export");
-  uint8_t *raw2 = NULL;
-  size_t len2 = 0u;
-  CHECK(read_bytes(arch2, &raw2, &len2), "read arch2");
-  CHECK(len1 == len2 && memcmp(raw1, raw2, len1) == 0, "round-trip re-export is byte-identical");
+  if (!dp_profile_export(dst, arch2, &exp2, err, sizeof err)) goto out;
+  if (!read_bytes(arch2, &raw2, &len2)) goto out;
+  if (len1 != len2 || memcmp(raw1, raw2, len1) != 0) goto out;
 
+  rc = 0;
+out:
   free(raw1);
   free(raw2);
-  return 0;
+  free(dst_cs);
+  free(cs);
+  free(dst);
+  free(src);
+  if (rc != 0) fprintf(stderr, "FAIL in test_round_trip_and_privacy\n");
+  return rc;
 }
 
 static int test_non_destructive_merge(const char *root) {
+  int rc = 1;
   char arch[1024], merge_dir[1024], err[256];
   snprintf(arch, sizeof arch, "%s/out1.dpprofile", root);
   snprintf(merge_dir, sizeof merge_dir, "%s/merge_prof", root);
 
-  dp_profile mp;
-  CHECK(dp_profile_init(&mp, merge_dir, 1, err, sizeof err), "init merge prof");
+  dp_profile *mp = (dp_profile *)calloc(1u, sizeof *mp);
+  uint8_t *buf = NULL;
+  if (!mp) goto out;
+  if (!dp_profile_init(mp, merge_dir, 1, err, sizeof err)) goto out;
   const char *local_copies = "/home/bob/bob.gba\tsonic\tabcd\n";
-  CHECK(write_bytes(mp.copies_path, local_copies, strlen(local_copies)), "seed local copies.tsv");
+  if (!write_bytes(mp->copies_path, local_copies, strlen(local_copies))) goto out;
 
   char s1[DP_PROFILE_PATH_MAX + 64u], s2[DP_PROFILE_PATH_MAX + 64u], s3[DP_PROFILE_PATH_MAX + 64u];
   char s1_bak[DP_PROFILE_PATH_MAX + 80u], s2_bak[DP_PROFILE_PATH_MAX + 80u];
-  CHECK(dp_profile_save_path(&mp, "sonic-advance", s1, sizeof s1), "s1");
-  CHECK(dp_profile_save_path(&mp, "ghosts-n-goblins", s2, sizeof s2), "s2");
-  CHECK(dp_profile_save_path(&mp, "local-only", s3, sizeof s3), "s3");
+  if (!dp_profile_save_path(mp, "sonic-advance", s1, sizeof s1) ||
+      !dp_profile_save_path(mp, "ghosts-n-goblins", s2, sizeof s2) ||
+      !dp_profile_save_path(mp, "local-only", s3, sizeof s3)) goto out;
   snprintf(s1_bak, sizeof s1_bak, "%s.bak", s1);
   snprintf(s2_bak, sizeof s2_bak, "%s.bak", s2);
 
   const uint8_t local_sv1[] = { 0x99, 0x88, 0x77 };
   const uint8_t same_sv2[] = { 0x47, 0x4E, 0x47, 0x32 };
   const uint8_t local_only[] = { 0x01, 0x02 };
-  CHECK(write_bytes(s1, local_sv1, sizeof local_sv1), "write different local save");
-  CHECK(write_bytes(s2, same_sv2, sizeof same_sv2), "write identical local save");
-  CHECK(write_bytes(s3, local_only, sizeof local_only), "write local-only save");
+  if (!write_bytes(s1, local_sv1, sizeof local_sv1) ||
+      !write_bytes(s2, same_sv2, sizeof same_sv2) ||
+      !write_bytes(s3, local_only, sizeof local_only)) goto out;
 
   dp_achievements_store ach;
-  dp_achievements_init(&ach, mp.achievements_path);
+  dp_achievements_init(&ach, mp->achievements_path);
   /* Later timestamp (2000) for first-ring should be updated to imported earlier timestamp (1000). */
-  CHECK(dp_achievements_merge_unlock(&ach, "sonic-advance", "first-ring", 2000LL, err, sizeof err) == 1, "local ring");
-  CHECK(dp_achievements_merge_unlock(&ach, "sonic-advance", "local-trophy", 1500LL, err, sizeof err) == 1, "local only");
+  if (dp_achievements_merge_unlock(&ach, "sonic-advance", "first-ring", 2000LL, err, sizeof err) != 1 ||
+      dp_achievements_merge_unlock(&ach, "sonic-advance", "local-trophy", 1500LL, err, sizeof err) != 1) {
+    dp_achievements_free(&ach);
+    goto out;
+  }
   dp_achievements_free(&ach);
 
   dp_profile_archive_summary sum;
-  CHECK(dp_profile_import(&mp, arch, &sum, err, sizeof err), "merge import");
-  CHECK(sum.backup_count == 1u, "exactly one displaced save backed up");
-  CHECK(sum.achievement_added == 2u, "1 new + 1 earlier-timestamp improvement merged");
+  if (!dp_profile_import(mp, arch, &sum, err, sizeof err)) goto out;
+  if (sum.backup_count != 1u || sum.achievement_added != 2u) goto out;
 
-  uint8_t *buf = NULL;
   size_t blen = 0u;
-  CHECK(read_bytes(mp.copies_path, &buf, &blen) && blen == strlen(local_copies) &&
-        memcmp(buf, local_copies, blen) == 0, "local copies.tsv completely untouched");
-  free(buf);
+  if (!read_bytes(mp->copies_path, &buf, &blen) || blen != strlen(local_copies) ||
+      memcmp(buf, local_copies, blen) != 0) goto out;
+  free(buf); buf = NULL;
 
-  CHECK(read_bytes(s1_bak, &buf, &blen) && blen == sizeof local_sv1 &&
-        memcmp(buf, local_sv1, blen) == 0, "displaced local save preserved in .sav.bak");
-  free(buf);
+  if (!read_bytes(s1_bak, &buf, &blen) || blen != sizeof local_sv1 ||
+      memcmp(buf, local_sv1, blen) != 0) goto out;
+  free(buf); buf = NULL;
 
   FILE *f_no_bak = fopen(s2_bak, "rb");
-  CHECK(f_no_bak == NULL, "identical save creates no .bak");
+  if (f_no_bak != NULL) {
+    fclose(f_no_bak);
+    goto out;
+  }
 
-  CHECK(read_bytes(s3, &buf, &blen) && blen == sizeof local_only &&
-        memcmp(buf, local_only, blen) == 0, "local-only save preserved");
-  free(buf);
+  if (!read_bytes(s3, &buf, &blen) || blen != sizeof local_only ||
+      memcmp(buf, local_only, blen) != 0) goto out;
+  free(buf); buf = NULL;
 
   dp_achievements_store merged_ach;
-  dp_achievements_init(&merged_ach, mp.achievements_path);
-  CHECK(dp_achievements_load(&merged_ach, mp.achievements_path, err, sizeof err), "reload merged achievements");
+  dp_achievements_init(&merged_ach, mp->achievements_path);
+  if (!dp_achievements_load(&merged_ach, mp->achievements_path, err, sizeof err)) {
+    dp_achievements_free(&merged_ach);
+    goto out;
+  }
   int64_t ts = 0;
-  CHECK(dp_achievements_earned_at(&merged_ach, "sonic-advance", "first-ring", &ts) && ts == 1000LL, "earliest ts wins");
-  CHECK(dp_achievements_earned_at(&merged_ach, "sonic-advance", "local-trophy", &ts) && ts == 1500LL, "local trophy kept");
-  CHECK(dp_achievements_earned_at(&merged_ach, "ghosts-n-goblins", "stage-1", &ts) && ts == 2500LL, "imported trophy added");
+  if (!dp_achievements_earned_at(&merged_ach, "sonic-advance", "first-ring", &ts) || ts != 1000LL ||
+      !dp_achievements_earned_at(&merged_ach, "sonic-advance", "local-trophy", &ts) || ts != 1500LL ||
+      !dp_achievements_earned_at(&merged_ach, "ghosts-n-goblins", "stage-1", &ts) || ts != 2500LL) {
+    dp_achievements_free(&merged_ach);
+    goto out;
+  }
   dp_achievements_free(&merged_ach);
-  return 0;
+  rc = 0;
+out:
+  free(buf);
+  free(mp);
+  if (rc != 0) fprintf(stderr, "FAIL in test_non_destructive_merge\n");
+  return rc;
 }
 
 static int check_sentinel_untouched(const char *set_p, const char *sav_p) {
@@ -384,45 +414,47 @@ static int check_sentinel_untouched(const char *set_p, const char *sav_p) {
 }
 
 static int test_adversarial_validation(const char *root) {
+  int rc = 1;
   char arch[1024], adv_dir[1024], bad[1024], err[256];
   snprintf(arch, sizeof arch, "%s/out1.dpprofile", root);
   snprintf(adv_dir, sizeof adv_dir, "%s/adv_prof", root);
   snprintf(bad, sizeof bad, "%s/bad.dpprofile", root);
 
-  dp_profile adv;
-  CHECK(dp_profile_init(&adv, adv_dir, 1, err, sizeof err), "init adv profile");
-  char sent_sav[DP_PROFILE_PATH_MAX + 64u];
-  CHECK(dp_profile_save_path(&adv, "sonic-advance", sent_sav, sizeof sent_sav), "sent sav path");
-  CHECK(write_bytes(adv.settings_path, "dp-settings-v1\nvolume\t0.5\n", 26u), "seed sentinel settings");
-  CHECK(write_bytes(sent_sav, "SENTINEL", 8u), "seed sentinel save");
-
+  dp_profile *adv = (dp_profile *)calloc(1u, sizeof *adv);
   uint8_t *valid = NULL;
+  if (!adv) goto out;
+  if (!dp_profile_init(adv, adv_dir, 1, err, sizeof err)) goto out;
+  char sent_sav[DP_PROFILE_PATH_MAX + 64u];
+  if (!dp_profile_save_path(adv, "sonic-advance", sent_sav, sizeof sent_sav)) goto out;
+  if (!write_bytes(adv->settings_path, "dp-settings-v1\nvolume\t0.5\n", 26u) ||
+      !write_bytes(sent_sav, "SENTINEL", 8u)) goto out;
+
   size_t vlen = 0u;
-  CHECK(read_bytes(arch, &valid, &vlen) && vlen > 64u, "read valid archive");
+  if (!read_bytes(arch, &valid, &vlen) || vlen <= 64u) goto out;
 
   /* 1. Truncated */
-  CHECK(write_bytes(bad, valid, vlen - 1u), "write truncated");
-  CHECK(!dp_profile_import(&adv, bad, NULL, err, sizeof err), "reject truncated");
-  CHECK(check_sentinel_untouched(adv.settings_path, sent_sav) == 0, "sentinel after truncated");
+  if (!write_bytes(bad, valid, vlen - 1u) ||
+      dp_profile_import(adv, bad, NULL, err, sizeof err) ||
+      check_sentinel_untouched(adv->settings_path, sent_sav) != 0) goto out;
 
   /* 2. Flipped byte -> SHA-1 mismatch */
   valid[20] ^= 0xFFu;
-  CHECK(write_bytes(bad, valid, vlen), "write tampered byte");
+  if (!write_bytes(bad, valid, vlen)) goto out;
   valid[20] ^= 0xFFu;
-  CHECK(!dp_profile_import(&adv, bad, NULL, err, sizeof err), "reject checksum mismatch");
-  CHECK(check_sentinel_untouched(adv.settings_path, sent_sav) == 0, "sentinel after checksum mismatch");
+  if (dp_profile_import(adv, bad, NULL, err, sizeof err) ||
+      check_sentinel_untouched(adv->settings_path, sent_sav) != 0) goto out;
 
   /* 3. Bad magic, bad version, oversized claim */
   const uint8_t dummy[] = { 1, 2, 3 };
   raw_entry_spec good_ent = { (const uint8_t *)"saves/a.sav", 11u, dummy, 3u, 0u };
-  CHECK(write_synthetic_archive(bad, "EVILPROF", 1u, 1u, &good_ent, 1u, 0), "bad magic");
-  CHECK(!dp_profile_import(&adv, bad, NULL, err, sizeof err), "reject bad magic");
-  CHECK(write_synthetic_archive(bad, DP_PROFILE_ARCHIVE_MAGIC, 99u, 1u, &good_ent, 1u, 0), "bad version");
-  CHECK(!dp_profile_import(&adv, bad, NULL, err, sizeof err), "reject bad version");
+  if (!write_synthetic_archive(bad, "EVILPROF", 1u, 1u, &good_ent, 1u, 0) ||
+      dp_profile_import(adv, bad, NULL, err, sizeof err)) goto out;
+  if (!write_synthetic_archive(bad, DP_PROFILE_ARCHIVE_MAGIC, 99u, 1u, &good_ent, 1u, 0) ||
+      dp_profile_import(adv, bad, NULL, err, sizeof err)) goto out;
 
   raw_entry_spec oversized = { (const uint8_t *)"saves/a.sav", 11u, dummy, 3u, 32u * 1024u * 1024u };
-  CHECK(write_synthetic_archive(bad, DP_PROFILE_ARCHIVE_MAGIC, 1u, 1u, &oversized, 1u, 0), "oversized claim");
-  CHECK(!dp_profile_import(&adv, bad, NULL, err, sizeof err), "reject oversized claim");
+  if (!write_synthetic_archive(bad, DP_PROFILE_ARCHIVE_MAGIC, 1u, 1u, &oversized, 1u, 0) ||
+      dp_profile_import(adv, bad, NULL, err, sizeof err)) goto out;
 
   /* 4. Traversal, disallowed paths, NUL in path, duplicate entry, trailing garbage */
   const char *bad_paths[] = {
@@ -434,22 +466,22 @@ static int test_adversarial_validation(const char *root) {
   };
   for (size_t i = 0u; i < sizeof bad_paths / sizeof bad_paths[0]; i++) {
     raw_entry_spec sp = { (const uint8_t *)bad_paths[i], strlen(bad_paths[i]), dummy, 3u, 0u };
-    CHECK(write_synthetic_archive(bad, DP_PROFILE_ARCHIVE_MAGIC, 1u, 1u, &sp, 1u, 0), "write evil path");
-    CHECK(!dp_profile_import(&adv, bad, NULL, err, sizeof err), "reject disallowed path");
-    CHECK(check_sentinel_untouched(adv.settings_path, sent_sav) == 0, "sentinel untouched after bad path");
+    if (!write_synthetic_archive(bad, DP_PROFILE_ARCHIVE_MAGIC, 1u, 1u, &sp, 1u, 0) ||
+        dp_profile_import(adv, bad, NULL, err, sizeof err) ||
+        check_sentinel_untouched(adv->settings_path, sent_sav) != 0) goto out;
   }
 
   const uint8_t nul_path[] = { 's','a','v','e','s','/','a','\0','b','.','s','a','v' };
   raw_entry_spec nul_sp = { nul_path, sizeof nul_path, dummy, 3u, 0u };
-  CHECK(write_synthetic_archive(bad, DP_PROFILE_ARCHIVE_MAGIC, 1u, 1u, &nul_sp, 1u, 0), "write NUL path");
-  CHECK(!dp_profile_import(&adv, bad, NULL, err, sizeof err), "reject NUL in path");
+  if (!write_synthetic_archive(bad, DP_PROFILE_ARCHIVE_MAGIC, 1u, 1u, &nul_sp, 1u, 0) ||
+      dp_profile_import(adv, bad, NULL, err, sizeof err)) goto out;
 
   raw_entry_spec dup_sp[2] = { good_ent, good_ent };
-  CHECK(write_synthetic_archive(bad, DP_PROFILE_ARCHIVE_MAGIC, 1u, 2u, dup_sp, 2u, 0), "write duplicate");
-  CHECK(!dp_profile_import(&adv, bad, NULL, err, sizeof err), "reject duplicate entries");
+  if (!write_synthetic_archive(bad, DP_PROFILE_ARCHIVE_MAGIC, 1u, 2u, dup_sp, 2u, 0) ||
+      dp_profile_import(adv, bad, NULL, err, sizeof err)) goto out;
 
-  CHECK(write_synthetic_archive(bad, DP_PROFILE_ARCHIVE_MAGIC, 1u, 1u, &good_ent, 1u, 1), "write trailing byte");
-  CHECK(!dp_profile_import(&adv, bad, NULL, err, sizeof err), "reject trailing bytes");
+  if (!write_synthetic_archive(bad, DP_PROFILE_ARCHIVE_MAGIC, 1u, 1u, &good_ent, 1u, 1) ||
+      dp_profile_import(adv, bad, NULL, err, sizeof err)) goto out;
 
   /* 5. Corrupt settings or achievements payload rejected pre-flight */
   const char *bad_ach = "{\"game\":\"BAD_ID\",\"id\":\"a\",\"timestamp\":1}\n";
@@ -457,28 +489,33 @@ static int test_adversarial_validation(const char *root) {
     { (const uint8_t *)"achievements.jsonl", 18u, (const uint8_t *)bad_ach, strlen(bad_ach), 0u },
     { (const uint8_t *)"saves/sonic-advance.sav", 23u, (const uint8_t *)"NEW_BAD", 7u, 0u }
   };
-  CHECK(write_synthetic_archive(bad, DP_PROFILE_ARCHIVE_MAGIC, 1u, 2u, bad_ach_pair, 2u, 0), "write bad ach pair");
-  CHECK(!dp_profile_import(&adv, bad, NULL, err, sizeof err), "reject corrupt achievements before saving");
-  CHECK(check_sentinel_untouched(adv.settings_path, sent_sav) == 0, "atomic pre-flight keeps saves untouched");
+  if (!write_synthetic_archive(bad, DP_PROFILE_ARCHIVE_MAGIC, 1u, 2u, bad_ach_pair, 2u, 0) ||
+      dp_profile_import(adv, bad, NULL, err, sizeof err) ||
+      check_sentinel_untouched(adv->settings_path, sent_sav) != 0) goto out;
 
 #ifndef _WIN32
   char ext_target[1024], sym_dst[DP_PROFILE_PATH_MAX + 64u];
   snprintf(ext_target, sizeof ext_target, "%s/ext_target.bin", root);
-  snprintf(sym_dst, sizeof sym_dst, "%s/symtest.sav", adv.saves_dir);
-  CHECK(write_bytes(ext_target, "KEEP_EXT", 8u), "seed ext target");
-  CHECK(symlink(ext_target, sym_dst) == 0, "create dst symlink");
+  snprintf(sym_dst, sizeof sym_dst, "%s/symtest.sav", adv->saves_dir);
+  if (!write_bytes(ext_target, "KEEP_EXT", 8u) || symlink(ext_target, sym_dst) != 0) goto out;
   raw_entry_spec sym_ent = { (const uint8_t *)"saves/symtest.sav", 17u, (const uint8_t *)"PWND", 4u, 0u };
-  CHECK(write_synthetic_archive(bad, DP_PROFILE_ARCHIVE_MAGIC, 1u, 1u, &sym_ent, 1u, 0), "write sym test arch");
-  CHECK(!dp_profile_import(&adv, bad, NULL, err, sizeof err), "refuse symlink overwrite");
+  if (!write_synthetic_archive(bad, DP_PROFILE_ARCHIVE_MAGIC, 1u, 1u, &sym_ent, 1u, 0) ||
+      dp_profile_import(adv, bad, NULL, err, sizeof err)) goto out;
   uint8_t *ebuf = NULL;
   size_t elen = 0u;
-  CHECK(read_bytes(ext_target, &ebuf, &elen) && elen == 8u && memcmp(ebuf, "KEEP_EXT", 8u) == 0,
-        "symlink target untouched");
+  if (!read_bytes(ext_target, &ebuf, &elen) || elen != 8u || memcmp(ebuf, "KEEP_EXT", 8u) != 0) {
+    free(ebuf);
+    goto out;
+  }
   free(ebuf);
 #endif
 
+  rc = 0;
+out:
   free(valid);
-  return 0;
+  free(adv);
+  if (rc != 0) fprintf(stderr, "FAIL in test_adversarial_validation\n");
+  return rc;
 }
 
 static int test_settings_ui(void) {

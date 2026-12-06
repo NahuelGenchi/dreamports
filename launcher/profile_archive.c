@@ -841,35 +841,39 @@ int dp_profile_import(
   }
 
   /* Stage 1: Complete read and strict pre-flight validation BEFORE touching profile/. */
+  int ok = 0;
   uint8_t *buf = NULL;
   size_t total_len = 0u;
-  if (!read_entire_archive(archive_path, &buf, &total_len, err, err_size)) return 0;
+  archive_entry *entries = NULL;
+  dp_profile_settings *parsed_settings = NULL;
+  dp_controls_store *parsed_controls = NULL;
+  dp_profile *tmp_prof = NULL;
+  dp_achievements_store local_ach;
+  int local_ach_init = 0;
+
+  if (!read_entire_archive(archive_path, &buf, &total_len, err, err_size)) goto cleanup;
 
   if (memcmp(buf, DP_PROFILE_ARCHIVE_MAGIC, 8u) != 0) {
-    free(buf);
     set_err(err, err_size, "Not a valid Dreamports profile archive.");
-    return 0;
+    goto cleanup;
   }
   uint32_t version = get32be(buf + 8u);
   if (version != DP_PROFILE_ARCHIVE_VERSION) {
-    free(buf);
     set_err(err, err_size, "Unsupported profile archive version.");
-    return 0;
+    goto cleanup;
   }
   uint32_t entry_count = get32be(buf + 12u);
   if (entry_count > DP_PROFILE_ARCHIVE_MAX_ENTRIES) {
-    free(buf);
     set_err(err, err_size, "Profile archive has too many entries.");
-    return 0;
+    goto cleanup;
   }
 
   size_t payload_end = total_len - DP_ARCHIVE_SHA1_BYTES;
   for (size_t i = 0u; i < DP_ARCHIVE_SHA1_BYTES; i++) {
     uint8_t c = buf[payload_end + i];
     if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) {
-      free(buf);
       set_err(err, err_size, "Profile archive integrity trailer is invalid.");
-      return 0;
+      goto cleanup;
     }
   }
   dp_sha1_ctx sha;
@@ -878,19 +882,15 @@ int dp_profile_import(
   char actual_hex[41];
   dp_sha1_final_hex(&sha, actual_hex);
   if (memcmp(actual_hex, buf + payload_end, DP_ARCHIVE_SHA1_BYTES) != 0) {
-    free(buf);
     set_err(err, err_size, "Profile archive is damaged or failed checksum verification.");
-    return 0;
+    goto cleanup;
   }
 
-  archive_entry *entries = NULL;
-  dp_controls_store *parsed_controls = NULL;
   if (entry_count > 0u) {
     entries = (archive_entry *)calloc(entry_count, sizeof *entries);
     if (!entries) {
-      free(buf);
       set_err(err, err_size, "Out of memory parsing profile archive.");
-      return 0;
+      goto cleanup;
     }
   }
 
@@ -901,31 +901,23 @@ int dp_profile_import(
 
   for (uint32_t i = 0u; i < entry_count; i++) {
     if (payload_end - pos < 6u) {
-      free(entries);
-      free(buf);
       set_err(err, err_size, "Profile archive entry header is truncated.");
-      return 0;
+      goto cleanup;
     }
     uint16_t plen = get16be(buf + pos);
     uint32_t dlen = get32be(buf + pos + 2u);
     pos += 6u;
     if (plen == 0u || plen > DP_ARCHIVE_PATH_LEN_MAX || dlen > DP_PROFILE_ARCHIVE_MAX_ENTRY_BYTES) {
-      free(entries);
-      free(buf);
       set_err(err, err_size, "Profile archive entry size or path length is invalid.");
-      return 0;
+      goto cleanup;
     }
     if (payload_end - pos < (size_t)plen || (payload_end - pos - (size_t)plen) < (size_t)dlen) {
-      free(entries);
-      free(buf);
       set_err(err, err_size, "Profile archive entry data is truncated.");
-      return 0;
+      goto cleanup;
     }
     if (memchr(buf + pos, '\0', plen) != NULL) {
-      free(entries);
-      free(buf);
       set_err(err, err_size, "Profile archive contains an unsafe filename.");
-      return 0;
+      goto cleanup;
     }
 
     archive_entry *e = &entries[i];
@@ -937,17 +929,13 @@ int dp_profile_import(
     pos += (size_t)plen + (size_t)dlen;
 
     if (!dp_profile_archive_path_valid(e->path)) {
-      free(entries);
-      free(buf);
       set_err(err, err_size, "Profile archive contains a disallowed file path.");
-      return 0;
+      goto cleanup;
     }
     for (uint32_t prev = 0u; prev < i; prev++) {
       if (strcmp(entries[prev].path, e->path) == 0) {
-        free(entries);
-        free(buf);
         set_err(err, err_size, "Profile archive contains duplicate entry paths.");
-        return 0;
+        goto cleanup;
       }
     }
 
@@ -957,35 +945,30 @@ int dp_profile_import(
   }
 
   if (pos != payload_end) {
-    free(entries);
-    free(buf);
     set_err(err, err_size, "Profile archive has trailing unexpected bytes.");
-    return 0;
+    goto cleanup;
   }
 
-  dp_profile_settings parsed_settings;
   if (settings_entry) {
-    if (!dp_profile_parse_settings_text(&parsed_settings, (const char *)settings_entry->view_data, settings_entry->data_len)) {
-      free(entries);
-      free(buf);
+    parsed_settings = (dp_profile_settings *)calloc(1u, sizeof *parsed_settings);
+    if (!parsed_settings) {
+      set_err(err, err_size, "Out of memory validating settings.");
+      goto cleanup;
+    }
+    if (!dp_profile_parse_settings_text(parsed_settings, (const char *)settings_entry->view_data, settings_entry->data_len)) {
       set_err(err, err_size, "Imported settings.tsv payload is invalid.");
-      return 0;
+      goto cleanup;
     }
   }
   if (controls_entry) {
     parsed_controls = (dp_controls_store *)calloc(1u, sizeof *parsed_controls);
     if (!parsed_controls) {
-      free(entries);
-      free(buf);
       set_err(err, err_size, "Out of memory validating controls.");
-      return 0;
+      goto cleanup;
     }
     if (!dp_controls_parse_text(parsed_controls, (const char *)controls_entry->view_data, controls_entry->data_len)) {
-      free(parsed_controls);
-      free(entries);
-      free(buf);
       set_err(err, err_size, "Imported controls.tsv payload is invalid.");
-      return 0;
+      goto cleanup;
     }
   }
 
@@ -995,10 +978,7 @@ int dp_profile_import(
 
   if (ach_entry) {
     if (!validate_achievements_payload(ach_entry->view_data, ach_entry->data_len, &sum.achievement_count, err, err_size)) {
-      free(parsed_controls);
-      free(entries);
-      free(buf);
-      return 0;
+      goto cleanup;
     }
     sum.has_achievements = 1;
   }
@@ -1009,10 +989,7 @@ int dp_profile_import(
       (settings_entry && !target_file_safe_for_write(profile->settings_path, err, err_size)) ||
       (controls_entry && !target_file_safe_for_write(profile->controls_path, err, err_size)) ||
       (ach_entry && !target_file_safe_for_write(profile->achievements_path, err, err_size))) {
-    free(parsed_controls);
-    free(entries);
-    free(buf);
-    return 0;
+    goto cleanup;
   }
 
   for (uint32_t i = 0u; i < entry_count; i++) {
@@ -1027,28 +1004,17 @@ int dp_profile_import(
 #endif
     if (snprintf(dst, sizeof dst, "%s%c%s", profile->saves_dir, sep, e->path + 6) >= (int)sizeof dst ||
         snprintf(bak, sizeof bak, "%s.bak", dst) >= (int)sizeof bak) {
-      free(parsed_controls);
-      free(entries);
-      free(buf);
       set_err(err, err_size, "Destination save path is too long.");
-      return 0;
+      goto cleanup;
     }
     if (!target_file_safe_for_write(dst, err, err_size) ||
         !target_file_safe_for_write(bak, err, err_size)) {
-      free(parsed_controls);
-      free(entries);
-      free(buf);
-      return 0;
+      goto cleanup;
     }
   }
 
   /* Stage 2: Pre-flight passed cleanly; create profile folders and apply non-destructively. */
-  if (!dp_profile_ensure_dirs(profile->dir, err, err_size)) {
-    free(parsed_controls);
-    free(entries);
-    free(buf);
-    return 0;
-  }
+  if (!dp_profile_ensure_dirs(profile->dir, err, err_size)) goto cleanup;
 
   for (uint32_t i = 0u; i < entry_count; i++) {
     const archive_entry *e = &entries[i];
@@ -1062,52 +1028,30 @@ int dp_profile_import(
 #endif
     if (snprintf(dst, sizeof dst, "%s%c%s", profile->saves_dir, sep, e->path + 6) >= (int)sizeof dst ||
         snprintf(bak, sizeof bak, "%s.bak", dst) >= (int)sizeof bak) {
-      free(parsed_controls);
-      free(entries);
-      free(buf);
       set_err(err, err_size, "Destination save path is too long.");
-      return 0;
+      goto cleanup;
     }
 
     int exists = 0;
     int equal = 0;
     if (!files_equal_bytes(dst, e->view_data, e->data_len, &exists, &equal)) {
-      free(parsed_controls);
-      free(entries);
-      free(buf);
       set_err(err, err_size, "Can't inspect existing local save file.");
-      return 0;
+      goto cleanup;
     }
     if (exists && !equal) {
-      if (!backup_existing_file(dst, bak, err, err_size)) {
-        free(parsed_controls);
-        free(entries);
-        free(buf);
-        return 0;
-      }
+      if (!backup_existing_file(dst, bak, err, err_size)) goto cleanup;
       sum.backup_count++;
     }
     if (!exists || !equal) {
-      if (!write_file_atomic_mode0600(dst, e->view_data, e->data_len, err, err_size)) {
-        free(parsed_controls);
-        free(entries);
-        free(buf);
-        return 0;
-      }
+      if (!write_file_atomic_mode0600(dst, e->view_data, e->data_len, err, err_size)) goto cleanup;
     }
     sum.save_count++;
   }
 
   if (ach_entry && ach_entry->data_len > 0u) {
-    dp_achievements_store local_ach;
     dp_achievements_init(&local_ach, profile->achievements_path);
-    if (!dp_achievements_load(&local_ach, profile->achievements_path, err, err_size)) {
-      dp_achievements_free(&local_ach);
-      free(parsed_controls);
-      free(entries);
-      free(buf);
-      return 0;
-    }
+    local_ach_init = 1;
+    if (!dp_achievements_load(&local_ach, profile->achievements_path, err, err_size)) goto cleanup;
     const char *text = (const char *)ach_entry->view_data;
     size_t apos = 0u;
     while (apos < (size_t)ach_entry->data_len) {
@@ -1123,49 +1067,43 @@ int dp_profile_import(
         int64_t ts = 0;
         if (dp_achievements_parse_line(line, gid, sizeof gid, aid, sizeof aid, &ts)) {
           int mres = dp_achievements_merge_unlock(&local_ach, gid, aid, ts, err, err_size);
-          if (mres < 0) {
-            dp_achievements_free(&local_ach);
-            free(parsed_controls);
-            free(entries);
-            free(buf);
-            return 0;
-          }
+          if (mres < 0) goto cleanup;
           if (mres > 0) sum.achievement_added++;
         }
       }
       apos = nl ? (size_t)(nl - text) + 1u : (size_t)ach_entry->data_len;
     }
     chmod_0600_if_posix(profile->achievements_path);
-    dp_achievements_free(&local_ach);
   }
 
-  if (settings_entry) {
-    dp_profile tmp_prof = *profile;
-    tmp_prof.settings = parsed_settings;
-    if (!dp_profile_save_settings(&tmp_prof, err, err_size)) {
-      free(parsed_controls);
-      free(entries);
-      free(buf);
-      return 0;
+  if (settings_entry && parsed_settings) {
+    tmp_prof = (dp_profile *)malloc(sizeof *tmp_prof);
+    if (!tmp_prof) {
+      set_err(err, err_size, "Out of memory saving settings.");
+      goto cleanup;
     }
+    *tmp_prof = *profile;
+    tmp_prof->settings = *parsed_settings;
+    if (!dp_profile_save_settings(tmp_prof, err, err_size)) goto cleanup;
     chmod_0600_if_posix(profile->settings_path);
     sum.has_settings = 1;
   }
 
   if (controls_entry && parsed_controls) {
-    if (!dp_controls_save(parsed_controls, profile->controls_path, err, err_size)) {
-      free(parsed_controls);
-      free(entries);
-      free(buf);
-      return 0;
-    }
+    if (!dp_controls_save(parsed_controls, profile->controls_path, err, err_size)) goto cleanup;
     chmod_0600_if_posix(profile->controls_path);
     sum.has_controls = 1;
   }
 
+  if (out_summary) *out_summary = sum;
+  ok = 1;
+
+cleanup:
+  if (local_ach_init) dp_achievements_free(&local_ach);
+  free(tmp_prof);
   free(parsed_controls);
+  free(parsed_settings);
   free(entries);
   free(buf);
-  if (out_summary) *out_summary = sum;
-  return 1;
+  return ok;
 }
