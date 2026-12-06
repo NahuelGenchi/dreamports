@@ -78,6 +78,9 @@ struct dp_host {
   dp_audio audio_ring;
   int audio_ready;
 
+  dp_system_theme system_theme;
+  uint32_t clear_rgba;
+
   uint32_t prev_ui_keys;
   int prev_mouse_down;
   int prev_guide_down;
@@ -228,6 +231,15 @@ static void init_button_map(dp_host *host, const dp_host_config *config) {
   }
 }
 
+static dp_system_theme dp_sys_theme_from_sdl(SDL_SystemTheme theme) {
+  switch (theme) {
+    case SDL_SYSTEM_THEME_LIGHT: return DP_SYSTEM_THEME_LIGHT;
+    case SDL_SYSTEM_THEME_DARK: return DP_SYSTEM_THEME_DARK;
+    case SDL_SYSTEM_THEME_UNKNOWN:
+    default: return DP_SYSTEM_THEME_UNKNOWN;
+  }
+}
+
 static void open_first_gamepad(dp_host *host) {
   if (host->gamepad) return;
   int count = 0;
@@ -324,6 +336,8 @@ dp_host *dp_host_open(const dp_host_config *config, char *error_buf, size_t erro
   host->touch_y = config->touch_y;
   host->touch_w = config->touch_w > 0 ? config->touch_w : config->screen_width;
   host->touch_h = config->touch_h > 0 ? config->touch_h : config->screen_height;
+  host->system_theme = dp_sys_theme_from_sdl(SDL_GetSystemTheme());
+  host->clear_rgba = config->clear_rgba ? config->clear_rgba : 0xFF000000u;
   init_button_map(host, config);
 
   int scale = choose_scale(config->screen_width, config->screen_height, config->window_scale);
@@ -393,6 +407,8 @@ int dp_host_reconfigure(dp_host *host, const dp_host_config *config, char *error
   host->touch_y = config->touch_y;
   host->touch_w = config->touch_w > 0 ? config->touch_w : config->screen_width;
   host->touch_h = config->touch_h > 0 ? config->touch_h : config->screen_height;
+  host->system_theme = dp_sys_theme_from_sdl(SDL_GetSystemTheme());
+  host->clear_rgba = config->clear_rgba ? config->clear_rgba : 0xFF000000u;
   init_button_map(host, config);
   host->prev_ui_keys = 0u;
   host->prev_mouse_down = 0;
@@ -487,6 +503,7 @@ static uint32_t ui_key_from_scancode(SDL_Scancode sc) {
     case SDL_SCANCODE_P: return DP_UI_PLAY;
     case SDL_SCANCODE_ESCAPE: return DP_UI_BACK;
     case SDL_SCANCODE_TAB: return DP_UI_NEXT_PANE;
+    case SDL_SCANCODE_M: return DP_UI_THEME;
     default: return 0u;
   }
 }
@@ -541,6 +558,9 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
       host->drag_hover = 0;
       host->drop_batch_active = 0;
       if (host->drop_count > 0) host->drop_ready = 1;
+    } else if (ev.type == SDL_EVENT_SYSTEM_THEME_CHANGED) {
+      host->system_theme = dp_sys_theme_from_sdl(SDL_GetSystemTheme());
+      out->system_theme_changed = 1;
     } else if (ev.type == SDL_EVENT_GAMEPAD_ADDED) {
       if (!host->gamepad) {
         host->gamepad = SDL_OpenGamepad(ev.gdevice.which);
@@ -574,6 +594,7 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
     if (SDL_SCANCODE_P < numkeys && keys[SDL_SCANCODE_P]) held_ui |= DP_UI_PLAY;
     if (SDL_SCANCODE_ESCAPE < numkeys && keys[SDL_SCANCODE_ESCAPE]) held_ui |= DP_UI_BACK;
     if (SDL_SCANCODE_TAB < numkeys && keys[SDL_SCANCODE_TAB]) held_ui |= DP_UI_NEXT_PANE;
+    if (SDL_SCANCODE_M < numkeys && keys[SDL_SCANCODE_M]) held_ui |= DP_UI_THEME;
   }
 
   if (host->gamepad) {
@@ -598,6 +619,7 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
     if (SDL_GetGamepadButton(host->gamepad, SDL_GAMEPAD_BUTTON_WEST)) held_ui |= DP_UI_SECONDARY;
     if (SDL_GetGamepadButton(host->gamepad, SDL_GAMEPAD_BUTTON_START)) held_ui |= DP_UI_PLAY;
     if (SDL_GetGamepadButton(host->gamepad, SDL_GAMEPAD_BUTTON_EAST)) held_ui |= DP_UI_BACK;
+    if (SDL_GetGamepadButton(host->gamepad, SDL_GAMEPAD_BUTTON_BACK)) held_ui |= DP_UI_THEME;
     if (SDL_GetGamepadButton(host->gamepad, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER) ||
         SDL_GetGamepadButton(host->gamepad, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER)) held_ui |= DP_UI_NEXT_PANE;
     int guide_down = SDL_GetGamepadButton(host->gamepad, SDL_GAMEPAD_BUTTON_GUIDE) ? 1 : 0;
@@ -670,6 +692,7 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
 
   out->drag_hover = host->drag_hover;
   out->drop_ready = host->drop_ready;
+  out->system_theme = host->system_theme;
 
   if (host->dialog_handoff) {
     SDL_LockMutex(host->dialog_handoff->mu);
@@ -697,11 +720,22 @@ int dp_host_present(dp_host *host, const dp_frame *frame) {
   }
   int stride = frame->stride_pixels > 0 ? frame->stride_pixels : frame->width;
   if (!SDL_UpdateTexture(host->texture, NULL, frame->pixels, stride * (int)sizeof(uint32_t))) return 0;
-  SDL_SetRenderDrawColor(host->renderer, 0, 0, 0, 255);
+  uint8_t cr = 0, cg = 0, cb = 0;
+  dp_theme_rgba_to_rgb(host->clear_rgba, &cr, &cg, &cb);
+  SDL_SetRenderDrawColor(host->renderer, cr, cg, cb, 255);
   SDL_RenderClear(host->renderer);
   SDL_RenderTexture(host->renderer, host->texture, NULL, NULL);
   SDL_RenderPresent(host->renderer);
   return 1;
+}
+
+dp_system_theme dp_host_system_theme(const dp_host *host) {
+  return host ? host->system_theme : DP_SYSTEM_THEME_UNKNOWN;
+}
+
+void dp_host_set_clear_color(dp_host *host, uint32_t rgba) {
+  if (!host) return;
+  host->clear_rgba = rgba ? rgba : 0xFF000000u;
 }
 
 int dp_host_push_audio(dp_host *host, const float *left, const float *right, int count) {

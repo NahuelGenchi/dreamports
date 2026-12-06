@@ -14,6 +14,7 @@
 #include "loader.h"
 #include "profile.h"
 #include "setup_ui.h"
+#include "theme.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -77,6 +78,10 @@ typedef struct launcher_opts {
   int int_scale_set;
   int volume_set;
   int mute_set;
+  dp_theme_pref theme_pref;
+  int theme_set;
+  dp_system_theme sys_theme;
+  int sys_theme_set;
   int headless;
   long long max_frames;
   kv_arg optionals[MAX_OPTIONALS];
@@ -166,6 +171,7 @@ static void usage(const char *prog) {
     "          [--drop <path>] [--ui-keys <seq>] [--capture-keys <list>]\n"
     "          [--dump-catalog <path>] [--dump-setup <path>] [--dump-controls <path>]\n"
     "          [--hold-key <id>] [--hold-pad <id>] [--scale <n>] [--integer-scale]\n"
+    "          [--theme system|light|dark] [--system-theme light|dark]\n"
     "          [--volume <0..2>] [--mute] [--headless] [--frames <n>]\n"
     "          [--buttons <path>] [--dump <path>] [--dump-sound <path>]\n",
     prog ? prog : "dreamports-launcher"
@@ -183,13 +189,73 @@ static uint32_t parse_script_key(char c) {
     case 'P': case 'p': return DP_UI_PLAY;
     case 'B': case 'b': return DP_UI_BACK;
     case 'T': case 't': return DP_UI_NEXT_PANE;
+    case 'M': case 'm': return DP_UI_THEME;
     default: return 0u;
+  }
+}
+
+typedef struct launcher_theme_state {
+  dp_theme_pref pref;
+  dp_system_theme sys_theme;
+  int sys_override;
+  dp_theme_mode mode;
+  dp_profile *profile;
+  int use_profile;
+} launcher_theme_state;
+
+static void theme_state_refresh(launcher_theme_state *t) {
+  if (!t) return;
+  t->mode = dp_theme_resolve(t->pref, t->sys_theme);
+}
+
+static void theme_state_sync_from_host(
+  launcher_theme_state *t,
+  dp_host *host,
+  const dp_host_events *ev
+) {
+  if (!t) return;
+  if (!t->sys_override && host) {
+    dp_system_theme next_sys = ev ? ev->system_theme : dp_host_system_theme(host);
+    if (next_sys != t->sys_theme || (ev && ev->system_theme_changed)) {
+      t->sys_theme = next_sys;
+      theme_state_refresh(t);
+      dp_host_set_clear_color(host, dp_theme_palette_for(t->mode)->page);
+    }
+  } else {
+    theme_state_refresh(t);
+    if (host) dp_host_set_clear_color(host, dp_theme_palette_for(t->mode)->page);
+  }
+}
+
+static void theme_state_cycle(
+  launcher_theme_state *t,
+  dp_host *host,
+  char *out_note,
+  size_t out_note_sz
+) {
+  if (!t) return;
+  t->pref = dp_theme_pref_next(t->pref);
+  theme_state_refresh(t);
+  if (host) dp_host_set_clear_color(host, dp_theme_palette_for(t->mode)->page);
+  if (t->use_profile && t->profile) {
+    snprintf(t->profile->settings.theme, sizeof t->profile->settings.theme, "%.15s", dp_theme_pref_id(t->pref));
+    char perr[256];
+    (void)dp_profile_save_settings(t->profile, perr, sizeof perr);
+  }
+  if (out_note && out_note_sz > 0u) {
+    if (t->pref == DP_THEME_SYSTEM) {
+      snprintf(out_note, out_note_sz, "Theme: System (%s)",
+               t->mode == DP_THEME_MODE_DARK ? "Dark" : "Light");
+    } else {
+      snprintf(out_note, out_note_sz, "Theme: %s", dp_theme_pref_label(t->pref));
+    }
   }
 }
 
 static int run_setup_screen(
   dp_host *host,
   dp_copies_state *copies,
+  launcher_theme_state *theme,
   const char *const *drop_paths,
   int drop_count,
   const char *ui_keys_script,
@@ -202,6 +268,8 @@ static int run_setup_screen(
   dp_setup_ui *ui = (dp_setup_ui *)malloc(sizeof *ui);
   if (!ui) return -1;
   dp_setup_ui_init(ui, copies);
+  theme_state_sync_from_host(theme, host, NULL);
+  if (theme) dp_setup_ui_set_theme(ui, theme->pref, theme->mode);
 
   char missing_note[256];
   dp_copies_disabled_extras_summary(copies, NULL, missing_note, sizeof missing_note);
@@ -224,6 +292,8 @@ static int run_setup_screen(
   for (;;) {
     dp_host_events ev;
     dp_host_poll(host, &ev);
+    theme_state_sync_from_host(theme, host, &ev);
+    if (theme) dp_setup_ui_set_theme(ui, theme->pref, theme->mode);
     if (ev.quit) {
       if (out_window_closed) *out_window_closed = 1;
       result = 0;
@@ -277,6 +347,12 @@ static int run_setup_screen(
 
     int pick_slot = -1;
     int act = dp_setup_ui_step_input(ui, copies, keys, ev.mouse_x, ev.mouse_y, ev.mouse_clicked, &pick_slot);
+    if (act == DP_SETUP_ACT_THEME && theme) {
+      char tnote[128];
+      theme_state_cycle(theme, host, tnote, sizeof tnote);
+      dp_setup_ui_set_theme(ui, theme->pref, theme->mode);
+      dp_setup_ui_set_note(ui, tnote, 0);
+    }
 
     dp_frame frame;
     dp_setup_ui_render(ui, copies, ev.drag_hover, &frame);
@@ -344,7 +420,12 @@ static int parse_capture_list(const char *spec, capture_step *steps, int max_ste
   return count;
 }
 
-static void menu_host_config(const launcher_opts *opts, const char *title, dp_host_config *out) {
+static void menu_host_config(
+  const launcher_opts *opts,
+  const launcher_theme_state *theme,
+  const char *title,
+  dp_host_config *out
+) {
   memset(out, 0, sizeof *out);
   out->title = (title && title[0]) ? title : "Dreamports";
   out->screen_width = DP_CONTROLS_WIDTH;
@@ -353,11 +434,13 @@ static void menu_host_config(const launcher_opts *opts, const char *title, dp_ho
   out->integer_scale = opts->integer_scale;
   out->sound_rate = 48000.0;
   out->headless = opts->headless;
+  out->clear_rgba = theme ? dp_theme_palette_for(theme->mode)->page : dp_theme_palette_for(DP_THEME_MODE_LIGHT)->page;
 }
 
 static int run_controls_screen(
   dp_host *host,
   dp_controls_store *store,
+  launcher_theme_state *theme,
   const char *console_id,
   const char *console_name,
   const char *const *buttons,
@@ -377,7 +460,7 @@ static int run_controls_screen(
   char title[160];
   const char *cname = (console_name && console_name[0]) ? console_name : dp_controls_console_name(console_id);
   snprintf(title, sizeof title, "Controls - %s", cname);
-  menu_host_config(opts, title, &mcfg);
+  menu_host_config(opts, theme, title, &mcfg);
   char err[512];
   if (!dp_host_reconfigure(host, &mcfg, err, sizeof err)) {
     fprintf(stderr, "%s\n", err);
@@ -390,6 +473,8 @@ static int run_controls_screen(
   dp_controls_ui *ui = (dp_controls_ui *)malloc(sizeof *ui);
   if (!ui) return -1;
   dp_controls_ui_init(ui, &cc);
+  theme_state_sync_from_host(theme, host, NULL);
+  if (theme) dp_controls_ui_set_theme(ui, theme->pref, theme->mode);
 
   size_t script_len = opts->ui_keys_script ? strlen(opts->ui_keys_script) : 0u;
   int result = 0;
@@ -406,6 +491,8 @@ static int run_controls_screen(
 
     dp_host_events ev;
     dp_host_poll(host, &ev);
+    theme_state_sync_from_host(theme, host, &ev);
+    if (theme) dp_controls_ui_set_theme(ui, theme->pref, theme->mode);
 
     if (injected_now) {
       if (injected.key != DP_KEY_NONE) dp_host_inject_key(host, injected.key, 0);
@@ -433,6 +520,12 @@ static int run_controls_screen(
       ev.captured_key, ev.captured_pad,
       ev.mouse_x, ev.mouse_y, ev.mouse_clicked
     );
+    if (act == DP_CONTROLS_ACT_THEME && theme) {
+      char tnote[128];
+      theme_state_cycle(theme, host, tnote, sizeof tnote);
+      dp_controls_ui_set_theme(ui, theme->pref, theme->mode);
+      dp_controls_ui_set_note(ui, tnote, 0);
+    }
 
     dp_frame frame;
     dp_controls_ui_render(ui, &cc, &frame);
@@ -457,6 +550,7 @@ static int run_controls_screen(
 static void fill_game_host_config(
   const dp_module_info *info,
   const launcher_opts *opts,
+  const launcher_theme_state *theme,
   const dp_console_controls *controls,
   double effective_sound_rate,
   int setup_mode,
@@ -480,6 +574,7 @@ static void fill_game_host_config(
   out->buttons = info->buttons;
   out->button_count = info->button_count;
   out->controls = controls;
+  out->clear_rgba = setup_mode && theme ? dp_theme_palette_for(theme->mode)->page : 0xFF000000u;
 }
 
 static int run_game_module(
@@ -489,6 +584,7 @@ static int run_game_module(
   int use_profile,
   const char *store_path,
   dp_controls_store *controls,
+  launcher_theme_state *theme,
   dp_catalog_game *sync_game,
   dp_host **host_inout,
   FILE *game_dump_file,
@@ -610,7 +706,7 @@ static int run_game_module(
   dp_controls_resolve(controls, info->console_id, info->console_name, info->buttons, info->button_count, &resolved_cc);
 
   dp_host_config hcfg;
-  fill_game_host_config(info, opts, &resolved_cc, effective_sound_rate, need_setup || opts->show_controls, &hcfg);
+  fill_game_host_config(info, opts, theme, &resolved_cc, effective_sound_rate, need_setup || opts->show_controls, &hcfg);
 
   if (!*host_inout) {
     *host_inout = dp_host_open(&hcfg, err, sizeof err);
@@ -628,6 +724,9 @@ static int run_game_module(
     }
   }
   host = *host_inout;
+  if (need_setup || opts->show_controls) {
+    theme_state_sync_from_host(theme, host, NULL);
+  }
 
   size_t script_pos = 0u;
   capture_step cap_steps[MAX_CAPTURES];
@@ -638,7 +737,7 @@ static int run_game_module(
     FILE *ctrl_dump = opts->dump_controls_path ? fopen(opts->dump_controls_path, "wb") : NULL;
     int ctrl_closed = 0;
     int cres = run_controls_screen(
-      host, controls, info->console_id, info->console_name, info->buttons, info->button_count,
+      host, controls, theme, info->console_id, info->console_name, info->buttons, info->button_count,
       use_profile ? profile->controls_path : NULL, opts,
       &script_pos, cap_steps, cap_count, &cap_pos, ctrl_dump, &ctrl_closed
     );
@@ -653,7 +752,7 @@ static int run_game_module(
       exit_code = 0;
       goto cleanup;
     }
-    fill_game_host_config(info, opts, &resolved_cc, effective_sound_rate, 1, &hcfg);
+    fill_game_host_config(info, opts, theme, &resolved_cc, effective_sound_rate, 1, &hcfg);
     if (!dp_host_reconfigure(host, &hcfg, err, sizeof err)) {
       fprintf(stderr, "%s\n", err);
       goto cleanup;
@@ -668,7 +767,7 @@ static int run_game_module(
     int setup_res = 0;
     for (;;) {
       setup_res = run_setup_screen(
-        host, copies, opts->drop_paths, opts->drop_count, opts->ui_keys_script,
+        host, copies, theme, opts->drop_paths, opts->drop_count, opts->ui_keys_script,
         &script_pos, setup_dump, &extras_dirty, &setup_closed
       );
       if (use_profile && extras_dirty) {
@@ -677,7 +776,7 @@ static int run_game_module(
       }
       if (setup_res == 2 && !setup_closed) {
         int cres = run_controls_screen(
-          host, controls, info->console_id, info->console_name, info->buttons, info->button_count,
+          host, controls, theme, info->console_id, info->console_name, info->buttons, info->button_count,
           use_profile ? profile->controls_path : NULL, opts,
           &script_pos, cap_steps, cap_count, &cap_pos, ctrl_dump, &setup_closed
         );
@@ -689,7 +788,7 @@ static int run_game_module(
           setup_res = 0;
           break;
         }
-        fill_game_host_config(info, opts, &resolved_cc, effective_sound_rate, 1, &hcfg);
+        fill_game_host_config(info, opts, theme, &resolved_cc, effective_sound_rate, 1, &hcfg);
         if (!dp_host_reconfigure(host, &hcfg, err, sizeof err)) {
           fprintf(stderr, "%s\n", err);
           setup_res = -1;
@@ -707,14 +806,14 @@ static int run_game_module(
       goto cleanup;
     }
     dp_controls_resolve(controls, info->console_id, info->console_name, info->buttons, info->button_count, &resolved_cc);
-    fill_game_host_config(info, opts, &resolved_cc, effective_sound_rate, 0, &hcfg);
+    fill_game_host_config(info, opts, theme, &resolved_cc, effective_sound_rate, 0, &hcfg);
     if (!dp_host_reconfigure(host, &hcfg, err, sizeof err)) {
       fprintf(stderr, "%s\n", err);
       goto cleanup;
     }
   } else {
     dp_controls_resolve(controls, info->console_id, info->console_name, info->buttons, info->button_count, &resolved_cc);
-    fill_game_host_config(info, opts, &resolved_cc, effective_sound_rate, 0, &hcfg);
+    fill_game_host_config(info, opts, theme, &resolved_cc, effective_sound_rate, 0, &hcfg);
     if (!dp_host_reconfigure(host, &hcfg, err, sizeof err)) {
       fprintf(stderr, "%s\n", err);
       goto cleanup;
@@ -809,6 +908,10 @@ static int run_game_module(
 
     dp_host_events ev;
     dp_host_poll(host, &ev);
+    if (theme && !theme->sys_override && ev.system_theme_changed) {
+      theme->sys_theme = ev.system_theme;
+      theme_state_refresh(theme);
+    }
     if (ev.quit) {
       if (out_window_closed) *out_window_closed = 1;
       break;
@@ -923,7 +1026,7 @@ cleanup:
   return exit_code;
 }
 
-static void catalog_host_config(const launcher_opts *opts, dp_host_config *out) {
+static void catalog_host_config(const launcher_opts *opts, const launcher_theme_state *theme, dp_host_config *out) {
   memset(out, 0, sizeof *out);
   out->title = "Dreamports";
   out->screen_width = DP_CATALOG_WIDTH;
@@ -932,6 +1035,7 @@ static void catalog_host_config(const launcher_opts *opts, dp_host_config *out) 
   out->integer_scale = opts->integer_scale;
   out->sound_rate = 48000.0;
   out->headless = opts->headless;
+  out->clear_rgba = theme ? dp_theme_palette_for(theme->mode)->page : dp_theme_palette_for(DP_THEME_MODE_LIGHT)->page;
 }
 
 static int run_catalog_game_setup(
@@ -941,6 +1045,7 @@ static int run_catalog_game_setup(
   int use_profile,
   const char *store_path,
   dp_controls_store *controls,
+  launcher_theme_state *theme,
   const launcher_opts *opts,
   size_t *io_script_pos,
   capture_step *caps,
@@ -968,7 +1073,7 @@ static int run_catalog_game_setup(
   if (use_profile) dp_profile_apply_extras(profile, copies);
 
   dp_host_config scfg;
-  fill_game_host_config(info, opts, NULL, 48000.0, 1, &scfg);
+  fill_game_host_config(info, opts, theme, NULL, 48000.0, 1, &scfg);
   if (!dp_host_reconfigure(host, &scfg, err, sizeof err)) {
     free(copies);
     dp_loader_close(&mod);
@@ -979,7 +1084,7 @@ static int run_catalog_game_setup(
   int setup_res = 0;
   for (;;) {
     setup_res = run_setup_screen(
-      host, copies, opts->drop_paths, opts->drop_count, opts->ui_keys_script,
+      host, copies, theme, opts->drop_paths, opts->drop_count, opts->ui_keys_script,
       io_script_pos, setup_dump_file, &extras_dirty, out_window_closed
     );
     if (use_profile && extras_dirty) {
@@ -990,7 +1095,7 @@ static int run_catalog_game_setup(
     if (setup_res == 2 && (!out_window_closed || !*out_window_closed)) {
       int closed = 0;
       int cres = run_controls_screen(
-        host, controls, info->console_id, info->console_name, info->buttons, info->button_count,
+        host, controls, theme, info->console_id, info->console_name, info->buttons, info->button_count,
         use_profile ? profile->controls_path : NULL, opts,
         io_script_pos, caps, cap_count, io_cap_pos, ctrl_dump_file, &closed
       );
@@ -1003,6 +1108,7 @@ static int run_catalog_game_setup(
         setup_res = 0;
         break;
       }
+      fill_game_host_config(info, opts, theme, NULL, 48000.0, 1, &scfg);
       if (!dp_host_reconfigure(host, &scfg, err, sizeof err)) {
         setup_res = -1;
         break;
@@ -1023,6 +1129,7 @@ static int run_catalog_game_controls(
   dp_profile *profile,
   int use_profile,
   dp_controls_store *controls,
+  launcher_theme_state *theme,
   const launcher_opts *opts,
   size_t *io_script_pos,
   capture_step *caps,
@@ -1039,7 +1146,7 @@ static int run_catalog_game_controls(
   }
   const dp_module_info *info = mod.api->info();
   int cres = run_controls_screen(
-    host, controls, info->console_id, info->console_name, info->buttons, info->button_count,
+    host, controls, theme, info->console_id, info->console_name, info->buttons, info->button_count,
     use_profile ? profile->controls_path : NULL, opts,
     io_script_pos, caps, cap_count, io_cap_pos, ctrl_dump_file, out_window_closed
   );
@@ -1054,6 +1161,7 @@ static int launch_catalog_game(
   int use_profile,
   const char *store_path,
   dp_controls_store *controls,
+  launcher_theme_state *theme,
   const launcher_opts *opts,
   FILE *game_dump_file,
   FILE *game_sound_file,
@@ -1064,7 +1172,7 @@ static int launch_catalog_game(
   play_opts.show_controls = 0;
   return run_game_module(
     game->module_path, &play_opts, profile, use_profile, store_path,
-    controls, game, &host, game_dump_file, game_sound_file, 0, 1, out_window_closed
+    controls, theme, game, &host, game_dump_file, game_sound_file, 0, 1, out_window_closed
   );
 }
 
@@ -1089,7 +1197,8 @@ static int run_catalog_mode(
   dp_profile *profile,
   int use_profile,
   const char *store_path,
-  dp_controls_store *controls
+  dp_controls_store *controls,
+  launcher_theme_state *theme
 ) {
   char default_dir_buf[2][4096];
   const char *default_dirs[2];
@@ -1126,7 +1235,7 @@ static int run_catalog_mode(
   dp_catalog_scan_dirs(&cat, scan_dirs, scan_count, opts->entries_dir, use_profile ? profile : NULL, store_path);
 
   dp_host_config hcfg;
-  catalog_host_config(opts, &hcfg);
+  catalog_host_config(opts, theme, &hcfg);
   char err[512];
   dp_host *host = dp_host_open(&hcfg, err, sizeof err);
   if (!host) {
@@ -1136,6 +1245,7 @@ static int run_catalog_mode(
   }
   dp_host_set_volume(host, opts->volume);
   dp_host_set_muted(host, opts->muted);
+  theme_state_sync_from_host(theme, host, NULL);
 
   dp_catalog_ui *ui = (dp_catalog_ui *)malloc(sizeof *ui);
   if (!ui) {
@@ -1144,6 +1254,7 @@ static int run_catalog_mode(
     return 1;
   }
   dp_catalog_ui_init(ui, &cat);
+  if (theme) dp_catalog_ui_set_theme(ui, theme->pref, theme->mode);
   if (cat.warning_count > 0u) {
     dp_catalog_ui_set_note(ui, cat.warnings[0], 1);
   }
@@ -1180,6 +1291,8 @@ static int run_catalog_mode(
   for (;;) {
     dp_host_events ev;
     dp_host_poll(host, &ev);
+    theme_state_sync_from_host(theme, host, &ev);
+    if (theme) dp_catalog_ui_set_theme(ui, theme->pref, theme->mode);
     if (ev.quit) break;
 
     uint32_t keys = ev.ui_keys;
@@ -1193,6 +1306,12 @@ static int run_catalog_mode(
       ui, &cat, use_profile ? profile : NULL, keys,
       ev.mouse_x, ev.mouse_y, ev.mouse_clicked, &game_idx
     );
+    if (act == DP_CATALOG_ACT_THEME && theme) {
+      char tnote[128];
+      theme_state_cycle(theme, host, tnote, sizeof tnote);
+      dp_catalog_ui_set_theme(ui, theme->pref, theme->mode);
+      dp_catalog_ui_set_note(ui, tnote, 0);
+    }
 
     dp_frame frame;
     dp_catalog_ui_render(ui, &cat, &frame);
@@ -1207,13 +1326,14 @@ static int run_catalog_mode(
     if (act == DP_CATALOG_ACT_CONTROLS && game_idx >= 0 && (uint32_t)game_idx < cat.count) {
       int closed = 0;
       int cres = run_catalog_game_controls(
-        host, &cat.games[game_idx], profile, use_profile, controls, opts,
+        host, &cat.games[game_idx], profile, use_profile, controls, theme, opts,
         &script_pos, cap_steps, cap_count, &cap_pos, ctrl_dump, &closed
       );
       if (closed || cres < 0) {
         if (cres < 0) exit_code = 1;
         break;
       }
+      catalog_host_config(opts, theme, &hcfg);
       if (!dp_host_reconfigure(host, &hcfg, err, sizeof err)) {
         fprintf(stderr, "%s\n", err);
         exit_code = 1;
@@ -1226,7 +1346,7 @@ static int run_catalog_mode(
         game_idx >= 0 && (uint32_t)game_idx < cat.count) {
       int closed = 0;
       int sres = run_catalog_game_setup(
-        host, &cat.games[game_idx], profile, use_profile, store_path, controls, opts,
+        host, &cat.games[game_idx], profile, use_profile, store_path, controls, theme, opts,
         &script_pos, cap_steps, cap_count, &cap_pos, setup_dump, ctrl_dump, &closed
       );
       if (closed || sres < 0) {
@@ -1236,12 +1356,13 @@ static int run_catalog_mode(
       int should_play = (act == DP_CATALOG_ACT_SETUP_TO_PLAY && sres > 0 && cat.games[game_idx].copies_ready);
       if (should_play) {
         int rc = launch_catalog_game(
-          host, &cat.games[game_idx], profile, use_profile, store_path, controls, opts,
+          host, &cat.games[game_idx], profile, use_profile, store_path, controls, theme, opts,
           game_dump, game_sound, &closed
         );
         if (rc != 0) exit_code = rc;
         if (closed || rc != 0) break;
       }
+      catalog_host_config(opts, theme, &hcfg);
       if (!dp_host_reconfigure(host, &hcfg, err, sizeof err)) {
         fprintf(stderr, "%s\n", err);
         exit_code = 1;
@@ -1253,7 +1374,7 @@ static int run_catalog_mode(
     if (act == DP_CATALOG_ACT_PLAY && game_idx >= 0 && (uint32_t)game_idx < cat.count) {
       int closed = 0;
       int rc = launch_catalog_game(
-        host, &cat.games[game_idx], profile, use_profile, store_path, controls, opts,
+        host, &cat.games[game_idx], profile, use_profile, store_path, controls, theme, opts,
         game_dump, game_sound, &closed
       );
       if (rc != 0) {
@@ -1261,6 +1382,7 @@ static int run_catalog_mode(
         break;
       }
       if (closed) break;
+      catalog_host_config(opts, theme, &hcfg);
       if (!dp_host_reconfigure(host, &hcfg, err, sizeof err)) {
         fprintf(stderr, "%s\n", err);
         exit_code = 1;
@@ -1390,6 +1512,22 @@ int main(int argc, char **argv) {
     } else if (strcmp(argv[i], "--mute") == 0) {
       opts.muted = 1;
       opts.mute_set = 1;
+    } else if (strcmp(argv[i], "--theme") == 0 && i + 1 < argc) {
+      int ok = 0;
+      opts.theme_pref = dp_theme_pref_parse(argv[++i], &ok);
+      if (!ok) {
+        fprintf(stderr, "invalid --theme value (expected system, light, or dark)\n");
+        return 2;
+      }
+      opts.theme_set = 1;
+    } else if (strcmp(argv[i], "--system-theme") == 0 && i + 1 < argc) {
+      int ok = 0;
+      opts.sys_theme = dp_system_theme_parse(argv[++i], &ok);
+      if (!ok || opts.sys_theme == DP_SYSTEM_THEME_UNKNOWN) {
+        fprintf(stderr, "invalid --system-theme value (expected light or dark)\n");
+        return 2;
+      }
+      opts.sys_theme_set = 1;
     } else if (strcmp(argv[i], "--headless") == 0) {
       opts.headless = 1;
     } else if (strcmp(argv[i], "--frames") == 0 && i + 1 < argc) {
@@ -1468,6 +1606,16 @@ int main(int argc, char **argv) {
     store_path = profile.copies_path;
   }
 
+  launcher_theme_state theme;
+  memset(&theme, 0, sizeof theme);
+  theme.pref = use_profile ? dp_theme_pref_parse(profile.settings.theme, NULL) : DP_THEME_SYSTEM;
+  if (opts.theme_set) theme.pref = opts.theme_pref;
+  theme.sys_override = opts.sys_theme_set ? 1 : 0;
+  theme.sys_theme = opts.sys_theme_set ? opts.sys_theme : DP_SYSTEM_THEME_UNKNOWN;
+  theme.profile = use_profile ? &profile : NULL;
+  theme.use_profile = use_profile;
+  theme_state_refresh(&theme);
+
   int rc = 0;
   if (!opts.module_path && opts.show_controls) {
     const char *cid = (opts.console_arg && opts.console_arg[0]) ? opts.console_arg : "gba";
@@ -1475,7 +1623,7 @@ int main(int argc, char **argv) {
     const char *const *btns = dp_controls_console_buttons(cid, &bcnt);
     const char *cname = dp_controls_console_name(cid);
     dp_host_config mcfg;
-    menu_host_config(&opts, cname, &mcfg);
+    menu_host_config(&opts, &theme, cname, &mcfg);
     dp_host *host = dp_host_open(&mcfg, err, sizeof err);
     if (!host) {
       fprintf(stderr, "%s\n", err);
@@ -1484,6 +1632,7 @@ int main(int argc, char **argv) {
     }
     dp_host_set_volume(host, opts.volume);
     dp_host_set_muted(host, opts.muted);
+    theme_state_sync_from_host(&theme, host, NULL);
     size_t spos = 0u;
     capture_step caps[MAX_CAPTURES];
     int ccnt = parse_capture_list(opts.capture_keys_script, caps, MAX_CAPTURES);
@@ -1491,7 +1640,7 @@ int main(int argc, char **argv) {
     FILE *cdump = opts.dump_controls_path ? fopen(opts.dump_controls_path, "wb") : NULL;
     int closed = 0;
     int cres = run_controls_screen(
-      host, controls, cid, cname, btns, bcnt,
+      host, controls, &theme, cid, cname, btns, bcnt,
       use_profile ? profile.controls_path : NULL, &opts,
       &spos, caps, ccnt, &cpos, cdump, &closed
     );
@@ -1499,12 +1648,12 @@ int main(int argc, char **argv) {
     dp_host_close(host);
     rc = cres < 0 ? 1 : 0;
   } else if (!opts.module_path) {
-    rc = run_catalog_mode(argv[0], &opts, &profile, use_profile, store_path, controls);
+    rc = run_catalog_mode(argv[0], &opts, &profile, use_profile, store_path, controls, &theme);
   } else {
     dp_host *host = NULL;
     rc = run_game_module(
       opts.module_path, &opts, &profile, use_profile, store_path,
-      controls, NULL, &host, NULL, NULL, 1, 0, NULL
+      controls, &theme, NULL, &host, NULL, NULL, 1, 0, NULL
     );
   }
   free(controls);

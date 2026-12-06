@@ -12,20 +12,6 @@
 
 #define VISIBLE_CTRL_ROWS 8
 
-#define RGBA(r, g, b) (0xFF000000u | ((uint32_t)(b) << 16) | ((uint32_t)(g) << 8) | (uint32_t)(r))
-
-static const uint32_t COL_BG = RGBA(7, 16, 46);
-static const uint32_t COL_CARD = RGBA(14, 27, 68);
-static const uint32_t COL_CARD_DIM = RGBA(11, 21, 52);
-static const uint32_t COL_BORDER = RGBA(42, 66, 128);
-static const uint32_t COL_FOCUS = RGBA(92, 200, 255);
-static const uint32_t COL_TEXT = RGBA(242, 246, 255);
-static const uint32_t COL_MUTED = RGBA(154, 174, 220);
-static const uint32_t COL_OK = RGBA(36, 199, 122);
-static const uint32_t COL_ERR = RGBA(255, 110, 110);
-static const uint32_t COL_BTN = RGBA(28, 52, 118);
-static const uint32_t COL_LISTEN = RGBA(44, 86, 172);
-
 /* Standard 5x7 column-encoded bitmap font for printable ASCII (32..126). */
 static const uint8_t FONT5X7[95][5] = {
   {0x00,0x00,0x00,0x00,0x00}, {0x00,0x00,0x5F,0x00,0x00}, {0x00,0x07,0x00,0x07,0x00}, {0x14,0x7F,0x14,0x7F,0x14},
@@ -96,8 +82,9 @@ static int point_in_box(int x, int y, int bx, int by, int bw, int bh) {
 static void clamp_state(dp_controls_ui *ui, const dp_console_controls *cc) {
   if (!ui) return;
   int btn_cnt = cc ? (int)cc->button_count : 0;
+  int max_row = btn_cnt + 1; /* btn_cnt = bottom bar, btn_cnt + 1 = header Theme toggle */
   if (ui->focus_row < 0) ui->focus_row = 0;
-  if (ui->focus_row > btn_cnt) ui->focus_row = btn_cnt;
+  if (ui->focus_row > max_row) ui->focus_row = max_row;
   if (ui->focus_col < 0) ui->focus_col = 0;
   if (ui->focus_col > 1) ui->focus_col = 1;
 
@@ -105,6 +92,7 @@ static void clamp_state(dp_controls_ui *ui, const dp_console_controls *cc) {
     ui->scroll_top = 0;
   } else {
     int target = ui->focus_row < btn_cnt ? ui->focus_row : (btn_cnt - 1);
+    if (ui->focus_row == max_row) target = 0;
     if (target < ui->scroll_top) ui->scroll_top = target;
     if (target >= ui->scroll_top + VISIBLE_CTRL_ROWS) {
       ui->scroll_top = target - VISIBLE_CTRL_ROWS + 1;
@@ -119,7 +107,15 @@ void dp_controls_ui_init(dp_controls_ui *ui, const dp_console_controls *cc) {
   memset(ui, 0, sizeof *ui);
   ui->prev_mouse_x = -1;
   ui->prev_mouse_y = -1;
+  ui->theme_pref = DP_THEME_SYSTEM;
+  ui->theme_mode = DP_THEME_MODE_LIGHT;
   clamp_state(ui, cc);
+}
+
+void dp_controls_ui_set_theme(dp_controls_ui *ui, dp_theme_pref pref, dp_theme_mode mode) {
+  if (!ui) return;
+  ui->theme_pref = pref;
+  ui->theme_mode = mode;
 }
 
 void dp_controls_ui_set_note(dp_controls_ui *ui, const char *note, int is_error) {
@@ -131,29 +127,38 @@ void dp_controls_ui_set_note(dp_controls_ui *ui, const char *note, int is_error)
 void dp_controls_ui_render(dp_controls_ui *ui, const dp_console_controls *cc, dp_frame *out_frame) {
   if (!ui) return;
   clamp_state(ui, cc);
-  fill_rect(ui->pixels, 0, 0, DP_CONTROLS_WIDTH, DP_CONTROLS_HEIGHT, COL_BG);
+  const dp_theme_palette *pal = dp_theme_palette_for(ui->theme_mode);
+  fill_rect(ui->pixels, 0, 0, DP_CONTROLS_WIDTH, DP_CONTROLS_HEIGHT, pal->page);
 
   const char *cname = (cc && cc->console_name[0]) ? cc->console_name : "Console";
-  draw_text_clipped(ui->pixels, 24, 14, "Controls", 2, COL_TEXT, 20);
+  draw_text_clipped(ui->pixels, 24, 14, "Controls", 2, pal->ink, 20);
   char sub[200];
   snprintf(sub, sizeof sub, "%s  |  Select Keyboard or Controller cell to rebind", cname);
-  draw_text_clipped(ui->pixels, 24, 34, sub, 1, COL_MUTED, 94);
+  draw_text_clipped(ui->pixels, 24, 34, sub, 1, pal->dim, 70);
 
-  draw_text_clipped(ui->pixels, 34, 54, "Button", 1, COL_MUTED, 20);
-  draw_text_clipped(ui->pixels, 232, 54, "Keyboard", 1, COL_MUTED, 20);
-  draw_text_clipped(ui->pixels, 424, 54, "Controller", 1, COL_MUTED, 20);
+  int bar_row = cc ? (int)cc->button_count : 0;
+  int theme_foc = (ui->focus_row == bar_row + 1 && !ui->listening);
+  char tlbl[32];
+  snprintf(tlbl, sizeof tlbl, "Theme: %s", dp_theme_pref_label(ui->theme_pref));
+  fill_rect(ui->pixels, 462, 14, 160, 26, pal->chip);
+  stroke_rect(ui->pixels, 462, 14, 160, 26, theme_foc ? 2 : 1, theme_foc ? pal->focus : pal->line);
+  draw_text_clipped(ui->pixels, 476, 23, tlbl, 1, pal->on_chip, 22);
+
+  draw_text_clipped(ui->pixels, 34, 54, "Button", 1, pal->dim, 20);
+  draw_text_clipped(ui->pixels, 232, 54, "Keyboard", 1, pal->dim, 20);
+  draw_text_clipped(ui->pixels, 424, 54, "Controller", 1, pal->dim, 20);
 
   if (cc && cc->button_count > VISIBLE_CTRL_ROWS) {
     char sc[32];
     int hi = ui->scroll_top + VISIBLE_CTRL_ROWS;
     if (hi > (int)cc->button_count) hi = (int)cc->button_count;
     snprintf(sc, sizeof sc, "%d-%d / %u", ui->scroll_top + 1, hi, (unsigned)cc->button_count);
-    draw_text_clipped(ui->pixels, 546, 54, sc, 1, COL_MUTED, 14);
+    draw_text_clipped(ui->pixels, 546, 54, sc, 1, pal->dim, 14);
   }
 
-  stroke_rect(ui->pixels, 20, 68, 600, 260, 1, COL_BORDER);
+  stroke_rect(ui->pixels, 20, 68, 600, 260, 1, pal->line);
   if (!cc || cc->button_count == 0u) {
-    draw_text_clipped(ui->pixels, 36, 92, "No buttons declared.", 1, COL_MUTED, 40);
+    draw_text_clipped(ui->pixels, 36, 92, "No buttons declared.", 1, pal->dim, 40);
   } else {
     for (int r = 0; r < VISIBLE_CTRL_ROWS; r++) {
       int idx = ui->scroll_top + r;
@@ -161,53 +166,52 @@ void dp_controls_ui_render(dp_controls_ui *ui, const dp_console_controls *cc, dp
       const dp_button_binding *b = &cc->buttons[idx];
       int ry = 72 + r * 32;
       int row_foc = (ui->focus_row == idx);
-      fill_rect(ui->pixels, 24, ry, 592, 28, row_foc ? COL_CARD : COL_CARD_DIM);
+      fill_rect(ui->pixels, 24, ry, 592, 28, row_foc ? pal->card : pal->card_dim);
 
       char blabel[64];
       dp_button_label(b->name, blabel, sizeof blabel);
-      draw_text_clipped(ui->pixels, 34, ry + 10, blabel, 1, COL_TEXT, 28);
+      draw_text_clipped(ui->pixels, 34, ry + 10, blabel, 1, pal->ink, 28);
 
       int kf = (row_foc && ui->focus_col == 0);
       int kl = (kf && ui->listening);
       int kmod = (b->key != b->default_key);
-      fill_rect(ui->pixels, 228, ry + 1, 180, 26, kl ? COL_LISTEN : COL_BTN);
+      fill_rect(ui->pixels, 228, ry + 1, 180, 26, kl ? pal->listen_bg : pal->chip);
       stroke_rect(ui->pixels, 228, ry + 1, 180, 26, kf ? 2 : 1,
-                  kf ? COL_FOCUS : (kmod ? COL_OK : COL_BORDER));
+                  kf ? pal->focus : (kmod ? pal->ok : pal->line));
       draw_text_clipped(ui->pixels, 238, ry + 10, kl ? "Listening..." : dp_key_label(b->key),
-                        1, COL_TEXT, 26);
+                        1, kl ? pal->listen_fg : pal->on_chip, 26);
 
       int pf = (row_foc && ui->focus_col == 1);
       int pl = (pf && ui->listening);
       int pmod = (b->pad != b->default_pad);
-      fill_rect(ui->pixels, 420, ry + 1, 188, 26, pl ? COL_LISTEN : COL_BTN);
+      fill_rect(ui->pixels, 420, ry + 1, 188, 26, pl ? pal->listen_bg : pal->chip);
       stroke_rect(ui->pixels, 420, ry + 1, 188, 26, pf ? 2 : 1,
-                  pf ? COL_FOCUS : (pmod ? COL_OK : COL_BORDER));
+                  pf ? pal->focus : (pmod ? pal->ok : pal->line));
       draw_text_clipped(ui->pixels, 430, ry + 10, pl ? "Listening..." : dp_pad_label(b->pad),
-                        1, COL_TEXT, 26);
+                        1, pl ? pal->listen_fg : pal->on_chip, 26);
     }
   }
 
-  int bar_row = cc ? (int)cc->button_count : 0;
   int reset_foc = (ui->focus_row == bar_row && ui->focus_col == 0);
-  fill_rect(ui->pixels, 24, 336, 180, 24, COL_BTN);
-  stroke_rect(ui->pixels, 24, 336, 180, 24, reset_foc ? 2 : 1, reset_foc ? COL_FOCUS : COL_BORDER);
-  draw_text_clipped(ui->pixels, 60, 344, "Reset defaults", 1, COL_TEXT, 20);
+  fill_rect(ui->pixels, 24, 336, 180, 24, pal->chip);
+  stroke_rect(ui->pixels, 24, 336, 180, 24, reset_foc ? 2 : 1, reset_foc ? pal->focus : pal->line);
+  draw_text_clipped(ui->pixels, 60, 344, "Reset defaults", 1, pal->on_chip, 20);
 
   int back_foc = (ui->focus_row == bar_row && ui->focus_col == 1);
-  fill_rect(ui->pixels, 504, 336, 112, 24, COL_BTN);
-  stroke_rect(ui->pixels, 504, 336, 112, 24, back_foc ? 2 : 1, back_foc ? COL_FOCUS : COL_BORDER);
-  draw_text_clipped(ui->pixels, 546, 344, "Back", 1, COL_TEXT, 10);
+  fill_rect(ui->pixels, 504, 336, 112, 24, pal->chip);
+  stroke_rect(ui->pixels, 504, 336, 112, 24, back_foc ? 2 : 1, back_foc ? pal->focus : pal->line);
+  draw_text_clipped(ui->pixels, 546, 344, "Back", 1, pal->on_chip, 10);
 
   if (ui->note[0]) {
-    draw_text_clipped(ui->pixels, 24, 366, ui->note, 1, ui->note_is_error ? COL_ERR : COL_MUTED, 96);
+    draw_text_clipped(ui->pixels, 24, 366, ui->note, 1, ui->note_is_error ? pal->err : pal->dim, 96);
   }
   draw_text_clipped(
     ui->pixels,
     24,
     382,
-    "Up/Down: Button   Left/Right: Key/Pad   Enter/A: Rebind   Del/X: Default   Esc/B: Back",
+    "Up/Down: Button   Left/Right: Key/Pad   Enter/A: Rebind   M: Theme   Esc/B: Back",
     1,
-    COL_MUTED,
+    pal->dim,
     96
   );
 
@@ -287,7 +291,11 @@ int dp_controls_ui_step_input(
   ui->prev_mouse_y = mouse_y;
 
   if (mouse_moved || mouse_clicked) {
-    for (int r = 0; r < VISIBLE_CTRL_ROWS; r++) {
+    if (point_in_box(mouse_x, mouse_y, 462, 14, 160, 26)) {
+      ui->focus_row = bar_row + 1;
+      if (mouse_clicked) return DP_CONTROLS_ACT_THEME;
+    } else {
+      for (int r = 0; r < VISIBLE_CTRL_ROWS; r++) {
       int idx = ui->scroll_top + r;
       if (idx >= bar_row) break;
       int ry = 72 + r * 32;
@@ -325,17 +333,20 @@ int dp_controls_ui_step_input(
       ui->focus_col = 1;
       if (mouse_clicked) return DP_CONTROLS_ACT_BACK;
     }
+    }
   }
 
   if (ui_keys & DP_UI_BACK) return DP_CONTROLS_ACT_BACK;
+  if (ui_keys & DP_UI_THEME) return DP_CONTROLS_ACT_THEME;
 
+  int max_row = bar_row + 1;
   if (ui_keys & DP_UI_UP) {
-    ui->focus_row = (ui->focus_row == 0) ? bar_row : (ui->focus_row - 1);
+    ui->focus_row = (ui->focus_row == 0) ? max_row : (ui->focus_row - 1);
     clamp_state(ui, cc);
     return DP_CONTROLS_ACT_NONE;
   }
   if (ui_keys & DP_UI_DOWN) {
-    ui->focus_row = (ui->focus_row >= bar_row) ? 0 : (ui->focus_row + 1);
+    ui->focus_row = (ui->focus_row >= max_row) ? 0 : (ui->focus_row + 1);
     clamp_state(ui, cc);
     return DP_CONTROLS_ACT_NONE;
   }
@@ -357,6 +368,9 @@ int dp_controls_ui_step_input(
   }
 
   if (ui_keys & DP_UI_ACTIVATE) {
+    if (ui->focus_row == bar_row + 1) {
+      return DP_CONTROLS_ACT_THEME;
+    }
     if (ui->focus_row < bar_row) {
       start_listen(ui);
       return DP_CONTROLS_ACT_NONE;

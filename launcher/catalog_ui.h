@@ -10,6 +10,7 @@
 
 #include "catalog.h"
 #include "setup_ui.h"
+#include "theme.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -24,7 +25,8 @@ typedef enum dp_catalog_action {
   DP_CATALOG_ACT_COPIES = 2,
   DP_CATALOG_ACT_SETUP_TO_PLAY = 3,
   DP_CATALOG_ACT_QUIT = 4,
-  DP_CATALOG_ACT_CONTROLS = 5
+  DP_CATALOG_ACT_CONTROLS = 5,
+  DP_CATALOG_ACT_THEME = 6
 } dp_catalog_action;
 
 typedef struct dp_catalog_ui {
@@ -38,10 +40,15 @@ typedef struct dp_catalog_ui {
   int prev_mouse_y;
   char note[256];
   int note_is_error;
+  dp_theme_pref theme_pref;
+  dp_theme_mode theme_mode;
 } dp_catalog_ui;
 
 /** Initializes catalog UI selection and scroll state cleanly. */
 void dp_catalog_ui_init(dp_catalog_ui *ui, const dp_catalog *cat);
+
+/** Updates the active theme preference and resolved mode rendered on screen. */
+void dp_catalog_ui_set_theme(dp_catalog_ui *ui, dp_theme_pref pref, dp_theme_mode mode);
 
 /** Sets the footer status message shown on the catalog screen. */
 void dp_catalog_ui_set_note(dp_catalog_ui *ui, const char *note, int is_error);
