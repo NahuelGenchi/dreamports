@@ -38,6 +38,8 @@ typedef struct dp_dialog_handoff {
   char *paths[MAX_PICKED_FILES];
   int count;
   char pattern[256];
+  char filter_name[128];
+  char default_location[256];
   SDL_DialogFileFilter filters[2];
 } dp_dialog_handoff;
 
@@ -514,6 +516,8 @@ static uint32_t ui_key_from_scancode(SDL_Scancode sc) {
     case SDL_SCANCODE_ESCAPE: return DP_UI_BACK;
     case SDL_SCANCODE_TAB: return DP_UI_NEXT_PANE;
     case SDL_SCANCODE_M: return DP_UI_THEME;
+    case SDL_SCANCODE_T: return DP_UI_TROPHIES;
+    case SDL_SCANCODE_S: return DP_UI_SETTINGS;
     default: return 0u;
   }
 }
@@ -606,6 +610,7 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
     if (SDL_SCANCODE_TAB < numkeys && keys[SDL_SCANCODE_TAB]) held_ui |= DP_UI_NEXT_PANE;
     if (SDL_SCANCODE_M < numkeys && keys[SDL_SCANCODE_M]) held_ui |= DP_UI_THEME;
     if (SDL_SCANCODE_T < numkeys && keys[SDL_SCANCODE_T]) held_ui |= DP_UI_TROPHIES;
+    if (SDL_SCANCODE_S < numkeys && keys[SDL_SCANCODE_S]) held_ui |= DP_UI_SETTINGS;
   }
 
   if (host->gamepad) {
@@ -866,7 +871,6 @@ static void build_filter_pattern(const char *extensions, char *out, size_t out_s
 }
 
 int dp_host_open_file_dialog(dp_host *host, const char *title, const char *extensions, int allow_many, int tag) {
-  (void)title;
   if (!host || host->headless || !host->dialog_handoff) return 0;
 
   dp_dialog_handoff *dh = host->dialog_handoff;
@@ -879,10 +883,12 @@ int dp_host_open_file_dialog(dp_host *host, const char *title, const char *exten
   dh->ready = 0;
   dh->canceled = 0;
   dh->tag = tag;
+  snprintf(dh->filter_name, sizeof dh->filter_name, "%s",
+           (title && title[0]) ? title : "Supported game copies");
   build_filter_pattern(extensions, dh->pattern, sizeof dh->pattern);
   int nfilters = 0;
   if (dh->pattern[0]) {
-    dh->filters[0].name = "Supported game copies";
+    dh->filters[0].name = dh->filter_name;
     dh->filters[0].pattern = dh->pattern;
     dh->filters[1].name = "All files";
     dh->filters[1].pattern = "*";
@@ -898,6 +904,45 @@ int dp_host_open_file_dialog(dp_host *host, const char *title, const char *exten
     nfilters,
     NULL,
     allow_many ? true : false
+  );
+  return 1;
+}
+
+int dp_host_save_file_dialog(dp_host *host, const char *title, const char *default_name, const char *extensions, int tag) {
+  if (!host || host->headless || !host->dialog_handoff) return 0;
+
+  dp_dialog_handoff *dh = host->dialog_handoff;
+  SDL_LockMutex(dh->mu);
+  if (dh->pending) {
+    SDL_UnlockMutex(dh->mu);
+    return 0;
+  }
+  dh->pending = 1;
+  dh->ready = 0;
+  dh->canceled = 0;
+  dh->tag = tag;
+  snprintf(dh->filter_name, sizeof dh->filter_name, "%s",
+           (title && title[0]) ? title : "Dreamports profile");
+  snprintf(dh->default_location, sizeof dh->default_location, "%s",
+           (default_name && default_name[0]) ? default_name : "");
+  build_filter_pattern(extensions, dh->pattern, sizeof dh->pattern);
+  int nfilters = 0;
+  if (dh->pattern[0]) {
+    dh->filters[0].name = dh->filter_name;
+    dh->filters[0].pattern = dh->pattern;
+    dh->filters[1].name = "All files";
+    dh->filters[1].pattern = "*";
+    nfilters = 2;
+  }
+  SDL_UnlockMutex(dh->mu);
+
+  SDL_ShowSaveFileDialog(
+    sdl3_dialog_callback,
+    dh,
+    host->window,
+    nfilters ? dh->filters : NULL,
+    nfilters,
+    dh->default_location[0] ? dh->default_location : NULL
   );
   return 1;
 }

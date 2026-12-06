@@ -131,6 +131,18 @@ int dp_host_open_file_dialog(
   int tag
 );
 
+/**
+ * Opens an asynchronous native file-save dialog (suppressed cleanly in headless mode,
+ * returning 0 immediately without opening an OS dialog). Returns 1 if launched.
+ */
+int dp_host_save_file_dialog(
+  dp_host *host,
+  const char *title,
+  const char *default_name,
+  const char *extensions,
+  int tag
+);
+
 /** Returns how many files the latest completed file dialog returned. */
 int dp_host_dialog_count(const dp_host *host);
 
