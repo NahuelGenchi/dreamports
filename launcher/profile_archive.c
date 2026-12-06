@@ -484,8 +484,9 @@ static int collect_save_names(
     char rel[160];
     if (snprintf(rel, sizeof rel, "saves/%s", fd.cFileName) >= (int)sizeof rel) continue;
     if (!dp_profile_archive_path_valid(rel)) continue;
-    if (*out_count < max_names) {
-      snprintf(names[*out_count], 128u, "%s", fd.cFileName);
+    if (*out_count < max_names && strlen(fd.cFileName) < 128u) {
+      size_t nlen = strlen(fd.cFileName);
+      memcpy(names[*out_count], fd.cFileName, nlen + 1u);
       (*out_count)++;
     }
   } while (FindNextFileA(h, &fd));
