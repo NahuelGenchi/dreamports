@@ -1,6 +1,6 @@
 /*
  * Interactive pixel-font Report a Problem screen for the Dreamports native launcher.
- * Renders directly to 640x400 RGBA pixels with zero SDL3 dependencies.
+ * Renders at native window resolution (defaulting to 640x400) with zero SDL3 dependencies.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -11,6 +11,7 @@
 #include "report.h"
 #include "setup_ui.h"
 #include "theme.h"
+#include "ui_draw.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -29,11 +30,18 @@ typedef enum dp_report_ui_action {
 
 typedef struct dp_report_ui {
   uint32_t pixels[DP_REPORT_UI_WIDTH * DP_REPORT_UI_HEIGHT];
+  int vp_w;
+  int vp_h;
+  uint32_t *dyn_pixels;
+  int dyn_cap;
+  dp_ui_bg_cache bg_cache;
   dp_report_reason reason;
   int focus;
   int in_session;
   int prev_mouse_x;
   int prev_mouse_y;
+  int hover_x;
+  int hover_y;
   char note[256];
   int note_is_error;
   dp_theme_pref theme_pref;
@@ -42,6 +50,12 @@ typedef struct dp_report_ui {
 
 /** Initializes Report UI screen state cleanly. */
 void dp_report_ui_init(dp_report_ui *ui, int in_session);
+
+/** Frees any dynamic native-resolution framebuffer and cached background allocated on `ui`. */
+void dp_report_ui_free(dp_report_ui *ui);
+
+/** Sets the native viewport size (in pixels) used for subsequent renders and hit-testing. */
+void dp_report_ui_set_viewport(dp_report_ui *ui, int w, int h);
 
 /** Updates the active theme preference and resolved mode rendered on screen. */
 void dp_report_ui_set_theme(dp_report_ui *ui, dp_theme_pref pref, dp_theme_mode mode);

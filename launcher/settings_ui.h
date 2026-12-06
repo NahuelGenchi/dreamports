@@ -2,7 +2,7 @@
  * Interactive pixel-font Settings screen for the Dreamports native launcher
  * (site appearance, motion, menu sounds, transitions, logo pose/colour,
  * sound, scaling, controls, portable archive, profile sync, and Forget my choices).
- * Renders directly to 640x400 RGBA pixels with zero SDL3 dependencies.
+ * Renders at native window resolution (defaulting to 640x400) with zero SDL3 dependencies.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -14,6 +14,7 @@
 #include "mark.h"
 #include "setup_ui.h"
 #include "theme.h"
+#include "ui_draw.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -79,11 +80,18 @@ typedef struct dp_settings_view {
 
 typedef struct dp_settings_ui {
   uint32_t pixels[DP_SETTINGS_UI_WIDTH * DP_SETTINGS_UI_HEIGHT];
+  int vp_w;
+  int vp_h;
+  uint32_t *dyn_pixels;
+  int dyn_cap;
+  dp_ui_bg_cache bg_cache;
   int focus;
   int scroll_top;
   int flow_active;
   int prev_mouse_x;
   int prev_mouse_y;
+  int hover_x;
+  int hover_y;
   char note[256];
   int note_is_error;
   dp_theme_pref theme_pref;
@@ -92,6 +100,15 @@ typedef struct dp_settings_ui {
 
 /** Initializes Settings screen state cleanly. */
 void dp_settings_ui_init(dp_settings_ui *ui);
+
+/** Frees any dynamic native-resolution framebuffer and cached background allocated on `ui`. */
+void dp_settings_ui_free(dp_settings_ui *ui);
+
+/** Sets the native viewport size (in pixels) used for subsequent renders and hit-testing. */
+void dp_settings_ui_set_viewport(dp_settings_ui *ui, int w, int h);
+
+/** Scrolls visible settings rows by mouse wheel delta (`wheel_y > 0` scrolls up). */
+int dp_settings_ui_scroll_wheel(dp_settings_ui *ui, int wheel_y);
 
 /** Updates the active theme preference and resolved mode rendered on screen. */
 void dp_settings_ui_set_theme(dp_settings_ui *ui, dp_theme_pref pref, dp_theme_mode mode);

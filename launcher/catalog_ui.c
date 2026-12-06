@@ -394,7 +394,8 @@ static void compute_layout(
   /* Bottom corner buttons */
   lay->corner_h = (h >= 520) ? 38 : 30;
   lay->corner_y = h - lay->bot_h + (lay->bot_h - lay->corner_h) / 2;
-  lay->show_back = (ui->pane == DP_CATALOG_VIEW_ROW && ui->tab_idx == 0 && sys_count >= 2 && ui->filter_console[0] != '\0' && !ui->search_active);
+  lay->show_back = (ui->pane == DP_CATALOG_VIEW_INSPECT) ||
+    (ui->pane == DP_CATALOG_VIEW_ROW && ui->tab_idx == 0 && sys_count >= 2 && ui->filter_console[0] != '\0' && !ui->search_active);
   int lx = 18;
   if (lay->show_back) {
     lay->btn_back_x = lx;
@@ -965,38 +966,40 @@ static void render_corners(
                           1, DP_ICON_BACK, pal->ink);
   }
 
-  {
-    int hov = point_in_box(ui->hover_x, ui->hover_y, lay->btn_set_x, cy, lay->btn_set_w, ch);
-    dp_ui_draw_notched_box(fb, lay->w, lay->h, lay->btn_set_x + 2, cy + 2,
-                           lay->btn_set_w - 4, ch - 4, hov ? pal->hover : pal->paper, pal->line, 2);
-    int kw = dp_ui_draw_keycap(fb, lay->w, lay->h, lay->btn_set_x + 6, cy + (ch - 22) / 2, "S", pal, 0);
-    dp_ui_draw_pixel_icon(fb, lay->w, lay->h, lay->btn_set_x + 6 + kw + 6, cy + (ch - 9) / 2,
-                          1, DP_ICON_SETTINGS, pal->ink);
-  }
+  if (ui->pane == DP_CATALOG_VIEW_ROW) {
+    {
+      int hov = point_in_box(ui->hover_x, ui->hover_y, lay->btn_set_x, cy, lay->btn_set_w, ch);
+      dp_ui_draw_notched_box(fb, lay->w, lay->h, lay->btn_set_x + 2, cy + 2,
+                             lay->btn_set_w - 4, ch - 4, hov ? pal->hover : pal->paper, pal->line, 2);
+      int kw = dp_ui_draw_keycap(fb, lay->w, lay->h, lay->btn_set_x + 6, cy + (ch - 22) / 2, "S", pal, 0);
+      dp_ui_draw_pixel_icon(fb, lay->w, lay->h, lay->btn_set_x + 6 + kw + 6, cy + (ch - 9) / 2,
+                            1, DP_ICON_SETTINGS, pal->ink);
+    }
 
-  {
-    int hov = point_in_box(ui->hover_x, ui->hover_y, lay->btn_get_x, cy, lay->btn_get_w, ch);
-    dp_ui_draw_notched_box(fb, lay->w, lay->h, lay->btn_get_x + 2, cy + 2,
-                           lay->btn_get_w - 4, ch - 4, hov ? pal->hover : pal->paper, pal->line, 2);
-    int kw = dp_ui_draw_keycap(fb, lay->w, lay->h, lay->btn_get_x + 6, cy + (ch - 22) / 2, "G", pal, 0);
-    draw_down_arrow_icon(fb, lay->w, lay->h, lay->btn_get_x + 6 + kw + 6, cy + (ch - 9) / 2, pal->ink);
-  }
+    {
+      int hov = point_in_box(ui->hover_x, ui->hover_y, lay->btn_get_x, cy, lay->btn_get_w, ch);
+      dp_ui_draw_notched_box(fb, lay->w, lay->h, lay->btn_get_x + 2, cy + 2,
+                             lay->btn_get_w - 4, ch - 4, hov ? pal->hover : pal->paper, pal->line, 2);
+      int kw = dp_ui_draw_keycap(fb, lay->w, lay->h, lay->btn_get_x + 6, cy + (ch - 22) / 2, "G", pal, 0);
+      draw_down_arrow_icon(fb, lay->w, lay->h, lay->btn_get_x + 6 + kw + 6, cy + (ch - 9) / 2, pal->ink);
+    }
 
-  if (lay->show_troph) {
-    int hov = point_in_box(ui->hover_x, ui->hover_y, lay->btn_troph_x, cy, lay->btn_troph_w, ch);
-    dp_ui_draw_notched_box(fb, lay->w, lay->h, lay->btn_troph_x + 2, cy + 2,
-                           lay->btn_troph_w - 4, ch - 4, hov ? pal->hover : pal->paper, pal->line, 2);
-    int kw = dp_ui_draw_keycap(fb, lay->w, lay->h, lay->btn_troph_x + 6, cy + (ch - 22) / 2, "T", pal, 0);
-    draw_trophy_icon(fb, lay->w, lay->h, lay->btn_troph_x + 6 + kw + 6, cy + (ch - 9) / 2, pal->blue);
-  }
+    if (lay->show_troph) {
+      int hov = point_in_box(ui->hover_x, ui->hover_y, lay->btn_troph_x, cy, lay->btn_troph_w, ch);
+      dp_ui_draw_notched_box(fb, lay->w, lay->h, lay->btn_troph_x + 2, cy + 2,
+                             lay->btn_troph_w - 4, ch - 4, hov ? pal->hover : pal->paper, pal->line, 2);
+      int kw = dp_ui_draw_keycap(fb, lay->w, lay->h, lay->btn_troph_x + 6, cy + (ch - 22) / 2, "T", pal, 0);
+      draw_trophy_icon(fb, lay->w, lay->h, lay->btn_troph_x + 6 + kw + 6, cy + (ch - 9) / 2, pal->blue);
+    }
 
-  if (!ui->search_active && lay->btn_find_w > 0) {
-    int hov = point_in_box(ui->hover_x, ui->hover_y, lay->btn_find_x, cy, lay->btn_find_w, ch);
-    dp_ui_draw_notched_box(fb, lay->w, lay->h, lay->btn_find_x + 2, cy + 2,
-                           lay->btn_find_w - 4, ch - 4, hov ? pal->hover : pal->paper, pal->line, 2);
-    int kw = dp_ui_draw_keycap(fb, lay->w, lay->h, lay->btn_find_x + 6, cy + (ch - 22) / 2, "/", pal, 0);
-    dp_ui_draw_pixel_icon(fb, lay->w, lay->h, lay->btn_find_x + 6 + kw + 5, cy + (ch - 9) / 2,
-                          1, DP_ICON_SEARCH, pal->ink);
+    if (!ui->search_active && lay->btn_find_w > 0) {
+      int hov = point_in_box(ui->hover_x, ui->hover_y, lay->btn_find_x, cy, lay->btn_find_w, ch);
+      dp_ui_draw_notched_box(fb, lay->w, lay->h, lay->btn_find_x + 2, cy + 2,
+                             lay->btn_find_w - 4, ch - 4, hov ? pal->hover : pal->paper, pal->line, 2);
+      int kw = dp_ui_draw_keycap(fb, lay->w, lay->h, lay->btn_find_x + 6, cy + (ch - 22) / 2, "/", pal, 0);
+      dp_ui_draw_pixel_icon(fb, lay->w, lay->h, lay->btn_find_x + 6 + kw + 5, cy + (ch - 9) / 2,
+                            1, DP_ICON_SEARCH, pal->ink);
+    }
   }
 }
 
@@ -1086,9 +1089,10 @@ static void render_inspect_view(
   };
   for (int i = 0; i < 6; i++) {
     int foc = (ui->detail_item == i);
-    uint32_t bg = (i == 0 && g->copies_ready) ? pal->act : pal->chip;
+    int hov = point_in_box(ui->hover_x, ui->hover_y, lay->insp_bx[i], lay->insp_by, lay->insp_bw[i], lay->insp_bh);
+    uint32_t bg = (i == 0 && g->copies_ready) ? pal->act : (hov ? pal->hover : pal->chip);
     uint32_t fg = (i == 0 && g->copies_ready) ? pal->on_act : pal->on_chip;
-    uint32_t bd = foc ? pal->focus : ((i == 0 && g->copies_ready) ? pal->act : pal->line);
+    uint32_t bd = foc ? pal->focus : ((i == 0 && g->copies_ready) ? pal->act : (hov ? pal->blue : pal->line));
     dp_ui_draw_notched_box(fb, lay->w, lay->h, lay->insp_bx[i], lay->insp_by,
                            lay->insp_bw[i], lay->insp_bh, bg, bd, 2);
     int btw = dp_font_measure(DP_FONT_SM, BLABELS[i]);
@@ -1112,10 +1116,11 @@ static void render_inspect_view(
       if (ey + lay->insp_ex_h > lay->insp_y + lay->insp_h - 10) break;
       const dp_catalog_extra *ex = &g->extras[eidx];
       int foc = (ui->detail_item == 6 + (int)eidx);
+      int hov = point_in_box(ui->hover_x, ui->hover_y, lay->insp_ex_x, ey, lay->insp_ex_w, lay->insp_ex_h);
       dp_ui_draw_notched_box(fb, lay->w, lay->h, lay->insp_ex_x, ey,
                              lay->insp_ex_w, lay->insp_ex_h,
-                             ex->available ? pal->paper : pal->card_dim,
-                             foc ? pal->focus : pal->line, 2);
+                             ex->available ? (hov ? pal->hover : pal->paper) : pal->card_dim,
+                             foc ? pal->focus : (hov ? pal->blue : pal->line), 2);
       dp_font_draw_clipped(fb, lay->w, lay->h, lay->insp_ex_x + 12, ey + 5,
                            lay->insp_ex_w - 84, DP_FONT_MD, pal->ink, ex->name);
       if (lay->insp_ex_h >= 36) {
@@ -1692,34 +1697,41 @@ int dp_catalog_ui_step_input(
     }
 
     if (lay.show_back && point_in_box(mouse_x, mouse_y, lay.btn_back_x, lay.corner_y, lay.btn_back_w, lay.corner_h)) {
-      ui->in_system_view = 0;
-      ui->filter_console[0] = '\0';
-      ui->filter_idx = 0;
-      ui->cam_x = (float)ui->sys_sel * (float)lay.card_step;
+      if (ui->pane == DP_CATALOG_VIEW_INSPECT) {
+        ui->pane = DP_CATALOG_VIEW_ROW;
+        dp_catalog_ui_set_note(ui, "", 0);
+      } else {
+        ui->in_system_view = 0;
+        ui->filter_console[0] = '\0';
+        ui->filter_idx = 0;
+        ui->cam_x = (float)ui->sys_sel * (float)lay.card_step;
+      }
       ui->last_sound = DP_UI_SND_BACK;
       return DP_CATALOG_ACT_NONE;
     }
-    if (point_in_box(mouse_x, mouse_y, lay.btn_set_x, lay.corner_y, lay.btn_set_w, lay.corner_h)) {
-      if (vis_count > 0 && out_game_index) *out_game_index = ui->selected;
-      ui->last_sound = DP_UI_SND_SELECT;
-      return DP_CATALOG_ACT_SETTINGS;
-    }
-    if (point_in_box(mouse_x, mouse_y, lay.btn_get_x, lay.corner_y, lay.btn_get_w, lay.corner_h)) {
-      ui->last_sound = DP_UI_SND_SELECT;
-      return DP_CATALOG_ACT_GET_GAMES;
-    }
-    if (lay.show_troph && vis_count > 0 &&
-        point_in_box(mouse_x, mouse_y, lay.btn_troph_x, lay.corner_y, lay.btn_troph_w, lay.corner_h)) {
-      if (out_game_index) *out_game_index = ui->selected;
-      ui->last_sound = DP_UI_SND_SELECT;
-      return DP_CATALOG_ACT_ACHIEVEMENTS;
-    }
-    if (!ui->search_active && lay.btn_find_w > 0 &&
-        point_in_box(mouse_x, mouse_y, lay.btn_find_x, lay.corner_y, lay.btn_find_w, lay.corner_h)) {
-      ui->search_active = 1;
-      ui->pane = DP_CATALOG_VIEW_ROW;
-      ui->last_sound = DP_UI_SND_TOGGLE;
-      return DP_CATALOG_ACT_NONE;
+    if (ui->pane == DP_CATALOG_VIEW_ROW) {
+      if (point_in_box(mouse_x, mouse_y, lay.btn_set_x, lay.corner_y, lay.btn_set_w, lay.corner_h)) {
+        if (vis_count > 0 && out_game_index) *out_game_index = ui->selected;
+        ui->last_sound = DP_UI_SND_SELECT;
+        return DP_CATALOG_ACT_SETTINGS;
+      }
+      if (point_in_box(mouse_x, mouse_y, lay.btn_get_x, lay.corner_y, lay.btn_get_w, lay.corner_h)) {
+        ui->last_sound = DP_UI_SND_SELECT;
+        return DP_CATALOG_ACT_GET_GAMES;
+      }
+      if (lay.show_troph && vis_count > 0 &&
+          point_in_box(mouse_x, mouse_y, lay.btn_troph_x, lay.corner_y, lay.btn_troph_w, lay.corner_h)) {
+        if (out_game_index) *out_game_index = ui->selected;
+        ui->last_sound = DP_UI_SND_SELECT;
+        return DP_CATALOG_ACT_ACHIEVEMENTS;
+      }
+      if (!ui->search_active && lay.btn_find_w > 0 &&
+          point_in_box(mouse_x, mouse_y, lay.btn_find_x, lay.corner_y, lay.btn_find_w, lay.corner_h)) {
+        ui->search_active = 1;
+        ui->pane = DP_CATALOG_VIEW_ROW;
+        ui->last_sound = DP_UI_SND_TOGGLE;
+        return DP_CATALOG_ACT_NONE;
+      }
     }
   }
 

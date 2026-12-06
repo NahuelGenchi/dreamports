@@ -1,115 +1,125 @@
 /*
  * Interactive pixel-font Trophies / Achievements screen and toast banner renderer
- * for the Dreamports native launcher. Renders directly to RGBA pixels with zero SDL3.
+ * for the Dreamports native launcher. Renders at native window resolution
+ * (defaulting to 640x400) with zero SDL3.
  *
  * SPDX-License-Identifier: MIT
  */
 
 #include "achievements_ui.h"
+#include "font.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
-#define RGBA_COL(r, g, b) (0xFF000000u | ((uint32_t)(b) << 16) | ((uint32_t)(g) << 8) | (uint32_t)(r))
+#define RGBA_COL(r, g, b) \
+  (0xFF000000u | ((uint32_t)(b) << 16) | ((uint32_t)(g) << 8) | (uint32_t)(r))
 
-#define VISIBLE_TROPHIES 7
-#define TROPHY_GOLD_LIGHT RGBA_COL(230, 165, 24)
-#define TROPHY_GOLD_HIGHLIGHT RGBA_COL(252, 212, 72)
+#define TROPHY_GOLD_LIGHT RGBA_COL(212, 146, 0)
+#define TROPHY_GOLD_HIGHLIGHT RGBA_COL(255, 210, 63)
 
-/* Standard 5x7 column-encoded bitmap font for printable ASCII (32..126). */
-static const uint8_t FONT5X7[95][5] = {
-  {0x00,0x00,0x00,0x00,0x00}, {0x00,0x00,0x5F,0x00,0x00}, {0x00,0x07,0x00,0x07,0x00}, {0x14,0x7F,0x14,0x7F,0x14},
-  {0x24,0x2A,0x7F,0x2A,0x12}, {0x23,0x13,0x08,0x64,0x62}, {0x36,0x49,0x55,0x22,0x50}, {0x00,0x05,0x03,0x00,0x00},
-  {0x00,0x1C,0x22,0x41,0x00}, {0x00,0x41,0x22,0x1C,0x00}, {0x08,0x2A,0x1C,0x2A,0x08}, {0x08,0x08,0x3E,0x08,0x08},
-  {0x00,0x50,0x30,0x00,0x00}, {0x08,0x08,0x08,0x08,0x08}, {0x00,0x60,0x60,0x00,0x00}, {0x20,0x10,0x08,0x04,0x02},
-  {0x3E,0x51,0x49,0x45,0x3E}, {0x00,0x42,0x7F,0x40,0x00}, {0x42,0x61,0x51,0x49,0x46}, {0x21,0x41,0x45,0x4B,0x31},
-  {0x18,0x14,0x12,0x7F,0x10}, {0x27,0x45,0x45,0x45,0x39}, {0x3C,0x4A,0x49,0x49,0x30}, {0x01,0x71,0x09,0x05,0x03},
-  {0x36,0x49,0x49,0x49,0x36}, {0x06,0x49,0x49,0x29,0x1E}, {0x00,0x36,0x36,0x00,0x00}, {0x00,0x56,0x36,0x00,0x00},
-  {0x00,0x08,0x14,0x22,0x41}, {0x14,0x14,0x14,0x14,0x14}, {0x41,0x22,0x14,0x08,0x00}, {0x02,0x01,0x51,0x09,0x06},
-  {0x32,0x49,0x79,0x41,0x3E}, {0x7E,0x11,0x11,0x11,0x7E}, {0x7F,0x49,0x49,0x49,0x36}, {0x3E,0x41,0x41,0x41,0x22},
-  {0x7F,0x41,0x41,0x22,0x1C}, {0x7F,0x49,0x49,0x49,0x41}, {0x7F,0x09,0x09,0x01,0x01}, {0x3E,0x41,0x41,0x51,0x32},
-  {0x7F,0x08,0x08,0x08,0x7F}, {0x00,0x41,0x7F,0x41,0x00}, {0x20,0x40,0x41,0x3F,0x01}, {0x7F,0x08,0x14,0x22,0x41},
-  {0x7F,0x40,0x40,0x40,0x40}, {0x7F,0x02,0x04,0x02,0x7F}, {0x7F,0x04,0x08,0x10,0x7F}, {0x3E,0x41,0x41,0x41,0x3E},
-  {0x7F,0x09,0x09,0x09,0x06}, {0x3E,0x41,0x51,0x21,0x5E}, {0x7F,0x09,0x19,0x29,0x46}, {0x46,0x49,0x49,0x49,0x31},
-  {0x01,0x01,0x7F,0x01,0x01}, {0x3F,0x40,0x40,0x40,0x3F}, {0x1F,0x20,0x40,0x20,0x1F}, {0x7F,0x20,0x18,0x20,0x7F},
-  {0x63,0x14,0x08,0x14,0x63}, {0x03,0x04,0x78,0x04,0x03}, {0x61,0x51,0x49,0x45,0x43}, {0x00,0x00,0x7F,0x41,0x41},
-  {0x02,0x04,0x08,0x10,0x20}, {0x41,0x41,0x7F,0x00,0x00}, {0x04,0x02,0x01,0x02,0x04}, {0x40,0x40,0x40,0x40,0x40},
-  {0x00,0x01,0x02,0x04,0x00}, {0x20,0x54,0x54,0x54,0x78}, {0x7F,0x48,0x44,0x44,0x38}, {0x38,0x44,0x44,0x44,0x20},
-  {0x38,0x44,0x44,0x48,0x7F}, {0x38,0x54,0x54,0x54,0x18}, {0x08,0x7E,0x09,0x01,0x02}, {0x08,0x14,0x54,0x54,0x3C},
-  {0x7F,0x08,0x04,0x04,0x78}, {0x00,0x44,0x7D,0x40,0x00}, {0x20,0x40,0x44,0x3D,0x00}, {0x00,0x7F,0x10,0x28,0x44},
-  {0x00,0x41,0x7F,0x40,0x00}, {0x7C,0x04,0x18,0x04,0x78}, {0x7C,0x08,0x04,0x04,0x78}, {0x38,0x44,0x44,0x44,0x38},
-  {0x7C,0x14,0x14,0x14,0x08}, {0x08,0x14,0x14,0x18,0x7C}, {0x7C,0x08,0x04,0x04,0x08}, {0x48,0x54,0x54,0x54,0x20},
-  {0x04,0x3F,0x44,0x40,0x20}, {0x3C,0x40,0x40,0x20,0x7C}, {0x1C,0x20,0x40,0x20,0x1C}, {0x3C,0x40,0x30,0x40,0x3C},
-  {0x44,0x28,0x10,0x28,0x44}, {0x0C,0x50,0x50,0x50,0x3C}, {0x44,0x64,0x54,0x4C,0x44}, {0x00,0x08,0x36,0x41,0x00},
-  {0x00,0x00,0x7F,0x00,0x00}, {0x00,0x41,0x36,0x08,0x00}, {0x08,0x08,0x2A,0x1C,0x08}
-};
-
-/* 10x10 pixel trophy silhouette encoded as 10 rows of 10-bit masks. */
-static const uint16_t TROPHY_MASK[10] = {
-  0x1FEu, /* .########. */
-  0x3FFu, /* ########## */
-  0x2FEu, /* #.#######. */
-  0x2FCu, /* #.######.. */
-  0x0F8u, /* ...#####.. */
-  0x070u, /* ....###... */
-  0x070u, /* ....###... */
-  0x020u, /* .....#.... */
-  0x0F8u, /* ...#####.. */
-  0x1FCu  /* ..#######. */
-};
-
-static void fill_rect_buf(uint32_t *px, int buf_w, int buf_h, int x, int y, int w, int h, uint32_t col) {
-  int x0 = x < 0 ? 0 : x;
-  int y0 = y < 0 ? 0 : y;
-  int x1 = x + w > buf_w ? buf_w : x + w;
-  int y1 = y + h > buf_h ? buf_h : y + h;
-  for (int yy = y0; yy < y1; yy++) {
-    uint32_t *row = px + yy * buf_w;
-    for (int xx = x0; xx < x1; xx++) row[xx] = col;
-  }
-}
-
-static void stroke_rect_buf(uint32_t *px, int buf_w, int buf_h, int x, int y, int w, int h, int thick, uint32_t col) {
-  fill_rect_buf(px, buf_w, buf_h, x, y, w, thick, col);
-  fill_rect_buf(px, buf_w, buf_h, x, y + h - thick, w, thick, col);
-  fill_rect_buf(px, buf_w, buf_h, x, y, thick, h, col);
-  fill_rect_buf(px, buf_w, buf_h, x + w - thick, y, thick, h, col);
-}
-
-static void draw_text_buf(uint32_t *px, int buf_w, int buf_h, int x, int y, const char *text, int scale, uint32_t col, int max_chars) {
-  if (!text) return;
-  int drawn = 0;
-  for (const unsigned char *p = (const unsigned char *)text; *p && drawn < max_chars; p++, drawn++) {
-    unsigned char ch = *p;
-    if (ch < 32 || ch > 126) ch = '?';
-    const uint8_t *glyph = FONT5X7[ch - 32];
-    int gx = x + drawn * (6 * scale);
-    for (int cx = 0; cx < 5; cx++) {
-      uint8_t bits = glyph[cx];
-      for (int cy = 0; cy < 7; cy++) {
-        if (bits & (1u << cy)) fill_rect_buf(px, buf_w, buf_h, gx + cx * scale, y + cy * scale, scale, scale, col);
-      }
-    }
-  }
-}
-
-static void draw_trophy_icon(uint32_t *px, int buf_w, int buf_h, int x, int y, int scale, int earned, uint32_t locked_col) {
-  for (int ry = 0; ry < 10; ry++) {
-    uint16_t row = TROPHY_MASK[ry];
-    for (int rx = 0; rx < 10; rx++) {
-      if ((row & (uint16_t)(1u << (9 - rx))) == 0u) continue;
-      uint32_t col = locked_col;
-      if (earned) col = (ry <= 3 && rx >= 3 && rx <= 6) ? TROPHY_GOLD_HIGHLIGHT : TROPHY_GOLD_LIGHT;
-      fill_rect_buf(px, buf_w, buf_h, x + rx * scale, y + ry * scale, scale, scale, col);
-    }
-  }
-}
+typedef struct ach_layout {
+  int w;
+  int h;
+  int card_x;
+  int card_w;
+  int top_y;
+  int theme_x;
+  int theme_w;
+  int theme_h;
+  int bar_y;
+  int list_y;
+  int row_h;
+  int vis_rows;
+  int list_h;
+  int bot_h;
+  int corner_y;
+  int corner_h;
+  int back_x;
+  int back_w;
+} ach_layout;
 
 static int point_in_box(int x, int y, int bx, int by, int bw, int bh) {
   return x >= bx && x < bx + bw && y >= by && y < by + bh;
 }
 
-static void clamp_scroll(dp_achievements_ui *ui, const dp_catalog_game *game) {
+static uint32_t *ach_fb(dp_achievements_ui *ui, int *out_w, int *out_h) {
+  int w = (ui->vp_w > 0) ? ui->vp_w : DP_ACHIEVEMENTS_UI_WIDTH;
+  int h = (ui->vp_h > 0) ? ui->vp_h : DP_ACHIEVEMENTS_UI_HEIGHT;
+  if (w == DP_ACHIEVEMENTS_UI_WIDTH && h == DP_ACHIEVEMENTS_UI_HEIGHT) {
+    *out_w = w;
+    *out_h = h;
+    return ui->pixels;
+  }
+  int need = w * h;
+  if (!ui->dyn_pixels || ui->dyn_cap < need) {
+    free(ui->dyn_pixels);
+    ui->dyn_pixels = (uint32_t *)calloc((size_t)need, sizeof(uint32_t));
+    if (!ui->dyn_pixels) {
+      ui->dyn_cap = 0;
+      *out_w = DP_ACHIEVEMENTS_UI_WIDTH;
+      *out_h = DP_ACHIEVEMENTS_UI_HEIGHT;
+      return ui->pixels;
+    }
+    ui->dyn_cap = need;
+  }
+  *out_w = w;
+  *out_h = h;
+  return ui->dyn_pixels;
+}
+
+static void compute_layout(const dp_achievements_ui *ui, ach_layout *lay) {
+  int w = (ui && ui->vp_w > 0) ? ui->vp_w : DP_ACHIEVEMENTS_UI_WIDTH;
+  int h = (ui && ui->vp_h > 0) ? ui->vp_h : DP_ACHIEVEMENTS_UI_HEIGHT;
+  memset(lay, 0, sizeof *lay);
+  lay->w = w;
+  lay->h = h;
+  lay->bot_h = (h >= 520) ? 68 : 48;
+  lay->corner_h = (h >= 520) ? 38 : 30;
+  lay->corner_y = h - lay->bot_h + (lay->bot_h - lay->corner_h) / 2;
+  lay->back_x = 18;
+  lay->back_w = 64;
+
+  lay->card_w = (w >= 760) ? 620 : ((w >= 620) ? 580 : (w - 32));
+  if (lay->card_w < 300) lay->card_w = 300;
+  lay->card_x = (w - lay->card_w) / 2;
+
+  lay->top_y = (h >= 520) ? 24 : 10;
+  lay->theme_w = 136;
+  lay->theme_h = 26;
+  lay->theme_x = w - 18 - lay->theme_w;
+
+  lay->bar_y = lay->top_y + ((h >= 520) ? 52 : 40);
+  lay->list_y = lay->bar_y + 18;
+  lay->row_h = (h >= 520) ? 50 : 38;
+
+  int avail = h - lay->bot_h - 14 - lay->list_y;
+  int vis = (lay->row_h > 0) ? (avail / lay->row_h) : 4;
+  if (vis < 4) vis = 4;
+  if (vis > 12) vis = 12;
+  lay->vis_rows = vis;
+  lay->list_h = vis * lay->row_h;
+}
+
+static void draw_trophy_icon(uint32_t *px, int bw, int bh, int x, int y, int scale, int earned, uint32_t dim_col) {
+  static const uint8_t ROWS[9] = {
+    0x7Eu, 0xFFu, 0xFFu, 0x7Eu, 0x3Cu, 0x18u, 0x18u, 0x3Cu, 0x7Eu
+  };
+  uint32_t body = earned ? TROPHY_GOLD_LIGHT : dim_col;
+  uint32_t hi = earned ? TROPHY_GOLD_HIGHLIGHT : dim_col;
+  for (int r = 0; r < 9; r++) {
+    uint8_t bits = ROWS[r];
+    for (int c = 0; c < 8; c++) {
+      if (bits & (1u << (7 - c))) {
+        uint32_t col = (earned && r < 4 && c >= 2 && c <= 3) ? hi : body;
+        dp_ui_fill_rect(px, bw, bh, x + c * scale, y + r * scale, scale, scale, col);
+      }
+    }
+  }
+}
+
+static void clamp_scroll(dp_achievements_ui *ui, const dp_catalog_game *game, int vis_rows) {
   if (!ui) return;
   int count = (game && game->achievements) ? (int)game->achievement_count : 0;
   if (count <= 0) {
@@ -120,10 +130,10 @@ static void clamp_scroll(dp_achievements_ui *ui, const dp_catalog_game *game) {
   if (ui->selected < 0) ui->selected = 0;
   if (ui->selected >= count) ui->selected = count - 1;
   if (ui->selected < ui->scroll) ui->scroll = ui->selected;
-  if (ui->selected >= ui->scroll + VISIBLE_TROPHIES) {
-    ui->scroll = ui->selected - VISIBLE_TROPHIES + 1;
+  if (ui->selected >= ui->scroll + vis_rows) {
+    ui->scroll = ui->selected - vis_rows + 1;
   }
-  int max_scroll = count > VISIBLE_TROPHIES ? count - VISIBLE_TROPHIES : 0;
+  int max_scroll = count > vis_rows ? count - vis_rows : 0;
   if (ui->scroll > max_scroll) ui->scroll = max_scroll;
   if (ui->scroll < 0) ui->scroll = 0;
 }
@@ -133,8 +143,41 @@ void dp_achievements_ui_init(dp_achievements_ui *ui) {
   memset(ui, 0, sizeof *ui);
   ui->prev_mouse_x = -1;
   ui->prev_mouse_y = -1;
+  ui->hover_x = -1;
+  ui->hover_y = -1;
   ui->theme_pref = DP_THEME_SYSTEM;
   ui->theme_mode = DP_THEME_MODE_LIGHT;
+}
+
+void dp_achievements_ui_free(dp_achievements_ui *ui) {
+  if (!ui) return;
+  free(ui->dyn_pixels);
+  ui->dyn_pixels = NULL;
+  ui->dyn_cap = 0;
+  dp_ui_bg_cache_free(&ui->bg_cache);
+}
+
+void dp_achievements_ui_set_viewport(dp_achievements_ui *ui, int w, int h) {
+  if (!ui) return;
+  if (w < 320) w = 320;
+  if (h < 240) h = 240;
+  ui->vp_w = w;
+  ui->vp_h = h;
+}
+
+int dp_achievements_ui_scroll_wheel(dp_achievements_ui *ui, const dp_catalog_game *game, int wheel_y) {
+  if (!ui || !game || wheel_y == 0) return 0;
+  ach_layout lay;
+  compute_layout(ui, &lay);
+  int total = (int)game->achievement_count;
+  if (total <= lay.vis_rows) return 0;
+  int max_scroll = total - lay.vis_rows;
+  int next = ui->scroll + (wheel_y < 0 ? 1 : -1);
+  if (next < 0) next = 0;
+  if (next > max_scroll) next = max_scroll;
+  if (next == ui->scroll) return 0;
+  ui->scroll = next;
+  return 1;
 }
 
 void dp_achievements_ui_set_theme(dp_achievements_ui *ui, dp_theme_pref pref, dp_theme_mode mode) {
@@ -150,14 +193,18 @@ void dp_achievements_ui_render(
   dp_frame *out_frame
 ) {
   if (!ui) return;
-  clamp_scroll(ui, game);
+  int W = 0, H = 0;
+  uint32_t *fb = ach_fb(ui, &W, &H);
+  ach_layout lay;
+  compute_layout(ui, &lay);
+  clamp_scroll(ui, game, lay.vis_rows);
+
   const dp_theme_palette *pal = dp_theme_palette_for(ui->theme_mode);
-  fill_rect_buf(ui->pixels, DP_ACHIEVEMENTS_UI_WIDTH, DP_ACHIEVEMENTS_UI_HEIGHT, 0, 0,
-                DP_ACHIEVEMENTS_UI_WIDTH, DP_ACHIEVEMENTS_UI_HEIGHT, pal->page);
+  dp_ui_draw_page_bg(fb, W, H, pal, ui->theme_mode, (ui->vp_w > 0 && ui->vp_h > 0) ? &ui->bg_cache : NULL);
 
   const char *title = (game && game->title[0]) ? game->title : "Trophies";
-  draw_text_buf(ui->pixels, DP_ACHIEVEMENTS_UI_WIDTH, DP_ACHIEVEMENTS_UI_HEIGHT,
-                24, 14, title, 2, pal->ink, 34);
+  int max_tw = lay.card_w - 20;
+  dp_font_draw_clipped(fb, W, H, lay.card_x, lay.top_y, max_tw, DP_FONT_LG_BOLD, pal->ink, title);
 
   uint32_t total = (game && game->achievements) ? game->achievement_count : 0u;
   uint32_t earned = 0u;
@@ -175,32 +222,49 @@ void dp_achievements_ui_render(
 
   char sub[96];
   snprintf(sub, sizeof sub, "%u / %u trophies", (unsigned)earned, (unsigned)total);
-  draw_text_buf(ui->pixels, DP_ACHIEVEMENTS_UI_WIDTH, DP_ACHIEVEMENTS_UI_HEIGHT,
-                24, 38, sub, 1, pal->dim, 26);
+  int sub_y = lay.top_y + (H >= 520 ? 28 : 24);
+  dp_font_draw(fb, W, H, lay.card_x, sub_y, DP_FONT_SM, pal->dim, sub);
+  int sub_w = dp_font_measure(DP_FONT_SM, sub);
 
   if (status == DP_GAME_STATUS_MASTERED || status == DP_GAME_STATUS_BEATEN) {
     const char *lbl = status == DP_GAME_STATUS_MASTERED ? "Mastered" : "Beaten";
     uint32_t bg = status == DP_GAME_STATUS_MASTERED ? TROPHY_GOLD_HIGHLIGHT : pal->ok;
-    uint32_t fg = status == DP_GAME_STATUS_MASTERED ? RGBA_COL(10, 23, 56) : pal->on_act;
-    fill_rect_buf(ui->pixels, DP_ACHIEVEMENTS_UI_WIDTH, DP_ACHIEVEMENTS_UI_HEIGHT, 168, 34, 72, 16, bg);
-    draw_text_buf(ui->pixels, DP_ACHIEVEMENTS_UI_WIDTH, DP_ACHIEVEMENTS_UI_HEIGHT, 178, 38, lbl, 1, fg, 10);
+    uint32_t fg = status == DP_GAME_STATUS_MASTERED ? 0xFF38170Au : pal->on_act;
+    int bw = dp_font_measure(DP_FONT_SM, lbl) + 18;
+    int bx = lay.card_x + sub_w + 14;
+    dp_ui_draw_notched_box(fb, W, H, bx, sub_y - 2, bw, 20, bg, bg, 1);
+    dp_font_draw(fb, W, H, bx + 9, sub_y + 1, DP_FONT_SM, fg, lbl);
   }
 
+  /* Theme toggle pill on top-right */
   char tlbl[32];
   snprintf(tlbl, sizeof tlbl, "Theme: %s", dp_theme_pref_label(ui->theme_pref));
-  fill_rect_buf(ui->pixels, DP_ACHIEVEMENTS_UI_WIDTH, DP_ACHIEVEMENTS_UI_HEIGHT, 462, 14, 156, 26, pal->chip);
-  stroke_rect_buf(ui->pixels, DP_ACHIEVEMENTS_UI_WIDTH, DP_ACHIEVEMENTS_UI_HEIGHT, 462, 14, 156, 26,
-                  ui->focus_theme ? 2 : 1, ui->focus_theme ? pal->focus : pal->line);
-  draw_text_buf(ui->pixels, DP_ACHIEVEMENTS_UI_WIDTH, DP_ACHIEVEMENTS_UI_HEIGHT, 474, 23, tlbl, 1, pal->on_chip, 22);
+  int theme_hov = point_in_box(ui->hover_x, ui->hover_y, lay.theme_x, lay.top_y, lay.theme_w, lay.theme_h);
+  dp_ui_draw_notched_box(fb, W, H, lay.theme_x, lay.top_y, lay.theme_w, lay.theme_h,
+                         theme_hov ? pal->hover : pal->paper,
+                         ui->focus_theme ? pal->focus : (theme_hov ? pal->blue : pal->line), 2);
+  int tw = dp_font_measure(DP_FONT_SM, tlbl);
+  dp_font_draw_clipped(fb, W, H, lay.theme_x + (lay.theme_w - tw) / 2,
+                       lay.top_y + (lay.theme_h - dp_font_line_height(DP_FONT_SM)) / 2,
+                       lay.theme_w - 12, DP_FONT_SM, pal->ink, tlbl);
 
-  stroke_rect_buf(ui->pixels, DP_ACHIEVEMENTS_UI_WIDTH, DP_ACHIEVEMENTS_UI_HEIGHT,
-                  20, 56, 600, 296, 1, pal->line);
+  /* Progress meter bar (.ach-bar) */
+  dp_ui_draw_notched_box(fb, W, H, lay.card_x, lay.bar_y, lay.card_w, 8, pal->paper, pal->line, 1);
+  if (total > 0u && earned > 0u) {
+    int fill_w = (int)(((uint64_t)(lay.card_w - 4) * earned) / total);
+    if (fill_w < 2) fill_w = 2;
+    dp_ui_fill_rect(fb, W, H, lay.card_x + 2, lay.bar_y + 2, fill_w, 4,
+                    status == DP_GAME_STATUS_MASTERED ? TROPHY_GOLD_HIGHLIGHT : pal->blue);
+  }
+
+  dp_ui_draw_notched_box(fb, W, H, lay.card_x, lay.list_y, lay.card_w, lay.list_h,
+                         pal->paper, pal->line, 2);
 
   if (!game || !game->achievements || total == 0u) {
-    draw_text_buf(ui->pixels, DP_ACHIEVEMENTS_UI_WIDTH, DP_ACHIEVEMENTS_UI_HEIGHT,
-                  36, 92, "This game declares no achievements.", 1, pal->dim, 50);
+    dp_font_draw(fb, W, H, lay.card_x + 18, lay.list_y + 20, DP_FONT_MD, pal->dim,
+                 "This game declares no achievements.");
   } else {
-    for (int row = 0; row < VISIBLE_TROPHIES; row++) {
+    for (int row = 0; row < lay.vis_rows; row++) {
       int idx = ui->scroll + row;
       if (idx >= (int)total) break;
       const dp_catalog_achievement *a = &game->achievements[idx];
@@ -210,46 +274,77 @@ void dp_achievements_ui_render(
         is_earned = dp_achievements_earned_at(store, game->game_id, a->id, &ts);
       }
 
-      int ry = 64 + row * 40;
+      int ry = lay.list_y + row * lay.row_h;
       int is_sel = (!ui->focus_back && !ui->focus_theme && idx == ui->selected);
-      fill_rect_buf(ui->pixels, DP_ACHIEVEMENTS_UI_WIDTH, DP_ACHIEVEMENTS_UI_HEIGHT,
-                    28, ry, 584, 34, is_earned ? pal->card : pal->card_dim);
-      stroke_rect_buf(ui->pixels, DP_ACHIEVEMENTS_UI_WIDTH, DP_ACHIEVEMENTS_UI_HEIGHT,
-                      28, ry, 584, 34, is_sel ? 2 : 1, is_sel ? pal->focus : pal->line);
+      int hov = point_in_box(ui->hover_x, ui->hover_y, lay.card_x, ry, lay.card_w, lay.row_h);
 
-      draw_trophy_icon(ui->pixels, DP_ACHIEVEMENTS_UI_WIDTH, DP_ACHIEVEMENTS_UI_HEIGHT,
-                       38, ry + 7, 2, is_earned, pal->line);
+      if (row > 0) dp_ui_draw_line_h(fb, W, H, lay.card_x + 2, ry, lay.card_w - 4, 2, pal->line);
+      if (hov || is_sel) {
+        dp_ui_fill_rect(fb, W, H, lay.card_x + 2, ry + 2, lay.card_w - 4, lay.row_h - 4, pal->hover);
+      }
+      if (is_sel) {
+        dp_ui_draw_notched_box(fb, W, H, lay.card_x + 2, ry + 2, lay.card_w - 4, lay.row_h - 4,
+                               0u, pal->focus, 2);
+      }
 
-      draw_text_buf(ui->pixels, DP_ACHIEVEMENTS_UI_WIDTH, DP_ACHIEVEMENTS_UI_HEIGHT,
-                    68, ry + 6, a->title, 1, is_earned ? pal->ink : pal->dim, 56);
-      draw_text_buf(ui->pixels, DP_ACHIEVEMENTS_UI_WIDTH, DP_ACHIEVEMENTS_UI_HEIGHT,
-                    68, ry + 20, a->description, 1, pal->dim, 72);
+      draw_trophy_icon(fb, W, H, lay.card_x + 16, ry + (lay.row_h - 18) / 2, 2, is_earned, pal->line);
+
+      int tx = lay.card_x + 44;
+      int date_w = 94;
+      int max_aw = lay.card_w - 58 - date_w;
+      if (max_aw < 100) max_aw = 100;
+      if (lay.row_h >= 46) {
+        dp_font_draw_clipped(fb, W, H, tx, ry + 7, max_aw, DP_FONT_MD, is_earned ? pal->ink : pal->dim, a->title);
+        dp_font_draw_clipped(fb, W, H, tx, ry + 26, max_aw, DP_FONT_SM, pal->dim, a->description);
+      } else {
+        dp_font_draw_clipped(fb, W, H, tx, ry + 4, max_aw, DP_FONT_MD, is_earned ? pal->ink : pal->dim, a->title);
+        dp_font_draw_clipped(fb, W, H, tx, ry + 20, max_aw, DP_FONT_SM, pal->dim, a->description);
+      }
 
       if (is_earned && ts > 0) {
         char dbuf[24];
         dp_achievements_format_date(ts, dbuf, sizeof dbuf);
-        draw_text_buf(ui->pixels, DP_ACHIEVEMENTS_UI_WIDTH, DP_ACHIEVEMENTS_UI_HEIGHT,
-                      534, ry + 6, dbuf, 1, pal->ok, 12);
+        int dw = dp_font_measure(DP_FONT_SM, dbuf);
+        dp_font_draw_clipped(fb, W, H, lay.card_x + lay.card_w - 16 - dw, ry + 10, date_w,
+                             DP_FONT_SM, pal->ok, dbuf);
       } else {
-        draw_text_buf(ui->pixels, DP_ACHIEVEMENTS_UI_WIDTH, DP_ACHIEVEMENTS_UI_HEIGHT,
-                      556, ry + 6, "Locked", 1, pal->dim, 8);
+        const char *lstr = is_earned ? "Earned" : "Locked";
+        int lw = dp_font_measure(DP_FONT_SM, lstr);
+        dp_font_draw(fb, W, H, lay.card_x + lay.card_w - 16 - lw, ry + 10,
+                     DP_FONT_SM, is_earned ? pal->ok : pal->dim, lstr);
+      }
+    }
+
+    if ((int)total > lay.vis_rows) {
+      int sb_x = lay.card_x + lay.card_w + 6;
+      if (sb_x + 4 < W) {
+        int track_h = lay.list_h - 4;
+        dp_ui_fill_rect(fb, W, H, sb_x, lay.list_y + 2, 3, track_h, pal->line);
+        int thumb_h = (track_h * lay.vis_rows) / (int)total;
+        if (thumb_h < 16) thumb_h = 16;
+        int max_top = (int)total - lay.vis_rows;
+        int thumb_y = lay.list_y + 2 + ((track_h - thumb_h) * ui->scroll) / max_top;
+        dp_ui_fill_rect(fb, W, H, sb_x, thumb_y, 3, thumb_h, pal->blue);
       }
     }
   }
 
-  fill_rect_buf(ui->pixels, DP_ACHIEVEMENTS_UI_WIDTH, DP_ACHIEVEMENTS_UI_HEIGHT, 24, 362, 92, 26, pal->chip);
-  stroke_rect_buf(ui->pixels, DP_ACHIEVEMENTS_UI_WIDTH, DP_ACHIEVEMENTS_UI_HEIGHT, 24, 362, 92, 26,
-                  ui->focus_back ? 2 : 1, ui->focus_back ? pal->focus : pal->line);
-  draw_text_buf(ui->pixels, DP_ACHIEVEMENTS_UI_WIDTH, DP_ACHIEVEMENTS_UI_HEIGHT, 56, 371, "Back", 1, pal->on_chip, 8);
-
-  draw_text_buf(ui->pixels, DP_ACHIEVEMENTS_UI_WIDTH, DP_ACHIEVEMENTS_UI_HEIGHT,
-                134, 371, "Up/Down: Scroll   M: Theme   B/Esc: Back", 1, pal->dim, 68);
+  /* Bottom-left ViewBar corner: [Esc <-] */
+  int back_hov = point_in_box(ui->hover_x, ui->hover_y, lay.back_x, lay.corner_y, lay.back_w, lay.corner_h);
+  dp_ui_draw_notched_box(fb, W, H, lay.back_x + 2, lay.corner_y + 2,
+                         lay.back_w - 4, lay.corner_h - 4,
+                         back_hov ? pal->hover : pal->paper,
+                         ui->focus_back ? pal->focus : pal->line, 2);
+  int kw = dp_ui_draw_keycap(fb, W, H, lay.back_x + 6, lay.corner_y + (lay.corner_h - 22) / 2,
+                             "Esc", pal, 0);
+  dp_ui_draw_pixel_icon(fb, W, H, lay.back_x + 6 + kw + 6, lay.corner_y + (lay.corner_h - 9) / 2,
+                        1, DP_ICON_BACK, pal->ink);
 
   if (out_frame) {
-    out_frame->pixels = ui->pixels;
-    out_frame->width = DP_ACHIEVEMENTS_UI_WIDTH;
-    out_frame->height = DP_ACHIEVEMENTS_UI_HEIGHT;
-    out_frame->stride_pixels = DP_ACHIEVEMENTS_UI_WIDTH;
+    out_frame->pixels = fb;
+    out_frame->width = W;
+    out_frame->height = H;
+    out_frame->stride_pixels = W;
   }
 }
 
@@ -262,7 +357,13 @@ int dp_achievements_ui_step_input(
   int mouse_clicked
 ) {
   if (!ui) return DP_ACHIEVEMENTS_ACT_NONE;
-  clamp_scroll(ui, game);
+  if (mouse_x >= 0 && mouse_y >= 0) {
+    ui->hover_x = mouse_x;
+    ui->hover_y = mouse_y;
+  }
+  ach_layout lay;
+  compute_layout(ui, &lay);
+  clamp_scroll(ui, game, lay.vis_rows);
 
   int mouse_moved = (mouse_x != ui->prev_mouse_x || mouse_y != ui->prev_mouse_y);
   ui->prev_mouse_x = mouse_x;
@@ -272,20 +373,20 @@ int dp_achievements_ui_step_input(
   if (ui_keys & DP_UI_BACK) return DP_ACHIEVEMENTS_ACT_BACK;
 
   if (mouse_moved || mouse_clicked) {
-    if (point_in_box(mouse_x, mouse_y, 24, 362, 92, 26)) {
+    if (point_in_box(mouse_x, mouse_y, lay.back_x, lay.corner_y, lay.back_w, lay.corner_h)) {
       ui->focus_back = 1;
       ui->focus_theme = 0;
       if (mouse_clicked) return DP_ACHIEVEMENTS_ACT_BACK;
-    } else if (point_in_box(mouse_x, mouse_y, 462, 14, 156, 26)) {
+    } else if (point_in_box(mouse_x, mouse_y, lay.theme_x, lay.top_y, lay.theme_w, lay.theme_h)) {
       ui->focus_theme = 1;
       ui->focus_back = 0;
       if (mouse_clicked) return DP_ACHIEVEMENTS_ACT_THEME;
     } else if (game && game->achievement_count > 0u) {
-      for (int row = 0; row < VISIBLE_TROPHIES; row++) {
+      for (int row = 0; row < lay.vis_rows; row++) {
         int idx = ui->scroll + row;
         if (idx >= (int)game->achievement_count) break;
-        int ry = 64 + row * 40;
-        if (point_in_box(mouse_x, mouse_y, 28, ry, 584, 34)) {
+        int ry = lay.list_y + row * lay.row_h;
+        if (point_in_box(mouse_x, mouse_y, lay.card_x, ry, lay.card_w, lay.row_h)) {
           ui->focus_back = 0;
           ui->focus_theme = 0;
           ui->selected = idx;
@@ -303,7 +404,7 @@ int dp_achievements_ui_step_input(
     } else {
       ui->focus_theme = 1;
     }
-    clamp_scroll(ui, game);
+    clamp_scroll(ui, game, lay.vis_rows);
   } else if (ui_keys & DP_UI_DOWN) {
     ui->focus_theme = 0;
     int count = (game && game->achievements) ? (int)game->achievement_count : 0;
@@ -313,7 +414,7 @@ int dp_achievements_ui_step_input(
     } else {
       ui->focus_back = 1;
     }
-    clamp_scroll(ui, game);
+    clamp_scroll(ui, game, lay.vis_rows);
   } else if (ui_keys & DP_UI_ACTIVATE) {
     if (ui->focus_back) return DP_ACHIEVEMENTS_ACT_BACK;
     if (ui->focus_theme) return DP_ACHIEVEMENTS_ACT_THEME;
@@ -331,11 +432,13 @@ void dp_achievements_render_toast(
 ) {
   if (!pixels || width <= 0 || height <= 0) return;
   const dp_theme_palette *pal = dp_theme_palette_for(mode);
-  fill_rect_buf(pixels, width, height, 0, 0, width, height, pal->paper);
-  stroke_rect_buf(pixels, width, height, 0, 0, width, height, 2, TROPHY_GOLD_LIGHT);
-  draw_trophy_icon(pixels, width, height, 10, 12, 2, 1, pal->line);
-  draw_text_buf(pixels, width, height, 38, 10, "Achievement unlocked", 1, TROPHY_GOLD_LIGHT, 26);
-  draw_text_buf(pixels, width, height, 38, 24, title ? title : "", 1, pal->ink, 34);
+  dp_ui_fill_rect(pixels, width, height, 0, 0, width, height, pal->paper);
+  dp_ui_draw_notched_box(pixels, width, height, 0, 0, width, height, pal->paper, TROPHY_GOLD_LIGHT, 2);
+  draw_trophy_icon(pixels, width, height, 10, (height - 18) / 2, 2, 1, pal->line);
+  dp_font_draw_clipped(pixels, width, height, 34, 6, width - 42, DP_FONT_SM,
+                       TROPHY_GOLD_LIGHT, "Achievement unlocked");
+  dp_font_draw_clipped(pixels, width, height, 34, 22, width - 42, DP_FONT_MD,
+                       pal->ink, title ? title : "");
   if (out_frame) {
     out_frame->pixels = pixels;
     out_frame->width = width;

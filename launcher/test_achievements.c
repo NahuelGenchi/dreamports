@@ -157,11 +157,12 @@ static int run_tests(const char *dir) {
   ASSERT_TRUE(f_light.width == DP_ACHIEVEMENTS_UI_WIDTH && f_light.height == DP_ACHIEVEMENTS_UI_HEIGHT);
   const dp_theme_palette *light = dp_theme_palette_for(DP_THEME_MODE_LIGHT);
   const dp_theme_palette *dark = dp_theme_palette_for(DP_THEME_MODE_DARK);
-  ASSERT_TRUE(f_light.pixels[0] == light->page);
+  int last_px = f_light.width * f_light.height - 1;
+  ASSERT_TRUE(f_light.pixels[last_px] == light->page);
 
   dp_achievements_ui_set_theme(ui, DP_THEME_DARK, DP_THEME_MODE_DARK);
   dp_achievements_ui_render(ui, &cg, &reloaded, &f_dark);
-  ASSERT_TRUE(f_dark.pixels[0] == dark->page);
+  ASSERT_TRUE(f_dark.pixels[last_px] == dark->page);
 
   ASSERT_TRUE(dp_achievements_ui_step_input(ui, &cg, DP_UI_DOWN, -1, -1, 0) == DP_ACHIEVEMENTS_ACT_NONE);
   ASSERT_TRUE(ui->selected == 1);
