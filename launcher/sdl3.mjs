@@ -86,6 +86,7 @@ export async function ensureSdl3({ prefix = process.env.SDL3_PREFIX || join(LOCA
       const buildDir = join(work, 'build');
       mkdirSync(dest, { recursive: true });
       log(`Building SDL3 ${SDL3_VERSION} with CMake (${buildJobs()} jobs)...`);
+      const consoleOnly = process.platform === 'linux' && !existsSync('/usr/include/X11/Xlib.h') && !existsSync('/usr/include/wayland-client.h');
       run('cmake', [
         '-S', srcDir,
         '-B', buildDir,
@@ -93,6 +94,7 @@ export async function ensureSdl3({ prefix = process.env.SDL3_PREFIX || join(LOCA
         '-DCMAKE_BUILD_TYPE=Release',
         `-DCMAKE_INSTALL_PREFIX=${dest}`,
         '-DCMAKE_INSTALL_LIBDIR=lib',
+        ...(consoleOnly ? ['-DSDL_UNIX_CONSOLE_BUILD=ON'] : []),
         '-DSDL_TESTS=OFF',
         '-DSDL_EXAMPLES=OFF',
         '-DSDL_INSTALL_TESTS=OFF',

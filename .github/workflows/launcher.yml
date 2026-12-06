@@ -121,9 +121,9 @@ jobs:
         run: |
           uname -sm
           cc --version | head -1
-          if ! command -v cmake >/dev/null 2>&1; then
+          if [ "${{ steps.sdl3.outputs.cache-hit }}" != "true" ] || ! command -v cmake >/dev/null 2>&1; then
             sudo apt-get update
-            sudo apt-get install -y --no-install-recommends cmake
+            sudo apt-get install -y --no-install-recommends cmake libx11-dev libxext-dev
           fi
           cmake --version | head -1
           node launcher/sdl3.mjs
@@ -227,12 +227,6 @@ jobs:
           path: .dreamports/wasm2c/
           key: wasm2c-${{ hashFiles('tools/lib/wasm2c.mjs') }}
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        id: w64devkit
-        if: github.event_name != 'schedule'
-        with:
-          path: .dreamports/gba/w64devkit/
-          key: w64devkit-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/gba/windows.mjs') }}
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: sdl3
         if: github.event_name != 'schedule'
         with:
@@ -241,17 +235,8 @@ jobs:
       - name: C compiler and SDL3 on Windows
         shell: bash
         run: |
-          gcc_path=$(node --input-type=module -e "import { keptCompiler } from './tools/gba/windows.mjs'; console.log(await keptCompiler())")
-          gcc_dir=$(dirname "$gcc_path")
-          echo "$gcc_dir" >> "$GITHUB_PATH"
-          echo "CC=gcc" >> "$GITHUB_ENV"
-          "$gcc_path" --version | head -1
+          node --input-type=module -e "import { appendFileSync } from 'node:fs'; import { dirname } from 'node:path'; import { keptCompiler } from './tools/gba/windows.mjs'; const gcc = await keptCompiler(console.error); appendFileSync(process.env.GITHUB_PATH, dirname(gcc) + '\n'); appendFileSync(process.env.GITHUB_ENV, 'CC=gcc\n'); console.log(gcc);"
           node launcher/sdl3.mjs
-      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: steps.w64devkit.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
-        with:
-          path: .dreamports/gba/w64devkit/
-          key: w64devkit-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/gba/windows.mjs') }}
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: steps.sdl3.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
         with:
