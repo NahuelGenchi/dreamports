@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { LAUNCHER_DIR, buildLauncher, buildModule, cKit, gameModuleMeta, moduleMetaHeader, sdl3Flags, sharedLibExt } from '../lib/c.mjs';
@@ -361,6 +361,32 @@ test('copy verification, streaming SHA-1 across cartridges and discs, and store 
   }
 });
 
+test('profile folder, 0700 dirs, atomic settings.tsv, legacy migration, and external save backup pass cleanly', () => {
+  const work = join(LOCAL, 'tmp', `launcher-profile-${process.pid}`);
+  rmSync(work, { recursive: true, force: true });
+  mkdirSync(work, { recursive: true });
+  try {
+    const out = join(work, process.platform === 'win32' ? 'test_profile.exe' : 'test_profile');
+    runCompile([
+      '-std=c11', '-O2', '-ffp-contract=off', '-Wall', '-Wextra', '-Wno-unused-parameter',
+      '-I', LAUNCHER_DIR,
+      '-o', out,
+      join(LAUNCHER_DIR, 'test_profile.c'),
+      join(LAUNCHER_DIR, 'profile.c'),
+      join(LAUNCHER_DIR, 'copies.c'),
+      join(LAUNCHER_DIR, 'disc_hash.c'),
+      '-lm',
+    ]);
+    const selfDir = join(work, 'self');
+    mkdirSync(selfDir, { recursive: true });
+    const res = spawnSync(out, ['--self-test', selfDir], { encoding: 'utf8' });
+    assert.equal(res.status, 0, res.stderr || res.stdout);
+    assert.ok(res.stdout.includes('profile tests passed'), res.stdout);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
 test('SDL3 launcher binary runs direct C shared library cleanly with dummy video and audio drivers', async t => {
   const sdl = sdl3Flags();
   if (!sdl) {
@@ -618,6 +644,52 @@ void game_sound(float *left, float *right, int count) {
     ], { encoding: 'utf8', env: envDummy });
     assert.equal(boostRelaunch.status, 0, boostRelaunch.stderr);
     assert.equal(readFileSync(dumpBoost).readUInt32LE(8), 0xFF00FF00);
+
+    // Unified profile folder (--profile + DREAMPORTS_PROFILE): 0700 perms, saves/<game_id>.sav without --save, settings.tsv + CLI overrides
+    const profDir = join(work, 'player-profile');
+    const profRun1 = spawnSync(launcher, [
+      pinnedLib, copyPath, bonusPath, '--headless', '--profile', profDir,
+      '--buttons', buttonsPath, '--frames', '3',
+    ], { encoding: 'utf8', env: envDummy });
+    assert.equal(profRun1.status, 0, profRun1.stderr);
+    assert.ok(profRun1.stdout.includes('frames=3 saves=2 failed=0'), profRun1.stdout);
+    if (process.platform !== 'win32') {
+      assert.equal(statSync(profDir).mode & 0o777, 0o700);
+      assert.equal(statSync(join(profDir, 'saves')).mode & 0o777, 0o700);
+    }
+    const profSave = join(profDir, 'saves', 'sdl3-pinned-test.sav');
+    assert.equal(existsSync(profSave), true);
+    assert.equal(existsSync(`${profSave}.bak`), false);
+    assert.equal(readFileSync(profSave)[3], 0x42);
+    assert.equal(existsSync(join(profDir, 'copies.tsv')), true);
+    assert.equal(existsSync(join(profDir, 'settings.tsv')), true);
+
+    // Enable Boost toggle inside headless setup UI -> persisted to settings.tsv -> relaunch via DREAMPORTS_PROFILE env with zero copy/--save args!
+    const dumpProfEnv = join(work, 'prof-env.bin');
+    const profSetupPersist = spawnSync(launcher, [
+      pinnedLib, '--headless', '--setup', '--profile', profDir,
+      '--ui-keys', 'UUUADDDP',
+      '--frames', '2',
+    ], { encoding: 'utf8', env: envDummy });
+    assert.equal(profSetupPersist.status, 0, profSetupPersist.stderr);
+    const settingsText = readFileSync(join(profDir, 'settings.tsv'), 'utf8');
+    assert.ok(settingsText.includes('extra.sdl3-pinned-test.boost\t1'), settingsText);
+
+    // Relaunch cleanly via DREAMPORTS_PROFILE env var with zero copy/--save/--extra flags -> Boost stays ON!
+    const profEnvRun = spawnSync(launcher, [
+      pinnedLib, '--headless', '--frames', '2', '--dump', dumpProfEnv,
+    ], { encoding: 'utf8', env: { ...envDummy, DREAMPORTS_PROFILE: profDir } });
+    assert.equal(profEnvRun.status, 0, profEnvRun.stderr);
+    assert.equal(readFileSync(dumpProfEnv).readUInt32LE(8), 0xFF00FF00);
+
+    // CLI override precedence: --extra boost=0 overrides saved boost=1 for this run without overwriting settings.tsv
+    const dumpOverride = join(work, 'prof-override.bin');
+    const overrideRun = spawnSync(launcher, [
+      pinnedLib, '--headless', '--extra', 'boost=0', '--volume', '0.4', '--frames', '2', '--dump', dumpOverride,
+    ], { encoding: 'utf8', env: { ...envDummy, DREAMPORTS_PROFILE: profDir } });
+    assert.equal(overrideRun.status, 0, overrideRun.stderr);
+    assert.equal(readFileSync(dumpOverride).readUInt32LE(8), 0xFF0000FF);
+    assert.ok(readFileSync(join(profDir, 'settings.tsv'), 'utf8').includes('extra.sdl3-pinned-test.boost\t1'));
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

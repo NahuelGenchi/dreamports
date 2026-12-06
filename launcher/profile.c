@@ -1,0 +1,700 @@
+/*
+ * Player profile folder, atomic settings persistence, legacy copy-store
+ * migration, and external-modification save backup guard.
+ *
+ * SPDX-License-Identifier: MIT
+ */
+
+#if defined(__APPLE__)
+#define _DARWIN_C_SOURCE 1
+#elif !defined(_WIN32)
+#define _POSIX_C_SOURCE 200809L
+#define _FILE_OFFSET_BITS 64
+#endif
+
+#include "profile.h"
+#include "disc_hash.h"
+
+#include <ctype.h>
+#include <errno.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <direct.h>
+#include <io.h>
+#include <sys/stat.h>
+#include <windows.h>
+#else
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
+static void set_err(char *buf, size_t sz, const char *msg) {
+  if (!buf || !sz) return;
+  snprintf(buf, sz, "%s", msg ? msg : "");
+}
+
+static void defaults_of(dp_profile_settings *s) {
+  memset(s, 0, sizeof *s);
+  snprintf(s->name, sizeof s->name, "Player");
+  s->volume = 1.0f;
+  s->muted = 0;
+  s->window_scale = 0;
+  s->integer_scale = 0;
+  snprintf(s->theme, sizeof s->theme, "system");
+}
+
+static char path_sep_of(dp_profile_os os_kind) {
+  return os_kind == DP_PROFILE_OS_WINDOWS ? '\\' : '/';
+}
+
+static int join_two(char *out, size_t out_sz, const char *base, char sep, const char *leaf) {
+  if (!base || !base[0] || !leaf || !leaf[0]) return 0;
+  size_t blen = strlen(base);
+  while (blen > 1u && (base[blen - 1u] == '/' || base[blen - 1u] == '\\')) blen--;
+  int n = snprintf(out, out_sz, "%.*s%c%s", (int)blen, base, sep, leaf);
+  return n > 0 && (size_t)n < out_sz;
+}
+
+int dp_profile_resolve_dir_env(
+  const char *cli_dir,
+  dp_profile_os os_kind,
+  const dp_profile_env *env,
+  char *out,
+  size_t out_size
+) {
+  if (!out || out_size < 8u) return 0;
+  out[0] = '\0';
+
+  if (cli_dir && cli_dir[0]) {
+    int n = snprintf(out, out_size, "%s", cli_dir);
+    return n > 0 && (size_t)n < out_size;
+  }
+  if (env && env->dreamports_profile && env->dreamports_profile[0]) {
+    int n = snprintf(out, out_size, "%s", env->dreamports_profile);
+    return n > 0 && (size_t)n < out_size;
+  }
+  if (!env) return 0;
+
+  char sep = path_sep_of(os_kind);
+  if (os_kind == DP_PROFILE_OS_MACOS) {
+    if (!env->home || !env->home[0]) return 0;
+    return join_two(out, out_size, env->home, '/', "Library/Application Support/Dreamports");
+  }
+  if (os_kind == DP_PROFILE_OS_WINDOWS) {
+    const char *base = (env->appdata && env->appdata[0]) ? env->appdata : env->localappdata;
+    if (!base || !base[0]) return 0;
+    return join_two(out, out_size, base, '\\', "Dreamports");
+  }
+  if (env->xdg_data_home && env->xdg_data_home[0]) {
+    return join_two(out, out_size, env->xdg_data_home, sep, "dreamports");
+  }
+  if (!env->home || !env->home[0]) return 0;
+  return join_two(out, out_size, env->home, sep, ".local/share/dreamports");
+}
+
+int dp_profile_resolve_dir(const char *cli_dir, char *out, size_t out_size) {
+  dp_profile_env env;
+  env.dreamports_profile = getenv("DREAMPORTS_PROFILE");
+  env.xdg_data_home = getenv("XDG_DATA_HOME");
+  env.home = getenv("HOME");
+  env.appdata = getenv("APPDATA");
+  env.localappdata = getenv("LOCALAPPDATA");
+#if defined(_WIN32)
+  dp_profile_os os_kind = DP_PROFILE_OS_WINDOWS;
+#elif defined(__APPLE__)
+  dp_profile_os os_kind = DP_PROFILE_OS_MACOS;
+#else
+  dp_profile_os os_kind = DP_PROFILE_OS_LINUX;
+#endif
+  return dp_profile_resolve_dir_env(cli_dir, os_kind, &env, out, out_size);
+}
+
+static int mkdir_one_mode(const char *dir, int restricted_0700) {
+#ifdef _WIN32
+  (void)restricted_0700;
+  if (_mkdir(dir) == 0) return 1;
+  return errno == EEXIST;
+#else
+  mode_t m = restricted_0700 ? 0700 : 0755;
+  if (mkdir(dir, m) == 0) {
+    if (restricted_0700) (void)chmod(dir, 0700);
+    return 1;
+  }
+  if (errno == EEXIST) {
+    struct stat st;
+    if (stat(dir, &st) == 0 && S_ISDIR(st.st_mode)) {
+      if (restricted_0700) (void)chmod(dir, 0700);
+      return 1;
+    }
+  }
+  return 0;
+#endif
+}
+
+static int ensure_dir_tree(const char *dir_path, int leaf_0700) {
+  char buf[DP_PROFILE_PATH_MAX];
+  if (!dir_path || !dir_path[0] || snprintf(buf, sizeof buf, "%s", dir_path) >= (int)sizeof buf) return 0;
+
+  size_t len = strlen(buf);
+  while (len > 1u && (buf[len - 1u] == '/' || buf[len - 1u] == '\\')) buf[--len] = '\0';
+
+  for (size_t i = 1u; i < len; i++) {
+    if (buf[i] == '/' || buf[i] == '\\') {
+#ifdef _WIN32
+      if (i == 2u && buf[1] == ':') continue;
+#endif
+      char saved = buf[i];
+      buf[i] = '\0';
+      if (!mkdir_one_mode(buf, 0)) return 0;
+      buf[i] = saved;
+    }
+  }
+  return mkdir_one_mode(buf, leaf_0700);
+}
+
+int dp_profile_ensure_dirs(const char *profile_dir, char *err, size_t err_size) {
+  if (!profile_dir || !profile_dir[0]) {
+    set_err(err, err_size, "Missing profile folder path.");
+    return 0;
+  }
+  if (!ensure_dir_tree(profile_dir, 1)) {
+    set_err(err, err_size, "Can't create profile folder.");
+    return 0;
+  }
+  char saves[DP_PROFILE_PATH_MAX];
+#ifdef _WIN32
+  char sep = '\\';
+#else
+  char sep = '/';
+#endif
+  if (!join_two(saves, sizeof saves, profile_dir, sep, "saves") || !mkdir_one_mode(saves, 1)) {
+    set_err(err, err_size, "Can't create profile saves folder.");
+    return 0;
+  }
+  return 1;
+}
+
+int dp_profile_init(dp_profile *profile, const char *profile_dir, int create_dirs, char *err, size_t err_size) {
+  if (!profile) return 0;
+  memset(profile, 0, sizeof *profile);
+  defaults_of(&profile->settings);
+
+  if (!profile_dir || !profile_dir[0]) {
+    set_err(err, err_size, "Missing profile directory.");
+    return 0;
+  }
+  if (snprintf(profile->dir, sizeof profile->dir, "%s", profile_dir) >= (int)sizeof profile->dir) {
+    set_err(err, err_size, "Profile path too long.");
+    return 0;
+  }
+
+#ifdef _WIN32
+  char sep = '\\';
+#else
+  char sep = '/';
+#endif
+  if (!join_two(profile->saves_dir, sizeof profile->saves_dir, profile->dir, sep, "saves") ||
+      !join_two(profile->copies_path, sizeof profile->copies_path, profile->dir, sep, "copies.tsv") ||
+      !join_two(profile->settings_path, sizeof profile->settings_path, profile->dir, sep, "settings.tsv")) {
+    set_err(err, err_size, "Profile subpath too long.");
+    return 0;
+  }
+
+  if (create_dirs && !dp_profile_ensure_dirs(profile->dir, err, err_size)) return 0;
+  return 1;
+}
+
+int dp_profile_save_path(const dp_profile *profile, const char *game_id, char *out, size_t out_size) {
+  if (!profile || !profile->saves_dir[0] || !out || out_size < 16u) return 0;
+  char clean[128];
+  size_t pos = 0;
+  if (game_id && game_id[0]) {
+    for (const char *p = game_id; *p && pos + 5u < sizeof clean; p++) {
+      unsigned char c = (unsigned char)*p;
+      if (c == '.' && (p[1] == '.' || pos == 0 || clean[pos - 1u] == '_')) clean[pos++] = '_';
+      else if (isalnum(c) || c == '-' || c == '_' || c == '.') clean[pos++] = (char)c;
+      else clean[pos++] = '_';
+    }
+  }
+  clean[pos] = '\0';
+  if (clean[0] == '\0' || strcmp(clean, ".") == 0 || strcmp(clean, "..") == 0) {
+    snprintf(clean, sizeof clean, "game");
+  }
+  char fname[136];
+  snprintf(fname, sizeof fname, "%s.sav", clean);
+#ifdef _WIN32
+  char sep = '\\';
+#else
+  char sep = '/';
+#endif
+  return join_two(out, out_size, profile->saves_dir, sep, fname);
+}
+
+static int on_disk(FILE *f) {
+  if (fflush(f) != 0) return 0;
+#ifdef _WIN32
+  return _commit(_fileno(f)) == 0;
+#else
+  return fsync(fileno(f)) == 0;
+#endif
+}
+
+static int atomic_replace_file(const char *tmp_path, const char *target_path) {
+#ifdef _WIN32
+  return MoveFileExA(tmp_path, target_path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+#else
+  return rename(tmp_path, target_path) == 0;
+#endif
+}
+
+int dp_profile_migrate_legacy_copies(const dp_profile *profile, const char *legacy_copies_path, char *err, size_t err_size) {
+  if (!profile || !profile->copies_path[0]) return 0;
+  if (!legacy_copies_path || !legacy_copies_path[0]) return 1;
+  if (strcmp(profile->copies_path, legacy_copies_path) == 0) return 1;
+
+  FILE *dst_chk = fopen(profile->copies_path, "rb");
+  if (dst_chk) {
+    fclose(dst_chk);
+    return 1;
+  }
+
+  FILE *src = fopen(legacy_copies_path, "rb");
+  if (!src) return 1;
+
+  if (!dp_profile_ensure_dirs(profile->dir, err, err_size)) {
+    fclose(src);
+    return 0;
+  }
+
+  char tmp[DP_PROFILE_PATH_MAX + 8u];
+  if (snprintf(tmp, sizeof tmp, "%s.tmp", profile->copies_path) >= (int)sizeof tmp) {
+    fclose(src);
+    set_err(err, err_size, "Profile copy path too long.");
+    return 0;
+  }
+
+  FILE *dst = fopen(tmp, "wb");
+  if (!dst) {
+    fclose(src);
+    set_err(err, err_size, "Can't create temporary copies file in profile.");
+    return 0;
+  }
+
+  uint8_t buf[8192];
+  int ok = 1;
+  for (;;) {
+    size_t got = fread(buf, 1, sizeof buf, src);
+    if (got > 0 && fwrite(buf, 1, got, dst) != got) {
+      ok = 0;
+      break;
+    }
+    if (got < sizeof buf) {
+      if (ferror(src)) ok = 0;
+      break;
+    }
+  }
+  fclose(src);
+
+  if (ok && !on_disk(dst)) ok = 0;
+  if (fclose(dst) != 0) ok = 0;
+  if (ok && !atomic_replace_file(tmp, profile->copies_path)) ok = 0;
+  if (!ok) {
+    remove(tmp);
+    set_err(err, err_size, "Failed migrating copies into profile.");
+    return 0;
+  }
+  return 1;
+}
+
+/* --- TSV Settings Persistence --------------------------------------------------------------- */
+
+static void write_escaped(FILE *f, const char *s) {
+  if (!s) return;
+  for (; *s; s++) {
+    unsigned char c = (unsigned char)*s;
+    if (c == '\\') fputs("\\\\", f);
+    else if (c == '\t') fputs("\\t", f);
+    else if (c == '\n') fputs("\\n", f);
+    else if (c == '\r') fputs("\\r", f);
+    else fputc((int)c, f);
+  }
+}
+
+static const char *read_escaped(const char *p, char *out, size_t out_sz) {
+  size_t pos = 0;
+  while (*p && *p != '\t' && *p != '\n' && *p != '\r') {
+    char ch = *p++;
+    if (ch == '\\' && *p) {
+      char esc = *p++;
+      if (esc == 't') ch = '\t';
+      else if (esc == 'n') ch = '\n';
+      else if (esc == 'r') ch = '\r';
+      else ch = esc;
+    }
+    if (pos + 1u < out_sz) out[pos++] = ch;
+  }
+  out[pos] = '\0';
+  if (*p == '\t') p++;
+  return p;
+}
+
+int dp_profile_get_extra(const dp_profile_settings *s, const char *game_id, const char *extra_id, int *out_enabled) {
+  if (!s || !game_id || !extra_id) return 0;
+  for (uint32_t i = 0; i < s->extra_count; i++) {
+    if (strcmp(s->extras[i].game_id, game_id) == 0 && strcmp(s->extras[i].extra_id, extra_id) == 0) {
+      if (out_enabled) *out_enabled = s->extras[i].enabled ? 1 : 0;
+      return 1;
+    }
+  }
+  return 0;
+}
+
+int dp_profile_set_extra(dp_profile_settings *s, const char *game_id, const char *extra_id, int enabled) {
+  if (!s || !game_id || !game_id[0] || !extra_id || !extra_id[0]) return 0;
+  for (uint32_t i = 0; i < s->extra_count; i++) {
+    if (strcmp(s->extras[i].game_id, game_id) == 0 && strcmp(s->extras[i].extra_id, extra_id) == 0) {
+      s->extras[i].enabled = enabled ? 1 : 0;
+      return 1;
+    }
+  }
+  if (s->extra_count >= DP_PROFILE_MAX_EXTRAS) return 0;
+  dp_profile_extra_pref *dst = &s->extras[s->extra_count++];
+  snprintf(dst->game_id, sizeof dst->game_id, "%s", game_id);
+  snprintf(dst->extra_id, sizeof dst->extra_id, "%s", extra_id);
+  dst->enabled = enabled ? 1 : 0;
+  return 1;
+}
+
+static void record_unknown(dp_profile_settings *s, const char *key, const char *val) {
+  for (uint32_t i = 0; i < s->unknown_count; i++) {
+    if (strcmp(s->unknown[i].key, key) == 0) {
+      snprintf(s->unknown[i].value, sizeof s->unknown[i].value, "%s", val);
+      return;
+    }
+  }
+  if (s->unknown_count >= DP_PROFILE_MAX_UNKNOWN) return;
+  dp_profile_kv *dst = &s->unknown[s->unknown_count++];
+  snprintf(dst->key, sizeof dst->key, "%s", key);
+  snprintf(dst->value, sizeof dst->value, "%s", val);
+}
+
+int dp_profile_load_settings(dp_profile *profile, char *err, size_t err_size) {
+  if (!profile || !profile->settings_path[0]) return 0;
+  defaults_of(&profile->settings);
+
+  FILE *f = fopen(profile->settings_path, "r");
+  if (!f) {
+    if (errno == ENOENT) return 1;
+    set_err(err, err_size, "Can't read profile settings.tsv.");
+    return 0;
+  }
+
+  char line[2048];
+  while (fgets(line, sizeof line, f)) {
+    size_t len = strlen(line);
+    while (len > 0u && (line[len - 1u] == '\n' || line[len - 1u] == '\r')) line[--len] = '\0';
+    if (len == 0u || line[0] == '#' || strcmp(line, "dp-settings-v1") == 0) continue;
+
+    char key[256];
+    char val[1024];
+    const char *p = read_escaped(line, key, sizeof key);
+    read_escaped(p, val, sizeof val);
+    if (!key[0]) continue;
+
+    if (strcmp(key, "name") == 0) {
+      if (val[0]) snprintf(profile->settings.name, sizeof profile->settings.name, "%.127s", val);
+    } else if (strcmp(key, "volume") == 0) {
+      char *end = NULL;
+      float v = strtof(val, &end);
+      if (end && *end == '\0' && isfinite(v) && v >= 0.0f && v <= 2.0f) profile->settings.volume = v;
+    } else if (strcmp(key, "muted") == 0) {
+      profile->settings.muted = atoi(val) ? 1 : 0;
+    } else if (strcmp(key, "window_scale") == 0) {
+      int sc = atoi(val);
+      if (sc >= 0 && sc <= 16) profile->settings.window_scale = sc;
+    } else if (strcmp(key, "integer_scale") == 0) {
+      profile->settings.integer_scale = atoi(val) ? 1 : 0;
+    } else if (strcmp(key, "theme") == 0) {
+      if (strcmp(val, "system") == 0 || strcmp(val, "light") == 0 || strcmp(val, "dark") == 0) {
+        snprintf(profile->settings.theme, sizeof profile->settings.theme, "%.15s", val);
+      }
+    } else if (strncmp(key, "extra.", 6) == 0) {
+      const char *rest = key + 6;
+      const char *dot = strchr(rest, '.');
+      if (dot && dot > rest && dot[1]) {
+        char gid[128];
+        size_t glen = (size_t)(dot - rest);
+        if (glen < sizeof gid) {
+          memcpy(gid, rest, glen);
+          gid[glen] = '\0';
+          dp_profile_set_extra(&profile->settings, gid, dot + 1, atoi(val) ? 1 : 0);
+        }
+      }
+    } else {
+      record_unknown(&profile->settings, key, val);
+    }
+  }
+
+  fclose(f);
+  return 1;
+}
+
+int dp_profile_save_settings(const dp_profile *profile, char *err, size_t err_size) {
+  if (!profile || !profile->settings_path[0]) return 0;
+  if (!dp_profile_ensure_dirs(profile->dir, err, err_size)) return 0;
+
+  char tmp[DP_PROFILE_PATH_MAX + 8u];
+  if (snprintf(tmp, sizeof tmp, "%s.tmp", profile->settings_path) >= (int)sizeof tmp) {
+    set_err(err, err_size, "Profile settings path too long.");
+    return 0;
+  }
+
+  FILE *f = fopen(tmp, "wb");
+  if (!f) {
+    set_err(err, err_size, "Can't write temporary settings file.");
+    return 0;
+  }
+
+  const dp_profile_settings *s = &profile->settings;
+  fputs("dp-settings-v1\n", f);
+  fputs("name\t", f);
+  write_escaped(f, s->name);
+  fputc('\n', f);
+  fprintf(f, "volume\t%.6f\n", (double)s->volume);
+  fprintf(f, "muted\t%d\n", s->muted ? 1 : 0);
+  fprintf(f, "window_scale\t%d\n", s->window_scale);
+  fprintf(f, "integer_scale\t%d\n", s->integer_scale ? 1 : 0);
+  fputs("theme\t", f);
+  write_escaped(f, s->theme[0] ? s->theme : "system");
+  fputc('\n', f);
+
+  for (uint32_t i = 0; i < s->extra_count; i++) {
+    fputs("extra.", f);
+    write_escaped(f, s->extras[i].game_id);
+    fputc('.', f);
+    write_escaped(f, s->extras[i].extra_id);
+    fprintf(f, "\t%d\n", s->extras[i].enabled ? 1 : 0);
+  }
+  for (uint32_t i = 0; i < s->unknown_count; i++) {
+    write_escaped(f, s->unknown[i].key);
+    fputc('\t', f);
+    write_escaped(f, s->unknown[i].value);
+    fputc('\n', f);
+  }
+
+  int ok = on_disk(f);
+  if (fclose(f) != 0) ok = 0;
+  if (ok && !atomic_replace_file(tmp, profile->settings_path)) ok = 0;
+  if (!ok) {
+    remove(tmp);
+    set_err(err, err_size, "Failed saving profile settings.");
+    return 0;
+  }
+  return 1;
+}
+
+void dp_profile_apply_extras(const dp_profile *profile, dp_copies_state *copies) {
+  if (!profile || !copies || !copies->info || !copies->info->extras) return;
+  const char *gid = (copies->info->game_id && copies->info->game_id[0]) ? copies->info->game_id : "game";
+  for (uint32_t i = 0; i < copies->extra_count; i++) {
+    const dp_extra_desc *ex = &copies->info->extras[i];
+    if (!ex->id || !ex->id[0]) continue;
+    int saved_val = 0;
+    if (dp_profile_get_extra(&profile->settings, gid, ex->id, &saved_val)) {
+      if (saved_val && dp_copies_extra_available(copies, i)) {
+        copies->extra_enabled[i] = 1u;
+      } else if (!saved_val) {
+        copies->extra_enabled[i] = 0u;
+      }
+    }
+  }
+}
+
+void dp_profile_capture_extras(dp_profile *profile, const dp_copies_state *copies) {
+  if (!profile || !copies || !copies->info || !copies->info->extras) return;
+  const char *gid = (copies->info->game_id && copies->info->game_id[0]) ? copies->info->game_id : "game";
+  for (uint32_t i = 0; i < copies->extra_count; i++) {
+    const dp_extra_desc *ex = &copies->info->extras[i];
+    if (!ex->id || !ex->id[0]) continue;
+    if (!dp_copies_extra_available(copies, i)) continue;
+    dp_profile_set_extra(&profile->settings, gid, ex->id, copies->extra_enabled[i] ? 1 : 0);
+  }
+}
+
+/* --- External-Modification .sav.bak Guard --------------------------------------------------- */
+
+static int stat_save_meta(const char *path, uint64_t *sz, int64_t *ms, int64_t *mns, int64_t *cs, int64_t *cns, uint64_t *dev, uint64_t *ino) {
+#ifdef _WIN32
+  struct _stat64 st;
+  if (_stat64(path, &st) != 0) return 0;
+  if ((st.st_mode & _S_IFMT) != _S_IFREG) return 0;
+  *sz = st.st_size >= 0 ? (uint64_t)st.st_size : 0u;
+  *ms = (int64_t)st.st_mtime;
+  *mns = 0;
+  *cs = (int64_t)st.st_ctime;
+  *cns = 0;
+  *dev = (uint64_t)st.st_dev;
+  *ino = 0u;
+  return 1;
+#else
+  struct stat st;
+  if (stat(path, &st) != 0 || !S_ISREG(st.st_mode)) return 0;
+  *sz = st.st_size >= 0 ? (uint64_t)st.st_size : 0u;
+#ifdef __APPLE__
+  *ms = (int64_t)st.st_mtimespec.tv_sec;
+  *mns = (int64_t)st.st_mtimespec.tv_nsec;
+  *cs = (int64_t)st.st_ctimespec.tv_sec;
+  *cns = (int64_t)st.st_ctimespec.tv_nsec;
+#else
+  *ms = (int64_t)st.st_mtim.tv_sec;
+  *mns = (int64_t)st.st_mtim.tv_nsec;
+  *cs = (int64_t)st.st_ctim.tv_sec;
+  *cns = (int64_t)st.st_ctim.tv_nsec;
+#endif
+  *dev = (uint64_t)st.st_dev;
+  *ino = (uint64_t)st.st_ino;
+  return 1;
+#endif
+}
+
+static int sha1_of_existing_file(const char *path, char out_hex[41]) {
+  FILE *f = fopen(path, "rb");
+  if (!f) return 0;
+  dp_sha1_ctx ctx;
+  dp_sha1_init(&ctx);
+  uint8_t buf[16384];
+  for (;;) {
+    size_t got = fread(buf, 1, sizeof buf, f);
+    if (got > 0) dp_sha1_update(&ctx, buf, got);
+    if (got < sizeof buf) {
+      int fail = ferror(f);
+      fclose(f);
+      if (fail) return 0;
+      break;
+    }
+  }
+  dp_sha1_final_hex(&ctx, out_hex);
+  return 1;
+}
+
+static int atomic_copy_file(const char *src_path, const char *dst_path) {
+  FILE *src = fopen(src_path, "rb");
+  if (!src) return 0;
+  char tmp[DP_PROFILE_PATH_MAX + 16u];
+  if (snprintf(tmp, sizeof tmp, "%s.tmp", dst_path) >= (int)sizeof tmp) {
+    fclose(src);
+    return 0;
+  }
+  FILE *dst = fopen(tmp, "wb");
+  if (!dst) {
+    fclose(src);
+    return 0;
+  }
+  uint8_t buf[16384];
+  int ok = 1;
+  for (;;) {
+    size_t got = fread(buf, 1, sizeof buf, src);
+    if (got > 0 && fwrite(buf, 1, got, dst) != got) {
+      ok = 0;
+      break;
+    }
+    if (got < sizeof buf) {
+      if (ferror(src)) ok = 0;
+      break;
+    }
+  }
+  fclose(src);
+  if (ok && !on_disk(dst)) ok = 0;
+  if (fclose(dst) != 0) ok = 0;
+  if (ok && !atomic_replace_file(tmp, dst_path)) ok = 0;
+  if (!ok) {
+    remove(tmp);
+    return 0;
+  }
+  return 1;
+}
+
+void dp_save_guard_init(dp_save_guard *guard, const char *save_path) {
+  if (!guard) return;
+  memset(guard, 0, sizeof *guard);
+  if (!save_path || !save_path[0]) return;
+  if (snprintf(guard->path, sizeof guard->path, "%s", save_path) >= (int)sizeof guard->path) return;
+  if (snprintf(guard->bak_path, sizeof guard->bak_path, "%s.bak", save_path) >= (int)sizeof guard->bak_path) return;
+  guard->active = 1;
+
+  if (stat_save_meta(guard->path, &guard->size_bytes, &guard->mtime_sec, &guard->mtime_nsec,
+                     &guard->ctime_sec, &guard->ctime_nsec, &guard->dev, &guard->ino)) {
+    if (sha1_of_existing_file(guard->path, guard->sha1)) {
+      guard->have_snapshot = 1;
+    }
+  }
+}
+
+void dp_save_guard_on_write(const uint8_t *bytes, uint32_t size, void *userdata) {
+  dp_save_guard *guard = (dp_save_guard *)userdata;
+  if (!guard || !guard->active) return;
+
+  dp_sha1_ctx ctx;
+  dp_sha1_init(&ctx);
+  if (bytes && size > 0u) dp_sha1_update(&ctx, bytes, size);
+  dp_sha1_final_hex(&ctx, guard->sha1);
+  guard->have_snapshot = 1;
+
+  (void)stat_save_meta(guard->path, &guard->size_bytes, &guard->mtime_sec, &guard->mtime_nsec,
+                       &guard->ctime_sec, &guard->ctime_nsec, &guard->dev, &guard->ino);
+}
+
+int dp_save_guard_check_external(dp_save_guard *guard, char *err, size_t err_size) {
+  if (!guard || !guard->active) return 1;
+
+  uint64_t sz = 0, dev = 0, ino = 0;
+  int64_t ms = 0, mns = 0, cs = 0, cns = 0;
+  if (!stat_save_meta(guard->path, &sz, &ms, &mns, &cs, &cns, &dev, &ino)) return 1;
+
+  if (guard->have_snapshot &&
+      sz == guard->size_bytes &&
+      ms == guard->mtime_sec && mns == guard->mtime_nsec &&
+      cs == guard->ctime_sec && cns == guard->ctime_nsec &&
+      dev == guard->dev && ino == guard->ino) {
+    return 1;
+  }
+
+  char cur_sha1[41];
+  if (!sha1_of_existing_file(guard->path, cur_sha1)) {
+    set_err(err, err_size, "Can't inspect save file.");
+    return 0;
+  }
+
+  if (guard->have_snapshot && strcmp(cur_sha1, guard->sha1) == 0) {
+    guard->size_bytes = sz;
+    guard->mtime_sec = ms;
+    guard->mtime_nsec = mns;
+    guard->ctime_sec = cs;
+    guard->ctime_nsec = cns;
+    guard->dev = dev;
+    guard->ino = ino;
+    return 1;
+  }
+
+  if (!atomic_copy_file(guard->path, guard->bak_path)) {
+    set_err(err, err_size, "Can't preserve displaced external save.");
+    return 0;
+  }
+  snprintf(guard->sha1, sizeof guard->sha1, "%s", cur_sha1);
+  guard->size_bytes = sz;
+  guard->mtime_sec = ms;
+  guard->mtime_nsec = mns;
+  guard->ctime_sec = cs;
+  guard->ctime_nsec = cns;
+  guard->dev = dev;
+  guard->ino = ino;
+  guard->have_snapshot = 1;
+  guard->backup_created++;
+  return 1;
+}

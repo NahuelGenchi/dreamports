@@ -14,9 +14,10 @@ Code in `launcher/` is under the [MIT License](LICENSE), matching the Dreamports
 | [`audio.h`](audio.h), [`audio.c`](audio.c) | Standalone lock-free SPSC ring buffer, linear resampler, bounded +/-0.5% dynamic rate controller (~50 ms target, ~200 ms overrun cap), smooth underrun fade/recovery, and gain/mute controls |
 | [`disc_hash.h`](disc_hash.h), [`disc_hash.c`](disc_hash.c) | Standalone streaming SHA-1 and disc image hashing (.cue, CSO/ZSO, CHD v3-v5 codecs, ISO, BIN, GCM) matching dreamports.net verification |
 | [`copies.h`](copies.h), [`copies.c`](copies.c) | Copy slot verification, multi-file auto-matching, disabled-extras reporting when an optional copy is missing, and atomic remembered-path storage |
+| [`profile.h`](profile.h), [`profile.c`](profile.c) | Self-contained profile folder (`saves/`, `copies.tsv`, atomic `settings.tsv`), OS path resolution (`--profile`, `DREAMPORTS_PROFILE`, OS defaults), legacy copy-store migration, and external save `.sav.bak` guard |
 | [`setup_ui.h`](setup_ui.h), [`setup_ui.c`](setup_ui.c) | Pixel-font interactive copy setup screen supporting keyboard, gamepad, mouse, drag-and-drop, file picker, Remember on device, Forget saved copies, and extras switches |
 | [`main.c`](main.c), [`build.mjs`](build.mjs) | CLI launcher executable and build helper (`buildLauncher` in `tools/lib/c.mjs`, using `libsdl3-dev`) |
-| [`test_loader.c`](test_loader.c), [`test_audio.c`](test_audio.c), [`test_copies.c`](test_copies.c) | Headless tests for ABI handshake/execution/saves, pull-based audio resampling/soaks, and copy/disc verification, persistence, and setup UI |
+| [`test_loader.c`](test_loader.c), [`test_audio.c`](test_audio.c), [`test_copies.c`](test_copies.c), [`test_profile.c`](test_profile.c) | Headless tests for ABI handshake/execution/saves, pull-based audio resampling/soaks, copy/disc verification and setup UI, and profile folder/settings/save-guard persistence |
 
 ## Building and running
 
@@ -24,7 +25,7 @@ Install SDL3 (`libsdl3-dev` on Ubuntu/Debian) and build the launcher binary into
 
 ```bash
 node launcher/build.mjs
-.dreamports/launcher/dreamports-launcher <module.so> [<copy>...] [--save <path>] [--copies-store <path>] [--setup] [--remember | --no-remember] [--forget-copies] [--start-point <words>] [--optional <slot>=<path>] [--extra <id>=0|1] [--integer-scale] [--volume <0..2>] [--mute]
+.dreamports/launcher/dreamports-launcher <module.so> [<copy>...] [--profile <dir>] [--save <path>] [--copies-store <path>] [--setup] [--remember | --no-remember] [--forget-copies] [--start-point <words>] [--optional <slot>=<path>] [--extra <id>=0|1] [--integer-scale] [--volume <0..2>] [--mute]
 ```
 
 When remembered copies are already saved for a game, `<copy>` may be omitted to launch directly. Pass `--setup` (or omit required copies interactively) to open the pixel-font copy setup screen where files can be dropped onto the window or chosen per slot.

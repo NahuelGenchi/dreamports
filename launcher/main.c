@@ -9,6 +9,7 @@
 #include "copies.h"
 #include "host/host.h"
 #include "loader.h"
+#include "profile.h"
 #include "setup_ui.h"
 
 #include <math.h>
@@ -101,10 +102,10 @@ static int read_button_line(FILE *f, button_line *out) {
 static void usage(const char *prog) {
   fprintf(
     stderr,
-    "Usage: %s <module.so> [<copy>...] [--save <path>] [--start-point <words>]\n"
-    "          [--optional <slot>=<path>] [--extra <id>=0|1] [--copies-store <path>]\n"
-    "          [--setup] [--remember | --no-remember] [--forget-copies]\n"
-    "          [--drop <path>] [--ui-keys <seq>] [--dump-setup <path>]\n"
+    "Usage: %s <module.so> [<copy>...] [--profile <dir>] [--save <path>]\n"
+    "          [--start-point <words>] [--optional <slot>=<path>] [--extra <id>=0|1]\n"
+    "          [--copies-store <path>] [--setup] [--remember | --no-remember]\n"
+    "          [--forget-copies] [--drop <path>] [--ui-keys <seq>] [--dump-setup <path>]\n"
     "          [--scale <n>] [--integer-scale] [--volume <0..2>] [--mute]\n"
     "          [--headless] [--frames <n>] [--buttons <path>]\n"
     "          [--dump <path>] [--dump-sound <path>]\n",
@@ -132,7 +133,8 @@ static int run_setup_screen(
   const char *const *drop_paths,
   int drop_count,
   const char *ui_keys_script,
-  const char *dump_frame_path
+  const char *dump_frame_path,
+  int *out_extras_dirty
 ) {
   dp_setup_ui *ui = (dp_setup_ui *)malloc(sizeof *ui);
   if (!ui) return -1;
@@ -240,6 +242,7 @@ static int run_setup_screen(
   }
 
   if (dump_file) fclose(dump_file);
+  if (out_extras_dirty) *out_extras_dirty = ui->extras_dirty;
   free(ui);
   return result;
 }
@@ -263,6 +266,7 @@ int main(int argc, char **argv) {
   const char *module_path = argv[1];
   const char *pos_copies[MAX_POS_COPIES];
   int pos_copy_count = 0;
+  const char *profile_arg = NULL;
   const char *save_path = NULL;
   const char *start_point = "";
   const char *copies_store_arg = NULL;
@@ -278,6 +282,10 @@ int main(int argc, char **argv) {
   int integer_scale = 0;
   float volume = 1.0f;
   int muted = 0;
+  int scale_set = 0;
+  int int_scale_set = 0;
+  int volume_set = 0;
+  int mute_set = 0;
   int headless = 0;
   long long max_frames = -1;
 
@@ -289,7 +297,9 @@ int main(int argc, char **argv) {
   int drop_count = 0;
 
   for (int i = 2; i < argc; i++) {
-    if (strcmp(argv[i], "--save") == 0 && i + 1 < argc) {
+    if (strcmp(argv[i], "--profile") == 0 && i + 1 < argc) {
+      profile_arg = argv[++i];
+    } else if (strcmp(argv[i], "--save") == 0 && i + 1 < argc) {
       save_path = argv[++i];
     } else if (strcmp(argv[i], "--start-point") == 0 && i + 1 < argc) {
       start_point = argv[++i];
@@ -331,8 +341,10 @@ int main(int argc, char **argv) {
         fprintf(stderr, "invalid --scale value\n");
         return 2;
       }
+      scale_set = 1;
     } else if (strcmp(argv[i], "--integer-scale") == 0) {
       integer_scale = 1;
+      int_scale_set = 1;
     } else if (strcmp(argv[i], "--volume") == 0 && i + 1 < argc) {
       char *end = NULL;
       volume = strtof(argv[++i], &end);
@@ -340,8 +352,10 @@ int main(int argc, char **argv) {
         fprintf(stderr, "invalid --volume value (expected 0.0 to 2.0)\n");
         return 2;
       }
+      volume_set = 1;
     } else if (strcmp(argv[i], "--mute") == 0) {
       muted = 1;
+      mute_set = 1;
     } else if (strcmp(argv[i], "--headless") == 0) {
       headless = 1;
     } else if (strcmp(argv[i], "--frames") == 0 && i + 1 < argc) {
@@ -378,12 +392,40 @@ int main(int argc, char **argv) {
   const dp_module_api *api = mod.api;
   const dp_module_info *info = api->info();
 
-  char store_buf[DP_COPIES_PATH_MAX] = {0};
+  const char *env_profile = getenv("DREAMPORTS_PROFILE");
+  int use_profile = (profile_arg && profile_arg[0]) || (env_profile && env_profile[0]) || (!headless);
+  dp_profile profile;
+  memset(&profile, 0, sizeof profile);
+  if (use_profile) {
+    char pdir[DP_PROFILE_PATH_MAX];
+    if (!dp_profile_resolve_dir(profile_arg, pdir, sizeof pdir) ||
+        !dp_profile_init(&profile, pdir, 1, err, sizeof err) ||
+        !dp_profile_load_settings(&profile, err, sizeof err)) {
+      fprintf(stderr, "%s\n", err[0] ? err : "failed to initialize profile");
+      dp_loader_close(&mod);
+      return 1;
+    }
+    char legacy_copies[DP_COPIES_PATH_MAX];
+    if (dp_copies_store_default_path(legacy_copies, sizeof legacy_copies)) {
+      (void)dp_profile_migrate_legacy_copies(&profile, legacy_copies, err, sizeof err);
+    }
+    FILE *schk = fopen(profile.settings_path, "rb");
+    if (schk) {
+      fclose(schk);
+    } else {
+      (void)dp_profile_save_settings(&profile, err, sizeof err);
+    }
+    if (!volume_set) volume = profile.settings.volume;
+    if (!mute_set) muted = profile.settings.muted;
+    if (!scale_set) window_scale = profile.settings.window_scale;
+    if (!int_scale_set) integer_scale = profile.settings.integer_scale;
+  }
+
   const char *store_path = NULL;
   if (copies_store_arg) {
     store_path = copies_store_arg;
-  } else if (!headless && dp_copies_store_default_path(store_buf, sizeof store_buf)) {
-    store_path = store_buf;
+  } else if (use_profile) {
+    store_path = profile.copies_path;
   }
 
   dp_copies_state copies;
@@ -430,6 +472,10 @@ int main(int argc, char **argv) {
       dp_loader_close(&mod);
       return 1;
     }
+  }
+
+  if (use_profile) {
+    dp_profile_apply_extras(&profile, &copies);
   }
 
   for (int i = 0; i < extra_count; i++) {
@@ -497,7 +543,12 @@ int main(int argc, char **argv) {
   dp_host_set_muted(host, muted);
 
   if (need_setup) {
-    int setup_res = run_setup_screen(host, &copies, drop_paths, drop_count, ui_keys_script, dump_setup_path);
+    int extras_dirty = 0;
+    int setup_res = run_setup_screen(host, &copies, drop_paths, drop_count, ui_keys_script, dump_setup_path, &extras_dirty);
+    if (use_profile && extras_dirty) {
+      dp_profile_capture_extras(&profile, &copies);
+      (void)dp_profile_save_settings(&profile, err, sizeof err);
+    }
     if (setup_res <= 0) {
       dp_host_close(host);
       dp_loader_close(&mod);
@@ -514,21 +565,34 @@ int main(int argc, char **argv) {
   const char *main_ready_path = copies.slot_count && copies.slots[0].path[0] ? copies.slots[0].path : NULL;
   char default_save[4096];
   if (!save_path) {
-    const char *save_base = dump_path ? dump_path : (main_ready_path ? main_ready_path : module_path);
-    if (snprintf(default_save, sizeof default_save, "%s.sav", save_base) >= (int)sizeof default_save) {
-      fprintf(stderr, "save path too long\n");
-      dp_host_close(host);
-      dp_loader_close(&mod);
-      return 1;
+    if (use_profile) {
+      if (!dp_profile_save_path(&profile, info->game_id, default_save, sizeof default_save)) {
+        fprintf(stderr, "save path too long\n");
+        dp_host_close(host);
+        dp_loader_close(&mod);
+        return 1;
+      }
+    } else {
+      const char *save_base = dump_path ? dump_path : (main_ready_path ? main_ready_path : module_path);
+      if (snprintf(default_save, sizeof default_save, "%s.sav", save_base) >= (int)sizeof default_save) {
+        fprintf(stderr, "save path too long\n");
+        dp_host_close(host);
+        dp_loader_close(&mod);
+        return 1;
+      }
     }
     save_path = default_save;
   }
+
+  dp_save_guard save_guard;
+  dp_save_guard_init(&save_guard, save_path);
   if (!api->set_save_path(save_path)) {
     fprintf(stderr, "%s\n", api->last_error() ? api->last_error() : "bad save path");
     dp_host_close(host);
     dp_loader_close(&mod);
     return 1;
   }
+  api->set_save_notify(dp_save_guard_on_write, &save_guard);
 
   if (!dp_copies_apply_to_module(&copies, api, err, sizeof err)) {
     fprintf(stderr, "%s\n", err);
@@ -537,6 +601,12 @@ int main(int argc, char **argv) {
     return 1;
   }
 
+  if (!dp_save_guard_check_external(&save_guard, err, sizeof err)) {
+    fprintf(stderr, "%s\n", err);
+    dp_host_close(host);
+    dp_loader_close(&mod);
+    return 1;
+  }
   api->set_start_point(start_point);
   if (!api->start() || api->stopped()) {
     fprintf(stderr, "%s\n", api->last_error() ? api->last_error() : "game start failed");
@@ -594,6 +664,11 @@ int main(int argc, char **argv) {
       cur_btn = nxt_btn;
     }
 
+    if (!dp_save_guard_check_external(&save_guard, err, sizeof err)) {
+      fprintf(stderr, "%s\n", err);
+      exit_code = 1;
+      break;
+    }
     if (!api->step(&step_in) || api->stopped()) {
       fprintf(stderr, "%s\n", api->last_error() ? api->last_error() : "game step failed");
       exit_code = 1;

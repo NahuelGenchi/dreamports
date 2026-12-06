@@ -40,6 +40,7 @@ typedef struct dp_setup_ui {
   dp_setup_rect items[96];
   char note[256];
   int note_is_error;
+  int extras_dirty;
 } dp_setup_ui;
 
 /** Initializes copy setup screen state and sets initial focus cleanly. */
