@@ -4,6 +4,7 @@
 #include "bouncers.h"
 #include "stage_objects.h"
 #include "task.h"
+#include "time.h"
 
 struct MP2KPlayerState;
 void m4aMPlayFadeOut(struct MP2KPlayerState *mplayInfo, u16 speed);
@@ -115,6 +116,9 @@ void Task_ForcedSlide(void) {
   struct MapEntity *me;
   u32 outside;
   s32 i;
+#ifndef MATCHING
+  int timed = 0;
+#endif
 
   outside = BOTH_CHARACTERS;
   slide = TASK_DATA(gCurTask);
@@ -190,6 +194,39 @@ void Task_ForcedSlide(void) {
 
       outside &= ~(1 << i);
     } else {
+#ifndef MATCHING
+      if (i == 0 && (s8)gUnknown_03005088 == 1 && slide->sliding[0] == 0) {
+        s32 px = gStagePlayer.x >> 8;
+        s32 py = gStagePlayer.y >> 8;
+        TIME(0x08078184, 0x080781D2, 0x080781D5, IW, IW, IW, IW, IW, (u32)me, IW);
+        TIME(0x080781D4, 0x080781D6, 0x080781ED);
+        TIME(0x080781EC, 0x080781F4, 0x080781F9, IW);
+        TIME(0x080781F8, 0x08078202, 0x0807820F);
+        TIME(0x0807820E, 0x08078214, x > px ? 0x08078217 : 0x08078219, IW);
+        if (x > px) {
+          TIME(0x08078216, 0x08078216, 0x08078553);
+        } else {
+          TIME(0x08078218, 0x08078224, 0x08078231, (u32)me);
+          TIME(0x08078230, 0x08078236, x + me->d[2] * 8 < px ? 0x08078239 : 0x0807823B, IW);
+          if (x + me->d[2] * 8 < px) {
+            TIME(0x08078238, 0x08078238, 0x08078553);
+          } else {
+            TIME(0x0807823A, 0x08078244, 0x08078251);
+            TIME(0x08078250, 0x08078256, y > py ? 0x08078259 : 0x0807825B, IW);
+            if (y > py) {
+              TIME(0x08078258, 0x08078258, 0x08078553);
+            } else {
+              TIME(0x0807825A, 0x08078266, 0x08078273, (u32)me);
+              TIME(0x08078272, 0x08078278, 0x0807827B, IW);
+              TIME(0x0807827A, 0x0807827A, 0x08078553);
+            }
+          }
+        }
+        TIME(0x08078552, 0x0807855E, 0x080785B1, IW);
+        TIME(0x080785B0, 0x080785B2, 0x080785B9);
+        timed = 1;
+      }
+#endif
       if (slide->sliding[i] == 1) {
         m4aMPlayFadeOut(&gMPlayInfo_SE2, SOUND_FADE_STEPS);
         slide->sliding[i] = 0;
@@ -203,6 +240,13 @@ void Task_ForcedSlide(void) {
   } while (++i < (s8)gUnknown_03005088);
 
   if (outside & BOTH_CHARACTERS) {
+#ifndef MATCHING
+    if (timed) {
+      TIME(0x080785B8, 0x080785C4, 0x080785C9, IW);
+      TIME(0x080785C8, 0x080785D0, 0x0807869F);
+      TIME(0x0807869E, 0x080786AC, BACK);
+    }
+#endif
     return;
   }
 
@@ -230,5 +274,7 @@ void Task_ForcedSlide(void) {
 /** TaskDestructor_ForcedSlide, 0x080786B8: the slide gone, its splash's tiles given back. */
 void TaskDestructor_ForcedSlide(struct Task *t) {
   struct ForcedSlide *slide = TASK_DATA(t);
+  TIME(0x080786B8, 0x080786C6, 0x08006C35, IW, IW);
   VramFree(slide->s.graphics.dest);
+  TIME(0x080786C8, 0x080786CA, BACK);
 }

@@ -8,6 +8,7 @@
 #include "task.h"
 #include "ui.h"
 #include "ui_draw.h"
+#include "time.h"
 
 #ifdef MATCHING
 void *memcpy(void *, const void *, unsigned int);
@@ -521,6 +522,10 @@ void Task_8057888(void) {
   struct StagePlayer *p = &gStagePlayer;
   struct StageCamera *cam = &gStageCamera;
   struct StageResults *results;
+#ifndef MATCHING
+  u16 preWait;
+  s32 isGoToNext;
+#endif
 
   results = TASK_DATA(gCurTask);
 
@@ -532,6 +537,17 @@ void Task_8057888(void) {
   timeLine->frames = results->frames;
   gotThrough->frames = results->frames;
   ringLine->frames = results->frames;
+
+#ifndef MATCHING
+  isGoToNext = results->frames >= GROW_FRAMES && results->frames >= COUNT_START && results->ringBonus == 0
+               && results->timeBonus == 0;
+  if (isGoToNext) {
+    TIME(0x08057854, 0x080578AA, 0x080578F5, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW,
+         IW);
+    TIME(0x080578F4, 0x080578FA, 0x080578FF, IW);
+    TIME(0x080578FE, 0x0805790A, 0x08057A25, IW, IW);
+  }
+#endif
 
   if (results->frames < GROW_FRAMES) {
     for (i = 0; i < GROW_SETS; i++) {
@@ -589,10 +605,16 @@ counted : {
   cam->shiftX = 0;
   cam->shiftY = 0;
 
+#ifndef MATCHING
+  TIME(0x08057A24, 0x08057A40, (((u32)(p->x >> 8) - cam->x) + 64 > 240 + 128) ? 0x08057A43 : 0x08057A83, IW, IW, IW, IW);
+#endif
   // the characters stop once off the right of the screen
   if (((u32)(p->x >> 8) - cam->x) + 64 > 240 + 128) {
     gStagePlayer.speedAirX = 0;
     gStagePlayer.speedGroundX = 0;
+#ifndef MATCHING
+    if ((s8)gUnknown_03005088 != 2) TIME(0x08057A42, 0x08057A52, 0x08057A83, IW, IW, IW);
+#endif
 
     if ((s8)gUnknown_03005088 == 2) {
       if (((gStagePartner.x >> 8) - cam->x) > 240 + 64) {
@@ -607,24 +629,43 @@ counted : {
   }
 
   if (results->countLength + 240 < (u32)results->frames) {
+#ifndef MATCHING
+    TIME(0x08057A82, 0x08057A8C, 0x08057A8F, IW, IW);
+    if (!IS_FINAL_OR_EXTRA_STAGE(gCurrentLevel)) TIME(0x08057A8E, 0x08057AA0, 0x08054209, IW);
+#endif
     if (!IS_FINAL_OR_EXTRA_STAGE(gCurrentLevel)) {
       sub_805423C(&results->fade);
     }
 
+#ifndef MATCHING
+    preWait = results->wait;
+#endif
     if (results->wait == 0 || --results->wait == 0) {
+#ifndef MATCHING
+      if (preWait == 0) TIME(0x08057AA2, 0x08057AA6, 0x08057AB3, IW);
+      else TIME(0x08057AA2, 0x08057AB0, 0x08057AB3, IW, IW);
+#endif
       results->wait = 0;
       finalStage = results->finalStage;
 
+      TIME(0x08057AB2, 0x08057AC0, 0x08001621, IW, IW, IW);
       TaskDestroy(results->ringLine);
+      TIME(0x08057AC2, 0x08057AC6, 0x08001621, IW);
       TaskDestroy(results->gotThrough);
+      TIME(0x08057AC8, 0x08057ACC, 0x08001621, IW);
       TaskDestroy(results->band);
+      TIME(0x08057ACE, 0x08057AD2, 0x08001621, IW);
       TaskDestroy(results->timeLine);
+      TIME(0x08057AD4, 0x08057ADA, 0x08001621, IW);
       TaskDestroy(gCurTask);
 
       if (gSelectedCharacter == CHARACTER_SONIC) {
         if (finalStage == FALSE) {
           if (gCurrentLevel < LEVEL_X_ZONE) {
+            TIME(0x08057ADC, 0x08057AF6, 0x0803D6F1, IW, IW);
             GoToNextLevel();
+            TIME(0x08057AF8, 0x08057AF8, 0x08057B2F);
+            TIME(0x08057B2E, 0x08057B3C, BACK);
             return;
           }
           if (!IS_EXTRA_STAGE(gCurrentLevel)) {
@@ -1064,6 +1105,9 @@ void Task_805803C(void) {
 void TaskDestructor_8058344(struct Task *t) {
   struct StageResults *results = TASK_DATA(t);
 
+  TIME(0x08058310, 0x0805831E, 0x08006C35, IW, IW);
   VramFree(results->vram.words);
+  TIME(0x08058320, 0x08058324, 0x08006C35, IW);
   VramFree(results->vram.digits);
+  TIME(0x08058326, 0x0805832A, BACK);
 }

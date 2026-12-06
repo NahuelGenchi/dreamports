@@ -48,4 +48,7 @@ struct GraphicsData *UiGfxStackPop(void) {
 void Task_80536D4(void) { TIME(0x080536A0, 0x080536A0, BACK); }
 
 /** 0x080536A4, TaskDestructor_80536D8: the stack is gone with its task. */
-void TaskDestructor_80536D8(struct Task *t) { gTask_03006240 = NULL; }
+void TaskDestructor_80536D8(struct Task *t) {
+  gTask_03006240 = NULL;
+  TIME(0x080536A4, 0x080536AA, BACK, IW);
+}

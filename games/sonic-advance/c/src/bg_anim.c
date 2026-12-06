@@ -4,6 +4,7 @@
 #include "animation.h"
 #include "core.h"
 #include "screen.h"
+#include "time.h"
 
 /** Which background a sprite is drawn into, in its flags. */
 #define SPRITE_FLAG_MASK_BG_ID 0x18000
@@ -20,8 +21,22 @@ s32 Mod(s32 num, s32 denom);
  *  UpdateSpriteAnimation, but an animation that is over stays over even when it's given another, and the commands
  *  are the backgrounds' own. */
 s32 UpdateSpriteAnimation_BG(struct Sprite *s) {
-  if (s->frameFlags & SPRITE_FLAG_ANIM_OVER) return 0;
+#ifndef MATCHING
+  u32 sAt = (u32)s;
+  TIME(0x08002658, 0x08002666, (s->frameFlags & SPRITE_FLAG_ANIM_OVER) ? 0x08002669 : 0x0800266D, sAt);
+#endif
+  if (s->frameFlags & SPRITE_FLAG_ANIM_OVER) {
+    TIME(0x08002668, 0x0800266A, 0x08002773);
+    TIME(0x08002772, 0x08002776, BACK);
+    return 0;
+  }
 
+#ifndef MATCHING
+  TIME(0x0800266C, 0x0800267C, (s->prevVariant != s->variant) ? 0x08002687 : 0x0800267F, sAt, sAt);
+  if (s->prevVariant == s->variant) {
+    TIME(0x0800267E, 0x08002684, (s->prevAnim != s->graphics.anim) ? 0x08002687 : 0x0800269D, sAt, sAt);
+  }
+#endif
   if (s->prevVariant != s->variant || s->prevAnim != s->graphics.anim) {
     s->graphics.size = 0;
     s->prevVariant = s->variant;
@@ -29,34 +44,56 @@ s32 UpdateSpriteAnimation_BG(struct Sprite *s) {
     s->animCursor = 0;
     s->qAnimDelay = 0;
     s->frameFlags &= ~SPRITE_FLAG_ANIM_OVER;
+    TIME(0x08002686, 0x0800269A, 0x0800269D, sAt, sAt, sAt, sAt, sAt, sAt, sAt, sAt, sAt);
   }
 
+  TIME(0x0800269C, 0x080026A4, s->qAnimDelay > 0 ? 0x080026A7 : 0x080026B9, sAt, sAt);
   if (s->qAnimDelay > 0) {
     s->qAnimDelay -= s->animSpeed * 16;
+    TIME(0x080026A6, 0x080026B2, 0x08002771, sAt, sAt);
+    TIME(0x08002770, 0x08002776, BACK);
   } else {
     s32 ret;
     const s32 *cmd;
     const s32 *script;
     const s32 *const *variants;
+    u32 tblAt = (u32)gRefSpriteTablesFull;
 
     variants = gRefSpriteTablesFull->animations[s->graphics.anim];
     script = variants[s->variant];
     cmd = ReadInstruction(script, s->animCursor);
+    TIME(0x080026B8, 0x080026D8, *cmd < 0 ? 0x080026DB : 0x08002723, IW, sAt, tblAt, ROM, sAt, ROM, sAt, ROM);
     while (*cmd < 0) {
+#ifndef MATCHING
+      if (gAnimCmdTable_BG[~*cmd] == CODE(animCmd_GetPalette_BG)) {
+        TIME(0x080026DA, 0x080026EA, 0x0809984D, ROM);
+        TIME(0x0809984C, 0x0809984C, (u32)gAnimCmdTable_BG[~*cmd]);
+      } else {
+        TIME(0x080026DA, 0x080026E6, 0x080026ED, ROM);
+      }
+#endif
       ret = CALL(gAnimCmdTable_BG[~*cmd])((void *)cmd, s);
+      TIME(0x080026EC, 0x080026F0, ret == 1 ? 0x08002717 : 0x080026F3);
       if (ret != 1) {
 #ifdef MATCHING
         register const s32 *newScript asm("r1");
 #else
         const s32 *newScript;
 #endif
-        if (ret != -1) return ret;
+        TIME(0x080026F2, 0x080026F8, ret != -1 ? 0x08002765 : 0x080026FB);
+        if (ret != -1) {
+          TIME(0x08002764, 0x08002766, 0x08002773);
+          TIME(0x08002772, 0x08002776, BACK);
+          return ret;
+        }
         variants = gRefSpriteTablesFull->animations[s->graphics.anim];
         newScript = variants[s->variant];
         s->animCursor = 0;
         script = newScript;
+        TIME(0x080026FA, 0x08002714, 0x08002717, IW, sAt, tblAt, ROM, sAt, ROM, sAt);
       }
       cmd = ReadInstruction(script, s->animCursor);
+      TIME(0x08002716, 0x08002720, *cmd < 0 ? 0x080026DD : 0x08002723, sAt, ROM);
     }
 
     s->qAnimDelay += ((const struct ACmd_ShowFrame *)cmd)->delay << 8;
@@ -64,14 +101,18 @@ s32 UpdateSpriteAnimation_BG(struct Sprite *s) {
     {
       s32 frame = ((const struct ACmd_ShowFrame *)cmd)->index;
 
+      TIME(0x08002722, 0x08002740, frame == -1 ? 0x08002769 : 0x08002743, ROM, sAt, sAt, sAt, sAt, ROM);
       if (frame != -1) {
         const struct SpriteTables *sprTables = gRefSpriteTablesFull;
         s->dimensions = (const struct SpriteDimensions *)&sprTables->dimensions[s->graphics.anim][frame];
+        TIME(0x08002742, 0x0800275A, 0x0800276B, IW, sAt, tblAt, ROM, sAt);
       } else {
         s->dimensions = (const struct SpriteDimensions *)-1;
+        TIME(0x08002768, 0x08002768, 0x0800276B, sAt);
       }
     }
     s->animCursor += 2;
+    TIME(0x0800276A, 0x08002776, BACK, sAt, sAt);
   }
   return 1;
 }
@@ -161,14 +202,21 @@ u32 sub_80031E8(void *dest, const void *font, u16 x, u16 y, u8 bg, const u8 *tex
  *  its own. */
 s32 animCmd_GetPalette_BG(void *cursor, struct Sprite *s) {
   struct ACmd_GetPalette *cmd = cursor;
+#ifndef MATCHING
+  u32 cAt = (u32)cursor, sAt = (u32)s;
+#endif
 
   s->animCursor += 3;
+  TIME(0x08003288, 0x0800329E, !(s->frameFlags & SPRITE_FLAG_MASK_18) ? 0x080032A1 : 0x080032DD, sAt, sAt, sAt);
   if (!(s->frameFlags & SPRITE_FLAG_MASK_18)) {
     s32 paletteIndex = cmd->palId;
 
     DMA3_COPY32(&gRefSpriteTablesFull->palettes[paletteIndex * 16], &gBgPalette[s->palId * 16 + cmd->insertOffset], cmd->numColors * 2);
     gFlags |= FLAGS_UPDATE_BACKGROUND_PALETTES;
+    TIME(0x080032A0, 0x080032DA, 0x080032DD, cAt, IW, (u32)gRefSpriteTablesFull, 0x040000D4u, sAt, cAt, 0x040000D8u,
+         cAt, 0x040000DCu, 0x040000DCu, IW, IW);
   }
+  TIME(0x080032DC, 0x080032E2, BACK);
   return 1;
 }
 

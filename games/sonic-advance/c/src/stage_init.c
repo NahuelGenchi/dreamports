@@ -1,6 +1,7 @@
 // Stage startup, camera setup, and BIOS RLE helper in C.
 #include "stage_init.h"
 #include "secret_base.h"
+#include "time.h"
 #ifdef MATCHING
 void *memcpy(void *, const void *, unsigned int);
 void RLUnCompWram(const void *src, void *dest) __attribute__((naked));
@@ -43,6 +44,8 @@ void RLUnCompWram(const void *src, void *dest) {
       }
     }
   }
+  while (((uintptr_t)out & 3) != 0)
+    *out++ = 0;
 #endif
 }
 
@@ -170,10 +173,24 @@ s32 UpdateSpriteAnimation_BG(struct Sprite *s);
 /** Task_800CF90, 0x0800CF90: advances a background sprite animation and destroys its task when it ends. */
 void Task_800CF90(void) {
   struct Sprite *s = TASK_DATA(gCurTask);
+#ifndef MATCHING
+  s32 animRes;
+#endif
 
+  TIME(0x0800CF90, 0x0800CFA0, 0x08002659, IW, IW);
+#ifdef MATCHING
   if (UpdateSpriteAnimation_BG(s) == 0) {
     TaskDestroy(gCurTask);
   }
+#else
+  animRes = UpdateSpriteAnimation_BG(s);
+  TIME(0x0800CFA2, 0x0800CFA4, animRes == 0 ? 0x0800CFA7 : 0x0800CFAD);
+  if (animRes == 0) {
+    TIME(0x0800CFA6, 0x0800CFAA, 0x08001621, IW);
+    TaskDestroy(gCurTask);
+  }
+  TIME(0x0800CFAC, 0x0800CFB0, BACK);
+#endif
 }
 
 /** Task_803F690, 0x0803F690: enables the stage display layers on the first camera frame and advances to the camera update task. */
@@ -199,14 +216,24 @@ void TaskDestructor_803F628(struct Task *t) {
   for (i = 0; i < 4; i++) {
     gBgScrollRegs[i][0] = 0;
     gBgScrollRegs[i][1] = 0;
+#ifndef MATCHING
+    if (i == 0) TIME(0x0803F628, 0x0803F644, 0x0803F63B, IW, IW, IW);
+    else TIME(0x0803F63A, 0x0803F644, i < 3 ? 0x0803F63B : 0x0803F647, IW, IW);
+#endif
   }
 
+  TIME(0x0803F646, 0x0803F64C, gCurrentLevel == LEVEL_MOON ? 0x0803F64F : 0x0803F669, IW);
+  if (gCurrentLevel == LEVEL_MOON) {
+    TIME(0x0803F64E, 0x0803F656, (gFlags & FLAGS_40) ? 0x0803F659 : 0x0803F669, IW);
+  }
   if (gCurrentLevel == LEVEL_MOON && (gFlags & FLAGS_40)) {
     gIntrTable[INTR_INDEX_VCOUNT] = gIntrTableTemplate[INTR_INDEX_VCOUNT];
     gFlags &= ~FLAGS_40;
+    TIME(0x0803F658, 0x0803F666, 0x0803F669, ROM, IW, IW);
   }
 
   gFlags &= ~FLAGS_EXECUTE_HBLANK_COPY;
+  TIME(0x0803F668, 0x0803F676, BACK, IW, IW);
 }
 
 /** sub_803CB18, 0x0803CB18: creates the stage palette/fade control task and clears its 5 state bytes. */

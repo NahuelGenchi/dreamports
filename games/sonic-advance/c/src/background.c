@@ -13,6 +13,10 @@ void DrawBackground(struct Background *background) {
   const u16 *pal;
   u32 palSize;
   u16 gfxSize;
+#ifndef MATCHING
+  u32 bgAt = (u32)background;
+  u32 hdrAt = (u32)mapHeader;
+#endif
 
   background->xTiles = mapHeader->xTiles;
   background->yTiles = mapHeader->yTiles;
@@ -20,32 +24,43 @@ void DrawBackground(struct Background *background) {
   gfxSize = mapHeader->tilesSize;
   background->graphics.size = gfxSize;
 
+  TIME(0x080019C0, 0x080019E8, !(background->flags & BACKGROUND_DISABLE_TILESET_UPDATE) ? 0x080019EB : 0x08001A09, bgAt,
+       IW, ROM, hdrAt, bgAt, hdrAt, bgAt, hdrAt, bgAt, hdrAt, bgAt, bgAt);
   if (!(background->flags & BACKGROUND_DISABLE_TILESET_UPDATE)) {
     gVramGraphicsCopyQueue[gVramGraphicsCopyQueueIndex] = &background->graphics;
     gVramGraphicsCopyQueueIndex = (gVramGraphicsCopyQueueIndex + 1) & 31;
     background->flags ^= BACKGROUND_DISABLE_TILESET_UPDATE;
+    TIME(0x080019EA, 0x08001A06, 0x08001A09, IW, IW, IW, IW, bgAt, bgAt);
   }
 
   pal = mapHeader->palette;
   palSize = mapHeader->palLength;
   background->paletteOffset = mapHeader->palOffset;
 
+  TIME(0x08001A08, 0x08001A1E, !(background->flags & BACKGROUND_DISABLE_PALETTE_UPDATE) ? 0x08001A21 : 0x08001A4D,
+       hdrAt, hdrAt, hdrAt, bgAt, bgAt);
   if (!(background->flags & BACKGROUND_DISABLE_PALETTE_UPDATE)) {
     DMA3_COPY16(pal, gBgPalette + background->paletteOffset, palSize * sizeof(*pal));
     gFlags |= FLAGS_UPDATE_BACKGROUND_PALETTES;
     background->flags ^= BACKGROUND_DISABLE_PALETTE_UPDATE;
+    TIME(0x08001A20, 0x08001A4A, 0x08001A4D, 0x040000D4u, bgAt, 0x040000D8u, 0x040000DCu, 0x040000DCu, IW, IW, bgAt,
+         bgAt);
   }
 
   background->layout = mapHeader->map;
 
+  TIME(0x08001A4C, 0x08001A58, (background->flags & BACKGROUND_FLAG_IS_LEVEL_MAP) ? 0x08001A5B : 0x08001A67, hdrAt,
+       bgAt, bgAt);
   if (background->flags & BACKGROUND_FLAG_IS_LEVEL_MAP) {
     background->metatileMap = mapHeader->metatileMap;
     background->mapWidth = mapHeader->mapWidth;
     background->mapHeight = mapHeader->mapHeight;
+    TIME(0x08001A5A, 0x08001A64, 0x08001A67, hdrAt, bgAt, hdrAt, bgAt, hdrAt, bgAt);
   }
 
   gBackgroundsCopyQueue[gBackgroundsCopyQueueIndex] = background;
   gBackgroundsCopyQueueIndex = (gBackgroundsCopyQueueIndex + 1) & 15;
+  TIME(0x08001A66, 0x08001A80, BACK, IW, IW, IW, IW);
 }
 
 /** 0x08002F84, sub_8004010: one of the V-blank's steps. Each background with a stretch of its map marked to clear,
@@ -125,37 +140,58 @@ u32 sub_8004010(void) {
  *  first frame its own tiles and each other after them, or, for one that animates in video memory, from there. */
 void UpdateBgAnimationTiles(struct Background *bg) {
   const struct MapHeader *tilemap = gTilemapsRef[bg->tilemapId];
+#ifndef MATCHING
+  u32 bgAt = (u32)bg;
+  u32 hdrAt = (u32)tilemap;
+#endif
+  TIME(0x080025B0, 0x080025C4, tilemap->animFrameCount > 0 ? 0x080025C7 : 0x08002649, bgAt, IW, ROM, hdrAt);
   if (tilemap->animFrameCount > 0) {
+    TIME(0x080025C6, 0x080025DC, tilemap->animDelay <= (u8)(bg->animDelayCounter + 1) ? 0x080025DF : 0x08002649, bgAt,
+         bgAt, hdrAt);
     if (tilemap->animDelay <= ++bg->animDelayCounter) {
       u32 animTileSize;
 
       bg->animDelayCounter = 0;
 
-      if (tilemap->animFrameCount <= ++bg->animFrameCounter) bg->animFrameCounter = 0;
+      TIME(0x080025DE, 0x080025EE, tilemap->animFrameCount <= (u8)(bg->animFrameCounter + 1) ? 0x080025F1 : 0x080025F3,
+           bgAt, bgAt, bgAt, hdrAt);
+      if (tilemap->animFrameCount <= ++bg->animFrameCounter) {
+        bg->animFrameCounter = 0;
+        TIME(0x080025F0, 0x080025F0, 0x080025F3, bgAt);
+      }
 
       animTileSize = tilemap->animTileSize;
 
+      TIME(0x080025F2, 0x080025FE, !(bg->flags & BACKGROUND_UPDATE_ANIMATIONS) ? 0x08002601 : 0x08002623, hdrAt, bgAt);
       if (!(bg->flags & BACKGROUND_UPDATE_ANIMATIONS)) {
+        TIME(0x08002600, 0x08002604, bg->animFrameCounter == 0 ? 0x08002607 : 0x08002611, bgAt);
         if (bg->animFrameCounter == 0) {
           bg->graphics.src = tilemap->tiles;
+          TIME(0x08002606, 0x08002608, 0x0800262F, hdrAt);
+          TIME(0x0800262E, 0x08002630, 0x08002633, bgAt, bgAt);
         } else {
           const u8 *tiles = tilemap->tiles;
           u32 size = tilemap->tilesSize;
           tiles += size;
           tiles += (bg->animFrameCounter - 1) * animTileSize;
           bg->graphics.src = tiles;
+          TIME(0x08002610, 0x08002620, 0x08002631, hdrAt, hdrAt, bgAt, (u32)(bg->animFrameCounter - 1), bgAt);
+          TIME(0x08002630, 0x08002630, 0x08002633, bgAt);
         }
       } else {
         u8 *ts = bg->graphics.dest;
         ts += tilemap->tilesSize;
         ts += (bg->animFrameCounter * animTileSize);
         bg->graphics.src = ts;
+        TIME(0x08002622, 0x08002630, 0x08002633, bgAt, hdrAt, bgAt, (u32)bg->animFrameCounter, bgAt, bgAt);
       }
       bg->graphics.size = animTileSize;
       gVramGraphicsCopyQueue[gVramGraphicsCopyQueueIndex] = &bg->graphics;
       gVramGraphicsCopyQueueIndex = (gVramGraphicsCopyQueueIndex + 1) & 31;
+      TIME(0x08002632, 0x08002646, 0x08002649, IW, IW, IW, IW);
     }
   }
+  TIME(0x08002648, 0x0800264C, BACK);
 }
 
 // ---------------------------------------------------------------------------------------------------------------

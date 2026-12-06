@@ -1,6 +1,7 @@
 // A sprite's animation.
 #include "animation.h"
 #include "core.h"
+#include "time.h"
 
 // where a command is in its list, in words
 #define ReadInstruction(script, cursor) ((void *)(script) + (cursor) * sizeof(s32))
@@ -10,6 +11,13 @@
  *  says, and the next frame shows for its own time. Gives back 0 when the animation is over, and what a command that
  *  ended it gave. */
 s32 UpdateSpriteAnimation(struct Sprite *s) {
+#ifndef MATCHING
+  u32 sAt = (u32)s;
+  TIME(0x080034CC, 0x080034DC, (s->prevVariant != s->variant) ? 0x080034E9 : 0x080034E1, sAt, sAt);
+  if (s->prevVariant == s->variant) {
+    TIME(0x080034E0, 0x080034E6, (s->prevAnim != s->graphics.anim) ? 0x080034E9 : 0x08003501, sAt, sAt);
+  }
+#endif
   if (s->prevVariant != s->variant || s->prevAnim != s->graphics.anim) {
     s->graphics.size = 0;
     s->prevVariant = s->variant;
@@ -17,36 +25,57 @@ s32 UpdateSpriteAnimation(struct Sprite *s) {
     s->animCursor = 0;
     s->qAnimDelay = 0;
     s->frameFlags &= ~SPRITE_FLAG_ANIM_OVER;
+    TIME(0x080034E8, 0x080034FE, 0x08003501, sAt, sAt, sAt, sAt, sAt, sAt, sAt, sAt, sAt);
   }
 
-  if (s->frameFlags & SPRITE_FLAG_ANIM_OVER) return 0;
+  TIME(0x08003500, 0x0800350A, (s->frameFlags & SPRITE_FLAG_ANIM_OVER) ? 0x0800350D : 0x08003515, sAt);
+  if (s->frameFlags & SPRITE_FLAG_ANIM_OVER) {
+    TIME(0x0800350C, 0x0800350E, 0x080035EF);
+    TIME(0x080035EE, 0x080035F2, BACK);
+    return 0;
+  }
 
+  TIME(0x08003514, 0x0800351C, s->qAnimDelay > 0 ? 0x0800351F : 0x0800352D, sAt, sAt);
   if (s->qAnimDelay > 0) {
     s->qAnimDelay -= s->animSpeed * 16;
+    TIME(0x0800351E, 0x0800352A, 0x080035ED, sAt, sAt);
+    TIME(0x080035EC, 0x080035F2, BACK);
   } else {
     s32 ret;
     const s32 *cmd;
     const s32 *script;
     const s32 *const *variants;
+    u32 tblAt;
 
     variants = gRefSpriteTablesFull->animations[s->graphics.anim];
     script = variants[s->variant];
     cmd = ReadInstruction(script, s->animCursor);
+    tblAt = (u32)gRefSpriteTablesFull;
+    TIME(0x0800352C, 0x08003552, *cmd < 0 ? 0x08003555 : 0x0800359D, IW, sAt, tblAt, ROM, sAt, ROM, sAt, ROM);
     while (*cmd < 0) {
+      TIME(0x08003554, 0x08003560, 0x08003567, ROM);
       ret = CALL(gAnimCmdTable[~*cmd])((void *)cmd, s);
+      TIME(0x08003566, 0x0800356A, ret == 1 ? 0x08003591 : 0x0800356D);
       if (ret != 1) {
 #ifdef MATCHING
         register const s32 *newScript asm("r2");
 #else
         const s32 *newScript;
 #endif
-        if (ret != -1) return ret;
+        TIME(0x0800356C, 0x08003572, ret != -1 ? 0x080035E1 : 0x08003575);
+        if (ret != -1) {
+          TIME(0x080035E0, 0x080035E2, 0x080035EF);
+          TIME(0x080035EE, 0x080035F2, BACK);
+          return ret;
+        }
         variants = gRefSpriteTablesFull->animations[s->graphics.anim];
         newScript = variants[s->variant];
         s->animCursor = 0;
         script = newScript;
+        TIME(0x08003574, 0x0800358E, 0x08003591, IW, sAt, tblAt, ROM, sAt, ROM, sAt);
       }
       cmd = ReadInstruction(script, s->animCursor);
+      TIME(0x08003590, 0x0800359A, *cmd < 0 ? 0x08003557 : 0x0800359D, sAt, ROM);
     }
 
     s->qAnimDelay += ((const struct ACmd_ShowFrame *)cmd)->delay << 8;
@@ -54,14 +83,18 @@ s32 UpdateSpriteAnimation(struct Sprite *s) {
     {
       s32 frame = ((const struct ACmd_ShowFrame *)cmd)->index;
 
+      TIME(0x0800359C, 0x080035BA, frame == -1 ? 0x080035E5 : 0x080035BD, ROM, sAt, sAt, sAt, sAt, ROM);
       if (frame != -1) {
         const struct SpriteTables *sprTables = gRefSpriteTablesFull;
         s->dimensions = (const struct SpriteDimensions *)&sprTables->dimensions[s->graphics.anim][frame];
+        TIME(0x080035BC, 0x080035D4, 0x080035E7, IW, sAt, tblAt, ROM, sAt);
       } else {
         s->dimensions = (const struct SpriteDimensions *)-1;
+        TIME(0x080035E4, 0x080035E4, 0x080035E7, sAt);
       }
     }
     s->animCursor += 2;
+    TIME(0x080035E6, 0x080035F2, BACK, sAt, sAt);
   }
   return 1;
 }

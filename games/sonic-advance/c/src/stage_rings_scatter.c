@@ -1,5 +1,6 @@
 // The rings a hit scatters, in normal gravity: their flight, their bounces, catching them again and drawing them, in C.
 #include "stage_init.h"
+#include "time.h"
 
 int Div(int num, int denom);
 int Mod(int num, int denom);
@@ -81,7 +82,9 @@ void PlayerCollisionHelperB(void) {
   s32 i;
   struct StageCamera *camera = &gStageCamera;
 
+  TIME(0x08041154, 0x0804118E, 0x080034CD, IW, IW, IW, IW);
   UpdateSpriteAnimation(s);
+  TIME(0x08041190, 0x08041192, 0x08041195);
 
   for (i = 47; i >= 0; ring++, i--) {
     s32 ringX, ringY, floorX, screenX, screenY;
@@ -89,6 +92,11 @@ void PlayerCollisionHelperB(void) {
     struct Hitbox *hb;
 
     if (ring->timer == 0) {
+      TIME(0x08041194, 0x0804119A, 0x0804158D, IW);
+      TIME(0x0804158C, 0x08041596, i > 0 ? 0x08041599 : 0x0804159B);
+#ifndef MATCHING
+      if (i > 0) TIME(0x08041598, 0x08041598, 0x08041195);
+#endif
       continue;
     }
 
@@ -180,6 +188,7 @@ void PlayerCollisionHelperB(void) {
 
     ring->timer--;
   }
+  TIME(0x0804159A, 0x080415A8, BACK);
 }
 
 /** sa2__sub_801F100, 0x080401E8: how far a point is from the ground the tile under it has, by its height there as

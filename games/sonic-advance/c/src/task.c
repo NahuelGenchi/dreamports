@@ -92,11 +92,25 @@ struct Task *TaskCreate(TaskMain main, u16 dataSize, u16 priority, u16 flags, Ta
 
 /** TaskDestroy, 0x08001620: takes a task out of the list, unless it may not be destroyed or is one of the list's ends. */
 void TaskDestroy(struct Task *task) {
+#ifndef MATCHING
+  if (task->flags & TASK_DESTROY_DISABLED) {
+    TIME(0x08001620, 0x08001630, 0x08001697, IW);
+    TIME(0x08001696, 0x0800169A, BACK);
+  }
+#endif
   if (!(task->flags & TASK_DESTROY_DISABLED)) {
     struct Task *prev = TASK_AT(task->prev);
     struct Task *next = TASK_AT(task->next);
+#ifndef MATCHING
+    if (prev == TASK_AT(0)) {
+      TIME(0x08001620, 0x08001640, 0x08001697, IW, IW, IW);
+      TIME(0x08001696, 0x0800169A, BACK);
+    } else if (next == TASK_AT(0)) {
+      TIME(0x08001620, 0x08001644, 0x08001697, IW, IW, IW);
+      TIME(0x08001696, 0x0800169A, BACK);
+    }
+#endif
     if (prev != TASK_AT(0) && next != TASK_AT(0)) {
-      // (timed for a task between two others, with a destructor and memory of its own, which isn't the one to run next)
 #ifdef MATCHING
       if (task->dtor != NULL) CALL(task->dtor)(task);
 #else
@@ -104,15 +118,23 @@ void TaskDestroy(struct Task *task) {
         TIME(0x08001620, 0x08001650, 0x08099849, IW, IW, IW, IW);
         TIME(0x08099848, 0x08099848, (u32)task->dtor);
         CALL(task->dtor)(task);
+      } else {
+        TIME(0x08001620, 0x0800164A, 0x08001653, IW, IW, IW, IW);
       }
+#endif
+#ifndef MATCHING
+      if (task == gNextTask) TIME(0x08001652, 0x08001660, 0x08001663, IW, IW, IW, IW);
+      else TIME(0x08001652, 0x0800165A, 0x08001663, IW, IW);
 #endif
       if (task == gNextTask) gNextTask = TASK_AT(task->next);
       prev = TASK_AT(task->prev);
       next = TASK_AT(task->next);
       prev->next = (u32)next;
       next->prev = (u32)prev;
-      TIME(0x08001652, 0x0800165A, 0x08001663, IW, IW);
-      TIME(0x08001662, 0x08001676, 0x080017E9, IW, IW, IW, IW);
+#ifndef MATCHING
+      if (task->data != 0) TIME(0x08001662, 0x08001676, 0x080017E9, IW, IW, IW, IW);
+      else TIME(0x08001662, 0x08001670, 0x08001679, IW, IW, IW, IW);
+#endif
       if (task->data != 0) IwramFree(NODE_AT(task->data));
       gTaskPtrs[--gNumTasks] = task;
       task->parent = 0;
@@ -152,7 +174,13 @@ void TasksExec(void) {
           if (gCurTask != TASK_AT(0)) TIME(0x08001704, 0x08001708, 0x080016D9, IW);
         }
       } else {
+        if (gCurTask == gTaskPtrs[0]) TIME(0x080016AC, 0x080016E8, 0x080016F1, IW, IW, IW, IW, IW, IW, IW);
+        else TIME(0x080016D8, 0x080016E8, 0x080016F1, IW, IW, IW, IW);
         gCurTask = gNextTask;
+        if (gExecSoundMain == 0) {
+          TIME(0x080016F0, 0x080016FA, 0x08001705, IW, IW, IW);
+          if (gCurTask != TASK_AT(0)) TIME(0x08001704, 0x08001708, 0x080016D9, IW);
+        }
       }
       if (gExecSoundMain != 0) {
         m4aSoundMain();
@@ -218,34 +246,60 @@ void IwramFree(void *space) {
   node--;
   slow = &gIwramHeap;
   fast = slow;
+#ifndef MATCHING
+  TIME(0x080017E8, 0x080017F4, node == slow ? 0x08001805 : 0x080017F7);
+#endif
   if (node != slow) {
+#ifndef MATCHING
+    TIME(0x080017F6, 0x080017F8, 0x080017FB);
+#endif
     do {
       slow = fast;
       fast = NODE_AT(slow->next);
+      TIME(0x080017FA, 0x08001802, node != fast ? 0x080017FB : 0x08001805, IW);
     } while (node != fast);
   }
-  if (node->size < 0) node->size = -node->size;
+#ifndef MATCHING
+  TIME(0x08001804, 0x0800180C, node->size < 0 ? 0x0800180F : 0x08001813, IW, IW);
+#endif
+  if (node->size < 0) {
+    node->size = -node->size;
+    TIME(0x0800180E, 0x08001810, 0x08001813, IW);
+  }
 
+#ifndef MATCHING
+  TIME(0x08001812, 0x0800181A,
+       (struct IwramNode *)((u8 *)slow + slow->size) == node ? 0x0800181D : 0x08001833, IW);
+#endif
   if ((struct IwramNode *)((u8 *)slow + slow->size) == node) {
     // its size read once as it's added, before its sign is tested, as the original reads it
     u16 size = slow->size;
 
+#ifndef MATCHING
+    TIME(0x0800181C, 0x08001824, slow->size > 0 ? 0x08001827 : 0x08001833, IW, IW);
+#endif
     if (slow->size > 0) {
       slow->next = fast->next;
       slow->size = size + node->size;
       node = slow;
+      TIME(0x08001826, 0x08001830, 0x08001833, IW, IW, IW, IW);
     }
   }
   fast = (struct IwramNode *)((u8 *)node + node->size);
+#ifndef MATCHING
+  TIME(0x08001832, 0x08001842, fast == NODE_AT(node->next) ? 0x08001845 : 0x08001859, IW, IW);
+#endif
   if (fast == NODE_AT(node->next)) {
+#ifndef MATCHING
+    TIME(0x08001844, 0x0800184C, fast->size > 0 ? 0x0800184F : 0x08001859, IW, IW);
+#endif
     if (fast->size > 0) {
       node->size += fast->size;
       node->next = fast->next;
+      TIME(0x0800184E, 0x08001856, 0x08001859, IW, IW, IW, IW);
     }
   }
-  // (timed for the heap's first stretch given back, with the free one after it joined to it)
-  TIME(0x080017E8, 0x0800181A, 0x08001833, IW, IW, IW, IW, IW);
-  TIME(0x08001832, 0x0800185C, BACK, IW, IW, IW, IW, IW, IW, IW, IW);
+  TIME(0x08001858, 0x0800185C, BACK);
 }
 
 /** 0x08001864: moves each taken stretch of the tasks' memory down over the free one before it, and points its task at
@@ -313,21 +367,43 @@ void TasksDestroyInPriorityRange(u16 lowest, u16 highest) {
   u16 offset = (u32)gTaskPtrs[0];
   u16 priority;
 
+  TIME(0x08001954, 0x08001966, offset != 0 ? 0x08001969 : 0x080019AD, IW, IW);
   while (offset != 0) {
     priority = cur->priority;
+    TIME(0x08001968, 0x0800196C, priority >= lowest ? 0x0800196F : 0x080019A1, IW);
     if (priority >= lowest) {
       do {
-        if (priority >= highest) return;
+        TIME(0x0800196E, 0x08001970, priority >= highest ? 0x080019AD : 0x08001973);
+        if (priority >= highest) {
+          TIME(0x080019AC, 0x080019B0, BACK);
+          return;
+        }
         task = cur;
         cur = TASK_AT(task->next);
+#ifndef MATCHING
+        TIME(0x08001972, 0x08001982, task == gTaskPtrs[0] ? 0x08001991 : 0x08001985, IW, IW);
+        if (task != gTaskPtrs[0]) {
+          TIME(0x08001984, 0x08001988, task == gTaskPtrs[1] ? 0x08001991 : 0x0800198B, IW);
+          if (task != gTaskPtrs[1]) {
+            TIME(0x0800198A, 0x0800198E, 0x08001621);
+          }
+        }
+#endif
         if (task != gTaskPtrs[0] && task != gTaskPtrs[1]) TaskDestroy(task);
-        if (cur == TASK_AT(0)) return;
+        TIME(0x08001990, 0x08001996, cur == TASK_AT(0) ? 0x080019AD : 0x08001999);
+        if (cur == TASK_AT(0)) {
+          TIME(0x080019AC, 0x080019B0, BACK);
+          return;
+        }
         priority = cur->priority;
+        TIME(0x08001998, 0x0800199A, 0x0800196F, IW);
       } while (1);
     }
     offset = cur->next;
     cur = TASK_AT(offset);
+    TIME(0x080019A0, 0x080019AA, offset != 0 ? 0x08001969 : 0x080019AD, IW);
   }
+  TIME(0x080019AC, 0x080019B0, BACK);
 }
 
 /** 0x080019B4: what the list's first end runs. */

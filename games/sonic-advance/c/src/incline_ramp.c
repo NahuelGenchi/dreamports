@@ -71,7 +71,6 @@ void Task_InclineRamp(void) {
   u16 regionY = RAMP(gCurTask, u16, regionY);
   u8 right = RAMP(gCurTask, u8, right);
   s16 worldX, worldY;
-  s16 screenX, screenY;
   s32 i;
 
   worldX = TO_WORLD_POS(meX, regionX);
@@ -80,37 +79,23 @@ void Task_InclineRamp(void) {
   i = 0;
   do {
     if (!(PLAYER_AT(i).moveState & MOVESTATE_DEAD)) {
-      if (worldX > (PLAYER_AT(i).x >> 8)) {
-        continue;
-      }
-
-      if (worldX + me->d[2] * 8 < (PLAYER_AT(i).x >> 8)) {
-        continue;
-      }
-
-      if (worldY > (PLAYER_AT(i).y >> 8)) {
-        continue;
-      }
-
-      if (worldY + me->d[3] * 8 < (PLAYER_AT(i).y >> 8)) {
-        continue;
-      }
-
-      if (right != 0) {
-        if (PLAYER_AT(i).speedAirX > RAMP_SPEED) {
-          THROW(i, +RAMP_BOOST, +RAMP_TOP_SPEED, ABOVE);
-          continue;
+      if ((worldX <= (PLAYER_AT(i).x >> 8)) && (worldX + me->d[2] * 8 >= (PLAYER_AT(i).x >> 8))
+          && (worldY <= (PLAYER_AT(i).y >> 8)) && (worldY + me->d[3] * 8 >= (PLAYER_AT(i).y >> 8))) {
+        if (right != 0) {
+          if (PLAYER_AT(i).speedAirX > RAMP_SPEED) {
+            THROW(i, +RAMP_BOOST, +RAMP_TOP_SPEED, ABOVE);
+          }
+        } else if (PLAYER_AT(i).speedAirX < -RAMP_SPEED) {
+          THROW(i, -RAMP_BOOST, -RAMP_TOP_SPEED, BELOW);
         }
-      } else if (PLAYER_AT(i).speedAirX < -RAMP_SPEED) {
-        THROW(i, -RAMP_BOOST, -RAMP_TOP_SPEED, BELOW);
       }
     }
   } while (++i < (s8)gUnknown_03005088);
 
-  screenX = worldX - gStageCamera.x;
-  screenY = worldY - gStageCamera.y;
+  worldX -= gStageCamera.x;
+  worldY -= gStageCamera.y;
 
-  if (IS_OUT_OF_CAM_RANGE(screenX, screenY)) {
+  if (IS_OUT_OF_CAM_RANGE(worldX, worldY)) {
     SET_MAP_ENTITY_NOT_INITIALIZED(me, meX);
     TaskDestroy(gCurTask);
     return;

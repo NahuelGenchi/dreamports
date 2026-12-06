@@ -36,12 +36,10 @@ void sub_8052E40(const u8 *text, struct GameOverB *box) {
  *  the slot's tile width and vertically by its height. */
 void sub_8052F78(const char *text, struct GameOverB *box) {
   struct Strc0 *slot;
-  struct OamData base;
-  struct OamData *oamBuf;
+  u16 base[4];
   struct OamData *oam;
   s32 stepX;
   s32 stepY;
-  s32 a;
   s32 col;
   s32 row;
 
@@ -50,35 +48,36 @@ void sub_8052F78(const char *text, struct GameOverB *box) {
   stepX = slot->unkA * 8;
   stepY = slot->unkB * 8;
 
-  oamBuf = &base;
-  a = (slot->unk9 << 14) + (u8)box->unkC + 0x400;
-  oamBuf->attr0 = a;
-  base.attr1 = (slot->unk8 << 14) + (box->qUnkA & 0x1FF);
-  base.attr2 = (box->unk12 << 12) | (slot->unk0 & 0x3FF);
+  base[0] = (slot->unk9 << 14) + (box->unkC & 0xFF) + 0x400;
+  base[1] = (slot->unk8 << 14) + (box->qUnkA & 0x1FF);
+  base[2] = (box->unk12 << 12) | (slot->unk0 & 0x3FF);
 
   if (box->unk16 != 0) {
     for (col = 0; col < box->unkE; col++) {
       oam = OamMalloc(box->unk8 >> 3);
       if (iwram_end == oam) break;
 
-      oam->attr0 = base.attr0;
-      oam->attr1 = base.attr1;
-      base.attr1 += stepX;
-      oam->attr2 = ((u8)text[col] - 0x20) * slot->unk4 + base.attr2;
+      oam->attr0 = base[0];
+      oam->attr1 = base[1];
+      base[1] += stepX;
+      oam->attr2 = ((u8)text[col] - 0x20) * slot->unk4 + base[2];
     }
   } else {
     for (row = 0; row < box->unk14; row++) {
-      base.attr1 = (slot->unk8 << 14) + (box->qUnkA & 0x1FF);
+      base[1] = (slot->unk8 << 14) + (box->qUnkA & 0x1FF);
       for (col = ((-box->qUnkA) & 0x1FF) >> 7; col < box->unkE; col++) {
         oam = OamMalloc(box->unk8 >> 3);
         if (iwram_end == oam) break;
 
-        oam->attr0 = base.attr0;
-        oam->attr1 = base.attr1;
-        base.attr1 += stepX;
-        oam->attr2 = ((u8)text[col] - 0x20) * slot->unk4 + base.attr2;
+        oam->attr0 = base[0];
+        oam->attr1 = base[1];
+        base[1] += stepX;
+        oam->attr2 = ((u8)text[col] - 0x20) * slot->unk4 + base[2];
       }
-      base.attr0 += stepY;
+      {
+        s32 attr0 = base[0];
+        base[0] = stepY + attr0;
+      }
     }
   }
 }

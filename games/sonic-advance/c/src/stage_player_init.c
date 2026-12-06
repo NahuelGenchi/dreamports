@@ -1,5 +1,6 @@
 // Stage collision cache, braking dust stub, and player sprite initialization in C.
 #include "stage_init.h"
+#include "time.h"
 
 int Div(int num, int denom);
 void TaskDestructor_BrakingDust(struct Task *t);
@@ -115,6 +116,7 @@ void CreateBrakingDustTask(void) {
 /** TaskDestructor_BrakingDust, 0x08040604: the braking dust's task gone, none is kept. */
 void TaskDestructor_BrakingDust(struct Task *t) {
   gStageBrakingDust.t = NULL;
+  TIME(0x08040604, 0x0804060A, BACK, IW);
 }
 
 /** Task_BrakingDustDummy, 0x08040610: idle task body for braking dust. */
@@ -122,11 +124,16 @@ void Task_BrakingDustDummy(void) {}
 
 /** PlayerCollisionDispatch, 0x08041FAC: dispatches stage player collision update based on stage flag bit 7. */
 void PlayerCollisionDispatch(void) {
+  TIME(0x08041FAC, 0x08041FB8, (gStageFlags & 0x80) ? 0x08041FBB : 0x08041FC5, IW);
   if (gStageFlags & 0x80) {
+    TIME(0x08041FBA, 0x08041FBC, 0x08040D29);
     PlayerCollisionHelperA();
+    TIME(0x08041FBE, 0x08041FBE, 0x08041FC9);
   } else {
+    TIME(0x08041FC4, 0x08041FC6, 0x08041155);
     PlayerCollisionHelperB();
   }
+  TIME(0x08041FC8, 0x08041FCA, BACK);
 }
 
 /** InitPlayerSprite, 0x08041FF8: creates the player or partner task and initializes its body and tail sprites. */
@@ -181,21 +188,28 @@ void TaskDestructor_Player(struct Task *t) {
   struct PlayerSpriteTaskData *data = TASK_DATA(t);
   struct StagePlayer *p;
 
+  TIME(0x08047320, 0x08047334, (s8)data->id == 0 ? 0x08047339 : 0x08047337, IW, IW);
   if ((s8)data->id != 0) {
     p = &gStagePartner;
+    TIME(0x08047336, 0x08047336, 0x08047339);
   } else {
     p = &gStagePlayer;
   }
 
   p->spriteTask = NULL;
 
+  TIME(0x08047338, 0x08047348, p->playerId != 0 ? 0x0804734B : 0x08047353, IW, IW);
   if (p->playerId != 0) {
+    TIME(0x0804734A, 0x08047350, 0x08006C35, IW, IW);
     VramFree(p->bodySprite->s.graphics.dest);
   }
 
+  TIME(0x08047352, 0x0804735E, p->character == CHARACTER_TAILS ? 0x08047361 : 0x08047369, IW);
   if (p->character == CHARACTER_TAILS) {
+    TIME(0x08047360, 0x08047366, 0x08006C35, IW, IW);
     VramFree(p->tailSprite->s.graphics.dest);
   }
+  TIME(0x08047368, 0x0804736C, BACK);
 }
 
 /** InitPlayerBodySprite, 0x080420D0: initializes a player's main sprite and transform fields. */

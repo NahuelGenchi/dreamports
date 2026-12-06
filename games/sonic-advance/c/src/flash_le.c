@@ -34,22 +34,16 @@ u16 EraseFlashSector_LE(u16 sectorNum) {
 
 /** 0x080992E4, ProgramByte: a byte written to the flash, waited on. */
 u16 ProgramByte(u8 *src, u8 *dest) {
+  u16 result;
   FLASH_WRITE(0x5555, 0xAA);
   FLASH_WRITE(0x2AAA, 0x55);
   FLASH_WRITE(0x5555, 0xA0);
   // the byte is written at its own store's time, from which the chip settles
   TIME(0x080992E4, 0x080992F6, 0x080992F9, FLASH, FLASH, FLASH, IW);
   FLASH_POKE(dest, *src);
-#ifdef MATCHING
-  return CALL(WaitForFlashWrite)(1, dest, *src);
-#else
-  {
-    u16 result;
-    TIME(0x080992F8, 0x08099304, 0x08099851, FLASH, IW, IW);
-    TIME(0x08099850, 0x08099850, (u32)WaitForFlashWrite);
-    result = CALL(WaitForFlashWrite)(1, dest, *src);
-    TIME(0x08099306, 0x0809930E, BACK);
-    return result;
-  }
-#endif
+  TIME(0x080992F8, 0x08099304, 0x08099851, FLASH, IW, IW);
+  TIME(0x08099850, 0x08099850, (u32)WaitForFlashWrite);
+  result = CALL(WaitForFlashWrite)(1, dest, *src);
+  TIME(0x08099306, 0x0809930E, BACK);
+  return result;
 }
