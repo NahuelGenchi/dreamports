@@ -1097,12 +1097,30 @@ export function launcherNetLibs() {
   return [];
 }
 
-export function buildLauncher(out) {
+export function buildLauncher(out, { extraObjects = [], rpaths = null } = {}) {
   const sdl = sdl3Flags();
   if (!sdl) throw new Error('SDL3 is required to build the launcher: run node launcher/sdl3.mjs or install libsdl3-dev.');
   mkdirSync(dirname(out), { recursive: true });
+  const filteredSdlLibs = [];
+  for (let i = 0; i < sdl.libs.length; i++) {
+    const flag = sdl.libs[i];
+    if (Array.isArray(rpaths)) {
+      if (flag.startsWith('-Wl,-rpath,')) continue;
+      if (flag === '-Wl,-rpath' && i + 1 < sdl.libs.length) {
+        i++;
+        continue;
+      }
+      if (flag === '-rpath' && i + 1 < sdl.libs.length) {
+        i++;
+        continue;
+      }
+    }
+    filteredSdlLibs.push(flag);
+  }
+  const rpathFlags = Array.isArray(rpaths) ? rpaths.map(r => `-Wl,-rpath,${r}`) : [];
   const libs = [
-    ...sdl.libs,
+    ...filteredSdlLibs,
+    ...rpathFlags,
     '-lm',
     ...(process.platform === 'linux' ? ['-ldl'] : []),
     ...launcherNetLibs(),
@@ -1141,6 +1159,7 @@ export function buildLauncher(out) {
     join(LAUNCHER_DIR, 'achievements_ui.c'),
     join(LAUNCHER_DIR, 'theme.c'),
     join(LAUNCHER_DIR, 'host', 'sdl3.c'),
+    ...extraObjects,
     ...libs,
   ]);
   if (process.platform === 'win32' && sdl.dllPath && existsSync(sdl.dllPath)) {
