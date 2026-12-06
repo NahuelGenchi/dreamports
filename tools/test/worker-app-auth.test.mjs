@@ -479,3 +479,55 @@ test('profile list, data export, per-app revoke, unlink revocation, account dele
   });
   assert.equal(overCap.status, 400);
 });
+
+test('POST /api/reports accepts desktop native requests without Origin while blocking cross-site requests', async () => {
+  const env = {
+    ...makeEnv(db),
+    REPORTS_UNCHECKED: 'on this computer',
+    REPORTS_KEY: 'reports-secret-key-0123456789abcdef',
+  };
+  const validReport = {
+    game: 'sonic-advance/c',
+    reason: 'looked',
+    start: '',
+    keptSave: false,
+    saves: [],
+    frames: 360,
+    buttons: ['A'],
+    held: '0.0,1e.1,1e.0',
+  };
+
+  // Native desktop client request (no Origin, no Sec-Fetch-Site) is allowed through origin guard.
+  const nativePost = await worker.fetch(
+    new Request(`${ORIGIN}/api/reports`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ report: validReport, token: '' }),
+    }),
+    env,
+  );
+  assert.equal(nativePost.status, 201);
+  const posted = await nativePost.json();
+  assert.equal(posted.ok, true);
+
+  // Cross-site Origin and Sec-Fetch-Site remain rejected with 403.
+  const badOrigin = await worker.fetch(
+    new Request(`${ORIGIN}/api/reports`, {
+      method: 'POST',
+      headers: { Origin: 'https://evil.example', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ report: validReport, token: '' }),
+    }),
+    env,
+  );
+  assert.equal(badOrigin.status, 403);
+
+  const badFetchSite = await worker.fetch(
+    new Request(`${ORIGIN}/api/reports`, {
+      method: 'POST',
+      headers: { 'Sec-Fetch-Site': 'cross-site', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ report: validReport, token: '' }),
+    }),
+    env,
+  );
+  assert.equal(badFetchSite.status, 403);
+});

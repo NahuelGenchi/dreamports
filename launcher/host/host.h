@@ -46,6 +46,7 @@ typedef struct dp_host_config {
 typedef struct dp_host_events {
   int quit;
   int escape_pressed;
+  int report_pressed;
   dp_input input;
   uint32_t ui_keys;
   dp_key_code captured_key;

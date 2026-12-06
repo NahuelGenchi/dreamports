@@ -1,16 +1,19 @@
 // Tests of the launcher module ABI (launcher/module.h, launcher/loader.c), shared-library compilation (tools/lib/c.mjs),
 // version handshake rejection, copy slots, toggleable extras with optional-copy dependencies, and atomic saves.
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
+import { readReport, unpackSave } from '../../kit/gba/report.js';
 import { LAUNCHER_DIR, buildLauncher, buildModule, buildWasm, cKit, gameModuleMeta, launcherNetLibs, moduleMetaHeader, sdl3Flags, sharedLibExt } from '../lib/c.mjs';
 import { LOCAL, REPO } from '../lib/paths.mjs';
 import { readAnyCopy } from '../lib/read-copy.mjs';
+import { readRecording } from '../lib/recording.mjs';
+import { recordingOf } from '../reports.mjs';
 import { cdFrames, madeUpPs2Disc, madeUpSound, toRaw, writeChd, writeChdV4, writeCso } from './made-up-disc.mjs';
 
 const cc = process.env.CC || (process.platform === 'win32' ? 'gcc' : 'cc');
@@ -1962,6 +1965,373 @@ test('HTTPS/loopback sync signs in via loopback and device code, joins unlocks b
   } finally {
     server.close();
     evilServer.close();
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test('problem reports record pre-session saves, pack RFC 1951 deflate-raw cleanly, save locally, and send only on explicit action', async () => {
+  const work = join(LOCAL, 'tmp', `launcher-report-${process.pid}`);
+  rmSync(work, { recursive: true, force: true });
+  mkdirSync(work, { recursive: true });
+
+  const stackFlags = process.platform !== 'darwin' && (/gcc/i.test(cc) || (process.platform === 'linux' && cc === 'cc'))
+    ? ['-Wstack-usage=32768']
+    : [];
+  const testReportBin = join(work, process.platform === 'win32' ? 'test_report.exe' : 'test_report');
+  runCompile([
+    '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', ...stackFlags, '-Wno-unused-parameter',
+    '-I', LAUNCHER_DIR,
+    '-o', testReportBin,
+    join(LAUNCHER_DIR, 'test_report.c'),
+    join(LAUNCHER_DIR, 'report.c'),
+    join(LAUNCHER_DIR, 'report_ui.c'),
+    join(LAUNCHER_DIR, 'profile.c'),
+    join(LAUNCHER_DIR, 'profile_archive.c'),
+    join(LAUNCHER_DIR, 'achievements.c'),
+    join(LAUNCHER_DIR, 'copies.c'),
+    join(LAUNCHER_DIR, 'controls.c'),
+    join(LAUNCHER_DIR, 'disc_hash.c'),
+    join(LAUNCHER_DIR, 'net.c'),
+    join(LAUNCHER_DIR, 'theme.c'),
+    '-lm',
+    ...launcherNetLibs(),
+  ]);
+
+  const selfTmp = join(work, 'self');
+  mkdirSync(selfTmp, { recursive: true });
+  const unitRes = spawnSync(testReportBin, ['--self-test', selfTmp], { encoding: 'utf8' });
+  assert.equal(unitRes.status, 0, unitRes.stderr || unitRes.stdout);
+
+  // Also run Clang ASan+UBSan when available on POSIX
+  if (process.platform !== 'win32') {
+    const clangChk = spawnSync('clang', ['--version'], { encoding: 'utf8' });
+    if (clangChk.status === 0) {
+      const sanBin = join(work, 'test_report_san');
+      const sanBuild = spawnSync('clang', [
+        '-std=c11', '-O1', '-g', '-fsanitize=address,undefined', '-fno-omit-frame-pointer',
+        '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
+        '-I', LAUNCHER_DIR,
+        '-o', sanBin,
+        join(LAUNCHER_DIR, 'test_report.c'),
+        join(LAUNCHER_DIR, 'report.c'),
+        join(LAUNCHER_DIR, 'report_ui.c'),
+        join(LAUNCHER_DIR, 'profile.c'),
+        join(LAUNCHER_DIR, 'profile_archive.c'),
+        join(LAUNCHER_DIR, 'achievements.c'),
+        join(LAUNCHER_DIR, 'copies.c'),
+        join(LAUNCHER_DIR, 'controls.c'),
+        join(LAUNCHER_DIR, 'disc_hash.c'),
+        join(LAUNCHER_DIR, 'net.c'),
+        join(LAUNCHER_DIR, 'theme.c'),
+        '-lm',
+        ...launcherNetLibs(),
+      ], { encoding: 'utf8' });
+      if (sanBuild.status === 0) {
+        const sanTmp = join(work, 'self_san');
+        mkdirSync(sanTmp, { recursive: true });
+        const sanRun = spawnSync(sanBin, ['--self-test', sanTmp], { encoding: 'utf8' });
+        assert.equal(sanRun.status, 0, sanRun.stderr || sanRun.stdout);
+      }
+    }
+  }
+
+  // Cross-check C RFC 1951 deflate-raw + Base64 against JS unpackSave() (DecompressionStream)
+  const flash64 = Buffer.alloc(65536, 0xff);
+  Buffer.from('FLASH64_START_STATE').copy(flash64, 0);
+  for (let i = 0; i < 128; i++) flash64[512 + i] = (i * 7) & 0xff;
+  const flash128 = Buffer.alloc(131072, 0xff);
+  Buffer.from('FLASH128_HEADER_V2').copy(flash128, 0);
+  flash128.fill(0x5a, 4096, 8192);
+  const randomNoise = randomBytes(16384);
+  const packVectors = [
+    ['one-byte', Buffer.from([0x42])],
+    ['ascii', Buffer.from('Hello Dreamports report save!')],
+    ['flash-64k', flash64],
+    ['flash-128k', flash128],
+    ['incompressible', randomNoise],
+  ];
+  for (const [label, buf] of packVectors) {
+    const binFile = join(work, `${label}.bin`);
+    writeFileSync(binFile, buf);
+    const pRes = spawnSync(testReportBin, ['--pack-save', binFile], { encoding: 'utf8' });
+    assert.equal(pRes.status, 0, `${label}: ${pRes.stderr}`);
+    const b64 = pRes.stdout.trim();
+    const unpacked = await unpackSave(b64);
+    assert.ok(unpacked, `${label}: unpackSave rejected packed bytes`);
+    assert.deepEqual(Buffer.from(unpacked), buf, `${label}: unpackSave round-trip mismatch`);
+  }
+
+  // Build real bundled Worker + SQLite D1 server and a C game module that modifies its .sav on start
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec('PRAGMA foreign_keys = ON');
+  const makeStmt = (sql, binds = []) => ({
+    bind: (...args) => makeStmt(sql, args),
+    async first(col) {
+      const row = sqlite.prepare(sql).get(...binds);
+      if (row === undefined) return null;
+      return col ? (row[col] ?? null) : row;
+    },
+    async all() {
+      return { results: sqlite.prepare(sql).all(...binds) };
+    },
+    async run() {
+      const info = sqlite.prepare(sql).run(...binds);
+      return { meta: { changes: info.changes } };
+    },
+    _isSelect: /^\s*SELECT\b/i.test(sql),
+  });
+  const DB = {
+    prepare: (sql) => makeStmt(sql),
+    async batch(stmts) {
+      const out = [];
+      for (const s of stmts) out.push(s._isSelect ? await s.all() : await s.run());
+      return out;
+    },
+  };
+
+  const { build } = await import('esbuild');
+  const workerBundle = join(work, 'worker-report-bundle.mjs');
+  await build({
+    entryPoints: ['worker/index.ts'],
+    bundle: true,
+    format: 'esm',
+    platform: 'browser',
+    outfile: workerBundle,
+  });
+  const worker = (await import(`file://${workerBundle}`)).default;
+
+  const gameSrc = join(work, 'report_game.c');
+  writeFileSync(gameSrc, `
+    #include <stdint.h>
+    #include <stdio.h>
+    #include <string.h>
+    #include "module.h"
+    static const char *const BTNS[2] = { "A", "B" };
+    static const dp_module_info INFO = {
+      "report-test", "Report Test Game", "gba", "Game Boy Advance", "direct",
+      240, 160, 1, 60, 48000.0, 0, 0, BTNS, 2u, NULL, 0u, NULL, 0u, NULL, 0u
+    };
+    static char g_save_path[1024];
+    static uint32_t g_fb[240 * 160];
+    static uint32_t g_frame = 0;
+    static const dp_module_info *m_info(void) { return &INFO; }
+    static int m_set_save_path(const char *p) { snprintf(g_save_path, sizeof g_save_path, "%s", p ? p : ""); return 1; }
+    static void m_set_save_notify(dp_save_notify_fn fn, void *ud) { (void)fn; (void)ud; }
+    static void m_set_unlock_notify(dp_unlock_notify_fn fn, void *ud) { (void)fn; (void)ud; }
+    static uint32_t m_saves_written(void) { return 1u; }
+    static uint32_t m_saves_failed(void) { return 0u; }
+    static void m_set_start_point(const char *w) { (void)w; }
+    static int m_attach_copy(const char *s, const char *p) { (void)s; (void)p; return 1; }
+    static int m_copy_attached(const char *s) { (void)s; return 1; }
+    static int m_extra_available(const char *id) { (void)id; return 0; }
+    static int m_extra_get(const char *id) { (void)id; return 0; }
+    static int m_extra_set(const char *id, int en) { (void)id; (void)en; return 0; }
+    static void m_sound_set_rate(int r, int raw) { (void)r; (void)raw; }
+    static int m_start(void) {
+      g_frame = 0;
+      if (g_save_path[0]) {
+        FILE *f = fopen(g_save_path, "wb");
+        if (f) { fwrite("POST_START_OVERWRITE", 1, 20, f); fclose(f); }
+      }
+      return 1;
+    }
+    static int m_step(const dp_input *in) {
+      g_frame++;
+      uint32_t col = (in && (in->buttons & 1u)) ? 0xFF00FF00u : 0xFF112233u;
+      for (int i = 0; i < 240 * 160; i++) g_fb[i] = col;
+      return 1;
+    }
+    static int m_draw(dp_frame *out) { out->pixels = g_fb; out->width = 240; out->height = 160; out->stride_pixels = 240; return 1; }
+    static int m_sound_render(float *l, float *r, int n) { memset(l, 0, (size_t)n * 4u); memset(r, 0, (size_t)n * 4u); return 1; }
+    static int m_stopped(void) { return 0; }
+    static const char *m_last_error(void) { return NULL; }
+    static void m_clear_error(void) {}
+    static void m_shutdown(void) {}
+    static dp_module_api API = {
+      DP_MODULE_ABI_VERSION, sizeof(dp_module_api), m_info,
+      m_set_save_path, m_set_save_notify, m_set_unlock_notify, m_saves_written, m_saves_failed,
+      m_set_start_point, m_attach_copy, m_copy_attached, m_extra_available, m_extra_get, m_extra_set,
+      m_sound_set_rate, m_start, m_step, m_draw, m_sound_render, m_stopped, m_last_error, m_clear_error, m_shutdown
+    };
+    DP_MODULE_API int dp_module_describe(uint32_t ver, uint32_t *out_ver, const dp_module_api **out_api) {
+      if (out_ver) *out_ver = DP_MODULE_ABI_VERSION;
+      if (ver != DP_MODULE_ABI_VERSION) return 0;
+      if (out_api) *out_api = &API;
+      return 1;
+    }
+  `);
+  const modDir = join(work, 'mods');
+  mkdirSync(modDir, { recursive: true });
+  const modPath = join(modDir, `report-test${ext}`);
+  await buildModule([gameSrc], modPath, {
+    folders: [work],
+    meta: {
+      gameId: 'report-test',
+      title: 'Report Test Game',
+      consoleId: 'gba',
+      consoleName: 'Game Boy Advance',
+      screenWidth: 240,
+      screenHeight: 160,
+      frameTicks: 1,
+      frameClock: 60,
+      soundRate: 48000,
+      hasTouch: false,
+      usesDisc: false,
+      buttons: ['A', 'B'],
+      copies: [],
+      extras: [],
+    },
+  });
+
+  let useTurnstile = false;
+  let serverHits = 0;
+  let reportPosts = 0;
+  let serverOrigin = '';
+  const server = createServer(async (req, res) => {
+    serverHits++;
+    if (req.method === 'POST' && req.url === '/api/reports') reportPosts++;
+    const chunks = [];
+    for await (const ch of req) chunks.push(ch);
+    const body = Buffer.concat(chunks);
+    const hdrs = new Headers();
+    for (const [k, v] of Object.entries(req.headers)) {
+      if (v !== undefined) hdrs.set(k, Array.isArray(v) ? v.join(', ') : v);
+    }
+    const wreq = new Request(`${serverOrigin}${req.url}`, {
+      method: req.method,
+      headers: hdrs,
+      body: req.method === 'GET' || req.method === 'HEAD' ? undefined : body,
+    });
+    const env = {
+      DB,
+      REPORTS_KEY: 'test-report-key-0123456789abcdef',
+      ...(useTurnstile ? { TURNSTILE_SITEKEY: '1x00000000000000000000AA' } : { REPORTS_UNCHECKED: 'on this computer' }),
+    };
+    const wres = await worker.fetch(wreq, env);
+    res.statusCode = wres.status;
+    wres.headers.forEach((v, k) => res.setHeader(k, v));
+    res.end(Buffer.from(await wres.arrayBuffer()));
+  });
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  serverOrigin = `http://127.0.0.1:${port}`;
+
+  const runAsync = (bin, args, opts = {}) => new Promise((resolve) => {
+    const child = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'], ...opts });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (c) => { stdout += c.toString(); });
+    child.stderr.on('data', (c) => { stderr += c.toString(); });
+    child.on('close', (code) => resolve({ status: code, stdout, stderr }));
+  });
+
+  try {
+    if (sdl3Flags()) {
+      const launcher = buildLauncher(join(work, process.platform === 'win32' ? 'dreamports-launcher.exe' : 'dreamports-launcher'));
+      const envDummy = { ...process.env, SDL_VIDEODRIVER: 'dummy', SDL_AUDIODRIVER: 'dummy' };
+
+      const prof = join(work, 'prof');
+      mkdirSync(join(prof, 'saves'), { recursive: true });
+      const initialSaveBytes = Buffer.from('PRE_SESSION_EXACT_SAVE_0123456789');
+      const saveFile = join(prof, 'saves', 'report-test.sav');
+      writeFileSync(saveFile, initialSaveBytes);
+
+      const btnScript = join(work, 'buttons.txt');
+      const btnLines = [];
+      for (let f = 0; f < 360; f++) {
+        const mask = f >= 30 && f < 90 ? 1 : (f >= 120 && f < 150 ? 2 : 0);
+        btnLines.push(String(mask));
+      }
+      writeFileSync(btnScript, `${btnLines.join('\n')}\n`);
+
+      // 1. Local --save-report writes replayable files with ZERO HTTP calls and preserves pre-session save
+      const localOut = join(work, 'saved-locally', 'my-visit.json');
+      const hitsBeforeLocal = serverHits;
+      const localRes = await runAsync(launcher, [
+        modPath, '--headless', '--profile', prof, '--server-url', serverOrigin,
+        '--buttons', btnScript, '--frames', '360', '--start-point', 'zone=1',
+        '--save-report', 'looked', localOut,
+      ], { env: envDummy });
+      assert.equal(localRes.status, 0, localRes.stderr || localRes.stdout);
+      assert.equal(serverHits, hitsBeforeLocal, 'local save must make zero network requests');
+      assert.equal(readFileSync(saveFile).toString(), 'POST_START_OVERWRITE', 'game overwrote its save after start');
+      const rec = readRecording(localOut);
+      assert.equal(rec.frames, 360);
+      assert.equal(rec.start, 'zone=1');
+      assert.deepEqual(rec.held, [[0, []], [30, ['A']], [90, []], [120, ['B']], [150, []]]);
+      assert.equal(rec.saves['report-test.save'], 'my-visit.report-test.save.sav');
+      const sideSav = join(work, 'saved-locally', rec.saves['report-test.save']);
+      assert.deepEqual(readFileSync(sideSav), initialSaveBytes, 'local report captured exact pre-session .sav');
+
+      // 2. Explicit --send-report posts to bundled Worker and round-trips via recordingOf() + unpackSave()
+      writeFileSync(saveFile, initialSaveBytes);
+      const sendRes = await runAsync(launcher, [
+        modPath, '--headless', '--profile', prof, '--server-url', serverOrigin,
+        '--buttons', btnScript, '--frames', '360', '--start-point', 'zone=1',
+        '--send-report', 'sounded',
+      ], { env: envDummy });
+      assert.equal(sendRes.status, 0, sendRes.stderr || sendRes.stdout);
+      assert.match(sendRes.stdout, /^report_sent=0 /m);
+      assert.ok(existsSync(join(prof, 'reports')), 'profile/reports directory created');
+      assert.ok(readdirSync(join(prof, 'reports')).some((f) => f.endsWith('.json')), 'local copy kept beside send');
+
+      const fetchRes = await fetch(`${serverOrigin}/api/reports`, {
+        headers: { Authorization: 'Bearer test-report-key-0123456789abcdef' },
+      });
+      assert.equal(fetchRes.status, 200);
+      const { reports } = await fetchRes.json();
+      assert.equal(reports.length, 1);
+      const row = reports[0];
+      const wireCheck = readReport({
+        game: row.game,
+        reason: row.reason,
+        start: row.start,
+        keptSave: row.kept_save === 1,
+        saves: row.saves,
+        frames: row.frames,
+        buttons: String(row.buttons).split(' ').filter(Boolean),
+        held: row.held,
+      });
+      assert.equal(typeof wireCheck, 'object', `readReport error: ${wireCheck}`);
+      const converted = recordingOf(row);
+      assert.ok(converted);
+      assert.equal(converted.version, 'report-test/c');
+      assert.deepEqual(converted.recording.held, [[0, []], [30, ['A']], [90, []], [120, ['B']], [150, []]]);
+      assert.equal(converted.saves.length, 1);
+      assert.deepEqual(Buffer.from(await unpackSave(converted.saves[0].packed)), initialSaveBytes);
+
+      // 3. Turnstile-gated server saves locally without posting or bypassing Turnstile
+      useTurnstile = true;
+      const postsBeforeTurnstile = reportPosts;
+      writeFileSync(saveFile, initialSaveBytes);
+      const gatedRes = await runAsync(launcher, [
+        modPath, '--headless', '--profile', prof, '--server-url', serverOrigin,
+        '--buttons', btnScript, '--frames', '360', '--send-report', 'stopped',
+      ], { env: envDummy });
+      assert.notEqual(gatedRes.status, 0);
+      assert.equal(reportPosts, postsBeforeTurnstile, 'must not POST when Turnstile sitekey is required');
+      assert.match(gatedRes.stdout, /^report_sent=3 /m, 'reported NEEDS_BROWSER cleanly');
+
+      // 4. Cross-origin POST /api/reports still blocked (403)
+      const evilPost = await fetch(`${serverOrigin}/api/reports`, {
+        method: 'POST',
+        headers: { Origin: 'https://evil.example', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ report: wireCheck, token: '' }),
+      });
+      assert.equal(evilPost.status, 403);
+
+      // 5. Headless catalog -> play -> return -> open Report UI -> select reason -> theme -> dump pixels
+      const repDump = join(work, 'report-ui.bin');
+      const uiRes = await runAsync(launcher, [
+        '--headless', '--profile', prof, '--modules-dir', modDir,
+        '--frames', '320', '--dump-report', repDump, '--ui-keys', 'AFDAMBB',
+      ], { env: envDummy });
+      assert.equal(uiRes.status, 0, uiRes.stderr || uiRes.stdout);
+      assert.ok(existsSync(repDump) && statSync(repDump).size >= 8 + 640 * 400 * 4, 'dumped Report UI 640x400 frame');
+    }
+  } finally {
+    server.close();
     rmSync(work, { recursive: true, force: true });
   }
 });

@@ -134,7 +134,7 @@ static void clamp_state(dp_catalog_ui *ui, const dp_catalog *cat) {
   if (ui->list_scroll < 0) ui->list_scroll = 0;
 
   const dp_catalog_game *g = &cat->games[ui->selected];
-  int max_detail = 5 + (int)g->extra_count;
+  int max_detail = 6 + (int)g->extra_count;
   if (ui->detail_item < 0) ui->detail_item = 0;
   if (ui->detail_item > max_detail) ui->detail_item = max_detail;
 
@@ -196,6 +196,11 @@ void dp_catalog_ui_render(dp_catalog_ui *ui, const dp_catalog *cat, dp_frame *ou
                    ui->detail_item == 4 + (int)cat->games[ui->selected].extra_count);
   int settings_foc = (cat && cat->count > 0u && ui->pane == PANE_DETAIL &&
                       ui->detail_item == 5 + (int)cat->games[ui->selected].extra_count);
+  int report_foc = (cat && cat->count > 0u && ui->pane == PANE_DETAIL &&
+                    ui->detail_item == 6 + (int)cat->games[ui->selected].extra_count);
+  fill_rect(ui->pixels, 148, 14, 66, 26, pal->chip);
+  stroke_rect(ui->pixels, 148, 14, 66, 26, report_foc ? 2 : 1, report_foc ? pal->focus : pal->line);
+  draw_text_clipped(ui->pixels, 163, 23, "Report", 1, pal->on_chip, 10);
   fill_rect(ui->pixels, 222, 14, 96, 26, pal->chip);
   stroke_rect(ui->pixels, 222, 14, 96, 26, settings_foc ? 2 : 1, settings_foc ? pal->focus : pal->line);
   draw_text_clipped(ui->pixels, 242, 23, "Settings", 1, pal->on_chip, 12);
@@ -376,7 +381,7 @@ void dp_catalog_ui_render(dp_catalog_ui *ui, const dp_catalog *cat, dp_frame *ou
     ui->pixels,
     20,
     378,
-    "Up/Down: Browse  Enter/A: Select  T/Y: Trophies  S: Settings  M: Theme  B/Esc: Back",
+    "Up/Down: Browse  Enter/A: Select  T: Trophies  R: Report  M: Theme  B/Esc: Back",
     1,
     pal->dim,
     98
@@ -419,6 +424,8 @@ int dp_catalog_ui_step_input(
   if (cat->count == 0u) {
     if (ui_keys & DP_UI_THEME) return DP_CATALOG_ACT_THEME;
     if (ui_keys & DP_UI_SETTINGS) return DP_CATALOG_ACT_SETTINGS;
+    if (ui_keys & DP_UI_REPORT) return DP_CATALOG_ACT_REPORT;
+    if (mouse_clicked && point_in_box(mouse_x, mouse_y, 148, 14, 66, 26)) return DP_CATALOG_ACT_REPORT;
     if (mouse_clicked && point_in_box(mouse_x, mouse_y, 222, 14, 96, 26)) return DP_CATALOG_ACT_SETTINGS;
     if (mouse_clicked && point_in_box(mouse_x, mouse_y, 462, 14, 160, 26)) return DP_CATALOG_ACT_THEME;
     if (ui_keys & DP_UI_BACK) return DP_CATALOG_ACT_QUIT;
@@ -431,13 +438,18 @@ int dp_catalog_ui_step_input(
 
   if (ui_keys & DP_UI_THEME) return DP_CATALOG_ACT_THEME;
   if (ui_keys & DP_UI_SETTINGS) return DP_CATALOG_ACT_SETTINGS;
+  if (ui_keys & DP_UI_REPORT) return DP_CATALOG_ACT_REPORT;
   if (ui_keys & DP_UI_TROPHIES) {
     if (out_game_index) *out_game_index = ui->selected;
     return DP_CATALOG_ACT_ACHIEVEMENTS;
   }
 
   if (mouse_moved || mouse_clicked) {
-    if (point_in_box(mouse_x, mouse_y, 222, 14, 96, 26)) {
+    if (point_in_box(mouse_x, mouse_y, 148, 14, 66, 26)) {
+      ui->pane = PANE_DETAIL;
+      ui->detail_item = 6 + (int)cat->games[ui->selected].extra_count;
+      if (mouse_clicked) return DP_CATALOG_ACT_REPORT;
+    } else if (point_in_box(mouse_x, mouse_y, 222, 14, 96, 26)) {
       ui->pane = PANE_DETAIL;
       ui->detail_item = 5 + (int)cat->games[ui->selected].extra_count;
       if (mouse_clicked) return DP_CATALOG_ACT_SETTINGS;
@@ -559,7 +571,8 @@ int dp_catalog_ui_step_input(
   int theme_item = 3 + (int)g->extra_count;
   int troph_item = 4 + (int)g->extra_count;
   int settings_item = 5 + (int)g->extra_count;
-  int max_detail = settings_item;
+  int report_item = 6 + (int)g->extra_count;
+  int max_detail = report_item;
   if (ui_keys & DP_UI_LEFT) {
     if (ui->detail_item == 1 || ui->detail_item == 2) {
       ui->detail_item--;
@@ -594,6 +607,7 @@ int dp_catalog_ui_step_input(
     if (ui->detail_item == theme_item) return DP_CATALOG_ACT_THEME;
     if (ui->detail_item == troph_item) return DP_CATALOG_ACT_ACHIEVEMENTS;
     if (ui->detail_item == settings_item) return DP_CATALOG_ACT_SETTINGS;
+    if (ui->detail_item == report_item) return DP_CATALOG_ACT_REPORT;
     toggle_extra_action(ui, g, ui->detail_item - 3, profile);
     clamp_state(ui, cat);
     return DP_CATALOG_ACT_NONE;
