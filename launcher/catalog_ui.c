@@ -149,14 +149,14 @@ static void clamp_state(dp_catalog_ui *ui, const dp_catalog *cat) {
   if (ui->list_scroll < 0) ui->list_scroll = 0;
 
   const dp_catalog_game *g = &cat->games[ui->selected];
-  int max_detail = 1 + (int)g->extra_count;
+  int max_detail = 2 + (int)g->extra_count;
   if (ui->detail_item < 0) ui->detail_item = 0;
   if (ui->detail_item > max_detail) ui->detail_item = max_detail;
 
   if (g->extra_count == 0u) {
     ui->extra_scroll = 0;
-  } else if (ui->detail_item >= 2) {
-    int eidx = ui->detail_item - 2;
+  } else if (ui->detail_item >= 3) {
+    int eidx = ui->detail_item - 3;
     if (eidx < ui->extra_scroll) ui->extra_scroll = eidx;
     if (eidx >= ui->extra_scroll + VISIBLE_EXTRAS) {
       ui->extra_scroll = eidx - VISIBLE_EXTRAS + 1;
@@ -267,17 +267,22 @@ void dp_catalog_ui_render(dp_catalog_ui *ui, const dp_catalog *cat, dp_frame *ou
       draw_text_clipped(ui->pixels, 272, 126, copy_line, 1, COL_REQ, 54);
     }
 
-    /* Action buttons: Play (item 0), Copies / ROMs (item 1) */
+    /* Action buttons: Play (0), Copies / ROMs (1), Controls (2) */
     int play_foc = (ui->pane == PANE_DETAIL && ui->detail_item == 0);
-    fill_rect(ui->pixels, 272, 146, 136, 26, g->copies_ready ? COL_PLAY : COL_BTN);
-    stroke_rect(ui->pixels, 272, 146, 136, 26, play_foc ? 2 : 1,
+    fill_rect(ui->pixels, 272, 146, 96, 26, g->copies_ready ? COL_PLAY : COL_BTN);
+    stroke_rect(ui->pixels, 272, 146, 96, 26, play_foc ? 2 : 1,
                 play_foc ? COL_FOCUS : (g->copies_ready ? COL_OK : COL_BORDER));
-    draw_text_clipped(ui->pixels, 316, 155, g->copies_ready ? "Play" : "Setup", 1, COL_TEXT, 14);
+    draw_text_clipped(ui->pixels, 304, 155, g->copies_ready ? "Play" : "Setup", 1, COL_TEXT, 10);
 
     int copies_foc = (ui->pane == PANE_DETAIL && ui->detail_item == 1);
-    fill_rect(ui->pixels, 418, 146, 192, 26, COL_BTN);
-    stroke_rect(ui->pixels, 418, 146, 192, 26, copies_foc ? 2 : 1, copies_foc ? COL_FOCUS : COL_BORDER);
-    draw_text_clipped(ui->pixels, 466, 155, "Copies / ROMs", 1, COL_TEXT, 20);
+    fill_rect(ui->pixels, 376, 146, 128, 26, COL_BTN);
+    stroke_rect(ui->pixels, 376, 146, 128, 26, copies_foc ? 2 : 1, copies_foc ? COL_FOCUS : COL_BORDER);
+    draw_text_clipped(ui->pixels, 400, 155, "Copies / ROMs", 1, COL_TEXT, 16);
+
+    int ctrl_foc = (ui->pane == PANE_DETAIL && ui->detail_item == 2);
+    fill_rect(ui->pixels, 512, 146, 98, 26, COL_BTN);
+    stroke_rect(ui->pixels, 512, 146, 98, 26, ctrl_foc ? 2 : 1, ctrl_foc ? COL_FOCUS : COL_BORDER);
+    draw_text_clipped(ui->pixels, 536, 155, "Controls", 1, COL_TEXT, 12);
 
     /* Extras section: strictly C-module extras */
     draw_text_clipped(ui->pixels, 272, 184, "Extras", 1, COL_MUTED, 20);
@@ -289,7 +294,7 @@ void dp_catalog_ui_render(dp_catalog_ui *ui, const dp_catalog *cat, dp_frame *ou
         if (eidx >= g->extra_count) break;
         const dp_catalog_extra *ex = &g->extras[eidx];
         int ey = 200 + row * 34;
-        int foc = (ui->pane == PANE_DETAIL && ui->detail_item == 2 + (int)eidx);
+        int foc = (ui->pane == PANE_DETAIL && ui->detail_item == 3 + (int)eidx);
 
         fill_rect(ui->pixels, 272, ey, 338, 30, ex->available ? COL_CARD : COL_CARD_DIM);
         stroke_rect(ui->pixels, 272, ey, 338, 30, foc ? 2 : 1, foc ? COL_FOCUS : COL_BORDER);
@@ -392,19 +397,26 @@ int dp_catalog_ui_step_input(
     }
 
     const dp_catalog_game *cg = &cat->games[ui->selected];
-    if (point_in_box(mouse_x, mouse_y, 272, 146, 136, 26)) {
+    if (point_in_box(mouse_x, mouse_y, 272, 146, 96, 26)) {
       ui->pane = PANE_DETAIL;
       ui->detail_item = 0;
       if (mouse_clicked) {
         if (out_game_index) *out_game_index = ui->selected;
         return cg->copies_ready ? DP_CATALOG_ACT_PLAY : DP_CATALOG_ACT_SETUP_TO_PLAY;
       }
-    } else if (point_in_box(mouse_x, mouse_y, 418, 146, 192, 26)) {
+    } else if (point_in_box(mouse_x, mouse_y, 376, 146, 128, 26)) {
       ui->pane = PANE_DETAIL;
       ui->detail_item = 1;
       if (mouse_clicked) {
         if (out_game_index) *out_game_index = ui->selected;
         return DP_CATALOG_ACT_COPIES;
+      }
+    } else if (point_in_box(mouse_x, mouse_y, 512, 146, 98, 26)) {
+      ui->pane = PANE_DETAIL;
+      ui->detail_item = 2;
+      if (mouse_clicked) {
+        if (out_game_index) *out_game_index = ui->selected;
+        return DP_CATALOG_ACT_CONTROLS;
       }
     } else {
       for (int row = 0; row < VISIBLE_EXTRAS; row++) {
@@ -413,7 +425,7 @@ int dp_catalog_ui_step_input(
         int ey = 200 + row * 34;
         if (point_in_box(mouse_x, mouse_y, 272, ey, 338, 30)) {
           ui->pane = PANE_DETAIL;
-          ui->detail_item = 2 + (int)eidx;
+          ui->detail_item = 3 + (int)eidx;
           if (mouse_clicked) {
             toggle_extra_action(ui, &cat->games[ui->selected], (int)eidx, profile);
             return DP_CATALOG_ACT_NONE;
@@ -469,17 +481,17 @@ int dp_catalog_ui_step_input(
     return DP_CATALOG_ACT_NONE;
   }
 
-  int max_detail = 1 + (int)g->extra_count;
+  int max_detail = 2 + (int)g->extra_count;
   if (ui_keys & DP_UI_LEFT) {
-    if (ui->detail_item == 1) {
-      ui->detail_item = 0;
+    if (ui->detail_item == 1 || ui->detail_item == 2) {
+      ui->detail_item--;
     } else {
       ui->pane = PANE_LIST;
     }
     return DP_CATALOG_ACT_NONE;
   }
   if (ui_keys & DP_UI_RIGHT) {
-    if (ui->detail_item == 0) ui->detail_item = 1;
+    if (ui->detail_item == 0 || ui->detail_item == 1) ui->detail_item++;
     return DP_CATALOG_ACT_NONE;
   }
   if (ui_keys & DP_UI_UP) {
@@ -500,7 +512,8 @@ int dp_catalog_ui_step_input(
       return g->copies_ready ? DP_CATALOG_ACT_PLAY : DP_CATALOG_ACT_SETUP_TO_PLAY;
     }
     if (ui->detail_item == 1) return DP_CATALOG_ACT_COPIES;
-    toggle_extra_action(ui, g, ui->detail_item - 2, profile);
+    if (ui->detail_item == 2) return DP_CATALOG_ACT_CONTROLS;
+    toggle_extra_action(ui, g, ui->detail_item - 3, profile);
     clamp_state(ui, cat);
     return DP_CATALOG_ACT_NONE;
   }

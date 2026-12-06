@@ -64,6 +64,7 @@ typedef struct dp_profile {
   char saves_dir[DP_PROFILE_PATH_MAX];
   char copies_path[DP_PROFILE_PATH_MAX];
   char settings_path[DP_PROFILE_PATH_MAX];
+  char controls_path[DP_PROFILE_PATH_MAX];
   dp_profile_settings settings;
 } dp_profile;
 

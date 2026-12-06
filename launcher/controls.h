@@ -1,0 +1,173 @@
+/*
+ * Remappable per-console keyboard and controller bindings for the Dreamports
+ * native launcher. Zero SDL3 dependencies; MIT licensed.
+ *
+ * SPDX-License-Identifier: MIT
+ */
+
+#ifndef DREAMPORTS_LAUNCHER_CONTROLS_H
+#define DREAMPORTS_LAUNCHER_CONTROLS_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define DP_CONTROLS_MAX_BUTTONS 32u
+#define DP_CONTROLS_MAX_OVERRIDES 512u
+
+/** Portable symbolic keyboard codes (mapped to host scancodes only inside launcher/host/). */
+typedef enum dp_key_code {
+  DP_KEY_NONE = 0,
+  DP_KEY_A, DP_KEY_B, DP_KEY_C, DP_KEY_D, DP_KEY_E, DP_KEY_F, DP_KEY_G,
+  DP_KEY_H, DP_KEY_I, DP_KEY_J, DP_KEY_K, DP_KEY_L, DP_KEY_M, DP_KEY_N,
+  DP_KEY_O, DP_KEY_P, DP_KEY_Q, DP_KEY_R, DP_KEY_S, DP_KEY_T, DP_KEY_U,
+  DP_KEY_V, DP_KEY_W, DP_KEY_X, DP_KEY_Y, DP_KEY_Z,
+  DP_KEY_0, DP_KEY_1, DP_KEY_2, DP_KEY_3, DP_KEY_4,
+  DP_KEY_5, DP_KEY_6, DP_KEY_7, DP_KEY_8, DP_KEY_9,
+  DP_KEY_UP, DP_KEY_DOWN, DP_KEY_LEFT, DP_KEY_RIGHT,
+  DP_KEY_ENTER, DP_KEY_BACKSPACE, DP_KEY_SPACE, DP_KEY_TAB, DP_KEY_ESCAPE,
+  DP_KEY_LSHIFT, DP_KEY_RSHIFT, DP_KEY_LCTRL, DP_KEY_RCTRL, DP_KEY_LALT, DP_KEY_RALT,
+  DP_KEY_MINUS, DP_KEY_EQUALS, DP_KEY_LBRACKET, DP_KEY_RBRACKET,
+  DP_KEY_SEMICOLON, DP_KEY_APOSTROPHE, DP_KEY_COMMA, DP_KEY_PERIOD,
+  DP_KEY_SLASH, DP_KEY_BACKSLASH, DP_KEY_GRAVE,
+  DP_KEY_F1, DP_KEY_F2, DP_KEY_F3, DP_KEY_F4, DP_KEY_F5, DP_KEY_F6,
+  DP_KEY_F7, DP_KEY_F8, DP_KEY_F9, DP_KEY_F10, DP_KEY_F11, DP_KEY_F12,
+  DP_KEY_KP_0, DP_KEY_KP_1, DP_KEY_KP_2, DP_KEY_KP_3, DP_KEY_KP_4,
+  DP_KEY_KP_5, DP_KEY_KP_6, DP_KEY_KP_7, DP_KEY_KP_8, DP_KEY_KP_9,
+  DP_KEY_KP_ENTER,
+  DP_KEY_COUNT
+} dp_key_code;
+
+/** Portable symbolic Xbox-layout controller inputs (mapped only inside launcher/host/). */
+typedef enum dp_pad_code {
+  DP_PAD_NONE = 0,
+  DP_PAD_A, DP_PAD_B, DP_PAD_X, DP_PAD_Y,
+  DP_PAD_LB, DP_PAD_RB, DP_PAD_LT, DP_PAD_RT,
+  DP_PAD_BACK, DP_PAD_START, DP_PAD_LS, DP_PAD_RS,
+  DP_PAD_DPAD_UP, DP_PAD_DPAD_DOWN, DP_PAD_DPAD_LEFT, DP_PAD_DPAD_RIGHT,
+  DP_PAD_LSTICK_UP, DP_PAD_LSTICK_DOWN, DP_PAD_LSTICK_LEFT, DP_PAD_LSTICK_RIGHT,
+  DP_PAD_RSTICK_UP, DP_PAD_RSTICK_DOWN, DP_PAD_RSTICK_LEFT, DP_PAD_RSTICK_RIGHT,
+  DP_PAD_COUNT
+} dp_pad_code;
+
+typedef enum dp_control_kind {
+  DP_CTRL_KEY = 0,
+  DP_CTRL_PAD = 1
+} dp_control_kind;
+
+typedef struct dp_control_override {
+  char console_id[64];
+  char button_name[64];
+  int kind;
+  char value_id[64];
+} dp_control_override;
+
+typedef struct dp_controls_store {
+  dp_control_override entries[DP_CONTROLS_MAX_OVERRIDES];
+  uint32_t count;
+} dp_controls_store;
+
+typedef struct dp_button_binding {
+  char name[64];
+  dp_key_code key;
+  dp_key_code default_key;
+  dp_pad_code pad;
+  dp_pad_code default_pad;
+} dp_button_binding;
+
+typedef struct dp_console_controls {
+  char console_id[64];
+  char console_name[128];
+  dp_button_binding buttons[DP_CONTROLS_MAX_BUTTONS];
+  uint32_t button_count;
+} dp_console_controls;
+
+/** Canonical identifier stored in `<profile>/controls.tsv` for `key`. */
+const char *dp_key_id(dp_key_code key);
+
+/** Normal-capitalized display label for `key` (e.g. `Enter`, `Space`, `Left Shift`, `Arrow Up`, `Z`). */
+const char *dp_key_label(dp_key_code key);
+
+/** Parses `id` (or common short aliases) into `dp_key_code`, returning DP_KEY_NONE if unknown. */
+dp_key_code dp_key_from_id(const char *id);
+
+/** Canonical identifier stored in `<profile>/controls.tsv` for `pad`. */
+const char *dp_pad_id(dp_pad_code pad);
+
+/** Normal-capitalized display label for `pad` (e.g. `A`, `B`, `LB`, `LT`, `D-Pad Up`). */
+const char *dp_pad_label(dp_pad_code pad);
+
+/** Parses `id` into `dp_pad_code`, returning DP_PAD_NONE if unknown. */
+dp_pad_code dp_pad_from_id(const char *id);
+
+/** Formats a readable normal-capitalized label for a console button name (e.g. `START` -> `Start`). */
+void dp_button_label(const char *button_name, char *out, size_t out_size);
+
+/** Looks up built-in button list for `console_id` (matching `kit/consoles.js`). Returns NULL if unknown. */
+const char *const *dp_controls_console_buttons(const char *console_id, uint32_t *out_count);
+
+/** Looks up display name for built-in `console_id`, or returns `console_id` if unknown. */
+const char *dp_controls_console_name(const char *console_id);
+
+/** Initializes an empty controls store. */
+void dp_controls_store_init(dp_controls_store *store);
+
+/** Loads `<profile>/controls.tsv`, ignoring missing files and leftover `.tmp` files cleanly. */
+int dp_controls_load(dp_controls_store *store, const char *path, char *err, size_t err_size);
+
+/** Atomically saves custom bindings into `<profile>/controls.tsv`, preserving unknown consoles/buttons. */
+int dp_controls_save(const dp_controls_store *store, const char *path, char *err, size_t err_size);
+
+/** Resolves defaults (plus any stored overrides in `store`) for one console/module into `out`. */
+void dp_controls_resolve(
+  const dp_controls_store *store,
+  const char *console_id,
+  const char *console_name,
+  const char *const *buttons,
+  uint32_t button_count,
+  dp_console_controls *out
+);
+
+/**
+ * Rebinds `button_index`'s keyboard key cleanly, refusing `Esc` and swapping with
+ * any other button on the same console that previously used `new_key`. Updates `store`.
+ */
+int dp_controls_rebind_key(
+  dp_controls_store *store,
+  dp_console_controls *cc,
+  uint32_t button_index,
+  dp_key_code new_key,
+  char *note,
+  size_t note_size
+);
+
+/**
+ * Rebinds `button_index`'s controller input cleanly, swapping with any other button
+ * on the same console that previously used `new_pad`. Updates `store`.
+ */
+int dp_controls_rebind_pad(
+  dp_controls_store *store,
+  dp_console_controls *cc,
+  uint32_t button_index,
+  dp_pad_code new_pad,
+  char *note,
+  size_t note_size
+);
+
+/** Restores one button's keyboard and controller bindings to console defaults and updates `store`. */
+void dp_controls_reset_button(dp_controls_store *store, dp_console_controls *cc, uint32_t button_index);
+
+/** Restores all buttons of `cc->console_id` back to defaults and clears its overrides from `store`. */
+void dp_controls_reset_console(dp_controls_store *store, dp_console_controls *cc);
+
+/** Clears all stored control overrides across every console. */
+void dp_controls_reset_all(dp_controls_store *store);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

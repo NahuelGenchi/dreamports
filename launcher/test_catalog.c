@@ -152,7 +152,8 @@ static void test_catalog_scan_and_ui(
   CHECK(dp_catalog_ui_step_input(ui, &cat, &prof, DP_UI_RIGHT, -1, -1, 0, &out_idx) == DP_CATALOG_ACT_NONE, "focus detail");
   dp_catalog_ui_step_input(ui, &cat, &prof, DP_UI_DOWN, -1, -1, 0, &out_idx);
   dp_catalog_ui_step_input(ui, &cat, &prof, DP_UI_DOWN, -1, -1, 0, &out_idx);
-  CHECK(ui->detail_item == 2, "focused extra 0");
+  dp_catalog_ui_step_input(ui, &cat, &prof, DP_UI_DOWN, -1, -1, 0, &out_idx);
+  CHECK(ui->detail_item == 3, "focused extra 0");
   dp_catalog_ui_step_input(ui, &cat, &prof, DP_UI_ACTIVATE, -1, -1, 0, &out_idx);
   CHECK(cat.games[1].extras[0].enabled == 1, "palette toggled ON in UI");
 

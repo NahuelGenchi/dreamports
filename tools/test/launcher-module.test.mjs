@@ -668,7 +668,7 @@ void game_sound(float *left, float *right, int count) {
     const dumpProfEnv = join(work, 'prof-env.bin');
     const profSetupPersist = spawnSync(launcher, [
       pinnedLib, '--headless', '--setup', '--profile', profDir,
-      '--ui-keys', 'UUUADDDP',
+      '--ui-keys', 'UUUUADDDDP',
       '--frames', '2',
     ], { encoding: 'utf8', env: envDummy });
     assert.equal(profSetupPersist.status, 0, profSetupPersist.stderr);
@@ -925,7 +925,7 @@ test('game catalog, entry.md frontmatter, C-only extras filtering, and multi-gam
 
     // 2. Launch dreamports-launcher with NO <module.so> argument!
     // Sequence: S (open Copies on Alpha) -> B (back to Catalog) -> P (play Alpha 2f)
-    //        -> D (select Zeta) -> R (Detail) -> D D (extra 0) -> A (toggle palette ON)
+    //        -> D (select Zeta) -> R (Detail) -> D D D (extra 0) -> A (toggle palette ON)
     //        -> P (play Zeta 2f) -> L (back to List) -> B (quit Catalog cleanly)
     const catDump = join(work, 'catalog.bin');
     const setupDump = join(work, 'cat-setup.bin');
@@ -939,7 +939,7 @@ test('game catalog, entry.md frontmatter, C-only extras filtering, and multi-gam
       '--dump-setup', setupDump,
       '--dump', gameDump,
       '--frames', '2',
-      '--ui-keys', 'SBPDRDDAPLB',
+      '--ui-keys', 'SBPDRDDDAPLB',
     ], { encoding: 'utf8', env: envDummy });
     assert.equal(e2e.status, 0, e2e.stderr);
 
@@ -961,6 +961,151 @@ test('game catalog, entry.md frontmatter, C-only extras filtering, and multi-gam
     assert.equal(existsSync(join(profDir, 'saves', 'cat-beta.sav')), true);
     assert.equal(existsSync(join(profDir, 'saves', 'cat-sonic.sav')), true);
     assert.ok(readFileSync(join(profDir, 'settings.tsv'), 'utf8').includes('extra.cat-sonic.palette\t1'));
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test('remappable keyboard and controller bindings persist in profile and drive in-game dp_input.buttons cleanly', async () => {
+  if (!sdl3Flags()) return;
+  const work = join(LOCAL, 'tmp', 'launcher-controls-test');
+  rmSync(work, { recursive: true, force: true });
+  mkdirSync(work, { recursive: true });
+  try {
+    const modDir = join(work, 'modules');
+    const profDir = join(work, 'profile');
+    mkdirSync(modDir, { recursive: true });
+
+    const launcher = buildLauncher(join(work, process.platform === 'win32' ? 'dreamports-launcher.exe' : 'dreamports-launcher'));
+    const testControls = join(work, process.platform === 'win32' ? 'test_controls.exe' : 'test_controls');
+    const libs = process.platform === 'win32' ? ['-lbcrypt'] : [];
+    runCompile([
+      '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
+      '-I', LAUNCHER_DIR,
+      '-o', testControls,
+      join(LAUNCHER_DIR, 'test_controls.c'),
+      join(LAUNCHER_DIR, 'controls.c'),
+      join(LAUNCHER_DIR, 'controls_ui.c'),
+      join(LAUNCHER_DIR, 'profile.c'),
+      join(LAUNCHER_DIR, 'copies.c'),
+      join(LAUNCHER_DIR, 'disc_hash.c'),
+      ...libs,
+    ]);
+
+    const unitRes = spawnSync(testControls, ['--self-test', join(work, 'unit')], { encoding: 'utf8' });
+    assert.equal(unitRes.status, 0, unitRes.stderr);
+    assert.ok(unitRes.stdout.includes('controls tests passed'), unitRes.stdout);
+
+    // Build a made-up GBA-console game module whose pixel reflects dp_input.buttons bit 0 (A)
+    const romBytes = Buffer.from([0x7A, 0x11, 0x22, 0x33]);
+    const romSha = createHash('sha1').update(romBytes).digest('hex');
+    const romPath = join(work, 'ctrl.gba');
+    writeFileSync(romPath, romBytes);
+
+    const src = join(work, 'ctrl_game.c');
+    writeFileSync(src, `
+      #include <stdint.h>
+      #include "module.h"
+      static const char *BTNS[] = { "A", "B", "L", "R", "SELECT", "START", "UP", "DOWN", "LEFT", "RIGHT" };
+      static const dp_copy_version VER_MAIN[] = { { "v1", "${romSha}", "CtrlGame", "CG", 4 } };
+      static const dp_copy_slot COPIES[] = {
+        { "main", "Ctrl ROM", DP_COPY_CARTRIDGE, 1, ".gba", 1024, VER_MAIN, 1 },
+      };
+      static const dp_module_info INFO = {
+        "ctrl-gba", "Control Test Game", "gba", "Game Boy Advance", "direct",
+        64, 48, 1, 60, 44100.0, 0, 0, BTNS, 10, COPIES, 1, NULL, 0
+      };
+      static uint32_t fb[64 * 48];
+      static uint32_t held_btns;
+      static const dp_module_info *m_info(void) { return &INFO; }
+      static int m_save_path(const char *p) { (void)p; return 1; }
+      static void m_save_notify(dp_save_notify_fn fn, void *u) { (void)fn; (void)u; }
+      static uint32_t m_sw(void) { return 0u; }
+      static uint32_t m_sf(void) { return 0u; }
+      static void m_sp(const char *w) { (void)w; }
+      static int m_attach(const char *id, const char *p) { (void)id; (void)p; return 1; }
+      static int m_attached(const char *id) { return id && strcmp(id, "main") == 0; }
+      static int m_eavail(const char *id) { (void)id; return 0; }
+      static int m_eget(const char *id) { (void)id; return 0; }
+      static int m_eset(const char *id, int on) { (void)id; (void)on; return 0; }
+      static void m_srate(int r, int raw) { (void)r; (void)raw; }
+      static int m_start(void) { held_btns = 0u; return 1; }
+      static int m_step(const dp_input *in) { held_btns = in ? in->buttons : 0u; return 1; }
+      static int m_draw(dp_frame *out) {
+        uint32_t col = (held_btns & 1u) ? 0xFF00FF00u : 0xFF0000FFu;
+        for (int i = 0; i < 64 * 48; i++) fb[i] = col;
+        out->pixels = fb; out->width = 64; out->height = 48; out->stride_pixels = 64;
+        return 1;
+      }
+      static int m_sound(float *l, float *r, int n) { for (int i = 0; i < n; i++) l[i] = r[i] = 0.0f; return 1; }
+      static int m_stop(void) { return 0; }
+      static const char *m_err(void) { return NULL; }
+      static void m_clr(void) {}
+      static void m_shut(void) {}
+      static const dp_module_api API = {
+        DP_MODULE_ABI_VERSION, sizeof(dp_module_api),
+        m_info, m_save_path, m_save_notify, m_sw, m_sf, m_sp, m_attach, m_attached,
+        m_eavail, m_eget, m_eset, m_srate, m_start, m_step, m_draw, m_sound, m_stop, m_err, m_clr, m_shut
+      };
+      DP_MODULE_API int dp_module_describe(uint32_t hv, uint32_t *mv, const dp_module_api **oa) {
+        if (mv) *mv = DP_MODULE_ABI_VERSION;
+        if (hv != DP_MODULE_ABI_VERSION) { if (oa) *oa = NULL; return 0; }
+        if (oa) *oa = &API;
+        return 1;
+      }
+    `);
+    const sharedFlags = process.platform === 'win32'
+      ? ['-shared']
+      : process.platform === 'darwin'
+        ? ['-dynamiclib', '-fPIC', '-fvisibility=hidden']
+        : ['-shared', '-fPIC', '-fvisibility=hidden'];
+    const modPath = join(modDir, `ctrl_gba${ext}`);
+    runCompile(['-std=c11', '-O2', ...sharedFlags, '-I', LAUNCHER_DIR, '-DDP_MODULE_BUILDING', '-include', 'string.h', src, '-o', modPath]);
+
+    const envDummy = { ...process.env, SDL_VIDEODRIVER: 'dummy', SDL_AUDIODRIVER: 'dummy' };
+
+    // 1. Seed remembered copy into profDir
+    const seed = spawnSync(launcher, [modPath, romPath, '--headless', '--profile', profDir, '--frames', '1'], { encoding: 'utf8', env: envDummy });
+    assert.equal(seed.status, 0, seed.stderr);
+
+    // 2. Open Controls screen via Game Catalog's [Controls] button, rebind A -> key K & pad Y, return cleanly!
+    // Catalog: R (Detail 0:Play) -> D (1:Copies) -> D (2:Controls) -> A (open Controls screen)
+    // Controls: A (listen key A) -> [capture key:K] -> R (Controller col) -> A (listen pad A) -> [capture pad:Y] -> B (back to Catalog)
+    // Catalog: L (back to List) -> B (quit Catalog)
+    const ctrlDump = join(work, 'controls.bin');
+    const rebindRun = spawnSync(launcher, [
+      '--headless',
+      '--modules-dir', modDir,
+      '--profile', profDir,
+      '--dump-controls', ctrlDump,
+      '--ui-keys', 'RDDAARABLB',
+      '--capture-keys', 'key:K,pad:Y',
+    ], { encoding: 'utf8', env: envDummy });
+    assert.equal(rebindRun.status, 0, rebindRun.stderr);
+
+    const ctrlRaw = readFileSync(ctrlDump);
+    assert.equal(ctrlRaw.readUInt32LE(0), 640);
+    assert.equal(ctrlRaw.readUInt32LE(4), 400);
+
+    const tsv = readFileSync(join(profDir, 'controls.tsv'), 'utf8');
+    assert.ok(tsv.includes('gba\tA\tkey\tK'), tsv);
+    assert.ok(tsv.includes('gba\tA\tpad\tY'), tsv);
+
+    // 3. Relaunch in a fresh process: remapped K activates bit 0 (0xFF00FF00), old default Z does NOT (0xFF0000FF), remapped pad Y activates bit 0 (0xFF00FF00)!
+    const dumpK = join(work, 'hold-k.bin');
+    const runK = spawnSync(launcher, [modPath, '--headless', '--profile', profDir, '--hold-key', 'K', '--frames', '2', '--dump', dumpK], { encoding: 'utf8', env: envDummy });
+    assert.equal(runK.status, 0, runK.stderr);
+    assert.equal(readFileSync(dumpK).readUInt32LE(8), 0xFF00FF00);
+
+    const dumpZ = join(work, 'hold-z.bin');
+    const runZ = spawnSync(launcher, [modPath, '--headless', '--profile', profDir, '--hold-key', 'Z', '--frames', '2', '--dump', dumpZ], { encoding: 'utf8', env: envDummy });
+    assert.equal(runZ.status, 0, runZ.stderr);
+    assert.equal(readFileSync(dumpZ).readUInt32LE(8), 0xFF0000FF);
+
+    const dumpY = join(work, 'hold-y.bin');
+    const runY = spawnSync(launcher, [modPath, '--headless', '--profile', profDir, '--hold-pad', 'Y', '--frames', '2', '--dump', dumpY], { encoding: 'utf8', env: envDummy });
+    assert.equal(runY.status, 0, runY.stderr);
+    assert.equal(readFileSync(dumpY).readUInt32LE(8), 0xFF00FF00);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

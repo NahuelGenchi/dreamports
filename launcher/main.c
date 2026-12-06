@@ -7,6 +7,8 @@
 
 #include "catalog.h"
 #include "catalog_ui.h"
+#include "controls.h"
+#include "controls_ui.h"
 #include "copies.h"
 #include "host/host.h"
 #include "loader.h"
@@ -23,6 +25,8 @@
 #define MAX_POS_COPIES 16
 #define MAX_DROPS 32
 #define MAX_MODULE_DIRS 16
+#define MAX_HOLDS 16
+#define MAX_CAPTURES 32
 
 typedef struct kv_arg {
   char key[128];
@@ -36,6 +40,11 @@ typedef struct button_line {
   int touch_down;
 } button_line;
 
+typedef struct capture_step {
+  dp_key_code key;
+  dp_pad_code pad;
+} capture_step;
+
 typedef struct launcher_opts {
   const char *module_path;
   const char *pos_copies[MAX_POS_COPIES];
@@ -45,15 +54,19 @@ typedef struct launcher_opts {
   const char *entries_dir;
   const char *dump_catalog_path;
   const char *profile_arg;
+  const char *console_arg;
   const char *save_path;
   const char *start_point;
   const char *copies_store_arg;
   const char *ui_keys_script;
+  const char *capture_keys_script;
   const char *dump_setup_path;
+  const char *dump_controls_path;
   const char *buttons_path;
   const char *dump_path;
   const char *dump_sound_path;
   int show_setup;
+  int show_controls;
   int remember_opt;
   int forget_copies;
   int window_scale;
@@ -72,6 +85,10 @@ typedef struct launcher_opts {
   int extra_count;
   const char *drop_paths[MAX_DROPS];
   int drop_count;
+  dp_key_code hold_keys[MAX_HOLDS];
+  int hold_key_count;
+  dp_pad_code hold_pads[MAX_HOLDS];
+  int hold_pad_count;
 } launcher_opts;
 
 static int parse_kv(const char *arg, kv_arg *out) {
@@ -143,11 +160,12 @@ static void usage(const char *prog) {
   fprintf(
     stderr,
     "Usage: %s [<module.so> [<copy>...]] [--modules-dir <dir>] [--entries-dir <dir>]\n"
-    "          [--profile <dir>] [--save <path>] [--start-point <words>]\n"
+    "          [--profile <dir>] [--console <id>] [--save <path>] [--start-point <words>]\n"
     "          [--optional <slot>=<path>] [--extra <id>=0|1] [--copies-store <path>]\n"
-    "          [--setup] [--remember | --no-remember] [--forget-copies]\n"
-    "          [--drop <path>] [--ui-keys <seq>] [--dump-catalog <path>]\n"
-    "          [--dump-setup <path>] [--scale <n>] [--integer-scale]\n"
+    "          [--setup] [--controls] [--remember | --no-remember] [--forget-copies]\n"
+    "          [--drop <path>] [--ui-keys <seq>] [--capture-keys <list>]\n"
+    "          [--dump-catalog <path>] [--dump-setup <path>] [--dump-controls <path>]\n"
+    "          [--hold-key <id>] [--hold-pad <id>] [--scale <n>] [--integer-scale]\n"
     "          [--volume <0..2>] [--mute] [--headless] [--frames <n>]\n"
     "          [--buttons <path>] [--dump <path>] [--dump-sound <path>]\n",
     prog ? prog : "dreamports-launcher"
@@ -272,6 +290,10 @@ static int run_setup_screen(
       result = 1;
       break;
     }
+    if (act == DP_SETUP_ACT_CONTROLS) {
+      result = 2;
+      break;
+    }
     if (act == DP_SETUP_ACT_QUIT) {
       result = 0;
       break;
@@ -290,9 +312,152 @@ static int run_setup_screen(
   return result;
 }
 
+static int parse_capture_list(const char *spec, capture_step *steps, int max_steps) {
+  if (!spec || !spec[0] || !steps || max_steps <= 0) return 0;
+  int count = 0;
+  const char *p = spec;
+  while (*p && count < max_steps) {
+    const char *comma = strchr(p, ',');
+    size_t len = comma ? (size_t)(comma - p) : strlen(p);
+    char tok[128];
+    if (len >= sizeof tok) len = sizeof tok - 1u;
+    memcpy(tok, p, len);
+    tok[len] = '\0';
+
+    capture_step st;
+    st.key = DP_KEY_NONE;
+    st.pad = DP_PAD_NONE;
+    if (strncmp(tok, "key:", 4) == 0) {
+      st.key = dp_key_from_id(tok + 4);
+    } else if (strncmp(tok, "pad:", 4) == 0) {
+      st.pad = dp_pad_from_id(tok + 4);
+    } else if (tok[0]) {
+      st.key = dp_key_from_id(tok);
+      if (st.key == DP_KEY_NONE) st.pad = dp_pad_from_id(tok);
+    }
+    if (st.key != DP_KEY_NONE || st.pad != DP_PAD_NONE) {
+      steps[count++] = st;
+    }
+    if (!comma) break;
+    p = comma + 1;
+  }
+  return count;
+}
+
+static void menu_host_config(const launcher_opts *opts, const char *title, dp_host_config *out) {
+  memset(out, 0, sizeof *out);
+  out->title = (title && title[0]) ? title : "Dreamports";
+  out->screen_width = DP_CONTROLS_WIDTH;
+  out->screen_height = DP_CONTROLS_HEIGHT;
+  out->window_scale = 1;
+  out->integer_scale = opts->integer_scale;
+  out->sound_rate = 48000.0;
+  out->headless = opts->headless;
+}
+
+static int run_controls_screen(
+  dp_host *host,
+  dp_controls_store *store,
+  const char *console_id,
+  const char *console_name,
+  const char *const *buttons,
+  uint32_t button_count,
+  const char *controls_path,
+  const launcher_opts *opts,
+  size_t *io_script_pos,
+  capture_step *caps,
+  int cap_count,
+  int *io_cap_pos,
+  FILE *dump_controls_file,
+  int *out_window_closed
+) {
+  if (out_window_closed) *out_window_closed = 0;
+
+  dp_host_config mcfg;
+  char title[160];
+  const char *cname = (console_name && console_name[0]) ? console_name : dp_controls_console_name(console_id);
+  snprintf(title, sizeof title, "Controls - %s", cname);
+  menu_host_config(opts, title, &mcfg);
+  char err[512];
+  if (!dp_host_reconfigure(host, &mcfg, err, sizeof err)) {
+    fprintf(stderr, "%s\n", err);
+    return -1;
+  }
+
+  dp_console_controls cc;
+  dp_controls_resolve(store, console_id, console_name, buttons, button_count, &cc);
+
+  dp_controls_ui *ui = (dp_controls_ui *)malloc(sizeof *ui);
+  if (!ui) return -1;
+  dp_controls_ui_init(ui, &cc);
+
+  size_t script_len = opts->ui_keys_script ? strlen(opts->ui_keys_script) : 0u;
+  int result = 0;
+
+  for (;;) {
+    int injected_now = 0;
+    capture_step injected = { DP_KEY_NONE, DP_PAD_NONE };
+    if (ui->listening && caps && io_cap_pos && *io_cap_pos < cap_count) {
+      injected = caps[(*io_cap_pos)++];
+      if (injected.key != DP_KEY_NONE) dp_host_inject_key(host, injected.key, 1);
+      if (injected.pad != DP_PAD_NONE) dp_host_inject_pad(host, injected.pad, 1);
+      injected_now = 1;
+    }
+
+    dp_host_events ev;
+    dp_host_poll(host, &ev);
+
+    if (injected_now) {
+      if (injected.key != DP_KEY_NONE) dp_host_inject_key(host, injected.key, 0);
+      if (injected.pad != DP_PAD_NONE) dp_host_inject_pad(host, injected.pad, 0);
+    }
+
+    if (ev.quit) {
+      if (out_window_closed) *out_window_closed = 1;
+      result = 0;
+      break;
+    }
+
+    uint32_t keys = ev.ui_keys;
+    if (!injected_now && script_len > 0u && io_script_pos) {
+      if (*io_script_pos < script_len) {
+        keys |= parse_script_key(opts->ui_keys_script[(*io_script_pos)++]);
+      } else {
+        result = 0;
+        break;
+      }
+    }
+
+    int act = dp_controls_ui_step_input(
+      ui, store, &cc, controls_path, keys,
+      ev.captured_key, ev.captured_pad,
+      ev.mouse_x, ev.mouse_y, ev.mouse_clicked
+    );
+
+    dp_frame frame;
+    dp_controls_ui_render(ui, &cc, &frame);
+    if (!dp_host_present(host, &frame)) {
+      result = -1;
+      break;
+    }
+    if (dump_controls_file) write_frame_pixels(dump_controls_file, &frame);
+
+    if (act == DP_CONTROLS_ACT_BACK) {
+      result = 0;
+      break;
+    }
+
+    if (!opts->ui_keys_script) dp_host_delay_ns(16000000ULL);
+  }
+
+  free(ui);
+  return result;
+}
+
 static void fill_game_host_config(
   const dp_module_info *info,
   const launcher_opts *opts,
+  const dp_console_controls *controls,
   double effective_sound_rate,
   int setup_mode,
   dp_host_config *out
@@ -314,6 +479,7 @@ static void fill_game_host_config(
   }
   out->buttons = info->buttons;
   out->button_count = info->button_count;
+  out->controls = controls;
 }
 
 static int run_game_module(
@@ -322,6 +488,7 @@ static int run_game_module(
   dp_profile *profile,
   int use_profile,
   const char *store_path,
+  dp_controls_store *controls,
   dp_catalog_game *sync_game,
   dp_host **host_inout,
   FILE *game_dump_file,
@@ -413,8 +580,8 @@ static int run_game_module(
     }
   }
 
-  int need_setup = opts->show_setup || (!dp_copies_ready(copies) && !opts->headless);
-  if (!need_setup && !dp_copies_ready(copies)) {
+  int need_setup = opts->show_setup || (!dp_copies_ready(copies) && !opts->headless && !opts->show_controls);
+  if (!opts->show_controls && !need_setup && !dp_copies_ready(copies)) {
     for (uint32_t i = 0; i < copies->slot_count; i++) {
       if (copies->slots[i].required && !copies->slots[i].ready) {
         if (copies->slots[i].status[0]) fprintf(stderr, "%s\n", copies->slots[i].status);
@@ -439,8 +606,11 @@ static int run_game_module(
     }
   }
 
+  dp_console_controls resolved_cc;
+  dp_controls_resolve(controls, info->console_id, info->console_name, info->buttons, info->button_count, &resolved_cc);
+
   dp_host_config hcfg;
-  fill_game_host_config(info, opts, effective_sound_rate, need_setup, &hcfg);
+  fill_game_host_config(info, opts, &resolved_cc, effective_sound_rate, need_setup || opts->show_controls, &hcfg);
 
   if (!*host_inout) {
     *host_inout = dp_host_open(&hcfg, err, sizeof err);
@@ -459,26 +629,92 @@ static int run_game_module(
   }
   host = *host_inout;
 
+  size_t script_pos = 0u;
+  capture_step cap_steps[MAX_CAPTURES];
+  int cap_count = parse_capture_list(opts->capture_keys_script, cap_steps, MAX_CAPTURES);
+  int cap_pos = 0;
+
+  if (opts->show_controls) {
+    FILE *ctrl_dump = opts->dump_controls_path ? fopen(opts->dump_controls_path, "wb") : NULL;
+    int ctrl_closed = 0;
+    int cres = run_controls_screen(
+      host, controls, info->console_id, info->console_name, info->buttons, info->button_count,
+      use_profile ? profile->controls_path : NULL, opts,
+      &script_pos, cap_steps, cap_count, &cap_pos, ctrl_dump, &ctrl_closed
+    );
+    if (ctrl_dump) fclose(ctrl_dump);
+    if (ctrl_closed && out_window_closed) *out_window_closed = 1;
+    if (cres < 0) {
+      exit_code = 1;
+      goto cleanup;
+    }
+    dp_controls_resolve(controls, info->console_id, info->console_name, info->buttons, info->button_count, &resolved_cc);
+    if (!opts->show_setup) {
+      exit_code = 0;
+      goto cleanup;
+    }
+    fill_game_host_config(info, opts, &resolved_cc, effective_sound_rate, 1, &hcfg);
+    if (!dp_host_reconfigure(host, &hcfg, err, sizeof err)) {
+      fprintf(stderr, "%s\n", err);
+      goto cleanup;
+    }
+  }
+
   if (need_setup) {
     FILE *setup_dump = opts->dump_setup_path ? fopen(opts->dump_setup_path, "wb") : NULL;
-    size_t setup_pos = 0u;
+    FILE *ctrl_dump = opts->dump_controls_path ? fopen(opts->dump_controls_path, "wb") : NULL;
     int extras_dirty = 0;
     int setup_closed = 0;
-    int setup_res = run_setup_screen(
-      host, copies, opts->drop_paths, opts->drop_count, opts->ui_keys_script,
-      &setup_pos, setup_dump, &extras_dirty, &setup_closed
-    );
-    if (setup_dump) fclose(setup_dump);
-    if (use_profile && extras_dirty) {
-      dp_profile_capture_extras(profile, copies);
-      (void)dp_profile_save_settings(profile, err, sizeof err);
+    int setup_res = 0;
+    for (;;) {
+      setup_res = run_setup_screen(
+        host, copies, opts->drop_paths, opts->drop_count, opts->ui_keys_script,
+        &script_pos, setup_dump, &extras_dirty, &setup_closed
+      );
+      if (use_profile && extras_dirty) {
+        dp_profile_capture_extras(profile, copies);
+        (void)dp_profile_save_settings(profile, err, sizeof err);
+      }
+      if (setup_res == 2 && !setup_closed) {
+        int cres = run_controls_screen(
+          host, controls, info->console_id, info->console_name, info->buttons, info->button_count,
+          use_profile ? profile->controls_path : NULL, opts,
+          &script_pos, cap_steps, cap_count, &cap_pos, ctrl_dump, &setup_closed
+        );
+        if (cres < 0) {
+          setup_res = -1;
+          break;
+        }
+        if (setup_closed) {
+          setup_res = 0;
+          break;
+        }
+        fill_game_host_config(info, opts, &resolved_cc, effective_sound_rate, 1, &hcfg);
+        if (!dp_host_reconfigure(host, &hcfg, err, sizeof err)) {
+          fprintf(stderr, "%s\n", err);
+          setup_res = -1;
+          break;
+        }
+        continue;
+      }
+      break;
     }
+    if (setup_dump) fclose(setup_dump);
+    if (ctrl_dump) fclose(ctrl_dump);
     if (setup_closed && out_window_closed) *out_window_closed = 1;
     if (setup_res <= 0) {
       exit_code = setup_res == 0 ? 0 : 1;
       goto cleanup;
     }
-    fill_game_host_config(info, opts, effective_sound_rate, 0, &hcfg);
+    dp_controls_resolve(controls, info->console_id, info->console_name, info->buttons, info->button_count, &resolved_cc);
+    fill_game_host_config(info, opts, &resolved_cc, effective_sound_rate, 0, &hcfg);
+    if (!dp_host_reconfigure(host, &hcfg, err, sizeof err)) {
+      fprintf(stderr, "%s\n", err);
+      goto cleanup;
+    }
+  } else {
+    dp_controls_resolve(controls, info->console_id, info->console_name, info->buttons, info->button_count, &resolved_cc);
+    fill_game_host_config(info, opts, &resolved_cc, effective_sound_rate, 0, &hcfg);
     if (!dp_host_reconfigure(host, &hcfg, err, sizeof err)) {
       fprintf(stderr, "%s\n", err);
       goto cleanup;
@@ -564,6 +800,9 @@ static int run_game_module(
   long long frame_no = 0;
   exit_code = 0;
   uint64_t next_frame_at = dp_host_now_ns();
+
+  for (int hk = 0; hk < opts->hold_key_count; hk++) dp_host_inject_key(host, opts->hold_keys[hk], 1);
+  for (int hp = 0; hp < opts->hold_pad_count; hp++) dp_host_inject_pad(host, opts->hold_pads[hp], 1);
 
   while (opts->max_frames < 0 || frame_no < opts->max_frames) {
     if (buttons_file && !has_btn) break;
@@ -667,6 +906,12 @@ static int run_game_module(
   }
 
 cleanup:
+  for (int hk = 0; hk < opts->hold_key_count; hk++) {
+    if (host) dp_host_inject_key(host, opts->hold_keys[hk], 0);
+  }
+  for (int hp = 0; hp < opts->hold_pad_count; hp++) {
+    if (host) dp_host_inject_pad(host, opts->hold_pads[hp], 0);
+  }
   if (sync_game) dp_catalog_sync_game_from_copies(sync_game, copies, use_profile ? profile : NULL);
   free(copies);
   dp_loader_close(&mod);
@@ -695,9 +940,14 @@ static int run_catalog_game_setup(
   dp_profile *profile,
   int use_profile,
   const char *store_path,
+  dp_controls_store *controls,
   const launcher_opts *opts,
   size_t *io_script_pos,
+  capture_step *caps,
+  int cap_count,
+  int *io_cap_pos,
   FILE *setup_dump_file,
+  FILE *ctrl_dump_file,
   int *out_window_closed
 ) {
   dp_loaded_module mod;
@@ -718,7 +968,7 @@ static int run_catalog_game_setup(
   if (use_profile) dp_profile_apply_extras(profile, copies);
 
   dp_host_config scfg;
-  fill_game_host_config(info, opts, 48000.0, 1, &scfg);
+  fill_game_host_config(info, opts, NULL, 48000.0, 1, &scfg);
   if (!dp_host_reconfigure(host, &scfg, err, sizeof err)) {
     free(copies);
     dp_loader_close(&mod);
@@ -726,18 +976,75 @@ static int run_catalog_game_setup(
   }
 
   int extras_dirty = 0;
-  int setup_res = run_setup_screen(
-    host, copies, opts->drop_paths, opts->drop_count, opts->ui_keys_script,
-    io_script_pos, setup_dump_file, &extras_dirty, out_window_closed
-  );
-  if (use_profile && extras_dirty) {
-    dp_profile_capture_extras(profile, copies);
-    (void)dp_profile_save_settings(profile, err, sizeof err);
+  int setup_res = 0;
+  for (;;) {
+    setup_res = run_setup_screen(
+      host, copies, opts->drop_paths, opts->drop_count, opts->ui_keys_script,
+      io_script_pos, setup_dump_file, &extras_dirty, out_window_closed
+    );
+    if (use_profile && extras_dirty) {
+      dp_profile_capture_extras(profile, copies);
+      (void)dp_profile_save_settings(profile, err, sizeof err);
+      extras_dirty = 0;
+    }
+    if (setup_res == 2 && (!out_window_closed || !*out_window_closed)) {
+      int closed = 0;
+      int cres = run_controls_screen(
+        host, controls, info->console_id, info->console_name, info->buttons, info->button_count,
+        use_profile ? profile->controls_path : NULL, opts,
+        io_script_pos, caps, cap_count, io_cap_pos, ctrl_dump_file, &closed
+      );
+      if (closed && out_window_closed) *out_window_closed = 1;
+      if (cres < 0) {
+        setup_res = -1;
+        break;
+      }
+      if (closed) {
+        setup_res = 0;
+        break;
+      }
+      if (!dp_host_reconfigure(host, &scfg, err, sizeof err)) {
+        setup_res = -1;
+        break;
+      }
+      continue;
+    }
+    break;
   }
   dp_catalog_sync_game_from_copies(game, copies, use_profile ? profile : NULL);
   free(copies);
   dp_loader_close(&mod);
   return setup_res;
+}
+
+static int run_catalog_game_controls(
+  dp_host *host,
+  const dp_catalog_game *game,
+  dp_profile *profile,
+  int use_profile,
+  dp_controls_store *controls,
+  const launcher_opts *opts,
+  size_t *io_script_pos,
+  capture_step *caps,
+  int cap_count,
+  int *io_cap_pos,
+  FILE *ctrl_dump_file,
+  int *out_window_closed
+) {
+  dp_loaded_module mod;
+  char err[512];
+  if (!dp_loader_open(game->module_path, &mod, err, sizeof err)) {
+    fprintf(stderr, "%s\n", err);
+    return -1;
+  }
+  const dp_module_info *info = mod.api->info();
+  int cres = run_controls_screen(
+    host, controls, info->console_id, info->console_name, info->buttons, info->button_count,
+    use_profile ? profile->controls_path : NULL, opts,
+    io_script_pos, caps, cap_count, io_cap_pos, ctrl_dump_file, out_window_closed
+  );
+  dp_loader_close(&mod);
+  return cres;
 }
 
 static int launch_catalog_game(
@@ -746,6 +1053,7 @@ static int launch_catalog_game(
   dp_profile *profile,
   int use_profile,
   const char *store_path,
+  dp_controls_store *controls,
   const launcher_opts *opts,
   FILE *game_dump_file,
   FILE *game_sound_file,
@@ -753,9 +1061,10 @@ static int launch_catalog_game(
 ) {
   launcher_opts play_opts = *opts;
   play_opts.show_setup = 0;
+  play_opts.show_controls = 0;
   return run_game_module(
     game->module_path, &play_opts, profile, use_profile, store_path,
-    game, &host, game_dump_file, game_sound_file, 0, 1, out_window_closed
+    controls, game, &host, game_dump_file, game_sound_file, 0, 1, out_window_closed
   );
 }
 
@@ -779,7 +1088,8 @@ static int run_catalog_mode(
   const launcher_opts *opts,
   dp_profile *profile,
   int use_profile,
-  const char *store_path
+  const char *store_path,
+  dp_controls_store *controls
 ) {
   char default_dir_buf[2][4096];
   const char *default_dirs[2];
@@ -840,15 +1150,18 @@ static int run_catalog_mode(
 
   FILE *cat_dump = opts->dump_catalog_path ? fopen(opts->dump_catalog_path, "wb") : NULL;
   FILE *setup_dump = opts->dump_setup_path ? fopen(opts->dump_setup_path, "wb") : NULL;
+  FILE *ctrl_dump = opts->dump_controls_path ? fopen(opts->dump_controls_path, "wb") : NULL;
   FILE *game_dump = opts->dump_path ? fopen(opts->dump_path, "wb") : NULL;
   FILE *game_sound = opts->dump_sound_path ? fopen(opts->dump_sound_path, "wb") : NULL;
   if ((opts->dump_catalog_path && !cat_dump) ||
       (opts->dump_setup_path && !setup_dump) ||
+      (opts->dump_controls_path && !ctrl_dump) ||
       (opts->dump_path && !game_dump) ||
       (opts->dump_sound_path && !game_sound)) {
     fprintf(stderr, "can't open launcher output file\n");
     if (cat_dump) fclose(cat_dump);
     if (setup_dump) fclose(setup_dump);
+    if (ctrl_dump) fclose(ctrl_dump);
     if (game_dump) fclose(game_dump);
     if (game_sound) fclose(game_sound);
     free(ui);
@@ -859,6 +1172,9 @@ static int run_catalog_mode(
 
   size_t script_pos = 0u;
   size_t script_len = opts->ui_keys_script ? strlen(opts->ui_keys_script) : 0u;
+  capture_step cap_steps[MAX_CAPTURES];
+  int cap_count = parse_capture_list(opts->capture_keys_script, cap_steps, MAX_CAPTURES);
+  int cap_pos = 0;
   int exit_code = 0;
 
   for (;;) {
@@ -888,12 +1204,30 @@ static int run_catalog_mode(
 
     if (act == DP_CATALOG_ACT_QUIT) break;
 
+    if (act == DP_CATALOG_ACT_CONTROLS && game_idx >= 0 && (uint32_t)game_idx < cat.count) {
+      int closed = 0;
+      int cres = run_catalog_game_controls(
+        host, &cat.games[game_idx], profile, use_profile, controls, opts,
+        &script_pos, cap_steps, cap_count, &cap_pos, ctrl_dump, &closed
+      );
+      if (closed || cres < 0) {
+        if (cres < 0) exit_code = 1;
+        break;
+      }
+      if (!dp_host_reconfigure(host, &hcfg, err, sizeof err)) {
+        fprintf(stderr, "%s\n", err);
+        exit_code = 1;
+        break;
+      }
+      continue;
+    }
+
     if ((act == DP_CATALOG_ACT_COPIES || act == DP_CATALOG_ACT_SETUP_TO_PLAY) &&
         game_idx >= 0 && (uint32_t)game_idx < cat.count) {
       int closed = 0;
       int sres = run_catalog_game_setup(
-        host, &cat.games[game_idx], profile, use_profile, store_path, opts,
-        &script_pos, setup_dump, &closed
+        host, &cat.games[game_idx], profile, use_profile, store_path, controls, opts,
+        &script_pos, cap_steps, cap_count, &cap_pos, setup_dump, ctrl_dump, &closed
       );
       if (closed || sres < 0) {
         if (sres < 0) exit_code = 1;
@@ -902,7 +1236,7 @@ static int run_catalog_mode(
       int should_play = (act == DP_CATALOG_ACT_SETUP_TO_PLAY && sres > 0 && cat.games[game_idx].copies_ready);
       if (should_play) {
         int rc = launch_catalog_game(
-          host, &cat.games[game_idx], profile, use_profile, store_path, opts,
+          host, &cat.games[game_idx], profile, use_profile, store_path, controls, opts,
           game_dump, game_sound, &closed
         );
         if (rc != 0) exit_code = rc;
@@ -919,7 +1253,7 @@ static int run_catalog_mode(
     if (act == DP_CATALOG_ACT_PLAY && game_idx >= 0 && (uint32_t)game_idx < cat.count) {
       int closed = 0;
       int rc = launch_catalog_game(
-        host, &cat.games[game_idx], profile, use_profile, store_path, opts,
+        host, &cat.games[game_idx], profile, use_profile, store_path, controls, opts,
         game_dump, game_sound, &closed
       );
       if (rc != 0) {
@@ -940,6 +1274,7 @@ static int run_catalog_mode(
 
   if (cat_dump) fclose(cat_dump);
   if (setup_dump) fclose(setup_dump);
+  if (ctrl_dump) fclose(ctrl_dump);
   if (game_dump) fclose(game_dump);
   if (game_sound) fclose(game_sound);
   free(ui);
@@ -966,6 +1301,8 @@ int main(int argc, char **argv) {
   for (int i = 1; i < argc; i++) {
     if (strcmp(argv[i], "--profile") == 0 && i + 1 < argc) {
       opts.profile_arg = argv[++i];
+    } else if (strcmp(argv[i], "--console") == 0 && i + 1 < argc) {
+      opts.console_arg = argv[++i];
     } else if (strcmp(argv[i], "--modules-dir") == 0 && i + 1 < argc) {
       if (opts.modules_dir_count >= MAX_MODULE_DIRS) {
         fprintf(stderr, "too many --modules-dir arguments\n");
@@ -984,6 +1321,8 @@ int main(int argc, char **argv) {
       opts.copies_store_arg = argv[++i];
     } else if (strcmp(argv[i], "--setup") == 0) {
       opts.show_setup = 1;
+    } else if (strcmp(argv[i], "--controls") == 0) {
+      opts.show_controls = 1;
     } else if (strcmp(argv[i], "--remember") == 0) {
       opts.remember_opt = 1;
     } else if (strcmp(argv[i], "--no-remember") == 0) {
@@ -998,8 +1337,26 @@ int main(int argc, char **argv) {
       opts.drop_paths[opts.drop_count++] = argv[++i];
     } else if (strcmp(argv[i], "--ui-keys") == 0 && i + 1 < argc) {
       opts.ui_keys_script = argv[++i];
+    } else if (strcmp(argv[i], "--capture-keys") == 0 && i + 1 < argc) {
+      opts.capture_keys_script = argv[++i];
     } else if (strcmp(argv[i], "--dump-setup") == 0 && i + 1 < argc) {
       opts.dump_setup_path = argv[++i];
+    } else if (strcmp(argv[i], "--dump-controls") == 0 && i + 1 < argc) {
+      opts.dump_controls_path = argv[++i];
+    } else if (strcmp(argv[i], "--hold-key") == 0 && i + 1 < argc) {
+      dp_key_code hk = dp_key_from_id(argv[++i]);
+      if (hk == DP_KEY_NONE || opts.hold_key_count >= MAX_HOLDS) {
+        fprintf(stderr, "invalid --hold-key value\n");
+        return 2;
+      }
+      opts.hold_keys[opts.hold_key_count++] = hk;
+    } else if (strcmp(argv[i], "--hold-pad") == 0 && i + 1 < argc) {
+      dp_pad_code hp = dp_pad_from_id(argv[++i]);
+      if (hp == DP_PAD_NONE || opts.hold_pad_count >= MAX_HOLDS) {
+        fprintf(stderr, "invalid --hold-pad value\n");
+        return 2;
+      }
+      opts.hold_pads[opts.hold_pad_count++] = hp;
     } else if (strcmp(argv[i], "--optional") == 0 && i + 1 < argc) {
       if (opts.optional_count >= MAX_OPTIONALS || !parse_kv(argv[++i], &opts.optionals[opts.optional_count])) {
         fprintf(stderr, "invalid --optional argument\n");
@@ -1093,6 +1450,17 @@ int main(int argc, char **argv) {
     if (!opts.int_scale_set) opts.integer_scale = profile.settings.integer_scale;
   }
 
+  dp_controls_store *controls = (dp_controls_store *)calloc(1u, sizeof *controls);
+  if (!controls) return 1;
+  dp_controls_store_init(controls);
+  if (use_profile) {
+    if (!dp_controls_load(controls, profile.controls_path, err, sizeof err)) {
+      fprintf(stderr, "%s\n", err);
+      free(controls);
+      return 1;
+    }
+  }
+
   const char *store_path = NULL;
   if (opts.copies_store_arg) {
     store_path = opts.copies_store_arg;
@@ -1100,13 +1468,45 @@ int main(int argc, char **argv) {
     store_path = profile.copies_path;
   }
 
-  if (!opts.module_path) {
-    return run_catalog_mode(argv[0], &opts, &profile, use_profile, store_path);
+  int rc = 0;
+  if (!opts.module_path && opts.show_controls) {
+    const char *cid = (opts.console_arg && opts.console_arg[0]) ? opts.console_arg : "gba";
+    uint32_t bcnt = 0u;
+    const char *const *btns = dp_controls_console_buttons(cid, &bcnt);
+    const char *cname = dp_controls_console_name(cid);
+    dp_host_config mcfg;
+    menu_host_config(&opts, cname, &mcfg);
+    dp_host *host = dp_host_open(&mcfg, err, sizeof err);
+    if (!host) {
+      fprintf(stderr, "%s\n", err);
+      free(controls);
+      return 1;
+    }
+    dp_host_set_volume(host, opts.volume);
+    dp_host_set_muted(host, opts.muted);
+    size_t spos = 0u;
+    capture_step caps[MAX_CAPTURES];
+    int ccnt = parse_capture_list(opts.capture_keys_script, caps, MAX_CAPTURES);
+    int cpos = 0;
+    FILE *cdump = opts.dump_controls_path ? fopen(opts.dump_controls_path, "wb") : NULL;
+    int closed = 0;
+    int cres = run_controls_screen(
+      host, controls, cid, cname, btns, bcnt,
+      use_profile ? profile.controls_path : NULL, &opts,
+      &spos, caps, ccnt, &cpos, cdump, &closed
+    );
+    if (cdump) fclose(cdump);
+    dp_host_close(host);
+    rc = cres < 0 ? 1 : 0;
+  } else if (!opts.module_path) {
+    rc = run_catalog_mode(argv[0], &opts, &profile, use_profile, store_path, controls);
+  } else {
+    dp_host *host = NULL;
+    rc = run_game_module(
+      opts.module_path, &opts, &profile, use_profile, store_path,
+      controls, NULL, &host, NULL, NULL, 1, 0, NULL
+    );
   }
-
-  dp_host *host = NULL;
-  return run_game_module(
-    opts.module_path, &opts, &profile, use_profile, store_path,
-    NULL, &host, NULL, NULL, 1, 0, NULL
-  );
+  free(controls);
+  return rc;
 }

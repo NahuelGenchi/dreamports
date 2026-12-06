@@ -39,10 +39,10 @@ typedef struct dp_dialog_handoff {
 } dp_dialog_handoff;
 
 typedef struct button_map {
+  dp_key_code dp_key;
+  dp_pad_code dp_pad;
   SDL_Scancode key;
-  SDL_GamepadButton pad;
-  SDL_GamepadAxis axis;
-  int axis_sign;
+  int is_dpad;
 } button_map;
 
 struct dp_host {
@@ -69,6 +69,11 @@ struct dp_host {
   uint32_t button_count;
   int has_stick_buttons;
   button_map buttons[MAX_MAPPED_BUTTONS];
+
+  uint8_t inj_keys[DP_KEY_COUNT];
+  uint8_t prev_inj_keys[DP_KEY_COUNT];
+  uint32_t inj_pad_mask;
+  uint32_t prev_pad_mask;
 
   dp_audio audio_ring;
   int audio_ready;
@@ -103,18 +108,92 @@ static void SDLCALL sdl3_audio_callback(void *userdata, SDL_AudioStream *stream,
   }
 }
 
-static const SDL_Scancode FACE_KEYS[] = {
-  SDL_SCANCODE_Z, SDL_SCANCODE_X, SDL_SCANCODE_A, SDL_SCANCODE_S,
-  SDL_SCANCODE_C, SDL_SCANCODE_D, SDL_SCANCODE_Q, SDL_SCANCODE_W,
-  SDL_SCANCODE_E, SDL_SCANCODE_R,
+typedef struct key_sdl_pair {
+  dp_key_code dp;
+  SDL_Scancode sdl;
+} key_sdl_pair;
+
+static const key_sdl_pair KEY_SDL_MAP[] = {
+  { DP_KEY_A, SDL_SCANCODE_A }, { DP_KEY_B, SDL_SCANCODE_B }, { DP_KEY_C, SDL_SCANCODE_C },
+  { DP_KEY_D, SDL_SCANCODE_D }, { DP_KEY_E, SDL_SCANCODE_E }, { DP_KEY_F, SDL_SCANCODE_F },
+  { DP_KEY_G, SDL_SCANCODE_G }, { DP_KEY_H, SDL_SCANCODE_H }, { DP_KEY_I, SDL_SCANCODE_I },
+  { DP_KEY_J, SDL_SCANCODE_J }, { DP_KEY_K, SDL_SCANCODE_K }, { DP_KEY_L, SDL_SCANCODE_L },
+  { DP_KEY_M, SDL_SCANCODE_M }, { DP_KEY_N, SDL_SCANCODE_N }, { DP_KEY_O, SDL_SCANCODE_O },
+  { DP_KEY_P, SDL_SCANCODE_P }, { DP_KEY_Q, SDL_SCANCODE_Q }, { DP_KEY_R, SDL_SCANCODE_R },
+  { DP_KEY_S, SDL_SCANCODE_S }, { DP_KEY_T, SDL_SCANCODE_T }, { DP_KEY_U, SDL_SCANCODE_U },
+  { DP_KEY_V, SDL_SCANCODE_V }, { DP_KEY_W, SDL_SCANCODE_W }, { DP_KEY_X, SDL_SCANCODE_X },
+  { DP_KEY_Y, SDL_SCANCODE_Y }, { DP_KEY_Z, SDL_SCANCODE_Z },
+  { DP_KEY_0, SDL_SCANCODE_0 }, { DP_KEY_1, SDL_SCANCODE_1 }, { DP_KEY_2, SDL_SCANCODE_2 },
+  { DP_KEY_3, SDL_SCANCODE_3 }, { DP_KEY_4, SDL_SCANCODE_4 }, { DP_KEY_5, SDL_SCANCODE_5 },
+  { DP_KEY_6, SDL_SCANCODE_6 }, { DP_KEY_7, SDL_SCANCODE_7 }, { DP_KEY_8, SDL_SCANCODE_8 },
+  { DP_KEY_9, SDL_SCANCODE_9 },
+  { DP_KEY_UP, SDL_SCANCODE_UP }, { DP_KEY_DOWN, SDL_SCANCODE_DOWN },
+  { DP_KEY_LEFT, SDL_SCANCODE_LEFT }, { DP_KEY_RIGHT, SDL_SCANCODE_RIGHT },
+  { DP_KEY_ENTER, SDL_SCANCODE_RETURN }, { DP_KEY_BACKSPACE, SDL_SCANCODE_BACKSPACE },
+  { DP_KEY_SPACE, SDL_SCANCODE_SPACE }, { DP_KEY_TAB, SDL_SCANCODE_TAB },
+  { DP_KEY_ESCAPE, SDL_SCANCODE_ESCAPE },
+  { DP_KEY_LSHIFT, SDL_SCANCODE_LSHIFT }, { DP_KEY_RSHIFT, SDL_SCANCODE_RSHIFT },
+  { DP_KEY_LCTRL, SDL_SCANCODE_LCTRL }, { DP_KEY_RCTRL, SDL_SCANCODE_RCTRL },
+  { DP_KEY_LALT, SDL_SCANCODE_LALT }, { DP_KEY_RALT, SDL_SCANCODE_RALT },
+  { DP_KEY_MINUS, SDL_SCANCODE_MINUS }, { DP_KEY_EQUALS, SDL_SCANCODE_EQUALS },
+  { DP_KEY_LBRACKET, SDL_SCANCODE_LEFTBRACKET }, { DP_KEY_RBRACKET, SDL_SCANCODE_RIGHTBRACKET },
+  { DP_KEY_SEMICOLON, SDL_SCANCODE_SEMICOLON }, { DP_KEY_APOSTROPHE, SDL_SCANCODE_APOSTROPHE },
+  { DP_KEY_COMMA, SDL_SCANCODE_COMMA }, { DP_KEY_PERIOD, SDL_SCANCODE_PERIOD },
+  { DP_KEY_SLASH, SDL_SCANCODE_SLASH }, { DP_KEY_BACKSLASH, SDL_SCANCODE_BACKSLASH },
+  { DP_KEY_GRAVE, SDL_SCANCODE_GRAVE },
+  { DP_KEY_F1, SDL_SCANCODE_F1 }, { DP_KEY_F2, SDL_SCANCODE_F2 }, { DP_KEY_F3, SDL_SCANCODE_F3 },
+  { DP_KEY_F4, SDL_SCANCODE_F4 }, { DP_KEY_F5, SDL_SCANCODE_F5 }, { DP_KEY_F6, SDL_SCANCODE_F6 },
+  { DP_KEY_F7, SDL_SCANCODE_F7 }, { DP_KEY_F8, SDL_SCANCODE_F8 }, { DP_KEY_F9, SDL_SCANCODE_F9 },
+  { DP_KEY_F10, SDL_SCANCODE_F10 }, { DP_KEY_F11, SDL_SCANCODE_F11 }, { DP_KEY_F12, SDL_SCANCODE_F12 },
+  { DP_KEY_KP_0, SDL_SCANCODE_KP_0 }, { DP_KEY_KP_1, SDL_SCANCODE_KP_1 }, { DP_KEY_KP_2, SDL_SCANCODE_KP_2 },
+  { DP_KEY_KP_3, SDL_SCANCODE_KP_3 }, { DP_KEY_KP_4, SDL_SCANCODE_KP_4 }, { DP_KEY_KP_5, SDL_SCANCODE_KP_5 },
+  { DP_KEY_KP_6, SDL_SCANCODE_KP_6 }, { DP_KEY_KP_7, SDL_SCANCODE_KP_7 }, { DP_KEY_KP_8, SDL_SCANCODE_KP_8 },
+  { DP_KEY_KP_9, SDL_SCANCODE_KP_9 }, { DP_KEY_KP_ENTER, SDL_SCANCODE_KP_ENTER }
 };
 
-static const SDL_GamepadButton FACE_PADS[] = {
-  SDL_GAMEPAD_BUTTON_SOUTH,
-  SDL_GAMEPAD_BUTTON_EAST,
-  SDL_GAMEPAD_BUTTON_WEST,
-  SDL_GAMEPAD_BUTTON_NORTH,
-};
+static SDL_Scancode sdl_scancode_from_dp(dp_key_code k) {
+  for (size_t i = 0u; i < sizeof KEY_SDL_MAP / sizeof KEY_SDL_MAP[0]; i++) {
+    if (KEY_SDL_MAP[i].dp == k) return KEY_SDL_MAP[i].sdl;
+  }
+  return SDL_SCANCODE_UNKNOWN;
+}
+
+static dp_key_code dp_key_from_sdl(SDL_Scancode sc) {
+  for (size_t i = 0u; i < sizeof KEY_SDL_MAP / sizeof KEY_SDL_MAP[0]; i++) {
+    if (KEY_SDL_MAP[i].sdl == sc) return KEY_SDL_MAP[i].dp;
+  }
+  return DP_KEY_NONE;
+}
+
+static uint32_t sample_sdl_pad_mask(SDL_Gamepad *pad, int16_t lx, int16_t ly, int16_t rx, int16_t ry, int16_t lt, int16_t rt) {
+  if (!pad) return 0u;
+  uint32_t m = 0u;
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_SOUTH)) m |= (1u << DP_PAD_A);
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_EAST)) m |= (1u << DP_PAD_B);
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_WEST)) m |= (1u << DP_PAD_X);
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_NORTH)) m |= (1u << DP_PAD_Y);
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER)) m |= (1u << DP_PAD_LB);
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER)) m |= (1u << DP_PAD_RB);
+  if (lt > TRIGGER_THRESHOLD) m |= (1u << DP_PAD_LT);
+  if (rt > TRIGGER_THRESHOLD) m |= (1u << DP_PAD_RT);
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_BACK)) m |= (1u << DP_PAD_BACK);
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_START)) m |= (1u << DP_PAD_START);
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_LEFT_STICK)) m |= (1u << DP_PAD_LS);
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_RIGHT_STICK)) m |= (1u << DP_PAD_RS);
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_UP)) m |= (1u << DP_PAD_DPAD_UP);
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_DOWN)) m |= (1u << DP_PAD_DPAD_DOWN);
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_LEFT)) m |= (1u << DP_PAD_DPAD_LEFT);
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_RIGHT)) m |= (1u << DP_PAD_DPAD_RIGHT);
+  if (ly < -STICK_DEADZONE) m |= (1u << DP_PAD_LSTICK_UP);
+  if (ly > STICK_DEADZONE) m |= (1u << DP_PAD_LSTICK_DOWN);
+  if (lx < -STICK_DEADZONE) m |= (1u << DP_PAD_LSTICK_LEFT);
+  if (lx > STICK_DEADZONE) m |= (1u << DP_PAD_LSTICK_RIGHT);
+  if (ry < -STICK_DEADZONE) m |= (1u << DP_PAD_RSTICK_UP);
+  if (ry > STICK_DEADZONE) m |= (1u << DP_PAD_RSTICK_DOWN);
+  if (rx < -STICK_DEADZONE) m |= (1u << DP_PAD_RSTICK_LEFT);
+  if (rx > STICK_DEADZONE) m |= (1u << DP_PAD_RSTICK_RIGHT);
+  return m;
+}
 
 static void set_err(char *buf, size_t size, const char *prefix, const char *detail) {
   if (!buf || !size) return;
@@ -122,100 +201,30 @@ static void set_err(char *buf, size_t size, const char *prefix, const char *deta
   else snprintf(buf, size, "%s", prefix);
 }
 
-static void init_button_map(dp_host *host, const char *const *names, uint32_t count) {
-  uint32_t n = count > MAX_MAPPED_BUTTONS ? MAX_MAPPED_BUTTONS : count;
+static void init_button_map(dp_host *host, const dp_host_config *config) {
+  dp_console_controls resolved;
+  const dp_console_controls *cc = config->controls;
+  if (!cc) {
+    dp_controls_resolve(NULL, NULL, NULL, config->buttons, config->button_count, &resolved);
+    cc = &resolved;
+  }
+
+  uint32_t n = cc->button_count > MAX_MAPPED_BUTTONS ? MAX_MAPPED_BUTTONS : cc->button_count;
   host->button_count = n;
   host->has_stick_buttons = 0;
 
-  size_t face_key = 0;
-  size_t face_pad = 0;
-  size_t num_face_keys = sizeof FACE_KEYS / sizeof FACE_KEYS[0];
-  size_t num_face_pads = sizeof FACE_PADS / sizeof FACE_PADS[0];
-
-  for (uint32_t i = 0; i < n; i++) {
+  for (uint32_t i = 0u; i < n; i++) {
+    const dp_button_binding *b = &cc->buttons[i];
     button_map *m = &host->buttons[i];
-    m->key = SDL_SCANCODE_UNKNOWN;
-    m->pad = SDL_GAMEPAD_BUTTON_INVALID;
-    m->axis = SDL_GAMEPAD_AXIS_INVALID;
-    m->axis_sign = 0;
-
-    const char *name = names && names[i] ? names[i] : "";
-    if (strncmp(name, "STICK_", 6) == 0) host->has_stick_buttons = 1;
-
-    if (strcmp(name, "UP") == 0) {
-      m->key = SDL_SCANCODE_UP;
-      m->pad = SDL_GAMEPAD_BUTTON_DPAD_UP;
-    } else if (strcmp(name, "DOWN") == 0) {
-      m->key = SDL_SCANCODE_DOWN;
-      m->pad = SDL_GAMEPAD_BUTTON_DPAD_DOWN;
-    } else if (strcmp(name, "LEFT") == 0) {
-      m->key = SDL_SCANCODE_LEFT;
-      m->pad = SDL_GAMEPAD_BUTTON_DPAD_LEFT;
-    } else if (strcmp(name, "RIGHT") == 0) {
-      m->key = SDL_SCANCODE_RIGHT;
-      m->pad = SDL_GAMEPAD_BUTTON_DPAD_RIGHT;
-    } else if (strcmp(name, "STICK_LEFT") == 0) {
-      m->key = SDL_SCANCODE_LEFT;
-      m->axis = SDL_GAMEPAD_AXIS_LEFTX;
-      m->axis_sign = -1;
-    } else if (strcmp(name, "STICK_RIGHT") == 0) {
-      m->key = SDL_SCANCODE_RIGHT;
-      m->axis = SDL_GAMEPAD_AXIS_LEFTX;
-      m->axis_sign = 1;
-    } else if (strcmp(name, "STICK_UP") == 0) {
-      m->key = SDL_SCANCODE_UP;
-      m->axis = SDL_GAMEPAD_AXIS_LEFTY;
-      m->axis_sign = -1;
-    } else if (strcmp(name, "STICK_DOWN") == 0) {
-      m->key = SDL_SCANCODE_DOWN;
-      m->axis = SDL_GAMEPAD_AXIS_LEFTY;
-      m->axis_sign = 1;
-    } else if (strcmp(name, "C_UP") == 0) {
-      m->key = SDL_SCANCODE_I;
-      m->axis = SDL_GAMEPAD_AXIS_RIGHTY;
-      m->axis_sign = -1;
-    } else if (strcmp(name, "C_DOWN") == 0) {
-      m->key = SDL_SCANCODE_K;
-      m->axis = SDL_GAMEPAD_AXIS_RIGHTY;
-      m->axis_sign = 1;
-    } else if (strcmp(name, "C_LEFT") == 0) {
-      m->key = SDL_SCANCODE_J;
-      m->axis = SDL_GAMEPAD_AXIS_RIGHTX;
-      m->axis_sign = -1;
-    } else if (strcmp(name, "C_RIGHT") == 0) {
-      m->key = SDL_SCANCODE_L;
-      m->axis = SDL_GAMEPAD_AXIS_RIGHTX;
-      m->axis_sign = 1;
-    } else if (strcmp(name, "START") == 0) {
-      m->key = SDL_SCANCODE_RETURN;
-      m->pad = SDL_GAMEPAD_BUTTON_START;
-    } else if (strcmp(name, "SELECT") == 0 || strcmp(name, "MODE") == 0) {
-      m->key = SDL_SCANCODE_BACKSPACE;
-      m->pad = SDL_GAMEPAD_BUTTON_BACK;
-    } else if (strcmp(name, "L") == 0 || strcmp(name, "L1") == 0) {
-      if (face_key < num_face_keys) m->key = FACE_KEYS[face_key++];
-      m->pad = SDL_GAMEPAD_BUTTON_LEFT_SHOULDER;
-    } else if (strcmp(name, "R") == 0 || strcmp(name, "R1") == 0) {
-      if (face_key < num_face_keys) m->key = FACE_KEYS[face_key++];
-      m->pad = SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER;
-    } else if (strcmp(name, "L2") == 0 || strcmp(name, "L_ANALOG") == 0) {
-      if (face_key < num_face_keys) m->key = FACE_KEYS[face_key++];
-      m->axis = SDL_GAMEPAD_AXIS_LEFT_TRIGGER;
-      m->axis_sign = 1;
-    } else if (strcmp(name, "R2") == 0 || strcmp(name, "R_ANALOG") == 0) {
-      if (face_key < num_face_keys) m->key = FACE_KEYS[face_key++];
-      m->axis = SDL_GAMEPAD_AXIS_RIGHT_TRIGGER;
-      m->axis_sign = 1;
-    } else if (strcmp(name, "L3") == 0) {
-      if (face_key < num_face_keys) m->key = FACE_KEYS[face_key++];
-      m->pad = SDL_GAMEPAD_BUTTON_LEFT_STICK;
-    } else if (strcmp(name, "R3") == 0) {
-      if (face_key < num_face_keys) m->key = FACE_KEYS[face_key++];
-      m->pad = SDL_GAMEPAD_BUTTON_RIGHT_STICK;
-    } else {
-      if (face_key < num_face_keys) m->key = FACE_KEYS[face_key++];
-      if (face_pad < num_face_pads) m->pad = FACE_PADS[face_pad++];
-    }
+    m->dp_key = b->key;
+    m->dp_pad = b->pad;
+    m->key = sdl_scancode_from_dp(b->key);
+    m->is_dpad = 0;
+    if (strncmp(b->name, "STICK_", 6) == 0) host->has_stick_buttons = 1;
+    if (strcmp(b->name, "LEFT") == 0) m->is_dpad = 1;
+    else if (strcmp(b->name, "RIGHT") == 0) m->is_dpad = 2;
+    else if (strcmp(b->name, "UP") == 0) m->is_dpad = 3;
+    else if (strcmp(b->name, "DOWN") == 0) m->is_dpad = 4;
   }
 }
 
@@ -315,7 +324,7 @@ dp_host *dp_host_open(const dp_host_config *config, char *error_buf, size_t erro
   host->touch_y = config->touch_y;
   host->touch_w = config->touch_w > 0 ? config->touch_w : config->screen_width;
   host->touch_h = config->touch_h > 0 ? config->touch_h : config->screen_height;
-  init_button_map(host, config->buttons, config->button_count);
+  init_button_map(host, config);
 
   int scale = choose_scale(config->screen_width, config->screen_height, config->window_scale);
   SDL_WindowFlags win_flags = host->headless ? SDL_WINDOW_HIDDEN : SDL_WINDOW_RESIZABLE;
@@ -384,7 +393,7 @@ int dp_host_reconfigure(dp_host *host, const dp_host_config *config, char *error
   host->touch_y = config->touch_y;
   host->touch_w = config->touch_w > 0 ? config->touch_w : config->screen_width;
   host->touch_h = config->touch_h > 0 ? config->touch_h : config->screen_height;
-  init_button_map(host, config->buttons, config->button_count);
+  init_button_map(host, config);
   host->prev_ui_keys = 0u;
   host->prev_mouse_down = 0;
   host->prev_guide_down = 0;
@@ -482,6 +491,18 @@ static uint32_t ui_key_from_scancode(SDL_Scancode sc) {
   }
 }
 
+void dp_host_inject_key(dp_host *host, dp_key_code key, int down) {
+  if (!host || key <= DP_KEY_NONE || key >= DP_KEY_COUNT) return;
+  host->inj_keys[key] = down ? 1u : 0u;
+}
+
+void dp_host_inject_pad(dp_host *host, dp_pad_code pad, int down) {
+  if (!host || pad <= DP_PAD_NONE || pad >= DP_PAD_COUNT) return;
+  uint32_t bit = 1u << (uint32_t)pad;
+  if (down) host->inj_pad_mask |= bit;
+  else host->inj_pad_mask &= ~bit;
+}
+
 void dp_host_poll(dp_host *host, dp_host_events *out) {
   if (!out) return;
   memset(out, 0, sizeof *out);
@@ -494,6 +515,8 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
       out->quit = 1;
     } else if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat) {
       event_edges |= ui_key_from_scancode(ev.key.scancode);
+      dp_key_code cap = dp_key_from_sdl(ev.key.scancode);
+      if (cap != DP_KEY_NONE && out->captured_key == DP_KEY_NONE) out->captured_key = cap;
       if (ev.key.key == SDLK_ESCAPE) {
         out->escape_pressed = 1;
       } else if (ev.key.key == SDLK_F11) {
@@ -583,6 +606,25 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
   } else {
     host->prev_guide_down = 0;
   }
+  for (int k = 1; k < DP_KEY_COUNT; k++) {
+    if (host->inj_keys[k] && !host->prev_inj_keys[k] && out->captured_key == DP_KEY_NONE) {
+      out->captured_key = (dp_key_code)k;
+    }
+    host->prev_inj_keys[k] = host->inj_keys[k];
+  }
+
+  uint32_t cur_pad_mask = host->inj_pad_mask | sample_sdl_pad_mask(host->gamepad, lx, ly, rx, ry, lt, rt);
+  uint32_t pad_edges = cur_pad_mask & ~host->prev_pad_mask;
+  host->prev_pad_mask = cur_pad_mask;
+  if (pad_edges != 0u) {
+    for (int p = 1; p < DP_PAD_COUNT; p++) {
+      if (pad_edges & (1u << (uint32_t)p)) {
+        out->captured_pad = (dp_pad_code)p;
+        break;
+      }
+    }
+  }
+
   out->ui_keys = (held_ui & ~host->prev_ui_keys) | event_edges;
   host->prev_ui_keys = held_ui;
 
@@ -591,22 +633,13 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
     const button_map *m = &host->buttons[i];
     int down = 0;
     if (keys && m->key != SDL_SCANCODE_UNKNOWN && (int)m->key < numkeys && keys[m->key]) down = 1;
-    if (!down && host->gamepad && m->pad != SDL_GAMEPAD_BUTTON_INVALID && SDL_GetGamepadButton(host->gamepad, m->pad)) down = 1;
-    if (!down && host->gamepad && m->axis != SDL_GAMEPAD_AXIS_INVALID) {
-      Sint16 v = SDL_GetGamepadAxis(host->gamepad, m->axis);
-      int thresh = (m->axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || m->axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER)
-        ? TRIGGER_THRESHOLD
-        : STICK_DEADZONE;
-      if (m->axis_sign < 0 && v < -thresh) down = 1;
-      else if (m->axis_sign > 0 && v > thresh) down = 1;
-    }
-    if (!down && host->gamepad && !host->has_stick_buttons &&
-        (m->key == SDL_SCANCODE_LEFT || m->key == SDL_SCANCODE_RIGHT ||
-         m->key == SDL_SCANCODE_UP || m->key == SDL_SCANCODE_DOWN)) {
-      if (m->key == SDL_SCANCODE_LEFT && lx < -STICK_DEADZONE) down = 1;
-      else if (m->key == SDL_SCANCODE_RIGHT && lx > STICK_DEADZONE) down = 1;
-      else if (m->key == SDL_SCANCODE_UP && ly < -STICK_DEADZONE) down = 1;
-      else if (m->key == SDL_SCANCODE_DOWN && ly > STICK_DEADZONE) down = 1;
+    if (!down && m->dp_key > DP_KEY_NONE && m->dp_key < DP_KEY_COUNT && host->inj_keys[m->dp_key]) down = 1;
+    if (!down && m->dp_pad > DP_PAD_NONE && m->dp_pad < DP_PAD_COUNT && (cur_pad_mask & (1u << (uint32_t)m->dp_pad))) down = 1;
+    if (!down && host->gamepad && !host->has_stick_buttons && m->is_dpad != 0) {
+      if (m->is_dpad == 1 && lx < -STICK_DEADZONE) down = 1;
+      else if (m->is_dpad == 2 && lx > STICK_DEADZONE) down = 1;
+      else if (m->is_dpad == 3 && ly < -STICK_DEADZONE) down = 1;
+      else if (m->is_dpad == 4 && ly > STICK_DEADZONE) down = 1;
     }
     if (down) mask |= (1u << i);
   }
