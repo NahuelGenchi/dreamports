@@ -1050,6 +1050,8 @@ export function buildLauncher(out) {
     join(LAUNCHER_DIR, 'disc_hash.c'),
     join(LAUNCHER_DIR, 'copies.c'),
     join(LAUNCHER_DIR, 'profile.c'),
+    join(LAUNCHER_DIR, 'catalog.c'),
+    join(LAUNCHER_DIR, 'catalog_ui.c'),
     join(LAUNCHER_DIR, 'setup_ui.c'),
     join(LAUNCHER_DIR, 'host', 'sdl3.c'),
     ...libs,

@@ -75,6 +75,7 @@ struct dp_host {
 
   uint32_t prev_ui_keys;
   int prev_mouse_down;
+  int prev_guide_down;
   int drag_hover;
   int drop_batch_active;
   int drop_ready;
@@ -258,6 +259,38 @@ static int choose_scale(int w, int h, int requested) {
   return scale;
 }
 
+static int open_audio_stream(dp_host *host, double sound_rate, float volume, int muted, char *error_buf, size_t error_size) {
+  SDL_AudioSpec hw_spec;
+  SDL_zero(hw_spec);
+  int dev_rate = 48000;
+  if (SDL_GetAudioDeviceFormat(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &hw_spec, NULL) && hw_spec.freq > 0) {
+    dev_rate = hw_spec.freq;
+  }
+  host->sound_rate = sound_rate > 0.0 ? sound_rate : 48000.0;
+  host->output_rate = (double)dev_rate;
+  if (!dp_audio_init(&host->audio_ring, host->sound_rate, host->output_rate)) {
+    set_err(error_buf, error_size, "dp_audio_init failed", NULL);
+    return 0;
+  }
+  host->audio_ready = 1;
+  dp_audio_set_volume(&host->audio_ring, volume);
+  dp_audio_set_muted(&host->audio_ring, muted);
+
+  SDL_AudioSpec spec;
+  spec.format = SDL_AUDIO_F32;
+  spec.channels = 2;
+  spec.freq = dev_rate;
+  host->audio = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, sdl3_audio_callback, host);
+  if (!host->audio) {
+    set_err(error_buf, error_size, "SDL_OpenAudioDeviceStream failed", SDL_GetError());
+    dp_audio_free(&host->audio_ring);
+    host->audio_ready = 0;
+    return 0;
+  }
+  SDL_ResumeAudioStreamDevice(host->audio);
+  return 1;
+}
+
 dp_host *dp_host_open(const dp_host_config *config, char *error_buf, size_t error_size) {
   if (!config || config->screen_width <= 0 || config->screen_height <= 0) {
     set_err(error_buf, error_size, "invalid screen dimensions", NULL);
@@ -277,7 +310,6 @@ dp_host *dp_host_open(const dp_host_config *config, char *error_buf, size_t erro
 
   host->integer_scale = config->integer_scale ? 1 : 0;
   host->headless = config->headless ? 1 : 0;
-  host->sound_rate = config->sound_rate > 0.0 ? config->sound_rate : 48000.0;
   host->has_touch = config->has_touch ? 1 : 0;
   host->touch_x = config->touch_x;
   host->touch_y = config->touch_y;
@@ -309,31 +341,10 @@ dp_host *dp_host_open(const dp_host_config *config, char *error_buf, size_t erro
     return NULL;
   }
 
-  SDL_AudioSpec hw_spec;
-  SDL_zero(hw_spec);
-  int dev_rate = 48000;
-  if (SDL_GetAudioDeviceFormat(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &hw_spec, NULL) && hw_spec.freq > 0) {
-    dev_rate = hw_spec.freq;
-  }
-  host->output_rate = (double)dev_rate;
-  if (!dp_audio_init(&host->audio_ring, host->sound_rate, host->output_rate)) {
-    set_err(error_buf, error_size, "dp_audio_init failed", NULL);
+  if (!open_audio_stream(host, config->sound_rate, 1.0f, 0, error_buf, error_size)) {
     dp_host_close(host);
     return NULL;
   }
-  host->audio_ready = 1;
-
-  SDL_AudioSpec spec;
-  spec.format = SDL_AUDIO_F32;
-  spec.channels = 2;
-  spec.freq = dev_rate;
-  host->audio = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, sdl3_audio_callback, host);
-  if (!host->audio) {
-    set_err(error_buf, error_size, "SDL_OpenAudioDeviceStream failed", SDL_GetError());
-    dp_host_close(host);
-    return NULL;
-  }
-  SDL_ResumeAudioStreamDevice(host->audio);
 
   open_first_gamepad(host);
 
@@ -347,6 +358,76 @@ dp_host *dp_host_open(const dp_host_config *config, char *error_buf, size_t erro
   }
   host->dialog_handoff = dh;
   return host;
+}
+
+void dp_host_clear_audio(dp_host *host) {
+  if (!host || !host->audio_ready) return;
+  if (host->audio) {
+    SDL_PauseAudioStreamDevice(host->audio);
+    SDL_ClearAudioStream(host->audio);
+  }
+  dp_audio_reset(&host->audio_ring);
+  if (host->audio) SDL_ResumeAudioStreamDevice(host->audio);
+}
+
+int dp_host_reconfigure(dp_host *host, const dp_host_config *config, char *error_buf, size_t error_size) {
+  if (!host || !config || config->screen_width <= 0 || config->screen_height <= 0) {
+    set_err(error_buf, error_size, "invalid host reconfigure arguments", NULL);
+    return 0;
+  }
+  const char *title = config->title && config->title[0] ? config->title : "Dreamports";
+  if (host->window) SDL_SetWindowTitle(host->window, title);
+
+  host->integer_scale = config->integer_scale ? 1 : 0;
+  host->has_touch = config->has_touch ? 1 : 0;
+  host->touch_x = config->touch_x;
+  host->touch_y = config->touch_y;
+  host->touch_w = config->touch_w > 0 ? config->touch_w : config->screen_width;
+  host->touch_h = config->touch_h > 0 ? config->touch_h : config->screen_height;
+  init_button_map(host, config->buttons, config->button_count);
+  host->prev_ui_keys = 0u;
+  host->prev_mouse_down = 0;
+  host->prev_guide_down = 0;
+
+  int dims_changed = (config->screen_width != host->tex_width || config->screen_height != host->tex_height);
+  if (dims_changed) {
+    if (!apply_presentation(host, config->screen_width, config->screen_height)) {
+      set_err(error_buf, error_size, "failed to resize SDL3 presentation", SDL_GetError());
+      return 0;
+    }
+    if (!host->headless && host->window) {
+      SDL_WindowFlags wf = SDL_GetWindowFlags(host->window);
+      if ((wf & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MAXIMIZED)) == 0) {
+        int scale = choose_scale(config->screen_width, config->screen_height, config->window_scale);
+        SDL_SetWindowSize(host->window, config->screen_width * scale, config->screen_height * scale);
+      }
+    }
+  } else {
+    SDL_RendererLogicalPresentation mode = host->integer_scale
+      ? SDL_LOGICAL_PRESENTATION_INTEGER_SCALE
+      : SDL_LOGICAL_PRESENTATION_LETTERBOX;
+    SDL_SetRenderLogicalPresentation(host->renderer, host->tex_width, host->tex_height, mode);
+  }
+
+  double target_rate = config->sound_rate > 0.0 ? config->sound_rate : 48000.0;
+  if (target_rate != host->sound_rate) {
+    dp_audio_stats st;
+    dp_host_audio_stats(host, &st);
+    if (host->audio) {
+      SDL_DestroyAudioStream(host->audio);
+      host->audio = NULL;
+    }
+    if (host->audio_ready) {
+      dp_audio_free(&host->audio_ring);
+      host->audio_ready = 0;
+    }
+    if (!open_audio_stream(host, target_rate, st.volume, st.muted, error_buf, error_size)) {
+      return 0;
+    }
+  } else {
+    dp_host_clear_audio(host);
+  }
+  return 1;
 }
 
 static void free_string_list(char **arr, int *cnt) {
@@ -395,6 +476,8 @@ static uint32_t ui_key_from_scancode(SDL_Scancode sc) {
     case SDL_SCANCODE_BACKSPACE:
     case SDL_SCANCODE_DELETE: return DP_UI_SECONDARY;
     case SDL_SCANCODE_P: return DP_UI_PLAY;
+    case SDL_SCANCODE_ESCAPE: return DP_UI_BACK;
+    case SDL_SCANCODE_TAB: return DP_UI_NEXT_PANE;
     default: return 0u;
   }
 }
@@ -412,7 +495,7 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
     } else if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat) {
       event_edges |= ui_key_from_scancode(ev.key.scancode);
       if (ev.key.key == SDLK_ESCAPE) {
-        out->quit = 1;
+        out->escape_pressed = 1;
       } else if (ev.key.key == SDLK_F11) {
         host->integer_scale = !host->integer_scale;
         SDL_RendererLogicalPresentation mode = host->integer_scale
@@ -466,6 +549,8 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
     if ((SDL_SCANCODE_BACKSPACE < numkeys && keys[SDL_SCANCODE_BACKSPACE]) ||
         (SDL_SCANCODE_DELETE < numkeys && keys[SDL_SCANCODE_DELETE])) held_ui |= DP_UI_SECONDARY;
     if (SDL_SCANCODE_P < numkeys && keys[SDL_SCANCODE_P]) held_ui |= DP_UI_PLAY;
+    if (SDL_SCANCODE_ESCAPE < numkeys && keys[SDL_SCANCODE_ESCAPE]) held_ui |= DP_UI_BACK;
+    if (SDL_SCANCODE_TAB < numkeys && keys[SDL_SCANCODE_TAB]) held_ui |= DP_UI_NEXT_PANE;
   }
 
   if (host->gamepad) {
@@ -490,6 +575,13 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
     if (SDL_GetGamepadButton(host->gamepad, SDL_GAMEPAD_BUTTON_WEST)) held_ui |= DP_UI_SECONDARY;
     if (SDL_GetGamepadButton(host->gamepad, SDL_GAMEPAD_BUTTON_START)) held_ui |= DP_UI_PLAY;
     if (SDL_GetGamepadButton(host->gamepad, SDL_GAMEPAD_BUTTON_EAST)) held_ui |= DP_UI_BACK;
+    if (SDL_GetGamepadButton(host->gamepad, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER) ||
+        SDL_GetGamepadButton(host->gamepad, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER)) held_ui |= DP_UI_NEXT_PANE;
+    int guide_down = SDL_GetGamepadButton(host->gamepad, SDL_GAMEPAD_BUTTON_GUIDE) ? 1 : 0;
+    if (guide_down && !host->prev_guide_down) out->escape_pressed = 1;
+    host->prev_guide_down = guide_down;
+  } else {
+    host->prev_guide_down = 0;
   }
   out->ui_keys = (held_ui & ~host->prev_ui_keys) | event_edges;
   host->prev_ui_keys = held_ui;

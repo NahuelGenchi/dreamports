@@ -1,11 +1,12 @@
 /*
- * CLI launcher that runs one Dreamport game shared library through launcher/host/.
- * Handles copy verification, remembered paths, optional-copy extras reporting,
- * and the pixel-font setup screen while keeping zero SDL3 headers here.
+ * CLI and interactive Game Catalog launcher running Dreamports game shared
+ * libraries through launcher/host/. Keeps zero SDL3 headers here.
  *
  * SPDX-License-Identifier: MIT
  */
 
+#include "catalog.h"
+#include "catalog_ui.h"
 #include "copies.h"
 #include "host/host.h"
 #include "loader.h"
@@ -21,6 +22,7 @@
 #define MAX_EXTRAS 64
 #define MAX_POS_COPIES 16
 #define MAX_DROPS 32
+#define MAX_MODULE_DIRS 16
 
 typedef struct kv_arg {
   char key[128];
@@ -33,6 +35,44 @@ typedef struct button_line {
   int32_t touch_y;
   int touch_down;
 } button_line;
+
+typedef struct launcher_opts {
+  const char *module_path;
+  const char *pos_copies[MAX_POS_COPIES];
+  int pos_copy_count;
+  const char *modules_dirs[MAX_MODULE_DIRS];
+  int modules_dir_count;
+  const char *entries_dir;
+  const char *dump_catalog_path;
+  const char *profile_arg;
+  const char *save_path;
+  const char *start_point;
+  const char *copies_store_arg;
+  const char *ui_keys_script;
+  const char *dump_setup_path;
+  const char *buttons_path;
+  const char *dump_path;
+  const char *dump_sound_path;
+  int show_setup;
+  int remember_opt;
+  int forget_copies;
+  int window_scale;
+  int integer_scale;
+  float volume;
+  int muted;
+  int scale_set;
+  int int_scale_set;
+  int volume_set;
+  int mute_set;
+  int headless;
+  long long max_frames;
+  kv_arg optionals[MAX_OPTIONALS];
+  int optional_count;
+  kv_arg extras[MAX_EXTRAS];
+  int extra_count;
+  const char *drop_paths[MAX_DROPS];
+  int drop_count;
+} launcher_opts;
 
 static int parse_kv(const char *arg, kv_arg *out) {
   const char *eq = strchr(arg, '=');
@@ -102,13 +142,14 @@ static int read_button_line(FILE *f, button_line *out) {
 static void usage(const char *prog) {
   fprintf(
     stderr,
-    "Usage: %s <module.so> [<copy>...] [--profile <dir>] [--save <path>]\n"
-    "          [--start-point <words>] [--optional <slot>=<path>] [--extra <id>=0|1]\n"
-    "          [--copies-store <path>] [--setup] [--remember | --no-remember]\n"
-    "          [--forget-copies] [--drop <path>] [--ui-keys <seq>] [--dump-setup <path>]\n"
-    "          [--scale <n>] [--integer-scale] [--volume <0..2>] [--mute]\n"
-    "          [--headless] [--frames <n>] [--buttons <path>]\n"
-    "          [--dump <path>] [--dump-sound <path>]\n",
+    "Usage: %s [<module.so> [<copy>...]] [--modules-dir <dir>] [--entries-dir <dir>]\n"
+    "          [--profile <dir>] [--save <path>] [--start-point <words>]\n"
+    "          [--optional <slot>=<path>] [--extra <id>=0|1] [--copies-store <path>]\n"
+    "          [--setup] [--remember | --no-remember] [--forget-copies]\n"
+    "          [--drop <path>] [--ui-keys <seq>] [--dump-catalog <path>]\n"
+    "          [--dump-setup <path>] [--scale <n>] [--integer-scale]\n"
+    "          [--volume <0..2>] [--mute] [--headless] [--frames <n>]\n"
+    "          [--buttons <path>] [--dump <path>] [--dump-sound <path>]\n",
     prog ? prog : "dreamports-launcher"
   );
 }
@@ -123,6 +164,7 @@ static uint32_t parse_script_key(char c) {
     case 'S': case 's': return DP_UI_SECONDARY;
     case 'P': case 'p': return DP_UI_PLAY;
     case 'B': case 'b': return DP_UI_BACK;
+    case 'T': case 't': return DP_UI_NEXT_PANE;
     default: return 0u;
   }
 }
@@ -133,9 +175,12 @@ static int run_setup_screen(
   const char *const *drop_paths,
   int drop_count,
   const char *ui_keys_script,
-  const char *dump_frame_path,
-  int *out_extras_dirty
+  size_t *io_script_pos,
+  FILE *dump_setup_file,
+  int *out_extras_dirty,
+  int *out_window_closed
 ) {
+  if (out_window_closed) *out_window_closed = 0;
   dp_setup_ui *ui = (dp_setup_ui *)malloc(sizeof *ui);
   if (!ui) return -1;
   dp_setup_ui_init(ui, copies);
@@ -151,13 +196,10 @@ static int run_setup_screen(
   if (drop_paths && drop_count > 0) {
     char dnote[256];
     dp_copies_add_files(copies, drop_paths, drop_count, NULL, copies->remember, dnote, sizeof dnote);
-    if (dnote[0]) dp_setup_ui_set_note(ui, dnote, !dp_copies_ready(copies));
     dp_setup_ui_init(ui, copies);
     if (dnote[0]) dp_setup_ui_set_note(ui, dnote, !dp_copies_ready(copies));
   }
 
-  FILE *dump_file = dump_frame_path ? fopen(dump_frame_path, "wb") : NULL;
-  size_t script_pos = 0;
   size_t script_len = ui_keys_script ? strlen(ui_keys_script) : 0u;
   int result = 0;
 
@@ -165,6 +207,7 @@ static int run_setup_screen(
     dp_host_events ev;
     dp_host_poll(host, &ev);
     if (ev.quit) {
+      if (out_window_closed) *out_window_closed = 1;
       result = 0;
       break;
     }
@@ -205,9 +248,10 @@ static int run_setup_screen(
     }
 
     uint32_t keys = ev.ui_keys;
-    if (script_len > 0u) {
-      if (script_pos < script_len) keys |= parse_script_key(ui_keys_script[script_pos++]);
-      else {
+    if (script_len > 0u && io_script_pos) {
+      if (*io_script_pos < script_len) {
+        keys |= parse_script_key(ui_keys_script[(*io_script_pos)++]);
+      } else {
         result = 0;
         break;
       }
@@ -222,7 +266,7 @@ static int run_setup_screen(
       result = -1;
       break;
     }
-    if (dump_file) write_frame_pixels(dump_file, &frame);
+    if (dump_setup_file) write_frame_pixels(dump_setup_file, &frame);
 
     if (act == DP_SETUP_ACT_PLAY) {
       result = 1;
@@ -241,147 +285,52 @@ static int run_setup_screen(
     if (!ui_keys_script) dp_host_delay_ns(16000000ULL);
   }
 
-  if (dump_file) fclose(dump_file);
   if (out_extras_dirty) *out_extras_dirty = ui->extras_dirty;
   free(ui);
   return result;
 }
 
-int main(int argc, char **argv) {
-  if (argc < 2) {
-    usage(argc > 0 ? argv[0] : NULL);
-    return 2;
+static void fill_game_host_config(
+  const dp_module_info *info,
+  const launcher_opts *opts,
+  double effective_sound_rate,
+  int setup_mode,
+  dp_host_config *out
+) {
+  memset(out, 0, sizeof *out);
+  out->title = info->title && info->title[0] ? info->title : "Dreamports";
+  out->screen_width = setup_mode ? DP_SETUP_WIDTH : (info->screen_width > 0 ? info->screen_width : 240);
+  out->screen_height = setup_mode ? DP_SETUP_HEIGHT : (info->screen_height > 0 ? info->screen_height : 160);
+  out->window_scale = setup_mode ? 1 : opts->window_scale;
+  out->integer_scale = opts->integer_scale;
+  out->sound_rate = effective_sound_rate > 0.0 ? effective_sound_rate : 48000.0;
+  out->headless = opts->headless;
+  out->has_touch = info->has_touch;
+  if (info->console_id && strcmp(info->console_id, "nds") == 0) {
+    out->touch_x = 0;
+    out->touch_y = 192;
+    out->touch_w = 256;
+    out->touch_h = 192;
   }
-  for (int i = 1; i < argc; i++) {
-    if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
-      usage(argv[0]);
-      return 0;
-    }
-  }
-  if (argv[1][0] == '-') {
-    usage(argv[0]);
-    return 2;
-  }
+  out->buttons = info->buttons;
+  out->button_count = info->button_count;
+}
 
-  const char *module_path = argv[1];
-  const char *pos_copies[MAX_POS_COPIES];
-  int pos_copy_count = 0;
-  const char *profile_arg = NULL;
-  const char *save_path = NULL;
-  const char *start_point = "";
-  const char *copies_store_arg = NULL;
-  const char *ui_keys_script = NULL;
-  const char *dump_setup_path = NULL;
-  const char *buttons_path = NULL;
-  const char *dump_path = NULL;
-  const char *dump_sound_path = NULL;
-  int show_setup = 0;
-  int remember_opt = 1;
-  int forget_copies = 0;
-  int window_scale = 0;
-  int integer_scale = 0;
-  float volume = 1.0f;
-  int muted = 0;
-  int scale_set = 0;
-  int int_scale_set = 0;
-  int volume_set = 0;
-  int mute_set = 0;
-  int headless = 0;
-  long long max_frames = -1;
-
-  kv_arg optionals[MAX_OPTIONALS];
-  int optional_count = 0;
-  kv_arg extras[MAX_EXTRAS];
-  int extra_count = 0;
-  const char *drop_paths[MAX_DROPS];
-  int drop_count = 0;
-
-  for (int i = 2; i < argc; i++) {
-    if (strcmp(argv[i], "--profile") == 0 && i + 1 < argc) {
-      profile_arg = argv[++i];
-    } else if (strcmp(argv[i], "--save") == 0 && i + 1 < argc) {
-      save_path = argv[++i];
-    } else if (strcmp(argv[i], "--start-point") == 0 && i + 1 < argc) {
-      start_point = argv[++i];
-    } else if (strcmp(argv[i], "--copies-store") == 0 && i + 1 < argc) {
-      copies_store_arg = argv[++i];
-    } else if (strcmp(argv[i], "--setup") == 0) {
-      show_setup = 1;
-    } else if (strcmp(argv[i], "--remember") == 0) {
-      remember_opt = 1;
-    } else if (strcmp(argv[i], "--no-remember") == 0) {
-      remember_opt = 0;
-    } else if (strcmp(argv[i], "--forget-copies") == 0) {
-      forget_copies = 1;
-    } else if (strcmp(argv[i], "--drop") == 0 && i + 1 < argc) {
-      if (drop_count >= MAX_DROPS) {
-        fprintf(stderr, "too many --drop arguments\n");
-        return 2;
-      }
-      drop_paths[drop_count++] = argv[++i];
-    } else if (strcmp(argv[i], "--ui-keys") == 0 && i + 1 < argc) {
-      ui_keys_script = argv[++i];
-    } else if (strcmp(argv[i], "--dump-setup") == 0 && i + 1 < argc) {
-      dump_setup_path = argv[++i];
-    } else if (strcmp(argv[i], "--optional") == 0 && i + 1 < argc) {
-      if (optional_count >= MAX_OPTIONALS || !parse_kv(argv[++i], &optionals[optional_count])) {
-        fprintf(stderr, "invalid --optional argument\n");
-        return 2;
-      }
-      optional_count++;
-    } else if (strcmp(argv[i], "--extra") == 0 && i + 1 < argc) {
-      if (extra_count >= MAX_EXTRAS || !parse_kv(argv[++i], &extras[extra_count])) {
-        fprintf(stderr, "invalid --extra argument\n");
-        return 2;
-      }
-      extra_count++;
-    } else if (strcmp(argv[i], "--scale") == 0 && i + 1 < argc) {
-      window_scale = atoi(argv[++i]);
-      if (window_scale <= 0 || window_scale > 16) {
-        fprintf(stderr, "invalid --scale value\n");
-        return 2;
-      }
-      scale_set = 1;
-    } else if (strcmp(argv[i], "--integer-scale") == 0) {
-      integer_scale = 1;
-      int_scale_set = 1;
-    } else if (strcmp(argv[i], "--volume") == 0 && i + 1 < argc) {
-      char *end = NULL;
-      volume = strtof(argv[++i], &end);
-      if (!end || *end != '\0' || !isfinite(volume) || volume < 0.0f || volume > 2.0f) {
-        fprintf(stderr, "invalid --volume value (expected 0.0 to 2.0)\n");
-        return 2;
-      }
-      volume_set = 1;
-    } else if (strcmp(argv[i], "--mute") == 0) {
-      muted = 1;
-      mute_set = 1;
-    } else if (strcmp(argv[i], "--headless") == 0) {
-      headless = 1;
-    } else if (strcmp(argv[i], "--frames") == 0 && i + 1 < argc) {
-      max_frames = atoll(argv[++i]);
-      if (max_frames < 0) {
-        fprintf(stderr, "invalid --frames count\n");
-        return 2;
-      }
-    } else if (strcmp(argv[i], "--buttons") == 0 && i + 1 < argc) {
-      buttons_path = argv[++i];
-    } else if (strcmp(argv[i], "--dump") == 0 && i + 1 < argc) {
-      dump_path = argv[++i];
-    } else if (strcmp(argv[i], "--dump-sound") == 0 && i + 1 < argc) {
-      dump_sound_path = argv[++i];
-    } else if (argv[i][0] != '-') {
-      if (pos_copy_count >= MAX_POS_COPIES) {
-        fprintf(stderr, "too many positional copy files\n");
-        return 2;
-      }
-      pos_copies[pos_copy_count++] = argv[i];
-    } else {
-      fprintf(stderr, "unknown or incomplete option: %s\n", argv[i]);
-      usage(argv[0]);
-      return 2;
-    }
-  }
+static int run_game_module(
+  const char *module_path,
+  const launcher_opts *opts,
+  dp_profile *profile,
+  int use_profile,
+  const char *store_path,
+  dp_catalog_game *sync_game,
+  dp_host **host_inout,
+  FILE *game_dump_file,
+  FILE *game_sound_file,
+  int print_summary,
+  int catalog_mode,
+  int *out_window_closed
+) {
+  if (out_window_closed) *out_window_closed = 0;
 
   dp_loaded_module mod;
   char err[512];
@@ -392,120 +341,96 @@ int main(int argc, char **argv) {
   const dp_module_api *api = mod.api;
   const dp_module_info *info = api->info();
 
-  const char *env_profile = getenv("DREAMPORTS_PROFILE");
-  int use_profile = (profile_arg && profile_arg[0]) || (env_profile && env_profile[0]) || (!headless);
-  dp_profile profile;
-  memset(&profile, 0, sizeof profile);
-  if (use_profile) {
-    char pdir[DP_PROFILE_PATH_MAX];
-    if (!dp_profile_resolve_dir(profile_arg, pdir, sizeof pdir) ||
-        !dp_profile_init(&profile, pdir, 1, err, sizeof err) ||
-        !dp_profile_load_settings(&profile, err, sizeof err)) {
-      fprintf(stderr, "%s\n", err[0] ? err : "failed to initialize profile");
-      dp_loader_close(&mod);
-      return 1;
-    }
-    char legacy_copies[DP_COPIES_PATH_MAX];
-    if (dp_copies_store_default_path(legacy_copies, sizeof legacy_copies)) {
-      (void)dp_profile_migrate_legacy_copies(&profile, legacy_copies, err, sizeof err);
-    }
-    FILE *schk = fopen(profile.settings_path, "rb");
-    if (schk) {
-      fclose(schk);
-    } else {
-      (void)dp_profile_save_settings(&profile, err, sizeof err);
-    }
-    if (!volume_set) volume = profile.settings.volume;
-    if (!mute_set) muted = profile.settings.muted;
-    if (!scale_set) window_scale = profile.settings.window_scale;
-    if (!int_scale_set) integer_scale = profile.settings.integer_scale;
-  }
-
-  const char *store_path = NULL;
-  if (copies_store_arg) {
-    store_path = copies_store_arg;
-  } else if (use_profile) {
-    store_path = profile.copies_path;
-  }
-
-  dp_copies_state copies;
-  dp_copies_init(&copies, info, store_path);
-  copies.remember = remember_opt;
-
-  if (forget_copies && store_path) {
-    if (!dp_copies_forget_all(&copies, err, sizeof err)) {
-      fprintf(stderr, "%s\n", err);
-      dp_loader_close(&mod);
-      return 1;
-    }
-  }
-  if (!dp_copies_load_remembered(&copies, err, sizeof err)) {
-    fprintf(stderr, "%s\n", err);
+  dp_copies_state *copies = (dp_copies_state *)calloc(1u, sizeof *copies);
+  if (!copies) {
     dp_loader_close(&mod);
     return 1;
   }
 
-  const char *main_slot = info->copy_count && info->copies[0].id ? info->copies[0].id : "main";
-  for (int i = 0; i < optional_count; i++) {
-    char note[256];
-    int idx = dp_copies_find_slot(&copies, optionals[i].key);
-    if (idx < 0) {
-      fprintf(stderr, "Unknown copy slot: %s\n", optionals[i].key);
-      dp_loader_close(&mod);
-      return 1;
-    }
-    const char *opt_path = optionals[i].val;
-    int added = dp_copies_add_files(&copies, &opt_path, 1, optionals[i].key, copies.remember && store_path != NULL, note, sizeof note);
-    if (added == 0 && !show_setup) {
-      fprintf(stderr, "%s\n", note[0] ? note : "failed to attach optional copy");
-      dp_loader_close(&mod);
-      return 1;
-    }
-  }
+  int exit_code = 1;
+  int owns_host = 0;
+  dp_host *host = NULL;
 
-  if (pos_copy_count > 0) {
-    char note[256];
-    const char *pref = pos_copy_count == 1 ? main_slot : NULL;
-    int added = dp_copies_add_files(&copies, pos_copies, pos_copy_count, pref, copies.remember && store_path != NULL, note, sizeof note);
-    if (added == 0 && !show_setup) {
-      fprintf(stderr, "%s\n", note[0] ? note : "failed to verify copy");
-      dp_loader_close(&mod);
-      return 1;
-    }
-  }
+  dp_copies_init(copies, info, store_path);
+  copies->remember = opts->remember_opt;
 
-  if (use_profile) {
-    dp_profile_apply_extras(&profile, &copies);
-  }
-
-  for (int i = 0; i < extra_count; i++) {
-    int enabled = atoi(extras[i].val) != 0;
-    if (!dp_copies_set_extra(&copies, extras[i].key, enabled, err, sizeof err)) {
+  if (opts->forget_copies && store_path) {
+    if (!dp_copies_forget_all(copies, err, sizeof err)) {
       fprintf(stderr, "%s\n", err);
-      dp_loader_close(&mod);
-      return 1;
+      goto cleanup;
+    }
+  }
+  if (!dp_copies_load_remembered(copies, err, sizeof err)) {
+    fprintf(stderr, "%s\n", err);
+    goto cleanup;
+  }
+
+  {
+    const char *main_slot = info->copy_count && info->copies[0].id ? info->copies[0].id : "main";
+    for (int i = 0; i < opts->optional_count; i++) {
+      char note[256];
+      int idx = dp_copies_find_slot(copies, opts->optionals[i].key);
+      if (idx < 0) {
+        fprintf(stderr, "Unknown copy slot: %s\n", opts->optionals[i].key);
+        goto cleanup;
+      }
+      const char *opt_path = opts->optionals[i].val;
+      int added = dp_copies_add_files(copies, &opt_path, 1, opts->optionals[i].key,
+                                      copies->remember && store_path != NULL, note, sizeof note);
+      if (added == 0 && !opts->show_setup) {
+        fprintf(stderr, "%s\n", note[0] ? note : "failed to attach optional copy");
+        goto cleanup;
+      }
+    }
+
+    if (opts->pos_copy_count > 0) {
+      char note[256];
+      const char *pref = opts->pos_copy_count == 1 ? main_slot : NULL;
+      int added = dp_copies_add_files(copies, opts->pos_copies, opts->pos_copy_count, pref,
+                                      copies->remember && store_path != NULL, note, sizeof note);
+      if (added == 0 && !opts->show_setup) {
+        fprintf(stderr, "%s\n", note[0] ? note : "failed to verify copy");
+        goto cleanup;
+      }
     }
   }
 
-  int need_setup = show_setup || (!dp_copies_ready(&copies) && !headless);
-  if (!need_setup && !dp_copies_ready(&copies)) {
-    for (uint32_t i = 0; i < copies.slot_count; i++) {
-      if (copies.slots[i].required && !copies.slots[i].ready) {
-        if (copies.slots[i].status[0]) fprintf(stderr, "%s\n", copies.slots[i].status);
-        else fprintf(stderr, "Missing required copy: %s\n", copies.slots[i].label);
+  if (use_profile) dp_profile_apply_extras(profile, copies);
+
+  if (sync_game) {
+    for (uint32_t i = 0u; i < sync_game->extra_count && i < copies->extra_count; i++) {
+      if (dp_copies_extra_available(copies, i)) {
+        (void)dp_copies_set_extra(copies, sync_game->extras[i].id, sync_game->extras[i].enabled, err, sizeof err);
+      }
+    }
+  }
+
+  for (int i = 0; i < opts->extra_count; i++) {
+    int enabled = atoi(opts->extras[i].val) != 0;
+    if (!dp_copies_set_extra(copies, opts->extras[i].key, enabled, err, sizeof err)) {
+      fprintf(stderr, "%s\n", err);
+      goto cleanup;
+    }
+  }
+
+  int need_setup = opts->show_setup || (!dp_copies_ready(copies) && !opts->headless);
+  if (!need_setup && !dp_copies_ready(copies)) {
+    for (uint32_t i = 0; i < copies->slot_count; i++) {
+      if (copies->slots[i].required && !copies->slots[i].ready) {
+        if (copies->slots[i].status[0]) fprintf(stderr, "%s\n", copies->slots[i].status);
+        else fprintf(stderr, "Missing required copy: %s\n", copies->slots[i].label);
       }
     }
     char disabled[256];
-    dp_copies_disabled_extras_summary(&copies, NULL, disabled, sizeof disabled);
+    dp_copies_disabled_extras_summary(copies, NULL, disabled, sizeof disabled);
     if (disabled[0]) fprintf(stderr, "Extras off without optional copy: %s\n", disabled);
-    dp_loader_close(&mod);
-    return 1;
+    goto cleanup;
   }
 
   int is_gba = info->console_id && strcmp(info->console_id, "gba") == 0;
   double effective_sound_rate = info->sound_rate;
   if (is_gba) {
-    if (dump_sound_path) {
+    if (opts->dump_sound_path) {
       api->sound_set_rate(65536, 1);
       effective_sound_rate = 65536.0;
     } else {
@@ -515,70 +440,73 @@ int main(int argc, char **argv) {
   }
 
   dp_host_config hcfg;
-  memset(&hcfg, 0, sizeof hcfg);
-  hcfg.title = info->title && info->title[0] ? info->title : "Dreamports";
-  hcfg.screen_width = need_setup ? DP_SETUP_WIDTH : (info->screen_width > 0 ? info->screen_width : 240);
-  hcfg.screen_height = need_setup ? DP_SETUP_HEIGHT : (info->screen_height > 0 ? info->screen_height : 160);
-  hcfg.window_scale = need_setup ? 1 : window_scale;
-  hcfg.integer_scale = integer_scale;
-  hcfg.sound_rate = effective_sound_rate > 0.0 ? effective_sound_rate : 48000.0;
-  hcfg.headless = headless;
-  hcfg.has_touch = info->has_touch;
-  if (info->console_id && strcmp(info->console_id, "nds") == 0) {
-    hcfg.touch_x = 0;
-    hcfg.touch_y = 192;
-    hcfg.touch_w = 256;
-    hcfg.touch_h = 192;
-  }
-  hcfg.buttons = info->buttons;
-  hcfg.button_count = info->button_count;
+  fill_game_host_config(info, opts, effective_sound_rate, need_setup, &hcfg);
 
-  dp_host *host = dp_host_open(&hcfg, err, sizeof err);
-  if (!host) {
-    fprintf(stderr, "%s\n", err);
-    dp_loader_close(&mod);
-    return 1;
+  if (!*host_inout) {
+    *host_inout = dp_host_open(&hcfg, err, sizeof err);
+    if (!*host_inout) {
+      fprintf(stderr, "%s\n", err);
+      goto cleanup;
+    }
+    dp_host_set_volume(*host_inout, opts->volume);
+    dp_host_set_muted(*host_inout, opts->muted);
+    owns_host = 1;
+  } else {
+    if (!dp_host_reconfigure(*host_inout, &hcfg, err, sizeof err)) {
+      fprintf(stderr, "%s\n", err);
+      goto cleanup;
+    }
   }
-  dp_host_set_volume(host, volume);
-  dp_host_set_muted(host, muted);
+  host = *host_inout;
 
   if (need_setup) {
+    FILE *setup_dump = opts->dump_setup_path ? fopen(opts->dump_setup_path, "wb") : NULL;
+    size_t setup_pos = 0u;
     int extras_dirty = 0;
-    int setup_res = run_setup_screen(host, &copies, drop_paths, drop_count, ui_keys_script, dump_setup_path, &extras_dirty);
+    int setup_closed = 0;
+    int setup_res = run_setup_screen(
+      host, copies, opts->drop_paths, opts->drop_count, opts->ui_keys_script,
+      &setup_pos, setup_dump, &extras_dirty, &setup_closed
+    );
+    if (setup_dump) fclose(setup_dump);
     if (use_profile && extras_dirty) {
-      dp_profile_capture_extras(&profile, &copies);
-      (void)dp_profile_save_settings(&profile, err, sizeof err);
+      dp_profile_capture_extras(profile, copies);
+      (void)dp_profile_save_settings(profile, err, sizeof err);
     }
+    if (setup_closed && out_window_closed) *out_window_closed = 1;
     if (setup_res <= 0) {
-      dp_host_close(host);
-      dp_loader_close(&mod);
-      return setup_res == 0 ? 0 : 1;
+      exit_code = setup_res == 0 ? 0 : 1;
+      goto cleanup;
+    }
+    fill_game_host_config(info, opts, effective_sound_rate, 0, &hcfg);
+    if (!dp_host_reconfigure(host, &hcfg, err, sizeof err)) {
+      fprintf(stderr, "%s\n", err);
+      goto cleanup;
     }
   }
 
-  char disabled_summary[256];
-  dp_copies_disabled_extras_summary(&copies, NULL, disabled_summary, sizeof disabled_summary);
-  if (disabled_summary[0]) {
-    fprintf(stderr, "Extras off without optional copy: %s\n", disabled_summary);
+  if (!catalog_mode) {
+    char disabled_summary[256];
+    dp_copies_disabled_extras_summary(copies, NULL, disabled_summary, sizeof disabled_summary);
+    if (disabled_summary[0]) {
+      fprintf(stderr, "Extras off without optional copy: %s\n", disabled_summary);
+    }
   }
 
-  const char *main_ready_path = copies.slot_count && copies.slots[0].path[0] ? copies.slots[0].path : NULL;
+  const char *main_ready_path = copies->slot_count && copies->slots[0].path[0] ? copies->slots[0].path : NULL;
+  const char *save_path = opts->save_path;
   char default_save[4096];
   if (!save_path) {
     if (use_profile) {
-      if (!dp_profile_save_path(&profile, info->game_id, default_save, sizeof default_save)) {
+      if (!dp_profile_save_path(profile, info->game_id, default_save, sizeof default_save)) {
         fprintf(stderr, "save path too long\n");
-        dp_host_close(host);
-        dp_loader_close(&mod);
-        return 1;
+        goto cleanup;
       }
     } else {
-      const char *save_base = dump_path ? dump_path : (main_ready_path ? main_ready_path : module_path);
+      const char *save_base = opts->dump_path ? opts->dump_path : (main_ready_path ? main_ready_path : module_path);
       if (snprintf(default_save, sizeof default_save, "%s.sav", save_base) >= (int)sizeof default_save) {
         fprintf(stderr, "save path too long\n");
-        dp_host_close(host);
-        dp_loader_close(&mod);
-        return 1;
+        goto cleanup;
       }
     }
     save_path = default_save;
@@ -588,44 +516,38 @@ int main(int argc, char **argv) {
   dp_save_guard_init(&save_guard, save_path);
   if (!api->set_save_path(save_path)) {
     fprintf(stderr, "%s\n", api->last_error() ? api->last_error() : "bad save path");
-    dp_host_close(host);
-    dp_loader_close(&mod);
-    return 1;
+    goto cleanup;
   }
   api->set_save_notify(dp_save_guard_on_write, &save_guard);
 
-  if (!dp_copies_apply_to_module(&copies, api, err, sizeof err)) {
+  if (!dp_copies_apply_to_module(copies, api, err, sizeof err)) {
     fprintf(stderr, "%s\n", err);
-    dp_host_close(host);
-    dp_loader_close(&mod);
-    return 1;
+    goto cleanup;
   }
 
   if (!dp_save_guard_check_external(&save_guard, err, sizeof err)) {
     fprintf(stderr, "%s\n", err);
-    dp_host_close(host);
-    dp_loader_close(&mod);
-    return 1;
+    goto cleanup;
   }
-  api->set_start_point(start_point);
+  api->set_start_point(opts->start_point);
   if (!api->start() || api->stopped()) {
     fprintf(stderr, "%s\n", api->last_error() ? api->last_error() : "game start failed");
-    dp_host_close(host);
-    dp_loader_close(&mod);
-    return 1;
+    goto cleanup;
   }
 
-  FILE *buttons_file = buttons_path ? fopen(buttons_path, "r") : NULL;
-  FILE *dump_file = dump_path ? fopen(dump_path, "wb") : NULL;
-  FILE *sound_file = dump_sound_path ? fopen(dump_sound_path, "wb") : NULL;
-  if ((buttons_path && !buttons_file) || (dump_path && !dump_file) || (dump_sound_path && !sound_file)) {
+  FILE *buttons_file = opts->buttons_path ? fopen(opts->buttons_path, "r") : NULL;
+  FILE *owned_dump = (!game_dump_file && opts->dump_path) ? fopen(opts->dump_path, "wb") : NULL;
+  FILE *owned_sound = (!game_sound_file && opts->dump_sound_path) ? fopen(opts->dump_sound_path, "wb") : NULL;
+  FILE *dump_out = game_dump_file ? game_dump_file : owned_dump;
+  FILE *sound_out = game_sound_file ? game_sound_file : owned_sound;
+  if ((opts->buttons_path && !buttons_file) ||
+      (!game_dump_file && opts->dump_path && !owned_dump) ||
+      (!game_sound_file && opts->dump_sound_path && !owned_sound)) {
     fprintf(stderr, "can't open launcher I/O file\n");
     if (buttons_file) fclose(buttons_file);
-    if (dump_file) fclose(dump_file);
-    if (sound_file) fclose(sound_file);
-    dp_host_close(host);
-    dp_loader_close(&mod);
-    return 1;
+    if (owned_dump) fclose(owned_dump);
+    if (owned_sound) fclose(owned_sound);
+    goto cleanup;
   }
 
   button_line cur_btn, nxt_btn;
@@ -640,15 +562,21 @@ int main(int argc, char **argv) {
   float *right = NULL;
   int sample_room = 0;
   long long frame_no = 0;
-  int exit_code = 0;
+  exit_code = 0;
   uint64_t next_frame_at = dp_host_now_ns();
 
-  while (max_frames < 0 || frame_no < max_frames) {
+  while (opts->max_frames < 0 || frame_no < opts->max_frames) {
     if (buttons_file && !has_btn) break;
 
     dp_host_events ev;
     dp_host_poll(host, &ev);
-    if (ev.quit) break;
+    if (ev.quit) {
+      if (out_window_closed) *out_window_closed = 1;
+      break;
+    }
+    if (ev.escape_pressed) {
+      break;
+    }
 
     dp_input step_in = ev.input;
     if (buttons_file) {
@@ -686,7 +614,7 @@ int main(int argc, char **argv) {
       exit_code = 1;
       break;
     }
-    if (dump_file) write_frame_pixels(dump_file, &frame);
+    if (dump_out) write_frame_pixels(dump_out, &frame);
 
     int count = (int)(floor_of((double)(frame_no + 1) * samples_per_frame) - floor_of((double)frame_no * samples_per_frame));
     if (count > sample_room) {
@@ -710,10 +638,10 @@ int main(int argc, char **argv) {
       exit_code = 1;
       break;
     }
-    if (sound_file) write_sound_samples(sound_file, left, right, count);
+    if (sound_out) write_sound_samples(sound_out, left, right, count);
 
     frame_no++;
-    if (!headless) {
+    if (!opts->headless) {
       next_frame_at += frame_ns;
       uint64_t now = dp_host_now_ns();
       if (next_frame_at > now) {
@@ -727,18 +655,458 @@ int main(int argc, char **argv) {
   free(left);
   free(right);
   if (buttons_file) fclose(buttons_file);
-  if (dump_file) fclose(dump_file);
-  if (sound_file) fclose(sound_file);
+  if (owned_dump) fclose(owned_dump);
+  if (owned_sound) fclose(owned_sound);
 
   if (exit_code == 0 && api->last_error()) {
     fprintf(stderr, "%s\n", api->last_error());
     exit_code = 1;
   }
-  if (exit_code == 0 && (headless || max_frames >= 0)) {
+  if (print_summary && exit_code == 0 && (opts->headless || opts->max_frames >= 0)) {
     printf("frames=%lld saves=%u failed=%u\n", frame_no, (unsigned)api->saves_written(), (unsigned)api->saves_failed());
   }
 
-  dp_host_close(host);
+cleanup:
+  if (sync_game) dp_catalog_sync_game_from_copies(sync_game, copies, use_profile ? profile : NULL);
+  free(copies);
   dp_loader_close(&mod);
+  if (host) dp_host_clear_audio(host);
+  if (owns_host && host) {
+    dp_host_close(host);
+    *host_inout = NULL;
+  }
   return exit_code;
+}
+
+static void catalog_host_config(const launcher_opts *opts, dp_host_config *out) {
+  memset(out, 0, sizeof *out);
+  out->title = "Dreamports";
+  out->screen_width = DP_CATALOG_WIDTH;
+  out->screen_height = DP_CATALOG_HEIGHT;
+  out->window_scale = 1;
+  out->integer_scale = opts->integer_scale;
+  out->sound_rate = 48000.0;
+  out->headless = opts->headless;
+}
+
+static int run_catalog_game_setup(
+  dp_host *host,
+  dp_catalog_game *game,
+  dp_profile *profile,
+  int use_profile,
+  const char *store_path,
+  const launcher_opts *opts,
+  size_t *io_script_pos,
+  FILE *setup_dump_file,
+  int *out_window_closed
+) {
+  dp_loaded_module mod;
+  char err[512];
+  if (!dp_loader_open(game->module_path, &mod, err, sizeof err)) {
+    fprintf(stderr, "%s\n", err);
+    return -1;
+  }
+  const dp_module_info *info = mod.api->info();
+  dp_copies_state *copies = (dp_copies_state *)calloc(1u, sizeof *copies);
+  if (!copies) {
+    dp_loader_close(&mod);
+    return -1;
+  }
+  dp_copies_init(copies, info, store_path);
+  copies->remember = opts->remember_opt;
+  (void)dp_copies_load_remembered(copies, err, sizeof err);
+  if (use_profile) dp_profile_apply_extras(profile, copies);
+
+  dp_host_config scfg;
+  fill_game_host_config(info, opts, 48000.0, 1, &scfg);
+  if (!dp_host_reconfigure(host, &scfg, err, sizeof err)) {
+    free(copies);
+    dp_loader_close(&mod);
+    return -1;
+  }
+
+  int extras_dirty = 0;
+  int setup_res = run_setup_screen(
+    host, copies, opts->drop_paths, opts->drop_count, opts->ui_keys_script,
+    io_script_pos, setup_dump_file, &extras_dirty, out_window_closed
+  );
+  if (use_profile && extras_dirty) {
+    dp_profile_capture_extras(profile, copies);
+    (void)dp_profile_save_settings(profile, err, sizeof err);
+  }
+  dp_catalog_sync_game_from_copies(game, copies, use_profile ? profile : NULL);
+  free(copies);
+  dp_loader_close(&mod);
+  return setup_res;
+}
+
+static int launch_catalog_game(
+  dp_host *host,
+  dp_catalog_game *game,
+  dp_profile *profile,
+  int use_profile,
+  const char *store_path,
+  const launcher_opts *opts,
+  FILE *game_dump_file,
+  FILE *game_sound_file,
+  int *out_window_closed
+) {
+  launcher_opts play_opts = *opts;
+  play_opts.show_setup = 0;
+  return run_game_module(
+    game->module_path, &play_opts, profile, use_profile, store_path,
+    game, &host, game_dump_file, game_sound_file, 0, 1, out_window_closed
+  );
+}
+
+static void dir_from_argv0(const char *argv0, char *out, size_t out_size) {
+  if (!out || out_size == 0u) return;
+  out[0] = '\0';
+  if (!argv0) return;
+  const char *s1 = strrchr(argv0, '/');
+  const char *s2 = strrchr(argv0, '\\');
+  const char *sep = (!s1 || (s2 && s2 > s1)) ? s2 : s1;
+  if (!sep) return;
+  size_t len = (size_t)(sep - argv0);
+  if (len == 0u) len = 1u;
+  if (len >= out_size) len = out_size - 1u;
+  memcpy(out, argv0, len);
+  out[len] = '\0';
+}
+
+static int run_catalog_mode(
+  const char *argv0,
+  const launcher_opts *opts,
+  dp_profile *profile,
+  int use_profile,
+  const char *store_path
+) {
+  char default_dir_buf[2][4096];
+  const char *default_dirs[2];
+  int default_count = 0;
+
+  const char *const *scan_dirs = opts->modules_dirs;
+  int scan_count = opts->modules_dir_count;
+  if (scan_count == 0) {
+    if (use_profile &&
+        snprintf(default_dir_buf[default_count], sizeof default_dir_buf[0], "%s/modules", profile->dir) <
+          (int)sizeof default_dir_buf[0]) {
+      default_dirs[default_count] = default_dir_buf[default_count];
+      default_count++;
+    }
+    char exe_dir[4096];
+    dir_from_argv0(argv0, exe_dir, sizeof exe_dir);
+    if (exe_dir[0]) {
+      if (snprintf(default_dir_buf[default_count], sizeof default_dir_buf[0], "%s/modules", exe_dir) <
+            (int)sizeof default_dir_buf[0]) {
+        default_dirs[default_count] = default_dir_buf[default_count];
+        default_count++;
+      }
+    } else if (default_count < 2) {
+      snprintf(default_dir_buf[default_count], sizeof default_dir_buf[0], "modules");
+      default_dirs[default_count] = default_dir_buf[default_count];
+      default_count++;
+    }
+    scan_dirs = default_dirs;
+    scan_count = default_count;
+  }
+
+  dp_catalog cat;
+  dp_catalog_init(&cat);
+  dp_catalog_scan_dirs(&cat, scan_dirs, scan_count, opts->entries_dir, use_profile ? profile : NULL, store_path);
+
+  dp_host_config hcfg;
+  catalog_host_config(opts, &hcfg);
+  char err[512];
+  dp_host *host = dp_host_open(&hcfg, err, sizeof err);
+  if (!host) {
+    fprintf(stderr, "%s\n", err);
+    dp_catalog_free(&cat);
+    return 1;
+  }
+  dp_host_set_volume(host, opts->volume);
+  dp_host_set_muted(host, opts->muted);
+
+  dp_catalog_ui *ui = (dp_catalog_ui *)malloc(sizeof *ui);
+  if (!ui) {
+    dp_host_close(host);
+    dp_catalog_free(&cat);
+    return 1;
+  }
+  dp_catalog_ui_init(ui, &cat);
+  if (cat.warning_count > 0u) {
+    dp_catalog_ui_set_note(ui, cat.warnings[0], 1);
+  }
+
+  FILE *cat_dump = opts->dump_catalog_path ? fopen(opts->dump_catalog_path, "wb") : NULL;
+  FILE *setup_dump = opts->dump_setup_path ? fopen(opts->dump_setup_path, "wb") : NULL;
+  FILE *game_dump = opts->dump_path ? fopen(opts->dump_path, "wb") : NULL;
+  FILE *game_sound = opts->dump_sound_path ? fopen(opts->dump_sound_path, "wb") : NULL;
+  if ((opts->dump_catalog_path && !cat_dump) ||
+      (opts->dump_setup_path && !setup_dump) ||
+      (opts->dump_path && !game_dump) ||
+      (opts->dump_sound_path && !game_sound)) {
+    fprintf(stderr, "can't open launcher output file\n");
+    if (cat_dump) fclose(cat_dump);
+    if (setup_dump) fclose(setup_dump);
+    if (game_dump) fclose(game_dump);
+    if (game_sound) fclose(game_sound);
+    free(ui);
+    dp_host_close(host);
+    dp_catalog_free(&cat);
+    return 1;
+  }
+
+  size_t script_pos = 0u;
+  size_t script_len = opts->ui_keys_script ? strlen(opts->ui_keys_script) : 0u;
+  int exit_code = 0;
+
+  for (;;) {
+    dp_host_events ev;
+    dp_host_poll(host, &ev);
+    if (ev.quit) break;
+
+    uint32_t keys = ev.ui_keys;
+    if (script_len > 0u) {
+      if (script_pos < script_len) keys |= parse_script_key(opts->ui_keys_script[script_pos++]);
+      else break;
+    }
+
+    int game_idx = -1;
+    int act = dp_catalog_ui_step_input(
+      ui, &cat, use_profile ? profile : NULL, keys,
+      ev.mouse_x, ev.mouse_y, ev.mouse_clicked, &game_idx
+    );
+
+    dp_frame frame;
+    dp_catalog_ui_render(ui, &cat, &frame);
+    if (!dp_host_present(host, &frame)) {
+      exit_code = 1;
+      break;
+    }
+    if (cat_dump) write_frame_pixels(cat_dump, &frame);
+
+    if (act == DP_CATALOG_ACT_QUIT) break;
+
+    if ((act == DP_CATALOG_ACT_COPIES || act == DP_CATALOG_ACT_SETUP_TO_PLAY) &&
+        game_idx >= 0 && (uint32_t)game_idx < cat.count) {
+      int closed = 0;
+      int sres = run_catalog_game_setup(
+        host, &cat.games[game_idx], profile, use_profile, store_path, opts,
+        &script_pos, setup_dump, &closed
+      );
+      if (closed || sres < 0) {
+        if (sres < 0) exit_code = 1;
+        break;
+      }
+      int should_play = (act == DP_CATALOG_ACT_SETUP_TO_PLAY && sres > 0 && cat.games[game_idx].copies_ready);
+      if (should_play) {
+        int rc = launch_catalog_game(
+          host, &cat.games[game_idx], profile, use_profile, store_path, opts,
+          game_dump, game_sound, &closed
+        );
+        if (rc != 0) exit_code = rc;
+        if (closed || rc != 0) break;
+      }
+      if (!dp_host_reconfigure(host, &hcfg, err, sizeof err)) {
+        fprintf(stderr, "%s\n", err);
+        exit_code = 1;
+        break;
+      }
+      continue;
+    }
+
+    if (act == DP_CATALOG_ACT_PLAY && game_idx >= 0 && (uint32_t)game_idx < cat.count) {
+      int closed = 0;
+      int rc = launch_catalog_game(
+        host, &cat.games[game_idx], profile, use_profile, store_path, opts,
+        game_dump, game_sound, &closed
+      );
+      if (rc != 0) {
+        exit_code = rc;
+        break;
+      }
+      if (closed) break;
+      if (!dp_host_reconfigure(host, &hcfg, err, sizeof err)) {
+        fprintf(stderr, "%s\n", err);
+        exit_code = 1;
+        break;
+      }
+      continue;
+    }
+
+    if (!opts->ui_keys_script) dp_host_delay_ns(16000000ULL);
+  }
+
+  if (cat_dump) fclose(cat_dump);
+  if (setup_dump) fclose(setup_dump);
+  if (game_dump) fclose(game_dump);
+  if (game_sound) fclose(game_sound);
+  free(ui);
+  dp_host_close(host);
+  dp_catalog_free(&cat);
+  return exit_code;
+}
+
+int main(int argc, char **argv) {
+  for (int i = 1; i < argc; i++) {
+    if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
+      usage(argv[0]);
+      return 0;
+    }
+  }
+
+  launcher_opts opts;
+  memset(&opts, 0, sizeof opts);
+  opts.start_point = "";
+  opts.remember_opt = 1;
+  opts.volume = 1.0f;
+  opts.max_frames = -1;
+
+  for (int i = 1; i < argc; i++) {
+    if (strcmp(argv[i], "--profile") == 0 && i + 1 < argc) {
+      opts.profile_arg = argv[++i];
+    } else if (strcmp(argv[i], "--modules-dir") == 0 && i + 1 < argc) {
+      if (opts.modules_dir_count >= MAX_MODULE_DIRS) {
+        fprintf(stderr, "too many --modules-dir arguments\n");
+        return 2;
+      }
+      opts.modules_dirs[opts.modules_dir_count++] = argv[++i];
+    } else if (strcmp(argv[i], "--entries-dir") == 0 && i + 1 < argc) {
+      opts.entries_dir = argv[++i];
+    } else if (strcmp(argv[i], "--dump-catalog") == 0 && i + 1 < argc) {
+      opts.dump_catalog_path = argv[++i];
+    } else if (strcmp(argv[i], "--save") == 0 && i + 1 < argc) {
+      opts.save_path = argv[++i];
+    } else if (strcmp(argv[i], "--start-point") == 0 && i + 1 < argc) {
+      opts.start_point = argv[++i];
+    } else if (strcmp(argv[i], "--copies-store") == 0 && i + 1 < argc) {
+      opts.copies_store_arg = argv[++i];
+    } else if (strcmp(argv[i], "--setup") == 0) {
+      opts.show_setup = 1;
+    } else if (strcmp(argv[i], "--remember") == 0) {
+      opts.remember_opt = 1;
+    } else if (strcmp(argv[i], "--no-remember") == 0) {
+      opts.remember_opt = 0;
+    } else if (strcmp(argv[i], "--forget-copies") == 0) {
+      opts.forget_copies = 1;
+    } else if (strcmp(argv[i], "--drop") == 0 && i + 1 < argc) {
+      if (opts.drop_count >= MAX_DROPS) {
+        fprintf(stderr, "too many --drop arguments\n");
+        return 2;
+      }
+      opts.drop_paths[opts.drop_count++] = argv[++i];
+    } else if (strcmp(argv[i], "--ui-keys") == 0 && i + 1 < argc) {
+      opts.ui_keys_script = argv[++i];
+    } else if (strcmp(argv[i], "--dump-setup") == 0 && i + 1 < argc) {
+      opts.dump_setup_path = argv[++i];
+    } else if (strcmp(argv[i], "--optional") == 0 && i + 1 < argc) {
+      if (opts.optional_count >= MAX_OPTIONALS || !parse_kv(argv[++i], &opts.optionals[opts.optional_count])) {
+        fprintf(stderr, "invalid --optional argument\n");
+        return 2;
+      }
+      opts.optional_count++;
+    } else if (strcmp(argv[i], "--extra") == 0 && i + 1 < argc) {
+      if (opts.extra_count >= MAX_EXTRAS || !parse_kv(argv[++i], &opts.extras[opts.extra_count])) {
+        fprintf(stderr, "invalid --extra argument\n");
+        return 2;
+      }
+      opts.extra_count++;
+    } else if (strcmp(argv[i], "--scale") == 0 && i + 1 < argc) {
+      opts.window_scale = atoi(argv[++i]);
+      if (opts.window_scale <= 0 || opts.window_scale > 16) {
+        fprintf(stderr, "invalid --scale value\n");
+        return 2;
+      }
+      opts.scale_set = 1;
+    } else if (strcmp(argv[i], "--integer-scale") == 0) {
+      opts.integer_scale = 1;
+      opts.int_scale_set = 1;
+    } else if (strcmp(argv[i], "--volume") == 0 && i + 1 < argc) {
+      char *end = NULL;
+      opts.volume = strtof(argv[++i], &end);
+      if (!end || *end != '\0' || !isfinite(opts.volume) || opts.volume < 0.0f || opts.volume > 2.0f) {
+        fprintf(stderr, "invalid --volume value (expected 0.0 to 2.0)\n");
+        return 2;
+      }
+      opts.volume_set = 1;
+    } else if (strcmp(argv[i], "--mute") == 0) {
+      opts.muted = 1;
+      opts.mute_set = 1;
+    } else if (strcmp(argv[i], "--headless") == 0) {
+      opts.headless = 1;
+    } else if (strcmp(argv[i], "--frames") == 0 && i + 1 < argc) {
+      opts.max_frames = atoll(argv[++i]);
+      if (opts.max_frames < 0) {
+        fprintf(stderr, "invalid --frames count\n");
+        return 2;
+      }
+    } else if (strcmp(argv[i], "--buttons") == 0 && i + 1 < argc) {
+      opts.buttons_path = argv[++i];
+    } else if (strcmp(argv[i], "--dump") == 0 && i + 1 < argc) {
+      opts.dump_path = argv[++i];
+    } else if (strcmp(argv[i], "--dump-sound") == 0 && i + 1 < argc) {
+      opts.dump_sound_path = argv[++i];
+    } else if (argv[i][0] != '-') {
+      if (!opts.module_path) {
+        opts.module_path = argv[i];
+      } else {
+        if (opts.pos_copy_count >= MAX_POS_COPIES) {
+          fprintf(stderr, "too many positional copy files\n");
+          return 2;
+        }
+        opts.pos_copies[opts.pos_copy_count++] = argv[i];
+      }
+    } else {
+      fprintf(stderr, "unknown or incomplete option: %s\n", argv[i]);
+      usage(argv[0]);
+      return 2;
+    }
+  }
+
+  const char *env_profile = getenv("DREAMPORTS_PROFILE");
+  int use_profile = (opts.profile_arg && opts.profile_arg[0]) || (env_profile && env_profile[0]) || (!opts.headless);
+  dp_profile profile;
+  memset(&profile, 0, sizeof profile);
+  char err[512];
+  if (use_profile) {
+    char pdir[DP_PROFILE_PATH_MAX];
+    if (!dp_profile_resolve_dir(opts.profile_arg, pdir, sizeof pdir) ||
+        !dp_profile_init(&profile, pdir, 1, err, sizeof err) ||
+        !dp_profile_load_settings(&profile, err, sizeof err)) {
+      fprintf(stderr, "%s\n", err[0] ? err : "failed to initialize profile");
+      return 1;
+    }
+    char legacy_copies[DP_COPIES_PATH_MAX];
+    if (dp_copies_store_default_path(legacy_copies, sizeof legacy_copies)) {
+      (void)dp_profile_migrate_legacy_copies(&profile, legacy_copies, err, sizeof err);
+    }
+    FILE *schk = fopen(profile.settings_path, "rb");
+    if (schk) {
+      fclose(schk);
+    } else {
+      (void)dp_profile_save_settings(&profile, err, sizeof err);
+    }
+    if (!opts.volume_set) opts.volume = profile.settings.volume;
+    if (!opts.mute_set) opts.muted = profile.settings.muted;
+    if (!opts.scale_set) opts.window_scale = profile.settings.window_scale;
+    if (!opts.int_scale_set) opts.integer_scale = profile.settings.integer_scale;
+  }
+
+  const char *store_path = NULL;
+  if (opts.copies_store_arg) {
+    store_path = opts.copies_store_arg;
+  } else if (use_profile) {
+    store_path = profile.copies_path;
+  }
+
+  if (!opts.module_path) {
+    return run_catalog_mode(argv[0], &opts, &profile, use_profile, store_path);
+  }
+
+  dp_host *host = NULL;
+  return run_game_module(
+    opts.module_path, &opts, &profile, use_profile, store_path,
+    NULL, &host, NULL, NULL, 1, 0, NULL
+  );
 }
