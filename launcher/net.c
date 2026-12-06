@@ -1009,7 +1009,8 @@ static size_t curl_write_cb(void *ptr, size_t size, size_t nmemb, void *userdata
 static size_t curl_header_cb(char *buffer, size_t size, size_t nitems, void *userdata) {
   curl_loc_ctx *lctx = (curl_loc_ctx *)userdata;
   size_t total = size * nitems;
-  if (lctx && lctx->out && lctx->cap > 0u && total > 9u && eq_nocase_n(buffer, "location:", 9u)) {
+  if (lctx && lctx->out && lctx->cap > 0u && total > 9u &&
+      find_nocase_substr(buffer, total, "location:") == buffer) {
     const char *v = buffer + 9;
     const char *e = buffer + total;
     while (v < e && (*v == ' ' || *v == '\t')) v++;
