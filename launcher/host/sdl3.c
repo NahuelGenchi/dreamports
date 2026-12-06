@@ -5,6 +5,9 @@
  * SPDX-License-Identifier: MIT
  */
 
+#ifndef SDL_MAIN_HANDLED
+#define SDL_MAIN_HANDLED
+#endif
 #include "host.h"
 
 #include <SDL3/SDL.h>

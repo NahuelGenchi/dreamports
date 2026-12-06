@@ -206,7 +206,7 @@ void game_sound(float *left, float *right, int count) {
       '--toggle', 'boost=1',
     ], { encoding: 'utf8' });
     assert.equal(inspect.status, 0, inspect.stderr);
-    const lines = inspect.stdout.trim().split('\n');
+    const lines = inspect.stdout.trim().split(/\r?\n/);
     assert.ok(lines.includes('abi=1'));
     assert.ok(lines.includes('build_way=direct'));
     assert.ok(lines.includes('copy=main:1:0:1:0123456789abcdef0123456789abcdef01234567'));
@@ -1120,8 +1120,8 @@ test('light and dark theme resolves system preference, updates UI screens, persi
   mkdirSync(work, { recursive: true });
   try {
     const testTheme = join(work, process.platform === 'win32' ? 'test_theme.exe' : 'test_theme');
-    const dlLibs = process.platform === 'linux' ? ['-ldl', '-lm'] : (process.platform === 'darwin' ? ['-lm'] : []);
-    const libs = [...dlLibs, ...(process.platform === 'win32' ? ['-lbcrypt'] : [])];
+    const dlLibs = process.platform === 'linux' ? ['-ldl'] : [];
+    const libs = [...dlLibs, '-lm', ...(process.platform === 'win32' ? ['-lbcrypt'] : [])];
     runCompile([
       '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
       '-I', LAUNCHER_DIR,
