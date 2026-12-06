@@ -1,6 +1,6 @@
 /*
  * Interactive pixel-font Controls remapping screen for the Dreamports native
- * launcher. Renders directly to 640x400 RGBA pixels with zero SDL3 dependencies.
+ * launcher. Renders at native window resolution (defaulting to 640x400) with zero SDL3 dependencies.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -12,6 +12,7 @@
 #include "module.h"
 #include "setup_ui.h"
 #include "theme.h"
+#include "ui_draw.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -28,6 +29,11 @@ typedef enum dp_controls_action {
 
 typedef struct dp_controls_ui {
   uint32_t pixels[DP_CONTROLS_WIDTH * DP_CONTROLS_HEIGHT];
+  int vp_w;
+  int vp_h;
+  uint32_t *dyn_pixels;
+  int dyn_cap;
+  dp_ui_bg_cache bg_cache;
   int focus_row;
   int focus_col;
   int scroll_top;
@@ -35,6 +41,8 @@ typedef struct dp_controls_ui {
   int dirty;
   int prev_mouse_x;
   int prev_mouse_y;
+  int hover_x;
+  int hover_y;
   char note[256];
   int note_is_error;
   dp_theme_pref theme_pref;
@@ -43,6 +51,15 @@ typedef struct dp_controls_ui {
 
 /** Initializes controls remapping UI state for `cc`. */
 void dp_controls_ui_init(dp_controls_ui *ui, const dp_console_controls *cc);
+
+/** Frees any dynamic native-resolution framebuffer and cached background allocated on `ui`. */
+void dp_controls_ui_free(dp_controls_ui *ui);
+
+/** Sets the native viewport size (in pixels) used for subsequent renders and hit-testing. */
+void dp_controls_ui_set_viewport(dp_controls_ui *ui, int w, int h);
+
+/** Scrolls visible controls rows by mouse wheel delta (`wheel_y > 0` scrolls up). */
+int dp_controls_ui_scroll_wheel(dp_controls_ui *ui, const dp_console_controls *cc, int wheel_y);
 
 /** Updates the active theme preference and resolved mode rendered on screen. */
 void dp_controls_ui_set_theme(dp_controls_ui *ui, dp_theme_pref pref, dp_theme_mode mode);

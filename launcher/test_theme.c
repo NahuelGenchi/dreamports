@@ -179,16 +179,16 @@ static void test_ui_screens_render_and_toggle(void) {
   dp_setup_ui_init(setup_ui, &copies);
   dp_setup_ui_set_theme(setup_ui, DP_THEME_LIGHT, DP_THEME_MODE_LIGHT);
   dp_setup_ui_render(setup_ui, &copies, 0, &f_light);
-  CHECK(f_light.pixels[0] == light->page, "setup light background");
+  CHECK(f_light.pixels[f_light.width * f_light.height - 1] == light->page, "setup light background");
 
   dp_setup_ui_set_theme(setup_ui, DP_THEME_DARK, DP_THEME_MODE_DARK);
   dp_setup_ui_render(setup_ui, &copies, 0, &f_dark);
-  CHECK(f_dark.pixels[0] == dark->page, "setup dark background");
+  CHECK(f_dark.pixels[f_dark.width * f_dark.height - 1] == dark->page, "setup dark background");
 
   int pick = -1;
   CHECK(dp_setup_ui_step_input(setup_ui, &copies, DP_UI_THEME, -1, -1, 0, &pick) == DP_SETUP_ACT_THEME,
         "setup DP_UI_THEME returns theme action");
-  CHECK(dp_setup_ui_step_input(setup_ui, &copies, 0u, 480, 24, 1, &pick) == DP_SETUP_ACT_THEME,
+  CHECK(dp_setup_ui_step_input(setup_ui, &copies, 0u, 520, 20, 1, &pick) == DP_SETUP_ACT_THEME,
         "setup click on Theme pill triggers theme action");
   free(setup_ui);
 
@@ -201,11 +201,11 @@ static void test_ui_screens_render_and_toggle(void) {
 
   dp_controls_ui_set_theme(ctrl_ui, DP_THEME_LIGHT, DP_THEME_MODE_LIGHT);
   dp_controls_ui_render(ctrl_ui, &cc, &f_light);
-  CHECK(f_light.pixels[0] == light->page, "controls light background");
+  CHECK(f_light.pixels[f_light.width * f_light.height - 1] == light->page, "controls light background");
 
   dp_controls_ui_set_theme(ctrl_ui, DP_THEME_DARK, DP_THEME_MODE_DARK);
   dp_controls_ui_render(ctrl_ui, &cc, &f_dark);
-  CHECK(f_dark.pixels[0] == dark->page, "controls dark background");
+  CHECK(f_dark.pixels[f_dark.width * f_dark.height - 1] == dark->page, "controls dark background");
 
   CHECK(dp_controls_ui_step_input(ctrl_ui, NULL, &cc, NULL, DP_UI_THEME, DP_KEY_M, DP_PAD_NONE, -1, -1, 0) ==
         DP_CONTROLS_ACT_THEME, "controls DP_UI_THEME returns theme action when idle");

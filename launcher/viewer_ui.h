@@ -1,6 +1,6 @@
 /*
  * Interactive pixel-font split-pane Asset Viewer UI for the Dreamports native
- * launcher. Renders directly to 640x400 RGBA pixels with zero SDL3 headers.
+ * launcher. Renders at native window resolution (defaulting to 640x400) with zero SDL3 headers.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -10,6 +10,7 @@
 
 #include "setup_ui.h"
 #include "theme.h"
+#include "ui_draw.h"
 #include "viewer.h"
 
 #ifdef __cplusplus
@@ -31,6 +32,11 @@ typedef enum dp_viewer_ui_action {
 
 typedef struct dp_viewer_ui {
   uint32_t pixels[DP_VIEWER_UI_WIDTH * DP_VIEWER_UI_HEIGHT];
+  int vp_w;
+  int vp_h;
+  uint32_t *dyn_pixels;
+  int dyn_cap;
+  dp_ui_bg_cache bg_cache;
   int part_idx;
   int part_scroll;
   int fact_scroll;
@@ -45,6 +51,8 @@ typedef struct dp_viewer_ui {
   uint32_t offset_page;
   int prev_mouse_x;
   int prev_mouse_y;
+  int hover_x;
+  int hover_y;
   char note[256];
   int note_is_error;
   dp_theme_pref theme_pref;
@@ -53,6 +61,12 @@ typedef struct dp_viewer_ui {
 
 /** Initializes Asset Viewer UI state cleanly. */
 void dp_viewer_ui_init(dp_viewer_ui *ui, const dp_viewer_doc *doc);
+
+/** Frees any dynamic native-resolution framebuffer and cached background allocated on `ui`. */
+void dp_viewer_ui_free(dp_viewer_ui *ui);
+
+/** Sets the native viewport size (in pixels) used for subsequent renders and hit-testing. */
+void dp_viewer_ui_set_viewport(dp_viewer_ui *ui, int w, int h);
 
 /** Updates the active theme preference and resolved mode rendered on screen. */
 void dp_viewer_ui_set_theme(dp_viewer_ui *ui, dp_theme_pref pref, dp_theme_mode mode);

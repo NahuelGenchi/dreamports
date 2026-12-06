@@ -1,7 +1,7 @@
 /*
  * Interactive pixel-font Get Games screen for downloading Ed25519-verified
  * Dreamport release modules without an account. Pure C11, MIT licensed,
- * zero SDL3 dependencies.
+ * renders at native window resolution (defaulting to 640x400), zero SDL3.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -12,6 +12,7 @@
 #include "downloads.h"
 #include "setup_ui.h"
 #include "theme.h"
+#include "ui_draw.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -30,8 +31,17 @@ typedef enum dp_downloads_action {
 
 typedef struct dp_downloads_ui {
   uint32_t pixels[DP_DOWNLOADS_UI_WIDTH * DP_DOWNLOADS_UI_HEIGHT];
+  int vp_w;
+  int vp_h;
+  uint32_t *dyn_pixels;
+  int dyn_cap;
+  dp_ui_bg_cache bg_cache;
   int selected;
   int scroll;
+  int focus_back;
+  int focus_refresh;
+  int hover_x;
+  int hover_y;
   char note[256];
   int note_is_error;
   dp_theme_pref theme_pref;
@@ -40,6 +50,15 @@ typedef struct dp_downloads_ui {
 
 /** Initializes Get Games screen state cleanly. */
 void dp_downloads_ui_init(dp_downloads_ui *ui);
+
+/** Frees any dynamic native-resolution framebuffer and cached background allocated on `ui`. */
+void dp_downloads_ui_free(dp_downloads_ui *ui);
+
+/** Sets the native viewport size (in pixels) used for subsequent renders and hit-testing. */
+void dp_downloads_ui_set_viewport(dp_downloads_ui *ui, int w, int h);
+
+/** Scrolls visible download rows by mouse wheel delta (`wheel_y > 0` scrolls up). */
+int dp_downloads_ui_scroll_wheel(dp_downloads_ui *ui, const dp_download_list *list, int wheel_y);
 
 /** Updates the active theme preference and resolved mode rendered on screen. */
 void dp_downloads_ui_set_theme(dp_downloads_ui *ui, dp_theme_pref pref, dp_theme_mode mode);

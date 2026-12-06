@@ -1,6 +1,6 @@
 /*
  * Interactive pixel-font copy setup screen for the Dreamports native launcher.
- * Renders directly to RGBA pixels with zero SDL3 dependencies.
+ * Renders at native window resolution (defaulting to 640x400) with zero SDL3 dependencies.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -10,6 +10,7 @@
 
 #include "copies.h"
 #include "theme.h"
+#include "ui_draw.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -39,7 +40,16 @@ typedef enum dp_setup_action {
 
 typedef struct dp_setup_ui {
   uint32_t pixels[DP_SETUP_WIDTH * DP_SETUP_HEIGHT];
+  int vp_w;
+  int vp_h;
+  uint32_t *dyn_pixels;
+  int dyn_cap;
+  dp_ui_bg_cache bg_cache;
   int focus;
+  int scroll_top;
+  int max_scroll;
+  int hover_x;
+  int hover_y;
   int item_count;
   dp_setup_rect items[96];
   char note[256];
@@ -51,6 +61,15 @@ typedef struct dp_setup_ui {
 
 /** Initializes copy setup screen state and sets initial focus cleanly. */
 void dp_setup_ui_init(dp_setup_ui *ui, const dp_copies_state *copies);
+
+/** Frees any dynamic native-resolution framebuffer and cached background allocated on `ui`. */
+void dp_setup_ui_free(dp_setup_ui *ui);
+
+/** Sets the native viewport size (in pixels) used for subsequent renders and hit-testing. */
+void dp_setup_ui_set_viewport(dp_setup_ui *ui, int w, int h);
+
+/** Scrolls setup content vertically by mouse wheel delta (`wheel_y > 0` scrolls up). */
+int dp_setup_ui_scroll_wheel(dp_setup_ui *ui, int wheel_y);
 
 /** Updates the active theme preference and resolved mode rendered on screen. */
 void dp_setup_ui_set_theme(dp_setup_ui *ui, dp_theme_pref pref, dp_theme_mode mode);
