@@ -36,6 +36,13 @@ int dp_height(void);
 float *dp_sound_render(int count);
 int dp_sound_render_max(void);
 
+#ifdef KIT_MODULE
+uint32_t dp_draw_list(void);
+uint32_t dp_draw_list_count(void);
+const uint8_t *dp_draw_list_bytes(void);
+uint32_t dp_draw_list_size(void);
+#endif
+
 #if DP_META_IS_GBA
 void dp_sound_output(int rate, int raw);
 void dp_vblank_keys(uint32_t keys);
@@ -390,4 +397,33 @@ DP_MODULE_API int dp_module_describe(
   if (!out_api) return 0;
   *out_api = &module_api;
   return 1;
+}
+
+DP_MODULE_API int dp_module_draw_list(dp_draw_list_view *out_view) {
+  if (!out_view) return 0;
+  memset(out_view, 0, sizeof *out_view);
+#ifdef KIT_MODULE
+  if (!started || STOPPED() || !kit_module_has_draw_list()) return 0;
+  const char *cid = dp_meta_info.console_id;
+  if (!cid || strcmp(cid, "ps2") != 0) return 0;
+  uint32_t size = dp_draw_list_size();
+  if (STOPPED() || size == 0u || size == 0xFFFFFFFFu) return 0;
+  const uint8_t *bytes = dp_draw_list_bytes();
+  if (!bytes || STOPPED()) return 0;
+  int width = dp_width();
+  int height = dp_height();
+  if (STOPPED() || width <= 0 || height <= 0) return 0;
+  out_view->struct_size = (uint32_t)sizeof(*out_view);
+  out_view->format = DP_DRAW_LIST_PS2_GS;
+  out_view->bytes = bytes;
+  out_view->byte_size = size;
+  out_view->hash = dp_draw_list();
+  out_view->count = dp_draw_list_count();
+  out_view->gpu_frame = NULL;
+  out_view->width = width;
+  out_view->height = height;
+  return 1;
+#else
+  return 0;
+#endif
 }

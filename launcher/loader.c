@@ -126,14 +126,20 @@ int dp_loader_open_with_policy(
   out->module_abi_version = module_abi;
   {
     dp_module_assets_fn assets_fn = NULL;
+    dp_module_draw_list_fn draw_list_fn = NULL;
 #if defined(_WIN32)
     FARPROC asym = GetProcAddress((HMODULE)handle, DP_MODULE_ASSETS_SYMBOL);
     if (asym) memcpy(&assets_fn, &asym, sizeof assets_fn);
+    FARPROC dsym = GetProcAddress((HMODULE)handle, DP_MODULE_DRAW_LIST_SYMBOL);
+    if (dsym) memcpy(&draw_list_fn, &dsym, sizeof draw_list_fn);
 #else
     void *asym = dlsym(handle, DP_MODULE_ASSETS_SYMBOL);
     if (asym) memcpy(&assets_fn, &asym, sizeof assets_fn);
+    void *dsym = dlsym(handle, DP_MODULE_DRAW_LIST_SYMBOL);
+    if (dsym) memcpy(&draw_list_fn, &dsym, sizeof draw_list_fn);
 #endif
     out->assets_fn = assets_fn;
+    out->draw_list_fn = draw_list_fn;
   }
   return 1;
 }
