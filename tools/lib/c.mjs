@@ -1208,7 +1208,7 @@ function librariesOfFolder(folder, id) {
 
 // What a game's build is made of: its kit, its own C, the shared libraries it takes, every source and folder, the
 // defines a library's values need, and, for a game of twins, its twins.h's folder and what the compiler is asked for it
-async function partsOf(folder) {
+export async function partsOf(folder) {
   const kit = cKit(consoleOfFolder(folder)), own = ownSources(folder);
   const libraries = librariesOfFolder(folder, kit.id);
   const sources = [...own, ...libraries.flatMap(library => library.files), ...kit.sources], folders = [...kit.folders, ...libraries.map(library => library.library.folder)];

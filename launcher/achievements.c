@@ -385,7 +385,12 @@ static int append_line_durable(const char *path, const char *line, size_t len, c
     set_err(err, err_size, strerror(reason));
     return 0;
   }
+#if defined(__vita__) || defined(__psp__) || defined(PSP) || defined(__3ds__) || defined(_3DS) || defined(DP_TEST_FAT32_SWAP)
+  int ok = fwrite(line, 1u, len, f) == len && fflush(f) == 0 &&
+           (fsync(fileno(f)) == 0 || errno == ENOSYS || errno == EINVAL);
+#else
   int ok = fwrite(line, 1u, len, f) == len && fflush(f) == 0 && fsync(fileno(f)) == 0;
+#endif
   int reason = errno;
   if (fclose(f) != 0 && ok) {
     ok = 0;

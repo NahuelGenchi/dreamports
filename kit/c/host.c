@@ -164,6 +164,8 @@ static int on_disk(FILE *file) {
   if (fflush(file) != 0) return 0;
 #if defined(_WIN32)
   return _commit(_fileno(file)) == 0;
+#elif defined(__vita__) || defined(__psp__) || defined(PSP) || defined(__3ds__) || defined(_3DS) || defined(DP_TEST_FAT32_SWAP)
+  return fsync(fileno(file)) == 0 || errno == ENOSYS || errno == EINVAL;
 #else
   return fsync(fileno(file)) == 0;
 #endif
@@ -173,6 +175,20 @@ static int takes_place(const char *from, const char *to) {
 #if defined(_WIN32)
   // rename() there says no when the name is taken
   return MoveFileExA(from, to, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+#elif defined(__vita__) || defined(__psp__) || defined(PSP) || defined(__3ds__) || defined(_3DS) || defined(DP_TEST_FAT32_SWAP)
+  char bak[PATH_MOST + 12];
+  if (snprintf(bak, sizeof bak, "%s.bak", to) >= (int)sizeof bak) return 0;
+  (void)remove(bak);
+  int had_old = (rename(to, bak) == 0);
+  if (!had_old && errno != ENOENT) return 0;
+  if (rename(from, to) != 0) {
+    int reason = errno;
+    if (had_old) (void)rename(bak, to);
+    errno = reason;
+    return 0;
+  }
+  if (had_old) (void)remove(bak);
+  return 1;
 #else
   return rename(from, to) == 0;
 #endif
