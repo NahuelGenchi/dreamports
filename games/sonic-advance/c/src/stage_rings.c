@@ -1,5 +1,6 @@
 // The rings manager's task each frame: the rings the players touch, and every ring on the screen drawn, in C.
 #include "stage_init.h"
+#include "time.h"
 
 int Div(int num, int denom);
 struct OamData *OamMalloc(u8 order);
@@ -90,7 +91,19 @@ void Task_RingsManager(void) {
   s8 box[4] = { -gStagePlayer.unkE, -gStagePlayer.unkF, gStagePlayer.unkE, gStagePlayer.unkF };
   s32 who = 0;
 
-  if (gStageFlags & 2) return;
+  if (gStageFlags & 2) {
+    TIME(0x08007E3C, 0x08007E6E, 0x0809B2C5, IW, IW, IW, IW, IW, IW);
+    TIME(0x0809B2C4, 0x0809B2CE, 0x0809B305);
+    TIME(0x0809B304, 0x0809B30C, 0x0809B311);
+    TIME(0x0809B310, 0x0809B31C, 0x0809B311, IW, IW);
+    TIME(0x0809B310, 0x0809B31C, 0x0809B311, IW, IW);
+    TIME(0x0809B310, 0x0809B31C, 0x0809B311, IW, IW);
+    TIME(0x0809B310, 0x0809B31C, 0x0809B31F, IW, IW);
+    TIME(0x0809B31E, 0x0809B320, BACK);
+    TIME(0x08007E70, 0x08007E80, 0x08008745, IW);
+    TIME(0x08008744, 0x08008752, BACK);
+    return;
+  }
 
   {
     struct StagePlayer *p;

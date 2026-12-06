@@ -659,6 +659,7 @@ bool32 sub_8022640(struct Sprite *s, struct MapEntity *me, struct Spring *spring
         }
       }
       i++;
+      asm("" ::"r"(i));
       if (i < 4 && tasks[i] != NULL) goto next;
     }
 #else
@@ -676,6 +677,9 @@ bool32 sub_8022640(struct Sprite *s, struct MapEntity *me, struct Spring *spring
 
   if (!(p->moveState & MOVESTATE_IA_OVERRIDE) || otherHeld) {
     if (!(sub_80096B0(s, worldX, worldY, p) & ON_TOP)) {
+#ifdef MATCHING
+      asm("" ::"r"((s32)worldX));
+#endif
       hitWithHammer = Coll_AmyHammer_Spring(s, worldX, worldY, p);
 
       if (!hitWithHammer) {

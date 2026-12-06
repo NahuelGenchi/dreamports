@@ -3,6 +3,7 @@
 #include "core.h"
 #include "stage_objects.h"
 #include "task.h"
+#include "time.h"
 #include "stage_goal.h"
 
 void TaskDestructor_EntityShared(struct Task *t);
@@ -457,14 +458,25 @@ void Task_StageGoal3(void) {
   s->x = worldX - gStageCamera.x;
   s->y = worldY - gStageCamera.y;
 
+  TIME(0x0801F9F8, 0x0801FA3C, (s8)me->d[0] == 0 ? 0x0801FA69 : 0x0801FA3F, IW, IW, IW, IW, IW, (u32)me, IW, IW, IW, IW, IW, (u32)me);
   if ((s8)me->d[0] != 0) {
+#ifndef MATCHING
+    TIME(0x0801FA3E, 0x0801FA44, IS_MULTI_PLAYER ? 0x0801FA47 : 0x0801FA5D, IW);
+    if (IS_MULTI_PLAYER) {
+      TIME(0x0801FA46, 0x0801FA52, worldX + 32 <= (gStagePlayer.x >> 8) ? 0x0801FA55 : 0x0801FA5D, IW);
+      if (worldX + 32 <= (gStagePlayer.x >> 8)) TIME(0x0801FA54, 0x0801FA5A, 0x0801FA5D, IW);
+    }
+    TIME(0x0801FA5C, 0x0801FA60, 0x080034CD);
+#endif
     if (IS_MULTI_PLAYER && worldX + 32 <= (gStagePlayer.x >> 8)) {
       s->variant = 2;
     }
 
     UpdateSpriteAnimation(s);
+    TIME(0x0801FA62, 0x0801FA66, 0x08004159);
     DisplaySprite(s);
   }
+  TIME(0x0801FA68, 0x0801FA6C, BACK);
 }
 
 /** Task_StageGoal4, 0x0801FA88: a frame of a multiplayer game's goal, waiting until the player is placed. The

@@ -670,6 +670,8 @@ function describe(v) {
   }
   if ('sp' in v) return 'an address in the frame';
   if ('caller' in v) return `the caller's ${v.caller}`;
+  if ('read' in v) return `a ${v.bytes}-byte read from ${v.read.symbol}${v.read.add ? ` with ${hex(v.read.add)} added` : ''}`;
+  if ('shift' in v) return `${v.shift} of ${describe(v.value)} by ${describe(v.by)}`;
   return v.unknown;
 }
 
@@ -703,6 +705,7 @@ function narrow(v, bits, signed) {
     // Bits above a narrower value are already its extension: zeros stay zeros, and a sign extended again is the same.
     if (!v.signed || signed) return v;
   }
+  if ('read' in v && ((!v.signed && bits >= 8 * v.bytes) || (v.signed && signed && bits >= 8 * v.bytes))) return v;
   return unknown(`the low ${bits} bits of ${describe(v)}`);
 }
 
@@ -726,6 +729,7 @@ function difference(a, b) {
 
 function shift(op, v, by, byRegister) {
   if (!isKnown(by)) return by;
+  if ('read' in by && byRegister && isKnown(v) && ['lsl', 'lsr', 'asr'].includes(op)) return { shift: op, value: v, by };
   if (!('const' in by)) return unknown(`a shift by ${describe(by)}`);
   let k = byRegister ? by.const & 255 : by.const;
   // In the instruction, a shift right by 0 means by 32.
@@ -789,6 +793,11 @@ function exported(v, base, params, bytes = 4) {
   }
   if ('sp' in v) return base === null ? unknown('an address in the frame, whose base is unknown') : { sp: v.sp - base };
   if ('caller' in v) return { unknown: `the caller's ${v.caller}, as it was on entry`, caller: v.caller };
+  if ('read' in v) return { read: v.read, bytes: v.bytes, signed: v.signed };
+  if ('shift' in v) {
+    const val = exported(v.value, base, params), by = exported(v.by, base, params);
+    return !('unknown' in val) && !('unknown' in by) ? { shift: v.shift, value: val, by } : unknown(describe(v));
+  }
   return { unknown: v.unknown };
 }
 
@@ -869,6 +878,7 @@ function transfer(ctx, i, state, record) {
     if (v) return narrow(v, 8 * bytes, signed);
     // a word the routines never write while they run, which holds its value whenever it's read
     if (ctx.routine?.fixed.has(address.const) && bytes === 4) return { load: address.const, bytes };
+    if ('symbol' in address && bytes < 4) return { read: { symbol: address.symbol, add: address.add }, bytes, signed };
     return unknown('a load from memory');
   };
 
@@ -1099,6 +1109,21 @@ function mapFunction(fn, made, words, info, rowAt, keeps = new Map()) {
     const held = last < 0 ? null : transfer(ctx, last, states[last], null).state.r[REGISTERS[info.frameBase.reg]];
     base = held && 'sp' in held ? held.sp : null;
   }
+  // Instructions in the straight-line entry block after the prologue, before any branch, call, or jump target.
+  const targets = new Set();
+  states.forEach((state, i) => {
+    if (!state) return;
+    for (const to of transfer(ctx, i, state, null).next) if (to !== i + 1) targets.add(to);
+  });
+  let entryEnd = last + 1;
+  while (entryEnd < fn.instrs.length && states[entryEnd] && !targets.has(entryEnd)) {
+    const { op, args } = fn.instrs[entryEnd];
+    if (op === 'bl' || op === 'b' || op === 'bx' || op === 'swi' || CONDITIONAL.test(op)) break;
+    if (op === 'pop' && registerList(args.join(',')).includes(PC)) break;
+    const { next } = transfer(ctx, entryEnd, states[entryEnd], null);
+    if (next.length !== 1 || next[0] !== entryEnd + 1) break;
+    entryEnd++;
+  }
 
   const pushes = [], stores = [], calls = [];
   const placeOf = i => {
@@ -1163,7 +1188,7 @@ function mapFunction(fn, made, words, info, rowAt, keeps = new Map()) {
         if (same(event.r[n], caller(nameOf(n)))) continue;
         regs[nameOf(n)] = exported(event.r[n], base, params);
         writers[nameOf(n)] = event.d[n].map(k => (k < 0 ? { entry: true } : lineOf(k)));
-        const load = event.d[n].length === 1 && event.d[n][0] >= 0 && !isKnown(event.r[n]) && !('caller' in event.r[n]) ? loadOf(sourceOf(event.d[n][0])) : null;
+        const load = event.d[n].length === 1 && event.d[n][0] >= 0 && (!isKnown(event.r[n]) || 'read' in event.r[n]) && !('caller' in event.r[n]) ? loadOf(sourceOf(event.d[n][0])) : null;
         if (load) loads[nameOf(n)] = load;
       }
       for (let n = 0; n < 4; n++) args[nameOf(n)] = exported(event.r[n], base, params);
@@ -1172,7 +1197,7 @@ function mapFunction(fn, made, words, info, rowAt, keeps = new Map()) {
       calls.push(Object.assign(call, { regs, writers, loads, args, sp: 'sp' in event.r[SP] && base !== null ? event.r[SP].sp - base : null }));
     } else if (event.kind === 'store' || event.kind === 'push') {
       const at = placeOf(event.i);
-      stores.push({ offset: at.offset, line: at.line, file: at.file, bytes: event.bytes, fbreg: event.slot !== null && base !== null ? event.slot - base : null, slot: event.slot, value: exported(event.value, base, params, event.bytes) });
+      stores.push({ offset: at.offset, line: at.line, file: at.file, bytes: event.bytes, fbreg: event.slot !== null && base !== null ? event.slot - base : null, slot: event.slot, value: exported(event.value, base, params, event.bytes), ...(event.i > last && event.i < entryEnd ? { entry: true } : {}) });
     }
   };
   states.forEach((state, i) => { if (state) transfer(ctx, i, state, record); });

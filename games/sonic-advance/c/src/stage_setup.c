@@ -1,5 +1,6 @@
 // Stage setup, main stage loop, music manager, water init, and input history in C.
 #include "stage_init.h"
+#include "time.h"
 
 void m4aSongNumStop(u16 n);
 
@@ -356,6 +357,32 @@ void Task_GameStageMain(void) {
       StageMultiplayerTimeOver();
     }
   }
+}
+
+// the modes that keep the difficulty they were started with, and the demo's flag
+#define GAME_MODE_TIME_ATTACK 1
+#define GAME_MODE_RACE 2
+#define GAME_MODE_MULTI_PLAYER 3
+#define STAGE_FLAG_DEMO_RUNNING 0x40
+
+void m4aMPlayAllStop(void);
+
+/** TaskDestructor_GameStage, 0x0803DC50: the stage's own task gone: after Time Attack, a race, a multiplayer game or
+ *  a demo, the save's difficulty goes back to the one the game was set to, none is kept, and the music stops. */
+void TaskDestructor_GameStage(struct Task *t) {
+  TIME(0x0803DC50, 0x0803DC5E, (u8)(gGameMode - 1) <= 2 ? 0x0803DC6D : 0x0803DC61, IW);
+  if ((u8)(gGameMode - 1) > 2) {
+    TIME(0x0803DC60, 0x0803DC6A, (gStageFlags & STAGE_FLAG_DEMO_RUNNING) ? 0x0803DC6D : 0x0803DC75, IW);
+  }
+  if ((gGameMode == GAME_MODE_TIME_ATTACK || gGameMode == GAME_MODE_RACE || gGameMode == GAME_MODE_MULTI_PLAYER)
+      || (gStageFlags & STAGE_FLAG_DEMO_RUNNING)) {
+    gLoadedSaveGame.difficultyLevel = gUnknown_03005080;
+    TIME(0x0803DC6C, 0x0803DC72, 0x0803DC75, IW, IW);
+  }
+  gGameStageTask = NULL;
+  TIME(0x0803DC74, 0x0803DC7C, 0x08097919, IW);
+  m4aMPlayAllStop();
+  TIME(0x0803DC7E, 0x0803DC80, BACK);
 }
 
 /** StageInit, 0x0803CF68: creates stage tasks, initializes players, camera, entities, rings, water, and multiplayer slots. */

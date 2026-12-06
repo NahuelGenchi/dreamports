@@ -213,6 +213,18 @@ static void dma_schedule(int n) {
   dma_update();
 }
 
+static void dma_trigger(int timing, int64_t late) {
+  int found = 0;
+  for (int i = 0; i < 4; i++) {
+    if ((dma[i].control & 0x8000) && ((dma[i].control >> 12) & 3) == timing && !dma[i].next_count) {
+      dma[i].when = NOW - late + 3;
+      dma[i].next_count = dma[i].count;
+      found = 1;
+    }
+  }
+  if (found) dma_update();
+}
+
 static void fifo_written(int which, uint32_t word) {
   struct fifo *f = &fifos[which];
   f->words[f->written] = word;
@@ -380,20 +392,22 @@ static void tick(int64_t by) {
       step_when += 1024;
     } else if (which == 5 && video.hblank) {
       // a line's H-blank starts, with its interrupt if DISPSTAT asks for it, 6 cycles on; a line of the picture is
-      // drawn now, as the emulator draws it
+      // drawn now, as the emulator draws it, and any enabled H-blank DMA starts 3 cycles on
       video.hblank = 0;
       video.when = NOW - late + HBLANK;
-      if (irq.display & 0x0010) irq_raise(IRQ_HBLANK, late - 6);
       if (video.line < 160 && line_drawn) line_drawn(video.line);
+      if (video.line < 160) dma_trigger(2, late);
+      if (irq.display & 0x0010) irq_raise(IRQ_HBLANK, late - 6);
     } else if (which == 5) {
       // the next line starts: the line count's interrupt on the line DISPSTAT names, and at line 160 the V-blank,
-      // which is a frame's end, and its interrupt
+      // which is a frame's end, its DMA 3 cycles on, and its interrupt
       video.hblank = 1;
       video.when = NOW - late + (LINE - HBLANK);
       video.line = (video.line + 1) % LINES;
       if ((irq.display & 0x0020) && video.line == irq.display >> 8) irq_raise(IRQ_VCOUNT, late);
       if (video.line == 160) {
         video.vblank_at[video.vblanks++ & 15] = when;
+        dma_trigger(1, late);
         if (irq.display & 0x0008) irq_raise(IRQ_VBLANK, late);
       }
     } else if (which == 6) {

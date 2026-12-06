@@ -269,9 +269,21 @@ void GetInput(void) {
 #endif
     } else if (repeatKeyCounters[i] > 0) {
       repeatKeyCounters[i]--;
+#ifndef MATCHING
+      if (i == 0) TIME(0x08001282, 0x080012BA, 0x080012DD, IW, IW, IW, IW, IW, IW, IW);
+      else TIME(0x080012AA, 0x080012BA, 0x080012DD, IW);
+      TIME(0x080012DC, 0x080012E6, 0x080012F9, IW);
+      TIME(0x080012F8, 0x080012F8, 0x080012FB, IW);
+#endif
     } else {
       gRepeatedKeys |= 1 << i;
       repeatKeyCounters[i] = continuedHoldIntervals[i];
+#ifndef MATCHING
+      if (i == 0) TIME(0x08001282, 0x080012BA, 0x080012DD, IW, IW, IW, IW, IW, IW, IW);
+      else TIME(0x080012AA, 0x080012BA, 0x080012DD, IW);
+      TIME(0x080012DC, 0x080012E2, 0x080012E9, IW);
+      TIME(0x080012E8, 0x080012F8, 0x080012FB, IW, IW, IW, IW);
+#endif
     }
 #ifndef MATCHING
     if (i < 9) TIME(0x080012FA, 0x08001306, 0x080012AB);

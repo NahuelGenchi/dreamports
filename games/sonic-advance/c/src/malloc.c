@@ -23,29 +23,101 @@ void *EwramMalloc(u32 req) {
   u32 words = req;
 
   words = (words + 3) >> 2;
-  if (words == 0) return gVramHeapNone;
+  TIME(0x08006A88, 0x08006A90, words == 0 ? 0x08006ADF : 0x08006A93);
+  if (words == 0) {
+    TIME(0x08006ADE, 0x08006AE2, BACK, EW);
+    return gVramHeapNone;
+  }
   words = words * 4 + sizeof(struct EwramNode);
   cur = (struct EwramNode *)gEwramHeap;
+  TIME(0x08006A92, 0x08006A98, 0x08006A9B);
 
   while (1) {
+    TIME(0x08006A9A, 0x08006A9E, words <= (u32)cur->state ? 0x08006AA1 : 0x08006AD5, EW);
     if (words <= (u32)cur->state) {
+      TIME(0x08006AA0, 0x08006AA2, (s32)words == cur->state ? 0x08006AA5 : 0x08006AB5);
       if ((s32)words == cur->state) {
         cur->state = -(s32)words;
+        TIME(0x08006AA4, 0x08006AAC, 0x08006AE3, EW);
+        TIME(0x08006AE2, 0x08006AE2, BACK);
         return cur->space;
       }
+      TIME(0x08006AB4, 0x08006ABA, (s32)(words + sizeof(struct EwramNode)) <= cur->state ? 0x08006ABD : 0x08006AD5);
       if ((s32)(words + sizeof(struct EwramNode)) <= cur->state) {
         next = (struct EwramNode *)((u8 *)cur + words);
         next->next = cur->next;
         next->state = cur->state - words;
         cur->next = next;
         cur->state = -(s32)words;
+        TIME(0x08006ABC, 0x08006AD2, 0x08006AE3, EW, EW, EW, EW, EW, EW);
+        TIME(0x08006AE2, 0x08006AE2, BACK);
         return cur->space;
       }
     }
     following = cur->next;
-    if (following == NULL) return gVramHeapNone;
+    TIME(0x08006AD4, 0x08006AD8, following == NULL ? 0x08006ADF : 0x08006ADB, EW);
+    if (following == NULL) {
+      TIME(0x08006ADE, 0x08006AE2, BACK, EW);
+      return gVramHeapNone;
+    }
     cur = following;
+    TIME(0x08006ADA, 0x08006ADC, 0x08006A9B);
   }
+}
+
+/** EwramFree, 0x08006AE8: gives back a stretch EwramMalloc gave, joined with the free stretch before it and the one
+ *  after it where they touch. Nothing, and what EwramMalloc gives when none fits, give back nothing. */
+void EwramFree(void *p) {
+  struct EwramNode *node, *slow, *fast, *tmp;
+
+  TIME(0x08006AE8, 0x08006AEE, p ? 0x08006AF1 : 0x08006B45);
+  if (p) {
+    TIME(0x08006AF0, 0x08006AF6, gVramHeapNone == p ? 0x08006B45 : 0x08006AF9, EW);
+  }
+  if (p && gVramHeapNone != p) {
+    node = (struct EwramNode *)((u8 *)p - sizeof(struct EwramNode));
+
+    // the stretch before it in the list
+    slow = fast = (struct EwramNode *)gEwramHeap;
+    TIME(0x08006AF8, 0x08006B00, node == fast ? 0x08006B0B : 0x08006B03);
+    while (node != fast) {
+      slow = fast;
+      fast = fast->next;
+      TIME(0x08006B02, 0x08006B08, node != fast ? 0x08006B03 : 0x08006B0B, EW);
+    }
+
+    TIME(0x08006B0A, 0x08006B0E, node->state < 0 ? 0x08006B11 : 0x08006B15, EW);
+    if (node->state < 0) {
+      node->state = -node->state;
+      TIME(0x08006B10, 0x08006B12, 0x08006B15, EW);
+    }
+
+    // joined with the stretch before it, where that one is free and ends where it starts
+    TIME(0x08006B14, 0x08006B1A, (struct EwramNode *)((u8 *)slow + slow->state) == node ? 0x08006B1D : 0x08006B2D,
+         EW);
+    if ((struct EwramNode *)((u8 *)slow + slow->state) == node) {
+      TIME(0x08006B1C, 0x08006B1E, slow->state > 0 ? 0x08006B21 : 0x08006B2D);
+    }
+    if ((struct EwramNode *)((u8 *)slow + slow->state) == node && slow->state > 0) {
+      slow->next = fast->next;
+      slow->state += node->state;
+      node = slow;
+      TIME(0x08006B20, 0x08006B2A, 0x08006B2D, EW, EW, EW, EW);
+    }
+
+    // and with the one after it, where that one is free and starts where it ends
+    tmp = (struct EwramNode *)((u8 *)node + node->state);
+    TIME(0x08006B2C, 0x08006B34, tmp == node->next ? 0x08006B37 : 0x08006B45, EW, EW);
+    if (tmp == node->next) {
+      TIME(0x08006B36, 0x08006B3A, tmp->state > 0 ? 0x08006B3D : 0x08006B45, EW);
+    }
+    if (tmp == node->next && tmp->state > 0) {
+      node->state += tmp->state;
+      node->next = tmp->next;
+      TIME(0x08006B3C, 0x08006B42, 0x08006B45, EW, EW, EW);
+    }
+  }
+  TIME(0x08006B44, 0x08006B48, BACK);
 }
 
 /** VramResetHeapState, 0x08006C0C: every stretch of the sprites' tiles free. */
@@ -87,4 +159,10 @@ void VramFree(void *addr) {
     gVramHeapState[segment] = 0;
     TIME(0x08006C34, 0x08006C52, BACK, EW, IW, IW);
   }
+#ifndef MATCHING
+  else {
+    TIME(0x08006C34, 0x08006C3C, 0x08006C53, EW);
+    TIME(0x08006C52, 0x08006C52, BACK);
+  }
+#endif
 }

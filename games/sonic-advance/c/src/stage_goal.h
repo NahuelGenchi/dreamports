@@ -19,6 +19,17 @@ void Task_StageGoal5(void);
 void Task_StageGoal6(void);
 void Task_ShowResults(void);
 
+// the act's results (stage_results.c)
+struct ResultsVram;
+u32 CreateStageResults(u32 ringCount, u32 courseTime);
+void sub_8056FE4(struct ResultsVram *vram);
+void Task_8057888(void);
+void Task_8057B74(void);
+void Task_8057C3C(void);
+void Task_8057D30(void);
+void Task_805803C(void);
+void TaskDestructor_8058344(struct Task *t);
+
 // the spikes (spikes.c), past those that point up
 void CreateEntity_Spikes_Down(struct MapEntity *me, u16 regionX, u16 regionY, u8 id);
 void Task_Spikes_Down(void);

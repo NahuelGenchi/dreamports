@@ -51,14 +51,6 @@ extern const u16 gUnknown_086C8C20[];
 #define WOBBLE_STEP 90
 #define WOBBLE_FRAMES 30
 
-/** The character's box back to its full size, 6 pixels wide and 14 high from its middle. */
-#define STAND_UP(p)            \
-  {                            \
-    PlayerSetHeight((p), 14);  \
-    (p)->unkE = 6;             \
-    (p)->unkF = 14;            \
-  }
-
 /** CreateEntity_BounceBlock, 0x08074DC8: the bounce block's task for its entity, still, with its level's sprite
  *  where it is in the stage. */
 void CreateEntity_BounceBlock(struct MapEntity *me, u16 regionX, u16 regionY, u8 id) {

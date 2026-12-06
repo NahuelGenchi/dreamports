@@ -4,6 +4,7 @@
 #include "stage_objects.h"
 #include "malloc.h"
 #include "task.h"
+#include "time.h"
 
 int Div(int num, int denom);
 
@@ -129,7 +130,9 @@ void CreateEnemyDefeatScoreAndManageLives(s16 x, s16 y) {
 /** TaskDestructor_EntityShared, 0x08009670: an enemy gone, its tiles given back. */
 void TaskDestructor_EntityShared(struct Task *t) {
   struct EntityShared *entity = TASK_DATA(t);
+  TIME(0x08009670, 0x0800967E, 0x08006C35, IW, IW);
   VramFree(entity->s.graphics.dest);
+  TIME(0x08009680, 0x08009682, BACK);
 }
 
 /** CreateDefeatScore, 0x080126DC: the points a beaten enemy shows, at a place, as many as the run has reached. */

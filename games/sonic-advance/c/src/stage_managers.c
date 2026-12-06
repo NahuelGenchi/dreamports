@@ -1,6 +1,7 @@
 // Player spawning, player state reset, rings scatter, rings manager, and entities manager setup in C.
 #include "malloc.h"
 #include "stage_init.h"
+#include "time.h"
 
 extern const s16 gUnknown_084A6DEC[][2];
 extern const s16 gUnknown_084A6E34[][4][2];
@@ -17,6 +18,7 @@ extern const u32 *gUnknown_0203300C;
 
 void Task_RingsScatterMulti(void);
 void TaskDestructor_RingsScatter(struct Task *t);
+void EwramFree(void *p);
 void Task_RingsManager(void);
 void TaskDestructor_RingsManager(struct Task *t);
 void Task_EntitiesManager(void);
@@ -289,4 +291,32 @@ void CreateEntitiesManager(void) {
   em->prevCamY = gStageCamera.y;
   em->unk10 = 1;
   gEntitiesManagerTask = t;
+}
+
+/** TaskDestructor_EntitiesManager, 0x08009684: the entities manager gone, its three layouts give back their memory
+ *  and none is kept. */
+void TaskDestructor_EntitiesManager(struct Task *t) {
+  struct EntitiesManager *em = TASK_DATA(t);
+
+  TIME(0x08009684, 0x08009692, 0x08006AE9, IW, IW);
+  EwramFree(em->IA);
+  TIME(0x08009694, 0x08009698, 0x08006AE9, IW);
+  EwramFree(em->items);
+  TIME(0x0800969A, 0x0800969E, 0x08006AE9, IW);
+  EwramFree(em->enemies);
+  gEntitiesManagerTask = NULL;
+  TIME(0x080096A0, 0x080096AA, BACK, IW);
+}
+
+/** TaskDestructor_RingsManager, 0x0800876C: the rings manager gone, its rings' layout gives back its memory. */
+void TaskDestructor_RingsManager(struct Task *t) {
+  TIME(0x0800876C, 0x08008778, 0x08006AE9, IW, IW);
+  EwramFree(*(void **)((u8 *)TASK_DATA(t) + 0x30));
+  TIME(0x0800877A, 0x0800877C, BACK);
+}
+
+/** TaskDestructor_RingsScatter, 0x08041FEC: the scattered rings' task gone, none is kept. */
+void TaskDestructor_RingsScatter(struct Task *t) {
+  gRingsScatterTask = NULL;
+  TIME(0x08041FEC, 0x08041FF2, BACK, IW);
 }

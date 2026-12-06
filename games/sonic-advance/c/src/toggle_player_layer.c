@@ -20,18 +20,14 @@ struct TogglePlayerLayer {
 };
 #define TOGGLE_PLAYER_LAYER_SIZE 9
 
-/** One of the task's own fields, read or written where it is each time, as the original's code does. */
-#define TASK_MEMBER(task, type, member) \
-  (*(type *)((u8 *)TASK_DATA(task) + (u32) & ((struct TogglePlayerLayer *)0)->member))
-
 /** Task_Toggle_PlayerLayer, 0x080238CC: each character inside the stretch, as wide and high as its entity's numbers
  *  say, moved to the front layer or the back one, until the stretch is off the screen. */
 void Task_Toggle_PlayerLayer(void) {
   struct TogglePlayerLayer *toggle = TASK_DATA(gCurTask);
   struct MapEntity *me = toggle->me;
-  u8 meX = TASK_MEMBER(gCurTask, u16, meX);
-  u16 regionX = TASK_MEMBER(gCurTask, u16, regionX);
-  u16 regionY = TASK_MEMBER(gCurTask, u16, regionY);
+  u8 meX = TASK_MEMBER(TogglePlayerLayer, gCurTask,u16, meX);
+  u16 regionX = TASK_MEMBER(TogglePlayerLayer, gCurTask,u16, regionX);
+  u16 regionY = TASK_MEMBER(TogglePlayerLayer, gCurTask,u16, regionY);
   s32 i;
 
   s16 screenX = TO_WORLD_POS(meX, regionX);
@@ -76,9 +72,9 @@ void Task_Toggle_PlayerLayer(void) {
 void CreateEntity_Toggle_PlayerLayer(struct MapEntity *me, u16 regionX, u16 regionY, u8 id) {
   struct Task *t = TaskCreate(CODE(Task_Toggle_PlayerLayer), TOGGLE_PLAYER_LAYER_SIZE, 0x2000, 0, NULL);
 
-  TASK_MEMBER(t, u16, regionX) = regionX;
-  TASK_MEMBER(t, u16, regionY) = regionY;
-  TASK_MEMBER(t, struct MapEntity *, me) = me;
-  TASK_MEMBER(t, u8, meX) = me->x;
+  TASK_MEMBER(TogglePlayerLayer, t,u16, regionX) = regionX;
+  TASK_MEMBER(TogglePlayerLayer, t,u16, regionY) = regionY;
+  TASK_MEMBER(TogglePlayerLayer, t,struct MapEntity *, me) = me;
+  TASK_MEMBER(TogglePlayerLayer, t,u8, meX) = me->x;
   SET_MAP_ENTITY_INITIALIZED(me);
 }

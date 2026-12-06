@@ -4,16 +4,42 @@
 extern void *iwram_end;
 struct OamData *OamMalloc(u8 order);
 
+/** 0x08052E0C, sub_8052E40: draws a row of UI tiles as OAM sprites turned and stretched by the box's set of the
+ *  console's turn and stretch values, at double size, each `unk0` 32nds of a pixel after the one before. */
+void sub_8052E40(const u8 *text, struct GameOverB *box) {
+  struct Strc0 *slot;
+  struct OamData *oam;
+  s32 set;
+  s32 turned;
+  s32 attr2;
+  s32 col;
+
+  slot = &*(struct Strc0 *)((u8 *)TASK_DATA(gTask_03006240) + 0);
+  slot = &slot[box->unk10];
+
+  set = box->unk6;
+  // turned and stretched, and drawn twice its size so nothing turned is cut off
+  turned = 3;
+  for (col = 0; col < box->unkE; col++) {
+    oam = OamMalloc(box->unk8 >> 3);
+    if (iwram_end == oam) break;
+
+    oam->attr0 = (slot->unk9 << 14) + (turned << 8) + (box->unkC & 0x1FF);
+    oam->attr1 = (slot->unk8 << 14) + (set << 9) + ((box->unk0 * col) >> 5) + box->qUnkA;
+    attr2 = box->unk12 << 12;
+    attr2 += slot->unk0 + slot->unk4 * (text[col] - 0x20);
+    oam->attr2 = attr2;
+  }
+}
+
 /** 0x08052F44, sub_8052F78: draws a row or grid of UI tiles as semi-transparent OAM sprites, stepping horizontally by
  *  the slot's tile width and vertically by its height. */
 void sub_8052F78(const char *text, struct GameOverB *box) {
   struct Strc0 *slot;
-  struct OamData base;
-  struct OamData *oamBuf;
+  u16 base[4];
   struct OamData *oam;
   s32 stepX;
   s32 stepY;
-  s32 a;
   s32 col;
   s32 row;
 
@@ -22,35 +48,36 @@ void sub_8052F78(const char *text, struct GameOverB *box) {
   stepX = slot->unkA * 8;
   stepY = slot->unkB * 8;
 
-  oamBuf = &base;
-  a = (slot->unk9 << 14) + (u8)box->unkC + 0x400;
-  oamBuf->attr0 = a;
-  base.attr1 = (slot->unk8 << 14) + (box->qUnkA & 0x1FF);
-  base.attr2 = (box->unk12 << 12) | (slot->unk0 & 0x3FF);
+  base[0] = (slot->unk9 << 14) + (box->unkC & 0xFF) + 0x400;
+  base[1] = (slot->unk8 << 14) + (box->qUnkA & 0x1FF);
+  base[2] = (box->unk12 << 12) | (slot->unk0 & 0x3FF);
 
   if (box->unk16 != 0) {
     for (col = 0; col < box->unkE; col++) {
       oam = OamMalloc(box->unk8 >> 3);
       if (iwram_end == oam) break;
 
-      oam->attr0 = base.attr0;
-      oam->attr1 = base.attr1;
-      base.attr1 += stepX;
-      oam->attr2 = ((u8)text[col] - 0x20) * slot->unk4 + base.attr2;
+      oam->attr0 = base[0];
+      oam->attr1 = base[1];
+      base[1] += stepX;
+      oam->attr2 = ((u8)text[col] - 0x20) * slot->unk4 + base[2];
     }
   } else {
     for (row = 0; row < box->unk14; row++) {
-      base.attr1 = (slot->unk8 << 14) + (box->qUnkA & 0x1FF);
+      base[1] = (slot->unk8 << 14) + (box->qUnkA & 0x1FF);
       for (col = ((-box->qUnkA) & 0x1FF) >> 7; col < box->unkE; col++) {
         oam = OamMalloc(box->unk8 >> 3);
         if (iwram_end == oam) break;
 
-        oam->attr0 = base.attr0;
-        oam->attr1 = base.attr1;
-        base.attr1 += stepX;
-        oam->attr2 = ((u8)text[col] - 0x20) * slot->unk4 + base.attr2;
+        oam->attr0 = base[0];
+        oam->attr1 = base[1];
+        base[1] += stepX;
+        oam->attr2 = ((u8)text[col] - 0x20) * slot->unk4 + base[2];
       }
-      base.attr0 += stepY;
+      {
+        s32 attr0 = base[0];
+        base[0] = stepY + attr0;
+      }
     }
   }
 }

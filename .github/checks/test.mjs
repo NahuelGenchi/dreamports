@@ -213,6 +213,8 @@ test('the light part is in every answer, so Check always has a job to wait for',
   assert.deepEqual(partsFor(['kit/gba/c/clock.c'], repo, all).parts.find(({ part }) => part === 'part tasks'), { part: 'part tasks', minutes: 30, run: 'npm run test:part-tasks -- gba' });
   // the consoles part's commands one after another take near 15 minutes since the kits' programs for a computer (#2246)
   assert.equal(partsFor(['kit/gba/c/clock.c'], repo, all).parts.find(({ part }) => part === 'consoles').minutes, 25);
+  // test:ps1-kit and test:ps1-parts together exceed 15 minutes under runner variance (#2326)
+  assert.equal(partsFor(['tools/lib/c.mjs'], repo, all).parts.find(({ part }) => part === 'ps1 kit').minutes, 25);
 });
 
 test('nothing a test\'s script reaches escapes that test', () => {

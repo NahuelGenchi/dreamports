@@ -32,21 +32,39 @@ void DisplaySprite(struct Sprite *sprite) {
   u8 i;
   u32 sprX, sprY;
   const u16 *oamData;
+#ifndef MATCHING
+  u32 spAt = (u32)sprite;
+#endif
 
+  TIME(0x08004158, 0x0800416E,
+       sprite->dimensions != (const struct SpriteDimensions *)-1 ? 0x08004173 : 0x08004171, spAt);
   if (sprite->dimensions != (const struct SpriteDimensions *)-1) {
     const struct SpriteDimensions *sprDims = sprite->dimensions;
+#ifndef MATCHING
+    u32 dimsAt = (u32)sprDims;
+#endif
 
     sprite->numSubFrames = sprDims->numSubframes;
     x = sprite->x;
     y = sprite->y;
+    TIME(0x08004172, 0x08004192,
+         (sprite->frameFlags & SPRITE_FLAG_MASK_17) ? 0x08004195 : 0x080041AB, dimsAt, spAt, spAt, spAt, spAt);
     if (sprite->frameFlags & SPRITE_FLAG_MASK_17) {
       x -= gSpriteOffset.x;
       y -= gSpriteOffset.y;
+      TIME(0x08004194, 0x080041A8, 0x080041AB, IW, IW);
     }
 
     sprWidth = sprDims->width;
     sprHeight = sprDims->height;
+    TIME(0x080041AA, 0x080041BA,
+         (sprite->frameFlags & SPRITE_FLAG_MASK_ROT_SCALE_ENABLE) ? 0x080041BF : 0x080041E5, dimsAt, dimsAt);
     if (sprite->frameFlags & SPRITE_FLAG_MASK_ROT_SCALE_ENABLE) {
+#ifndef MATCHING
+      TIME(0x080041BE, 0x080041C4,
+           (sprite->frameFlags & SPRITE_FLAG_MASK_ROT_SCALE_DOUBLE_SIZE) ? 0x080041C7 : 0x08004237);
+      if (sprite->frameFlags & SPRITE_FLAG_MASK_ROT_SCALE_DOUBLE_SIZE) TIME(0x080041C6, 0x080041DE, 0x08004237);
+#endif
       if (sprite->frameFlags & SPRITE_FLAG_MASK_ROT_SCALE_DOUBLE_SIZE) {
         x -= sprDims->width / 2;
         y -= sprDims->height / 2;
@@ -54,17 +72,60 @@ void DisplaySprite(struct Sprite *sprite) {
         sprHeight *= 2;
       }
     } else {
+#ifndef MATCHING
+      TIME(0x080041E4, 0x080041EA, (sprite->frameFlags & SPRITE_FLAG_MASK_Y_FLIP) ? 0x080041ED : 0x08004201);
+      if (sprite->frameFlags & SPRITE_FLAG_MASK_Y_FLIP) TIME(0x080041EE, 0x080041FE, 0x0800420D, dimsAt);
+      else TIME(0x08004200, 0x0800420A, 0x0800420D, dimsAt);
+      TIME(0x0800420C, 0x08004216, (sprite->frameFlags & SPRITE_FLAG_MASK_X_FLIP) ? 0x08004219 : 0x0800422B, spAt);
+      if (sprite->frameFlags & SPRITE_FLAG_MASK_X_FLIP) TIME(0x08004218, 0x08004228, 0x08004237, dimsAt);
+      else TIME(0x0800422A, 0x08004234, 0x08004237, dimsAt);
+#endif
       if (sprite->frameFlags & SPRITE_FLAG_MASK_Y_FLIP) y -= sprHeight - sprDims->offsetY;
       else y -= sprDims->offsetY;
       if (sprite->frameFlags & SPRITE_FLAG_MASK_X_FLIP) x -= sprWidth - sprDims->offsetX;
       else x -= sprDims->offsetX;
     }
 
+#ifndef MATCHING
+    TIME(0x08004236, 0x0800423E, (x + sprWidth < 0) ? 0x08004241 : 0x08004243);
+    if (x + sprWidth < 0) {
+      TIME(0x08004240, 0x08004240, 0x08004431);
+    } else {
+      TIME(0x08004242, 0x08004244, (x > DISPLAY_WIDTH) ? 0x08004247 : 0x08004249);
+      if (x > DISPLAY_WIDTH) {
+        TIME(0x08004246, 0x08004246, 0x08004431);
+      } else {
+        TIME(0x08004248, 0x0800424E, (y + sprHeight < 0) ? 0x08004251 : 0x08004253);
+        if (y + sprHeight < 0) {
+          TIME(0x08004250, 0x08004250, 0x08004431);
+        } else {
+          TIME(0x08004252, 0x08004256, (y > DISPLAY_HEIGHT) ? 0x08004259 : 0x0800425B);
+          if (y > DISPLAY_HEIGHT) {
+            TIME(0x08004258, 0x08004258, 0x08004431);
+          } else {
+            TIME(0x0800425A, 0x08004264, 0 < sprDims->numSubframes ? 0x08004269 : 0x08004267, dimsAt);
+            if (!(0 < sprDims->numSubframes)) TIME(0x08004266, 0x08004266, 0x08004431);
+          }
+        }
+      }
+    }
+#endif
     if (x + sprWidth >= 0 && x <= DISPLAY_WIDTH && y + sprHeight >= 0 && y <= DISPLAY_HEIGHT) {
       for (i = 0; i < sprDims->numSubframes; i++) {
         oamData = gRefSpriteTablesFull->oamData[sprite->graphics.anim];
+        TIME(0x08004268, 0x08004284, 0x080047FD, IW, spAt, (u32)gRefSpriteTablesFull->oamData,
+             (u32)&gRefSpriteTablesFull->oamData[sprite->graphics.anim], spAt);
         oam = OamMalloc(GET_SPRITE_OAM_ORDER(sprite));
-        if (iwram_end == oam) return;
+        TIME(0x08004286, 0x0800428E, iwram_end == oam ? 0x08004291 : 0x08004293, IW);
+        if (iwram_end == oam) {
+          TIME(0x08004290, 0x08004290, 0x08004431);
+          TIME(0x08004430, 0x0800443E, BACK);
+          return;
+        }
+#ifndef MATCHING
+        if (i == 0) TIME(0x08004292, 0x080042A2, 0x080042A5, IW, spAt);
+        else TIME(0x08004292, 0x08004296, 0x080042A5);
+#endif
         if (i == 0) sprite->oamBaseIndex = gOamFreeIndex - 1;
 
         DMA3_COPY16(&oamData[((sprDims->oamIndex & 0x3FFF) + i) * 3], oam, 6);
@@ -74,10 +135,19 @@ void DisplaySprite(struct Sprite *sprite) {
         oam->attr0 &= 0xFE00;
         oam->attr2 += sprite->palId << 12;
 
+        TIME(0x080042A4, 0x080042FA,
+             (sprite->frameFlags & SPRITE_FLAG_MASK_ROT_SCALE_ENABLE) ? 0x080042FD : 0x08004349, dimsAt, DMA3, IW, IW,
+             IW, IW, IW, spAt, IW, IW, spAt);
         if (sprite->frameFlags & SPRITE_FLAG_MASK_ROT_SCALE_ENABLE) {
           oam->attr0 |= 0x100;
           if (sprite->frameFlags & SPRITE_FLAG_MASK_ROT_SCALE_DOUBLE_SIZE) oam->attr0 |= 0x200;
           oam->attr1 |= (sprite->frameFlags & SPRITE_FLAG_MASK_ROT_SCALE) << 9;
+#ifndef MATCHING
+          TIME(0x080042FC, 0x08004312,
+               (sprite->frameFlags & SPRITE_FLAG_MASK_ROT_SCALE_DOUBLE_SIZE) ? 0x08004315 : 0x0800431F, IW, spAt);
+          if (sprite->frameFlags & SPRITE_FLAG_MASK_ROT_SCALE_DOUBLE_SIZE) TIME(0x08004314, 0x0800431C, 0x0800431F, IW);
+          TIME(0x0800431E, 0x0800432C, 0x080043BB, spAt, IW, IW);
+#endif
         } else {
           u32 flipY, r6, shapeAndSize;
 
@@ -85,13 +155,18 @@ void DisplaySprite(struct Sprite *sprite) {
           shapeAndSize |= ((oam->attr1 & 0xC000) >> 14);
           flipY = sprite->frameFlags >> 11;
           r6 = 1;
+          TIME(0x08004348, 0x0800436A, ((((sprDims->flip >> 1) ^ flipY) & r6) != 0) ? 0x0800436D : 0x0800438B, dimsAt);
           if ((((sprDims->flip >> 1) ^ flipY) & r6) != 0) {
             oam->attr1 ^= 0x2000;
             sprY = sprHeight - gOamShapesSizes[shapeAndSize][1] - sprY;
+            TIME(0x0800436C, 0x08004388, 0x0800438B, IW, ROM);
           }
+          TIME(0x0800438A, 0x0800439A, (((sprite->frameFlags >> 10) & r6) != (sprDims->flip & 1)) ? 0x0800439D : 0x080043BB,
+               spAt, dimsAt);
           if (((sprite->frameFlags >> 10) & r6) != (sprDims->flip & 1)) {
             oam->attr1 ^= 0x1000;
             sprX = sprWidth - gOamShapesSizes[shapeAndSize][0] - sprX;
+            TIME(0x0800439C, 0x080043B8, 0x080043BB, IW, IW, ROM);
           }
         }
 
@@ -99,11 +174,22 @@ void DisplaySprite(struct Sprite *sprite) {
         oam->attr2 |= (sprite->frameFlags & SPRITE_FLAG_MASK_PRIORITY) >> 2;
         oam->attr0 += ((y + sprY) & 0xFF);
         oam->attr1 += ((x + sprX) & 0x1FF);
+        TIME(0x080043BA, 0x08004400, (oam->attr0 & (1 << 13)) ? 0x08004403 : 0x0800440F, spAt, IW, IW, spAt, IW, IW,
+             IW, IW, IW);
+#ifndef MATCHING
+        if (oam->attr0 & (1 << 13)) TIME(0x08004402, 0x0800440C, 0x0800440F, IW);
+#endif
         if (oam->attr0 & (1 << 13)) oam->attr2 += oam->attr2 & 0x3FF;
         oam->attr2 += ((u32)sprite->graphics.dest - 0x06010000) / 32;
+        TIME(0x0800440E, 0x0800442E, i + 1 < sprDims->numSubframes ? 0x08004269 : 0x08004431, spAt, IW, IW, dimsAt);
       }
     }
+#ifndef MATCHING
+  } else {
+    TIME(0x08004170, 0x08004170, 0x08004431);
+#endif
   }
+  TIME(0x08004430, 0x0800443E, BACK);
 }
 
 /** 0x080047FC, OamMalloc: the next entry of the list, at the end of the run of its `order`, or iwram_end when all 128
@@ -111,21 +197,32 @@ void DisplaySprite(struct Sprite *sprite) {
 struct OamData *OamMalloc(u8 order) {
   struct OamData *result;
 
+#ifndef MATCHING
+  TIME(0x080047FC, 0x08004804, order > 31 ? 0x08004807 : 0x08004809);
+  if (order > 31) TIME(0x08004806, 0x08004806, 0x08004809);
+#endif
   if (order > 31) order = 31;
+  TIME(0x08004808, 0x08004812, gOamFreeIndex > 127 ? 0x08004815 : 0x08004825, IW);
   if (gOamFreeIndex > 127) {
     result = iwram_end;
+    TIME(0x08004814, 0x08004818, 0x08004881, IW);
+    TIME(0x08004880, 0x08004884, BACK);
   } else {
+    TIME(0x08004824, 0x0800482C, (u8)gOamMallocOrders_StartIndex[order] == 0xFF ? 0x0800482F : 0x08004855, IW);
     if ((u8)gOamMallocOrders_StartIndex[order] == 0xFF) {
       gOamMallocBuffer[gOamFreeIndex].fractional = 0xFF;
       gOamMallocOrders_StartIndex[order] = gOamFreeIndex;
       gOamMallocOrders_EndIndex[order] = gOamFreeIndex;
+      TIME(0x0800482E, 0x08004846, 0x08004873, IW, IW, IW, IW, IW, IW);
     } else {
       gOamMallocBuffer[gOamFreeIndex].fractional = 0xFF;
       gOamMallocBuffer[(u8)gOamMallocOrders_EndIndex[order]].fractional = gOamFreeIndex;
       gOamMallocOrders_EndIndex[order] = gOamFreeIndex;
+      TIME(0x08004854, 0x08004870, 0x08004873, IW, IW, IW, IW, IW, IW, IW);
     }
     gOamFreeIndex++;
     result = &gOamMallocBuffer[gOamFreeIndex - 1];
+    TIME(0x08004872, 0x08004884, BACK, IW, IW, IW);
   }
   return result;
 }
