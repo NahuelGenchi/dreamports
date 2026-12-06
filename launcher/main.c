@@ -1214,7 +1214,7 @@ static void play_ui_sound(
 
 static void play_catalog_transition(
   dp_host *host,
-  const uint32_t *menu_pixels,
+  const dp_frame *menu_frame,
   const dp_catalog_game *game,
   const dp_catalog_ui *ui,
   dp_transition_kind kind,
@@ -1222,10 +1222,13 @@ static void play_catalog_transition(
   const launcher_opts *opts,
   int entering
 ) {
-  if (!host || !ui || !opts || motion == DP_MOTION_CALM || opts->headless || opts->ui_keys_script) {
+  if (!host || !menu_frame || !menu_frame->pixels || !ui || !opts ||
+      motion == DP_MOTION_CALM || opts->headless || opts->ui_keys_script) {
     return;
   }
-  size_t px_count = (size_t)DP_CATALOG_WIDTH * (size_t)DP_CATALOG_HEIGHT;
+  int w = menu_frame->width > 0 ? menu_frame->width : DP_CATALOG_WIDTH;
+  int h = menu_frame->height > 0 ? menu_frame->height : DP_CATALOG_HEIGHT;
+  size_t px_count = (size_t)w * (size_t)h;
   uint32_t *tmp = (uint32_t *)malloc(px_count * sizeof(uint32_t));
   if (!tmp) return;
 
@@ -1237,9 +1240,9 @@ static void play_catalog_transition(
     float t = (float)(i + 1) / (float)steps;
     dp_transition_render(
       tmp,
-      DP_CATALOG_WIDTH,
-      DP_CATALOG_HEIGHT,
-      menu_pixels,
+      w,
+      h,
+      menu_frame->pixels,
       NULL,
       preview,
       ui->card_rect_x,
@@ -1252,8 +1255,9 @@ static void play_catalog_transition(
     );
     dp_frame f;
     f.pixels = tmp;
-    f.width = DP_CATALOG_WIDTH;
-    f.height = DP_CATALOG_HEIGHT;
+    f.width = w;
+    f.height = h;
+    f.stride_pixels = w;
     if (!dp_host_present(host, &f)) break;
     dp_host_pace_ui_frame(host, &last_frame_ns, NULL);
   }
@@ -2571,6 +2575,7 @@ static void catalog_host_config(const launcher_opts *opts, const launcher_theme_
   out->headless = opts->headless;
   out->headless_win_w = opts->headless_win_w;
   out->headless_win_h = opts->headless_win_h;
+  out->native_ui = (!opts->headless && !opts->dump_catalog_path) ? 1 : 0;
   out->clear_rgba = theme ? dp_theme_palette_for(theme->mode)->page : dp_theme_palette_for(DP_THEME_MODE_LIGHT)->page;
 }
 
@@ -3005,6 +3010,13 @@ static int run_catalog_mode(
     return 1;
   }
   dp_catalog_ui_init(ui, &cat);
+  if (hcfg.native_ui) {
+    int ww = 0, wh = 0;
+    dp_host_window_size(host, &ww, &wh);
+    dp_catalog_ui_set_size(ui, ww, wh);
+  }
+  int local_menu_sounds = (use_profile && profile) ? (profile->settings.menu_sounds ? 1 : 0) : 0;
+  dp_catalog_ui_set_status(ui, local_menu_sounds, dp_host_gamepad_connected(host));
   if (theme) dp_catalog_ui_set_theme(ui, theme->pref, theme->mode);
   sync_catalog_ui_look(ui, profile, use_profile);
   if (cat.warning_count > 0u) {
@@ -3042,6 +3054,7 @@ static int run_catalog_mode(
     if (dl_dump) fclose(dl_dump);
     if (game_dump) fclose(game_dump);
     if (game_sound) fclose(game_sound);
+    dp_catalog_ui_free(ui);
     free(ui);
     dp_host_close(host);
     dp_catalog_free(&cat);
@@ -3055,6 +3068,7 @@ static int run_catalog_mode(
       char note[256];
       if (dp_profile_import(profile, opts->drop_paths[i], &sum, note, sizeof note)) {
         reload_profile_live(profile, use_profile, opts, theme, controls, achievements, ach_store_path, &cat, host);
+        local_menu_sounds = (use_profile && profile) ? (profile->settings.menu_sounds ? 1 : 0) : local_menu_sounds;
         if (theme) dp_catalog_ui_set_theme(ui, theme->pref, theme->mode);
         sync_catalog_ui_look(ui, profile, use_profile);
         format_archive_note("imported", &sum, note, sizeof note);
@@ -3096,6 +3110,7 @@ static int run_catalog_mode(
         char note[256];
         if (dp_profile_import(profile, dp, &sum, note, sizeof note)) {
           reload_profile_live(profile, use_profile, opts, theme, controls, achievements, ach_store_path, &cat, host);
+          local_menu_sounds = (use_profile && profile) ? (profile->settings.menu_sounds ? 1 : 0) : local_menu_sounds;
           if (theme) dp_catalog_ui_set_theme(ui, theme->pref, theme->mode);
           sync_catalog_ui_look(ui, profile, use_profile);
           format_archive_note("imported", &sum, note, sizeof note);
@@ -3112,6 +3127,13 @@ static int run_catalog_mode(
       if (script_pos < script_len) keys |= parse_script_key(opts->ui_keys_script[script_pos++]);
       else break;
     }
+
+    if (hcfg.native_ui) {
+      int ww = 0, wh = 0;
+      dp_host_window_size(host, &ww, &wh);
+      dp_catalog_ui_set_size(ui, ww, wh);
+    }
+    dp_catalog_ui_set_status(ui, local_menu_sounds, dp_host_gamepad_connected(host));
 
     int suppress_click = 0;
     (void)dp_catalog_ui_drag(ui, &cat, ev.mouse_x, ev.mouse_y, ev.mouse_down, &suppress_click);
@@ -3131,9 +3153,18 @@ static int run_catalog_mode(
       prev_search_active = ui->search_active;
     }
     dp_catalog_ui_tick(ui, &cat, (opts->headless || opts->ui_keys_script) ? 16u : dt_ms);
+    if (act == DP_CATALOG_ACT_TOGGLE_SOUND) {
+      local_menu_sounds = !local_menu_sounds;
+      if (use_profile && profile) {
+        profile->settings.menu_sounds = local_menu_sounds;
+        char serr[256];
+        (void)dp_profile_save_settings(profile, serr, sizeof serr);
+      }
+      dp_catalog_ui_set_status(ui, local_menu_sounds, dp_host_gamepad_connected(host));
+      dp_catalog_ui_set_note(ui, local_menu_sounds ? "Menu sounds: On" : "Menu sounds: Off", 0);
+    }
     if (ui->last_sound >= 0) {
-      int menu_sounds = use_profile ? profile->settings.menu_sounds : 0;
-      play_ui_sound(host, menu_sounds, opts, ui->last_sound);
+      play_ui_sound(host, local_menu_sounds, opts, ui->last_sound);
     }
     if (act == DP_CATALOG_ACT_THEME && theme) {
       char tnote[128];
@@ -3158,6 +3189,7 @@ static int run_catalog_mode(
     }
 
     if (act == DP_CATALOG_ACT_CONTROLS && game_idx >= 0 && (uint32_t)game_idx < cat.count) {
+      dp_host_set_native_ui(host, 0);
       int closed = 0;
       int cres = run_catalog_game_controls(
         host, &cat.games[game_idx], profile, use_profile, controls, theme, opts,
@@ -3177,6 +3209,7 @@ static int run_catalog_mode(
     }
 
     if (act == DP_CATALOG_ACT_GET_GAMES) {
+      dp_host_set_native_ui(host, 0);
       char mod_target_dir[4096];
       resolve_primary_modules_dir(opts, profile, use_profile, mod_target_dir, sizeof mod_target_dir);
       const char *rurl = opts->releases_url_set
@@ -3209,6 +3242,7 @@ static int run_catalog_mode(
     }
 
     if (act == DP_CATALOG_ACT_SETTINGS) {
+      dp_host_set_native_ui(host, 0);
       int closed = 0;
       int sres = run_settings_screen(
         host, opts, profile, auth, use_profile, controls, achievements, ach_store_path, &cat,
@@ -3218,6 +3252,7 @@ static int run_catalog_mode(
         if (sres < 0) exit_code = 1;
         break;
       }
+      local_menu_sounds = (use_profile && profile) ? (profile->settings.menu_sounds ? 1 : 0) : local_menu_sounds;
       sync_catalog_ui_look(ui, profile, use_profile);
       catalog_host_config(opts, theme, &hcfg);
       if (!dp_host_reconfigure(host, &hcfg, err, sizeof err)) {
@@ -3232,6 +3267,7 @@ static int run_catalog_mode(
       if (!last_session || last_session->frames == 0u) {
         dp_catalog_ui_set_note(ui, "Play a game first, then report a problem.", 1);
       } else {
+        dp_host_set_native_ui(host, 0);
         int closed = 0;
         int rres = run_report_screen(
           host, last_session, profile, use_profile, theme, opts, 0, &script_pos, report_dump, &closed
@@ -3251,6 +3287,7 @@ static int run_catalog_mode(
     }
 
     if (act == DP_CATALOG_ACT_ACHIEVEMENTS && game_idx >= 0 && (uint32_t)game_idx < cat.count) {
+      dp_host_set_native_ui(host, 0);
       int closed = 0;
       int ares = run_achievements_screen(
         host, &cat.games[game_idx], achievements, theme, opts, &script_pos, ach_dump, &closed
@@ -3269,6 +3306,7 @@ static int run_catalog_mode(
     }
 
     if (act == DP_CATALOG_ACT_VIEWER && game_idx >= 0 && (uint32_t)game_idx < cat.count) {
+      dp_host_set_native_ui(host, 0);
       int closed = 0;
       int vres = run_catalog_game_viewer(
         host, &cat.games[game_idx], profile, use_profile, store_path, theme, opts,
@@ -3289,6 +3327,7 @@ static int run_catalog_mode(
 
     if ((act == DP_CATALOG_ACT_COPIES || act == DP_CATALOG_ACT_SETUP_TO_PLAY) &&
         game_idx >= 0 && (uint32_t)game_idx < cat.count) {
+      dp_host_set_native_ui(host, 0);
       int closed = 0;
       int sres = run_catalog_game_setup(
         host, &cat.games[game_idx], profile, use_profile, store_path, controls, theme, opts,
@@ -3302,7 +3341,8 @@ static int run_catalog_mode(
       if (should_play) {
         dp_transition_kind tkind = use_profile ? dp_transition_parse(profile->settings.transition, NULL) : DP_TRANSITION_PIXELS;
         dp_motion_pref tmot = use_profile ? dp_motion_parse(profile->settings.motion, NULL) : DP_MOTION_FULL;
-        play_catalog_transition(host, ui->pixels, &cat.games[game_idx], ui, tkind, tmot, opts, 1);
+        play_catalog_transition(host, &frame, &cat.games[game_idx], ui, tkind, tmot, opts, 1);
+        dp_host_set_native_ui(host, 0);
         int rc = launch_catalog_game(
           host, &cat.games[game_idx], profile, auth, use_profile, store_path, controls, achievements, theme, opts,
           game_dump, game_sound, &last_session, &closed
@@ -3320,8 +3360,13 @@ static int run_catalog_mode(
           exit_code = 1;
           break;
         }
+        if (hcfg.native_ui) {
+          int ww = 0, wh = 0;
+          dp_host_window_size(host, &ww, &wh);
+          dp_catalog_ui_set_size(ui, ww, wh);
+        }
         dp_catalog_ui_render(ui, &cat, &frame);
-        play_catalog_transition(host, ui->pixels, &cat.games[game_idx], ui, tkind, tmot, opts, 0);
+        play_catalog_transition(host, &frame, &cat.games[game_idx], ui, tkind, tmot, opts, 0);
         continue;
       }
       catalog_host_config(opts, theme, &hcfg);
@@ -3337,7 +3382,8 @@ static int run_catalog_mode(
       int closed = 0;
       dp_transition_kind tkind = use_profile ? dp_transition_parse(profile->settings.transition, NULL) : DP_TRANSITION_PIXELS;
       dp_motion_pref tmot = use_profile ? dp_motion_parse(profile->settings.motion, NULL) : DP_MOTION_FULL;
-      play_catalog_transition(host, ui->pixels, &cat.games[game_idx], ui, tkind, tmot, opts, 1);
+      play_catalog_transition(host, &frame, &cat.games[game_idx], ui, tkind, tmot, opts, 1);
+      dp_host_set_native_ui(host, 0);
       int rc = launch_catalog_game(
         host, &cat.games[game_idx], profile, auth, use_profile, store_path, controls, achievements, theme, opts,
         game_dump, game_sound, &last_session, &closed
@@ -3358,8 +3404,13 @@ static int run_catalog_mode(
         exit_code = 1;
         break;
       }
+      if (hcfg.native_ui) {
+        int ww = 0, wh = 0;
+        dp_host_window_size(host, &ww, &wh);
+        dp_catalog_ui_set_size(ui, ww, wh);
+      }
       dp_catalog_ui_render(ui, &cat, &frame);
-      play_catalog_transition(host, ui->pixels, &cat.games[game_idx], ui, tkind, tmot, opts, 0);
+      play_catalog_transition(host, &frame, &cat.games[game_idx], ui, tkind, tmot, opts, 0);
       last_frame_ns = 0ULL;
       dt_ms = 16u;
       continue;
@@ -3380,6 +3431,7 @@ static int run_catalog_mode(
   if (game_sound) fclose(game_sound);
   dp_report_session_free(last_session);
   free(last_session);
+  dp_catalog_ui_free(ui);
   free(ui);
   dp_host_close(host);
   dp_catalog_free(&cat);
