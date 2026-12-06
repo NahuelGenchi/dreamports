@@ -526,6 +526,7 @@ static uint32_t ui_key_from_scancode(SDL_Scancode sc) {
     case SDL_SCANCODE_LEFTBRACKET: return DP_UI_PAGE_PREV;
     case SDL_SCANCODE_RIGHTBRACKET: return DP_UI_PAGE_NEXT;
     case SDL_SCANCODE_SLASH: return DP_UI_SEARCH;
+    case SDL_SCANCODE_G: return DP_UI_GET_GAMES;
     default: return 0u;
   }
 }
@@ -648,6 +649,7 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
     if (SDL_SCANCODE_Z < numkeys && keys[SDL_SCANCODE_Z]) held_ui |= DP_UI_ZOOM;
     if (SDL_SCANCODE_LEFTBRACKET < numkeys && keys[SDL_SCANCODE_LEFTBRACKET]) held_ui |= DP_UI_PAGE_PREV;
     if (SDL_SCANCODE_RIGHTBRACKET < numkeys && keys[SDL_SCANCODE_RIGHTBRACKET]) held_ui |= DP_UI_PAGE_NEXT;
+    if (SDL_SCANCODE_G < numkeys && keys[SDL_SCANCODE_G]) held_ui |= DP_UI_GET_GAMES;
   }
 
   if (host->gamepad) {

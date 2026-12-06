@@ -33,7 +33,8 @@ typedef enum dp_catalog_action {
   DP_CATALOG_ACT_ACHIEVEMENTS = 7,
   DP_CATALOG_ACT_SETTINGS = 8,
   DP_CATALOG_ACT_REPORT = 9,
-  DP_CATALOG_ACT_VIEWER = 10
+  DP_CATALOG_ACT_VIEWER = 10,
+  DP_CATALOG_ACT_GET_GAMES = 11
 } dp_catalog_action;
 
 typedef enum dp_catalog_view_mode {

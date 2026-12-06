@@ -1,0 +1,377 @@
+/*
+ * Unit and security tests for FIPS 180-4 SHA-512, RFC 8032 Ed25519
+ * verification, module/manifest signature checks, filename/game_id
+ * validation, redirect policy checks, and Get Games UI rendering.
+ * Pure C11, MIT licensed, zero SDL3 dependencies.
+ *
+ * SPDX-License-Identifier: MIT
+ */
+
+#include "downloads.h"
+#include "downloads_ui.h"
+#include "ed25519.h"
+#include "net.h"
+#include "verify.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define CHECK(cond, msg) do { \
+  if (!(cond)) { \
+    fprintf(stderr, "FAIL (%s:%d): %s\n", __FILE__, __LINE__, (msg)); \
+    return 1; \
+  } \
+} while (0)
+
+static int read_all(const char *path, uint8_t **out_buf, size_t *out_len) {
+  FILE *f = fopen(path, "rb");
+  if (!f) return 0;
+  if (fseek(f, 0, SEEK_END) != 0) {
+    fclose(f);
+    return 0;
+  }
+  long sz = ftell(f);
+  if (sz < 0 || fseek(f, 0, SEEK_SET) != 0) {
+    fclose(f);
+    return 0;
+  }
+  uint8_t *buf = (uint8_t *)malloc((size_t)sz + 1u);
+  if (!buf) {
+    fclose(f);
+    return 0;
+  }
+  size_t got = sz > 0 ? fread(buf, 1u, (size_t)sz, f) : 0u;
+  fclose(f);
+  if (got != (size_t)sz) {
+    free(buf);
+    return 0;
+  }
+  buf[sz] = 0;
+  *out_buf = buf;
+  *out_len = (size_t)sz;
+  return 1;
+}
+
+static int test_sha512_vectors(void) {
+  uint8_t digest[64];
+  char hex[129];
+
+  dp_sha512("", 0u, digest);
+  dp_ed25519_bytes_to_hex(digest, 64u, hex);
+  CHECK(strcmp(hex,
+    "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce"
+    "47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e") == 0,
+    "SHA-512 empty string NIST vector");
+
+  dp_sha512("abc", 3u, digest);
+  dp_ed25519_bytes_to_hex(digest, 64u, hex);
+  CHECK(strcmp(hex,
+    "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a"
+    "2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f") == 0,
+    "SHA-512 'abc' NIST vector");
+
+  dp_sha512_ctx ctx;
+  dp_sha512_init(&ctx);
+  dp_sha512_update(&ctx, "a", 1u);
+  dp_sha512_update(&ctx, "b", 1u);
+  dp_sha512_update(&ctx, "c", 1u);
+  dp_sha512_final(&ctx, digest);
+  dp_ed25519_bytes_to_hex(digest, 64u, hex);
+  CHECK(strcmp(hex,
+    "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a"
+    "2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f") == 0,
+    "SHA-512 streaming update vector");
+  return 0;
+}
+
+static int test_rfc8032_ed25519(void) {
+  /* Vector 1: empty message */
+  uint8_t pk[32];
+  uint8_t sig[64];
+  CHECK(dp_ed25519_hex_to_bytes(
+    "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a", pk, 32u), "v1 pk hex");
+  CHECK(dp_ed25519_hex_to_bytes(
+    "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e06522490155"
+    "5fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b", sig, 64u), "v1 sig hex");
+  CHECK(dp_ed25519_verify(sig, "", 0u, pk) == 1, "RFC 8032 vector 1 valid");
+
+  /* Vector 2: single byte 0x72 */
+  static const uint8_t m2[1] = { 0x72u };
+  CHECK(dp_ed25519_hex_to_bytes(
+    "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c", pk, 32u), "v2 pk hex");
+  CHECK(dp_ed25519_hex_to_bytes(
+    "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da"
+    "085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00", sig, 64u), "v2 sig hex");
+  CHECK(dp_ed25519_verify(sig, m2, 1u, pk) == 1, "RFC 8032 vector 2 valid");
+
+  /* Vector 3: two bytes 0xaf 0x82 */
+  static const uint8_t m3[2] = { 0xafu, 0x82u };
+  CHECK(dp_ed25519_hex_to_bytes(
+    "fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025", pk, 32u), "v3 pk hex");
+  CHECK(dp_ed25519_hex_to_bytes(
+    "6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac"
+    "18ff9b538d16f290ae67f760984dc6594a7c15e9716ed28dc027beceea1ec40a", sig, 64u), "v3 sig hex");
+  CHECK(dp_ed25519_verify(sig, m3, 2u, pk) == 1, "RFC 8032 vector 3 valid");
+
+  /* 1-bit flips in msg, sig, pk must all fail cleanly */
+  uint8_t bad_m3[2] = { 0xaeu, 0x82u };
+  CHECK(dp_ed25519_verify(sig, bad_m3, 2u, pk) == 0, "reject 1-bit msg flip");
+
+  uint8_t bad_sig[64];
+  memcpy(bad_sig, sig, 64u);
+  bad_sig[0] ^= 0x01u;
+  CHECK(dp_ed25519_verify(bad_sig, m3, 2u, pk) == 0, "reject 1-bit R flip");
+
+  memcpy(bad_sig, sig, 64u);
+  bad_sig[63] ^= 0x01u;
+  CHECK(dp_ed25519_verify(bad_sig, m3, 2u, pk) == 0, "reject 1-bit S flip");
+
+  uint8_t bad_pk[32];
+  memcpy(bad_pk, pk, 32u);
+  bad_pk[15] ^= 0x04u;
+  CHECK(dp_ed25519_verify(sig, m3, 2u, bad_pk) == 0, "reject 1-bit pk flip");
+
+  /* Non-canonical S >= L (set S = L and S = L + 1) */
+  uint8_t l_le[32];
+  CHECK(dp_ed25519_hex_to_bytes(
+    "edd3f55c1a631258d69cf7a2def9de1400000000000000000000000000000010", l_le, 32u), "L hex");
+  memcpy(bad_sig, sig, 64u);
+  memcpy(bad_sig + 32, l_le, 32u);
+  CHECK(dp_ed25519_verify(bad_sig, m3, 2u, pk) == 0, "reject S == L");
+  bad_sig[32] += 1u;
+  CHECK(dp_ed25519_verify(bad_sig, m3, 2u, pk) == 0, "reject S == L + 1");
+
+  /* Non-canonical y >= p (y = p) in R and A */
+  uint8_t p_le[32];
+  CHECK(dp_ed25519_hex_to_bytes(
+    "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f", p_le, 32u), "p hex");
+  memcpy(bad_sig, sig, 64u);
+  memcpy(bad_sig, p_le, 32u);
+  CHECK(dp_ed25519_verify(bad_sig, m3, 2u, pk) == 0, "reject non-canonical R y == p");
+  CHECK(dp_ed25519_verify(sig, m3, 2u, p_le) == 0, "reject non-canonical A y == p");
+
+  /* x == 0 with sign bit 1: (0, 1) with sign=1 is non-canonical encoding */
+  uint8_t x0_neg[32];
+  memset(x0_neg, 0, sizeof x0_neg);
+  x0_neg[0] = 0x01u;
+  x0_neg[31] = 0x80u;
+  memcpy(bad_sig, sig, 64u);
+  memcpy(bad_sig, x0_neg, 32u);
+  CHECK(dp_ed25519_verify(bad_sig, m3, 2u, pk) == 0, "reject x == 0 with negative sign in R");
+  CHECK(dp_ed25519_verify(sig, m3, 2u, x0_neg) == 0, "reject x == 0 with negative sign in A");
+
+  /* Small-order torsion public keys (8 * A == identity) */
+  uint8_t identity_pk[32];
+  memset(identity_pk, 0, sizeof identity_pk);
+  identity_pk[0] = 0x01u;
+  CHECK(dp_ed25519_verify(sig, m3, 2u, identity_pk) == 0, "reject identity public key");
+
+  uint8_t order2_pk[32];
+  CHECK(dp_ed25519_hex_to_bytes(
+    "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f", order2_pk, 32u), "order-2 hex");
+  CHECK(dp_ed25519_verify(sig, m3, 2u, order2_pk) == 0, "reject order-2 torsion public key");
+
+  uint8_t zero_y_pk[32];
+  memset(zero_y_pk, 0, sizeof zero_y_pk);
+  CHECK(dp_ed25519_verify(sig, m3, 2u, zero_y_pk) == 0, "reject order-4 y==0 torsion public key");
+
+  return 0;
+}
+
+static int test_validation_and_redirects(void) {
+  CHECK(dp_downloads_valid_game_id("sonic-advance") == 1, "valid game_id");
+  CHECK(dp_downloads_valid_game_id("super-mario-64") == 1, "valid game_id with digits");
+  CHECK(dp_downloads_valid_game_id("") == 0, "reject empty game_id");
+  CHECK(dp_downloads_valid_game_id("../evil") == 0, "reject traversal game_id");
+  CHECK(dp_downloads_valid_game_id("Sonic-Advance") == 0, "reject uppercase game_id");
+  CHECK(dp_downloads_valid_game_id("-bad") == 0, "reject leading dash game_id");
+
+  CHECK(dp_downloads_valid_filename("sonic-advance.so") == 1, "valid .so filename");
+  CHECK(dp_downloads_valid_filename("sonic-advance.dylib") == 1, "valid .dylib filename");
+  CHECK(dp_downloads_valid_filename("sonic-advance.dll") == 1, "valid .dll filename");
+  CHECK(dp_downloads_valid_filename("../evil.so") == 0, "reject .. filename");
+  CHECK(dp_downloads_valid_filename("a/b.so") == 0, "reject slash filename");
+  CHECK(dp_downloads_valid_filename("a\\b.dll") == 0, "reject backslash filename");
+  CHECK(dp_downloads_valid_filename("bad.exe") == 0, "reject .exe filename");
+  CHECK(dp_downloads_valid_filename("Bad.so") == 0, "reject uppercase filename");
+  CHECK(dp_downloads_valid_filename("") == 0, "reject empty filename");
+
+  char orig[256];
+  char path[512];
+  char err[256];
+
+  /* Allowed: HTTPS -> HTTPS CDN redirect */
+  CHECK(dp_net_resolve_redirect(
+    "https://github.com", "/NahuelGenchi/dreamports/releases/download/v1/game.so",
+    "https://objects.githubusercontent.com/github-production-release-asset/123?token=abc",
+    orig, sizeof orig, path, sizeof path, err, sizeof err) == 1, "allow HTTPS CDN redirect");
+  CHECK(strcmp(orig, "https://objects.githubusercontent.com") == 0, "normalized CDN origin");
+
+  /* Allowed: loopback HTTP -> relative CDN path */
+  CHECK(dp_net_resolve_redirect(
+    "http://127.0.0.1:8080", "/releases/latest/download/game.so",
+    "/cdn/assets/game.so",
+    orig, sizeof orig, path, sizeof path, err, sizeof err) == 1, "allow relative loopback redirect");
+  CHECK(strcmp(orig, "http://127.0.0.1:8080") == 0, "kept loopback origin");
+  CHECK(strcmp(path, "/cdn/assets/game.so") == 0, "resolved relative path");
+
+  /* Refused: HTTPS -> HTTP downgrade on same host */
+  CHECK(dp_net_resolve_redirect(
+    "https://dreamports.net", "/releases/manifest.json",
+    "http://dreamports.net/releases/manifest.json",
+    orig, sizeof orig, path, sizeof path, err, sizeof err) == 0, "refuse HTTPS->HTTP downgrade");
+
+  /* Refused: HTTPS -> loopback HTTP downgrade */
+  CHECK(dp_net_resolve_redirect(
+    "https://dreamports.net", "/releases/manifest.json",
+    "http://127.0.0.1/releases/manifest.json",
+    orig, sizeof orig, path, sizeof path, err, sizeof err) == 0, "refuse HTTPS->loopback HTTP downgrade");
+
+  /* Refused: loopback HTTP -> remote non-loopback HTTP */
+  CHECK(dp_net_resolve_redirect(
+    "http://127.0.0.1:8080", "/a",
+    "http://evil.example/b",
+    orig, sizeof orig, path, sizeof path, err, sizeof err) == 0, "refuse remote HTTP redirect");
+
+  /* Refused: ftp scheme */
+  CHECK(dp_net_resolve_redirect(
+    "https://dreamports.net", "/a",
+    "ftp://dreamports.net/b",
+    orig, sizeof orig, path, sizeof path, err, sizeof err) == 0, "refuse ftp:// redirect");
+
+  return 0;
+}
+
+static int test_signed_artifacts(
+  const char *pubkey_hex,
+  const char *mod_path,
+  const char *manifest_path,
+  const char *manifest_sig_path,
+  const char *work_dir
+) {
+  dp_verify_policy pol;
+  dp_verify_policy_default(&pol);
+  CHECK(pol.allow_unsigned == 0, "default policy forbids unsigned");
+  CHECK(dp_verify_policy_set_hex_pubkey(&pol, pubkey_hex, NULL, 0u) == 1, "set hex pubkey");
+  CHECK(dp_verify_policy_set_hex_pubkey(&pol, "zzzz", NULL, 0u) == 0, "reject bad hex pubkey");
+
+  char err[256];
+  CHECK(dp_verify_module_file(mod_path, NULL, &pol, err, sizeof err) == 1, "verify signed module");
+
+  /* Wrong pubkey fails */
+  dp_verify_policy wrong_pol;
+  dp_verify_policy_default(&wrong_pol);
+  wrong_pol.pubkey[0] ^= 0x55u;
+  CHECK(dp_verify_module_file(mod_path, NULL, &wrong_pol, err, sizeof err) == 0, "reject wrong pubkey");
+
+  /* Wrong target triple fails */
+  dp_verify_policy wrong_target = pol;
+  wrong_target.target_triple = "plan9-mips";
+  CHECK(dp_verify_module_file(mod_path, NULL, &wrong_target, err, sizeof err) == 0, "reject wrong target triple");
+
+  /* Missing .sig fails */
+  CHECK(dp_verify_module_file(mod_path, "/nonexistent-missing.sig", &pol, err, sizeof err) == 0, "reject missing .sig");
+
+  /* Copy module to a renamed path and tamper 1 byte */
+  uint8_t *mod_bytes = NULL;
+  size_t mod_len = 0u;
+  CHECK(read_all(mod_path, &mod_bytes, &mod_len) && mod_len > 4u, "read signed module");
+
+  char orig_sig_path[512];
+  snprintf(orig_sig_path, sizeof orig_sig_path, "%s.sig", mod_path);
+
+  char renamed_path[512];
+  snprintf(renamed_path, sizeof renamed_path, "%s/renamed.so", work_dir);
+  FILE *rf = fopen(renamed_path, "wb");
+  CHECK(rf != NULL, "create renamed file");
+  CHECK(fwrite(mod_bytes, 1u, mod_len, rf) == mod_len, "write renamed bytes");
+  fclose(rf);
+  CHECK(dp_verify_module_file(renamed_path, orig_sig_path, &pol, err, sizeof err) == 0, "reject renamed module");
+
+  const char *slash = strrchr(mod_path, '/');
+#ifdef _WIN32
+  const char *bslash = strrchr(mod_path, '\\');
+  if (bslash && (!slash || bslash > slash)) slash = bslash;
+#endif
+  const char *base = slash ? slash + 1 : mod_path;
+  char tampered_path[512];
+  snprintf(tampered_path, sizeof tampered_path, "%s/%s", work_dir, base);
+  mod_bytes[mod_len / 2u] ^= 0x01u;
+  FILE *tf = fopen(tampered_path, "wb");
+  CHECK(tf != NULL, "create tampered file");
+  CHECK(fwrite(mod_bytes, 1u, mod_len, tf) == mod_len, "write tampered bytes");
+  fclose(tf);
+  CHECK(dp_verify_module_file(tampered_path, orig_sig_path, &pol, err, sizeof err) == 0,
+    "reject 1-byte tampered module");
+  uint8_t *man = NULL;
+  uint8_t *msig = NULL;
+  size_t man_len = 0u;
+  size_t msig_len = 0u;
+  CHECK(read_all(manifest_path, &man, &man_len), "read manifest");
+  CHECK(read_all(manifest_sig_path, &msig, &msig_len), "read manifest sig");
+  CHECK(dp_verify_manifest_bytes(man, man_len, msig, msig_len, &pol, err, sizeof err) == 1, "verify signed manifest");
+  man[0] ^= 0x02u;
+  CHECK(dp_verify_manifest_bytes(man, man_len, msig, msig_len, &pol, err, sizeof err) == 0, "reject tampered manifest");
+
+  free(mod_bytes);
+  free(man);
+  free(msig);
+  return 0;
+}
+
+static int test_downloads_ui_render(void) {
+  dp_download_list *list = (dp_download_list *)calloc(1u, sizeof *list);
+  dp_downloads_ui *ui = (dp_downloads_ui *)calloc(1u, sizeof *ui);
+  CHECK(list != NULL && ui != NULL, "alloc downloads UI test state");
+
+  list->count = 2u;
+  snprintf(list->items[0].game_id, sizeof list->items[0].game_id, "sonic-advance");
+  snprintf(list->items[0].title, sizeof list->items[0].title, "Sonic Advance Dreamport");
+  snprintf(list->items[0].platform, sizeof list->items[0].platform, "Game Boy Advance");
+  snprintf(list->items[0].year, sizeof list->items[0].year, "2001");
+  list->items[0].state = DP_DL_STATE_AVAILABLE;
+
+  snprintf(list->items[1].game_id, sizeof list->items[1].game_id, "sonic-advance-2");
+  snprintf(list->items[1].title, sizeof list->items[1].title, "Sonic Advance 2 Dreamport");
+  snprintf(list->items[1].platform, sizeof list->items[1].platform, "Game Boy Advance");
+  snprintf(list->items[1].year, sizeof list->items[1].year, "2002");
+  list->items[1].state = DP_DL_STATE_UPDATE;
+
+  dp_downloads_ui_init(ui);
+  dp_downloads_ui_set_theme(ui, DP_THEME_LIGHT, DP_THEME_MODE_LIGHT);
+  dp_frame frame_light;
+  dp_downloads_ui_render(ui, list, "linux-x64", &frame_light);
+  CHECK(frame_light.width == 640 && frame_light.height == 400, "640x400 frame");
+  uint32_t bg_light = ui->pixels[0];
+
+  dp_downloads_ui_set_theme(ui, DP_THEME_DARK, DP_THEME_MODE_DARK);
+  dp_downloads_ui_set_note(ui, "Verified", 0);
+  dp_frame frame_dark;
+  dp_downloads_ui_render(ui, list, "linux-x64", &frame_dark);
+  uint32_t bg_dark = ui->pixels[0];
+  CHECK(bg_light != bg_dark, "Light and Dark theme colors differ");
+
+  int idx = -1;
+  CHECK(dp_downloads_ui_step_input(ui, list, DP_UI_DOWN, 0, 0, 0, &idx) == DP_DOWNLOADS_ACT_NONE, "Down moves selection");
+  CHECK(ui->selected == 1, "selected row 1");
+  CHECK(dp_downloads_ui_step_input(ui, list, DP_UI_ACTIVATE, 0, 0, 0, &idx) == DP_DOWNLOADS_ACT_INSTALL && idx == 1, "Activate triggers install");
+  CHECK(dp_downloads_ui_step_input(ui, list, DP_UI_REPORT, 0, 0, 0, &idx) == DP_DOWNLOADS_ACT_REFRESH, "R triggers refresh");
+  CHECK(dp_downloads_ui_step_input(ui, list, DP_UI_BACK, 0, 0, 0, &idx) == DP_DOWNLOADS_ACT_BACK, "Back triggers exit");
+
+  free(ui);
+  free(list);
+  return 0;
+}
+
+int main(int argc, char **argv) {
+  if (test_sha512_vectors() != 0) return 1;
+  if (test_rfc8032_ed25519() != 0) return 1;
+  if (test_validation_and_redirects() != 0) return 1;
+  if (test_downloads_ui_render() != 0) return 1;
+  if (argc >= 6) {
+    if (test_signed_artifacts(argv[1], argv[2], argv[3], argv[4], argv[5]) != 0) return 1;
+  }
+  printf("downloads tests passed\n");
+  return 0;
+}

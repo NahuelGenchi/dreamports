@@ -1,0 +1,73 @@
+/*
+ * Interactive pixel-font Get Games screen for downloading Ed25519-verified
+ * Dreamport release modules without an account. Pure C11, MIT licensed,
+ * zero SDL3 dependencies.
+ *
+ * SPDX-License-Identifier: MIT
+ */
+
+#ifndef DREAMPORTS_LAUNCHER_DOWNLOADS_UI_H
+#define DREAMPORTS_LAUNCHER_DOWNLOADS_UI_H
+
+#include "downloads.h"
+#include "setup_ui.h"
+#include "theme.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define DP_DOWNLOADS_UI_WIDTH DP_SETUP_WIDTH
+#define DP_DOWNLOADS_UI_HEIGHT DP_SETUP_HEIGHT
+
+typedef enum dp_downloads_action {
+  DP_DOWNLOADS_ACT_NONE = 0,
+  DP_DOWNLOADS_ACT_BACK = 1,
+  DP_DOWNLOADS_ACT_INSTALL = 2,
+  DP_DOWNLOADS_ACT_REFRESH = 3,
+  DP_DOWNLOADS_ACT_THEME = 4
+} dp_downloads_action;
+
+typedef struct dp_downloads_ui {
+  uint32_t pixels[DP_DOWNLOADS_UI_WIDTH * DP_DOWNLOADS_UI_HEIGHT];
+  int selected;
+  int scroll;
+  char note[256];
+  int note_is_error;
+  dp_theme_pref theme_pref;
+  dp_theme_mode theme_mode;
+} dp_downloads_ui;
+
+/** Initializes Get Games screen state cleanly. */
+void dp_downloads_ui_init(dp_downloads_ui *ui);
+
+/** Updates the active theme preference and resolved mode rendered on screen. */
+void dp_downloads_ui_set_theme(dp_downloads_ui *ui, dp_theme_pref pref, dp_theme_mode mode);
+
+/** Sets the footer status or error message shown on screen. */
+void dp_downloads_ui_set_note(dp_downloads_ui *ui, const char *note, int is_error);
+
+/** Processes keyboard, gamepad, or mouse input on the Get Games screen. */
+dp_downloads_action dp_downloads_ui_step_input(
+  dp_downloads_ui *ui,
+  const dp_download_list *list,
+  uint32_t ui_keys,
+  int mouse_x,
+  int mouse_y,
+  int mouse_clicked,
+  int *out_index
+);
+
+/** Renders the Get Games screen into `ui->pixels` and fills `out_frame` (640x400 RGBA). */
+void dp_downloads_ui_render(
+  dp_downloads_ui *ui,
+  const dp_download_list *list,
+  const char *target_triple,
+  dp_frame *out_frame
+);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

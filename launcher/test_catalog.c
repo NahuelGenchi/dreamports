@@ -7,6 +7,7 @@
 
 #include "catalog.h"
 #include "catalog_ui.h"
+#include "verify.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -105,6 +106,10 @@ static void test_catalog_scan_and_ui(
 ) {
   dp_profile prof;
   char err[256];
+  dp_verify_policy vp;
+  dp_verify_policy_default(&vp);
+  vp.allow_unsigned = 1;
+  dp_verify_set_global_policy(&vp);
   CHECK(dp_profile_init(&prof, profile_dir, 1, err, sizeof err), "profile init");
   CHECK(dp_profile_load_settings(&prof, err, sizeof err), "profile load");
 

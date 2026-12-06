@@ -1,5 +1,7 @@
 /*
  * Dynamic shared-library loader for Dreamports game modules.
+ * Verifies Ed25519 signature before calling dlopen / LoadLibrary unless
+ * explicitly allowed by a developer policy.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -10,6 +12,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "module.h"
+#include "verify.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -24,12 +27,19 @@ typedef struct dp_loaded_module {
 } dp_loaded_module;
 
 /**
- * Opens the game module at `path`, verifies DP_MODULE_SYMBOL and the
- * DP_MODULE_ABI_VERSION handshake, checks api->struct_size and callbacks, and
- * fills `out` on success (returning 1).
- *
- * On failure, closes the shared library immediately, leaves `out` zeroed,
- * writes a human-readable message to `error_buf` (if provided), and returns 0.
+ * Verifies the module signature per `policy` BEFORE opening the library, then
+ * checks DP_MODULE_SYMBOL, DP_MODULE_ABI_VERSION, api->struct_size, and callbacks.
+ */
+int dp_loader_open_with_policy(
+  const char *path,
+  const dp_verify_policy *policy,
+  dp_loaded_module *out,
+  char *error_buf,
+  size_t error_size
+);
+
+/**
+ * Opens the game module at `path` enforcing the process-wide `dp_verify_global_policy()`.
  */
 int dp_loader_open(const char *path, dp_loaded_module *out, char *error_buf, size_t error_size);
 

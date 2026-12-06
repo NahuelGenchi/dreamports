@@ -34,6 +34,8 @@ function buildTestLoader(dir) {
     '-o', out,
     join(LAUNCHER_DIR, 'test_loader.c'),
     join(LAUNCHER_DIR, 'loader.c'),
+    join(LAUNCHER_DIR, 'verify.c'),
+    join(LAUNCHER_DIR, 'ed25519.c'),
     ...libs,
   ]);
   return out;
@@ -109,7 +111,7 @@ test('dp_loader_open enforces DP_MODULE_ABI_VERSION handshake and dp_loader_clos
       const src = join(work, `${c.name}.c`), lib = join(work, `${c.name}${ext}`);
       writeFileSync(src, c.code);
       runCompile(['-std=c11', '-O2', '-Wall', '-Wextra', '-DDP_MODULE_BUILDING', '-I', LAUNCHER_DIR, ...shared, '-o', lib, src]);
-      const run = spawnSync(loader, ['--refuse', lib], { encoding: 'utf8' });
+      const run = spawnSync(loader, ['--allow-unsigned', '--refuse', lib], { encoding: 'utf8' });
       assert.equal(run.status, 0, `${c.name} stderr: ${run.stderr}`);
       assert.ok(run.stdout.includes('refused:'), `${c.name} stdout: ${run.stdout}`);
       assert.ok(run.stdout.includes(c.expectText), `${c.name} expected "${c.expectText}" in: ${run.stdout}`);
@@ -204,6 +206,7 @@ void game_sound(float *left, float *right, int count) {
     writeFileSync(bonusPath, Buffer.from([0x77, 0x88]));
 
     const inspect = spawnSync(loader, [
+      '--allow-unsigned',
       '--inspect', lib,
       '--toggle', 'boost=1',
       '--toggle', 'palette=1',
@@ -230,6 +233,7 @@ void game_sound(float *left, float *right, int count) {
     writeFileSync(buttonsPath, '0\n1\n0\n');
 
     const run = spawnSync(loader, [
+      '--allow-unsigned',
       '--run', lib, copyPath, buttonsPath, framesOut, 'mode=9', soundOut,
       '--save', savePath,
       '--optional', `bonus=${bonusPath}`,
@@ -414,7 +418,7 @@ test('SDL3 launcher binary runs direct C shared library cleanly with dummy video
         : ['-shared', '-fPIC', '-fvisibility=hidden'];
     writeFileSync(badSrc, '#include "module.h"\nDP_MODULE_API int dp_module_describe(uint32_t host, uint32_t *mod, const dp_module_api **api) { if (mod) *mod = 999u; if (api) *api = NULL; (void)host; return 0; }\n');
     runCompile(['-std=c11', '-O2', '-Wall', '-Wextra', '-DDP_MODULE_BUILDING', '-I', LAUNCHER_DIR, ...shared, '-o', badLib, badSrc]);
-    const refused = spawnSync(launcher, [badLib, join(work, 'missing.mu'), '--headless'], {
+    const refused = spawnSync(launcher, [badLib, join(work, 'missing.mu'), '--headless', '--allow-unsigned'], {
       encoding: 'utf8',
       env: { ...process.env, SDL_VIDEODRIVER: 'dummy', SDL_AUDIODRIVER: 'dummy' },
     });
@@ -503,6 +507,7 @@ void game_sound(float *left, float *right, int count) {
 
     const run = spawnSync(launcher, [
       lib, copyPath,
+      '--allow-unsigned',
       '--headless',
       '--integer-scale',
       '--volume', '0.5',
@@ -524,6 +529,7 @@ void game_sound(float *left, float *right, int count) {
 
     const mutedRun = spawnSync(launcher, [
       lib, copyPath,
+      '--allow-unsigned',
       '--headless',
       '--mute',
       '--frames', '2',
@@ -535,6 +541,7 @@ void game_sound(float *left, float *right, int count) {
 
     const badVol = spawnSync(launcher, [
       lib, copyPath,
+      '--allow-unsigned',
       '--headless',
       '--volume', '3.0',
     ], {
@@ -585,14 +592,14 @@ void game_sound(float *left, float *right, int count) {
 
     // Wrong SHA-1 file refused cleanly without forgetting
     const badHashRun = spawnSync(launcher, [
-      pinnedLib, wrongPath, '--headless', '--copies-store', storePath, '--frames', '1',
+      pinnedLib, wrongPath, '--allow-unsigned', '--headless', '--copies-store', storePath, '--frames', '1',
     ], { encoding: 'utf8', env: envDummy });
     assert.notEqual(badHashRun.status, 0);
     assert.ok(badHashRun.stderr.includes('did not match'), badHashRun.stderr);
 
     // Missing optional copy reports disabled extra, while remembering main copy
     const onlyMainRun = spawnSync(launcher, [
-      pinnedLib, copyPath, '--headless', '--copies-store', storePath, '--frames', '2',
+      pinnedLib, copyPath, '--allow-unsigned', '--headless', '--copies-store', storePath, '--frames', '2',
       '--save', join(work, 'mem.sav'),
     ], { encoding: 'utf8', env: envDummy });
     assert.equal(onlyMainRun.status, 0, onlyMainRun.stderr);
@@ -600,7 +607,7 @@ void game_sound(float *left, float *right, int count) {
 
     // Enabling locked extra when optional copy is missing fails cleanly
     const lockedExtra = spawnSync(launcher, [
-      pinnedLib, '--headless', '--copies-store', storePath, '--extra', 'boost=1', '--frames', '1',
+      pinnedLib, '--allow-unsigned', '--headless', '--copies-store', storePath, '--extra', 'boost=1', '--frames', '1',
     ], { encoding: 'utf8', env: envDummy });
     assert.notEqual(lockedExtra.status, 0);
     assert.ok(lockedExtra.stderr.includes('Boost'), lockedExtra.stderr);
@@ -608,7 +615,7 @@ void game_sound(float *left, float *right, int count) {
     // Zero <copy> CLI args launches straight into gameplay from remembered store!
     const dumpRelaunch = join(work, 'relaunch.bin');
     const relaunchRun = spawnSync(launcher, [
-      pinnedLib, '--headless', '--copies-store', storePath, '--frames', '2',
+      pinnedLib, '--allow-unsigned', '--headless', '--copies-store', storePath, '--frames', '2',
       '--save', join(work, 'mem.sav'), '--dump', dumpRelaunch,
     ], { encoding: 'utf8', env: envDummy });
     assert.equal(relaunchRun.status, 0, relaunchRun.stderr);
@@ -617,7 +624,7 @@ void game_sound(float *left, float *right, int count) {
 
     // Forget copies -> zero-<copy> headless run fails cleanly when required copy is gone
     const afterForget = spawnSync(launcher, [
-      pinnedLib, '--headless', '--copies-store', storePath, '--forget-copies', '--frames', '1',
+      pinnedLib, '--allow-unsigned', '--headless', '--copies-store', storePath, '--forget-copies', '--frames', '1',
     ], { encoding: 'utf8', env: envDummy });
     assert.notEqual(afterForget.status, 0);
 
@@ -625,7 +632,7 @@ void game_sound(float *left, float *right, int count) {
     const setupDump = join(work, 'setup-frames.bin');
     const gameAfterSetupDump = join(work, 'after-setup.bin');
     const setupRun = spawnSync(launcher, [
-      pinnedLib, '--headless', '--setup', '--copies-store', storePath,
+      pinnedLib, '--allow-unsigned', '--headless', '--setup', '--copies-store', storePath,
       '--drop', bonusPath, '--drop', copyPath,
       '--ui-keys', '.P',
       '--dump-setup', setupDump,
@@ -645,7 +652,7 @@ void game_sound(float *left, float *right, int count) {
     // Relaunch with zero <copy> CLI args right after setup remembered both copies + turn Boost ON cleanly!
     const dumpBoost = join(work, 'boost-relaunch.bin');
     const boostRelaunch = spawnSync(launcher, [
-      pinnedLib, '--headless', '--copies-store', storePath, '--extra', 'boost=1',
+      pinnedLib, '--allow-unsigned', '--headless', '--copies-store', storePath, '--extra', 'boost=1',
       '--save', join(work, 'setup.sav'), '--dump', dumpBoost, '--frames', '2',
     ], { encoding: 'utf8', env: envDummy });
     assert.equal(boostRelaunch.status, 0, boostRelaunch.stderr);
@@ -654,7 +661,7 @@ void game_sound(float *left, float *right, int count) {
     // Unified profile folder (--profile + DREAMPORTS_PROFILE): 0700 perms, saves/<game_id>.sav without --save, settings.tsv + CLI overrides
     const profDir = join(work, 'player-profile');
     const profRun1 = spawnSync(launcher, [
-      pinnedLib, copyPath, bonusPath, '--headless', '--profile', profDir,
+      pinnedLib, copyPath, bonusPath, '--allow-unsigned', '--headless', '--profile', profDir,
       '--buttons', buttonsPath, '--frames', '3',
     ], { encoding: 'utf8', env: envDummy });
     assert.equal(profRun1.status, 0, profRun1.stderr);
@@ -673,7 +680,7 @@ void game_sound(float *left, float *right, int count) {
     // Enable Boost toggle inside headless setup UI -> persisted to settings.tsv -> relaunch via DREAMPORTS_PROFILE env with zero copy/--save args!
     const dumpProfEnv = join(work, 'prof-env.bin');
     const profSetupPersist = spawnSync(launcher, [
-      pinnedLib, '--headless', '--setup', '--profile', profDir,
+      pinnedLib, '--allow-unsigned', '--headless', '--setup', '--profile', profDir,
       '--ui-keys', 'UUUUADDDDP',
       '--frames', '2',
     ], { encoding: 'utf8', env: envDummy });
@@ -683,7 +690,7 @@ void game_sound(float *left, float *right, int count) {
 
     // Relaunch cleanly via DREAMPORTS_PROFILE env var with zero copy/--save/--extra flags -> Boost stays ON!
     const profEnvRun = spawnSync(launcher, [
-      pinnedLib, '--headless', '--frames', '2', '--dump', dumpProfEnv,
+      pinnedLib, '--allow-unsigned', '--headless', '--frames', '2', '--dump', dumpProfEnv,
     ], { encoding: 'utf8', env: { ...envDummy, DREAMPORTS_PROFILE: profDir } });
     assert.equal(profEnvRun.status, 0, profEnvRun.stderr);
     assert.equal(readFileSync(dumpProfEnv).readUInt32LE(8), 0xFF00FF00);
@@ -691,7 +698,7 @@ void game_sound(float *left, float *right, int count) {
     // CLI override precedence: --extra boost=0 overrides saved boost=1 for this run without overwriting settings.tsv
     const dumpOverride = join(work, 'prof-override.bin');
     const overrideRun = spawnSync(launcher, [
-      pinnedLib, '--headless', '--extra', 'boost=0', '--volume', '0.4', '--frames', '2', '--dump', dumpOverride,
+      pinnedLib, '--allow-unsigned', '--headless', '--extra', 'boost=0', '--volume', '0.4', '--frames', '2', '--dump', dumpOverride,
     ], { encoding: 'utf8', env: { ...envDummy, DREAMPORTS_PROFILE: profDir } });
     assert.equal(overrideRun.status, 0, overrideRun.stderr);
     assert.equal(readFileSync(dumpOverride).readUInt32LE(8), 0xFF0000FF);
@@ -727,6 +734,8 @@ test('game catalog, entry.md frontmatter, C-only extras filtering, and multi-gam
       join(LAUNCHER_DIR, 'media.c'),
       join(LAUNCHER_DIR, 'mark.c'),
       join(LAUNCHER_DIR, 'loader.c'),
+      join(LAUNCHER_DIR, 'verify.c'),
+      join(LAUNCHER_DIR, 'ed25519.c'),
       join(LAUNCHER_DIR, 'profile.c'),
       join(LAUNCHER_DIR, 'copies.c'),
       join(LAUNCHER_DIR, 'disc_hash.c'),
@@ -930,7 +939,7 @@ test('game catalog, entry.md frontmatter, C-only extras filtering, and multi-gam
     const envDummy = { ...process.env, SDL_VIDEODRIVER: 'dummy', SDL_AUDIODRIVER: 'dummy' };
     rmSync(profDir, { recursive: true, force: true });
     for (const [m, cp] of [[modA, copyAPath], [modB, copyBPath]]) {
-      const seed = spawnSync(launcher, [m, cp, '--headless', '--profile', profDir, '--frames', '1'], { encoding: 'utf8', env: envDummy });
+      const seed = spawnSync(launcher, [m, cp, '--allow-unsigned', '--headless', '--profile', profDir, '--frames', '1'], { encoding: 'utf8', env: envDummy });
       assert.equal(seed.status, 0, seed.stderr);
     }
     rmSync(join(profDir, 'saves'), { recursive: true, force: true });
@@ -943,6 +952,7 @@ test('game catalog, entry.md frontmatter, C-only extras filtering, and multi-gam
     const setupDump = join(work, 'cat-setup.bin');
     const gameDump = join(work, 'cat-games.bin');
     const e2e = spawnSync(launcher, [
+      '--allow-unsigned',
       '--headless',
       '--modules-dir', modDir,
       '--entries-dir', entriesDir,
@@ -1080,7 +1090,7 @@ test('remappable keyboard and controller bindings persist in profile and drive i
     const envDummy = { ...process.env, SDL_VIDEODRIVER: 'dummy', SDL_AUDIODRIVER: 'dummy' };
 
     // 1. Seed remembered copy into profDir
-    const seed = spawnSync(launcher, [modPath, romPath, '--headless', '--profile', profDir, '--frames', '1'], { encoding: 'utf8', env: envDummy });
+    const seed = spawnSync(launcher, [modPath, romPath, '--allow-unsigned', '--headless', '--profile', profDir, '--frames', '1'], { encoding: 'utf8', env: envDummy });
     assert.equal(seed.status, 0, seed.stderr);
 
     // 2. Open Controls screen via Game Catalog's [Controls] button, rebind A -> key K & pad Y, return cleanly!
@@ -1089,6 +1099,7 @@ test('remappable keyboard and controller bindings persist in profile and drive i
     // Catalog: B (back to Row) -> B (quit Catalog)
     const ctrlDump = join(work, 'controls.bin');
     const rebindRun = spawnSync(launcher, [
+      '--allow-unsigned',
       '--headless',
       '--modules-dir', modDir,
       '--profile', profDir,
@@ -1108,17 +1119,17 @@ test('remappable keyboard and controller bindings persist in profile and drive i
 
     // 3. Relaunch in a fresh process: remapped K activates bit 0 (0xFF00FF00), old default Z does NOT (0xFF0000FF), remapped pad Y activates bit 0 (0xFF00FF00)!
     const dumpK = join(work, 'hold-k.bin');
-    const runK = spawnSync(launcher, [modPath, '--headless', '--profile', profDir, '--hold-key', 'K', '--frames', '2', '--dump', dumpK], { encoding: 'utf8', env: envDummy });
+    const runK = spawnSync(launcher, [modPath, '--allow-unsigned', '--headless', '--profile', profDir, '--hold-key', 'K', '--frames', '2', '--dump', dumpK], { encoding: 'utf8', env: envDummy });
     assert.equal(runK.status, 0, runK.stderr);
     assert.equal(readFileSync(dumpK).readUInt32LE(8), 0xFF00FF00);
 
     const dumpZ = join(work, 'hold-z.bin');
-    const runZ = spawnSync(launcher, [modPath, '--headless', '--profile', profDir, '--hold-key', 'Z', '--frames', '2', '--dump', dumpZ], { encoding: 'utf8', env: envDummy });
+    const runZ = spawnSync(launcher, [modPath, '--allow-unsigned', '--headless', '--profile', profDir, '--hold-key', 'Z', '--frames', '2', '--dump', dumpZ], { encoding: 'utf8', env: envDummy });
     assert.equal(runZ.status, 0, runZ.stderr);
     assert.equal(readFileSync(dumpZ).readUInt32LE(8), 0xFF0000FF);
 
     const dumpY = join(work, 'hold-y.bin');
-    const runY = spawnSync(launcher, [modPath, '--headless', '--profile', profDir, '--hold-pad', 'Y', '--frames', '2', '--dump', dumpY], { encoding: 'utf8', env: envDummy });
+    const runY = spawnSync(launcher, [modPath, '--allow-unsigned', '--headless', '--profile', profDir, '--hold-pad', 'Y', '--frames', '2', '--dump', dumpY], { encoding: 'utf8', env: envDummy });
     assert.equal(runY.status, 0, runY.stderr);
     assert.equal(readFileSync(dumpY).readUInt32LE(8), 0xFF00FF00);
   } finally {
@@ -1148,6 +1159,8 @@ test('light and dark theme resolves system preference, updates UI screens, persi
       join(LAUNCHER_DIR, 'controls.c'),
       join(LAUNCHER_DIR, 'controls_ui.c'),
       join(LAUNCHER_DIR, 'loader.c'),
+      join(LAUNCHER_DIR, 'verify.c'),
+      join(LAUNCHER_DIR, 'ed25519.c'),
       join(LAUNCHER_DIR, 'profile.c'),
       join(LAUNCHER_DIR, 'copies.c'),
       join(LAUNCHER_DIR, 'disc_hash.c'),
@@ -1237,7 +1250,7 @@ test('light and dark theme resolves system preference, updates UI screens, persi
     // 1. Default System follows OS light vs dark cleanly
     const dumpSysLight = join(work, 'sys-light.bin');
     const rSysL = spawnSync(launcher, [
-      '--headless', '--modules-dir', modDir, '--profile', profDir,
+      '--allow-unsigned', '--headless', '--modules-dir', modDir, '--profile', profDir,
       '--system-theme', 'light', '--dump-catalog', dumpSysLight, '--ui-keys', 'B',
     ], { encoding: 'utf8', env: envDummy });
     assert.equal(rSysL.status, 0, rSysL.stderr);
@@ -1245,7 +1258,7 @@ test('light and dark theme resolves system preference, updates UI screens, persi
 
     const dumpSysDark = join(work, 'sys-dark.bin');
     const rSysD = spawnSync(launcher, [
-      '--headless', '--modules-dir', modDir, '--profile', profDir,
+      '--allow-unsigned', '--headless', '--modules-dir', modDir, '--profile', profDir,
       '--system-theme', 'dark', '--dump-catalog', dumpSysDark, '--ui-keys', 'B',
     ], { encoding: 'utf8', env: envDummy });
     assert.equal(rSysD.status, 0, rSysD.stderr);
@@ -1254,7 +1267,7 @@ test('light and dark theme resolves system preference, updates UI screens, persi
     // 2. Toggle theme in Catalog via 'M' (System -> Light -> Dark -> persists theme=dark in settings.tsv!)
     const dumpCycle = join(work, 'cycle.bin');
     const rCycle = spawnSync(launcher, [
-      '--headless', '--modules-dir', modDir, '--profile', profDir,
+      '--allow-unsigned', '--headless', '--modules-dir', modDir, '--profile', profDir,
       '--system-theme', 'light', '--dump-catalog', dumpCycle, '--ui-keys', 'MMB',
     ], { encoding: 'utf8', env: envDummy });
     assert.equal(rCycle.status, 0, rCycle.stderr);
@@ -1268,7 +1281,7 @@ test('light and dark theme resolves system preference, updates UI screens, persi
     // 3. Relaunch with --system-theme light: saved 'dark' choice stays Dark
     const dumpSavedDark = join(work, 'saved-dark.bin');
     const rSaved = spawnSync(launcher, [
-      '--headless', '--modules-dir', modDir, '--profile', profDir,
+      '--allow-unsigned', '--headless', '--modules-dir', modDir, '--profile', profDir,
       '--system-theme', 'light', '--dump-catalog', dumpSavedDark, '--ui-keys', 'B',
     ], { encoding: 'utf8', env: envDummy });
     assert.equal(rSaved.status, 0, rSaved.stderr);
@@ -1277,7 +1290,7 @@ test('light and dark theme resolves system preference, updates UI screens, persi
     // 4. --theme light CLI override renders Light without overwriting saved theme\tdark
     const dumpCliLight = join(work, 'cli-light.bin');
     const rCliL = spawnSync(launcher, [
-      '--headless', '--modules-dir', modDir, '--profile', profDir,
+      '--allow-unsigned', '--headless', '--modules-dir', modDir, '--profile', profDir,
       '--theme', 'light', '--dump-catalog', dumpCliLight, '--ui-keys', 'B',
     ], { encoding: 'utf8', env: envDummy });
     assert.equal(rCliL.status, 0, rCliL.stderr);
@@ -1287,7 +1300,7 @@ test('light and dark theme resolves system preference, updates UI screens, persi
     // 5. Copy Setup & Controls screens respect Dark vs Light themes
     const setupDark = join(work, 'setup-dark.bin');
     const rSetupD = spawnSync(launcher, [
-      modPath, '--headless', '--profile', profDir, '--setup', '--dump-setup', setupDark, '--ui-keys', 'B',
+      modPath, '--allow-unsigned', '--headless', '--profile', profDir, '--setup', '--dump-setup', setupDark, '--ui-keys', 'B',
     ], { encoding: 'utf8', env: envDummy });
     assert.equal(rSetupD.status, 0, rSetupD.stderr);
     assert.equal(readFileSync(setupDark).readUInt32LE(8), PAGE_DARK);
@@ -1307,10 +1320,10 @@ test('light and dark theme resolves system preference, updates UI screens, persi
     const gameDark = join(work, 'game-dark.bin');
     const gameLight = join(work, 'game-light.bin');
     const rGameD = spawnSync(launcher, [
-      modPath, romPath, '--headless', '--profile', profDir, '--theme', 'dark', '--frames', '2', '--dump', gameDark,
+      modPath, romPath, '--allow-unsigned', '--headless', '--profile', profDir, '--theme', 'dark', '--frames', '2', '--dump', gameDark,
     ], { encoding: 'utf8', env: envDummy });
     const rGameL = spawnSync(launcher, [
-      modPath, romPath, '--headless', '--profile', profDir, '--theme', 'light', '--frames', '2', '--dump', gameLight,
+      modPath, romPath, '--allow-unsigned', '--headless', '--profile', profDir, '--theme', 'light', '--frames', '2', '--dump', gameLight,
     ], { encoding: 'utf8', env: envDummy });
     assert.equal(rGameD.status, 0, rGameD.stderr);
     assert.equal(rGameL.status, 0, rGameL.stderr);
@@ -1451,7 +1464,7 @@ void game_sound(float *left, float *right, int count) {
 
     const loader = buildTestLoader(work);
     for (const lib of [directLib, wasmLib]) {
-      const ins = spawnSync(loader, ['--inspect', lib], { encoding: 'utf8' });
+      const ins = spawnSync(loader, ['--allow-unsigned', '--inspect', lib], { encoding: 'utf8' });
       assert.equal(ins.status, 0, ins.stderr);
       assert.ok(ins.stdout.includes('abi=2'), ins.stdout);
       assert.ok(ins.stdout.includes('achievement_count=2'), ins.stdout);
@@ -1471,7 +1484,7 @@ void game_sound(float *left, float *right, int count) {
     const dumpWasmUnlock = join(work, 'wasm-unlock.bin');
 
     const r1 = spawnSync(launcher, [
-      directLib, romPath, '--headless', '--profile', profDir, '--achievements-store', storeDirect,
+      directLib, romPath, '--allow-unsigned', '--headless', '--profile', profDir, '--achievements-store', storeDirect,
       '--frames', '3', '--dump', dumpDirectUnlock,
     ], { encoding: 'utf8', env: envDummy });
     assert.equal(r1.status, 0, r1.stderr);
@@ -1485,7 +1498,7 @@ void game_sound(float *left, float *right, int count) {
 
     // Re-running emits 0 new unlocks, leaves file byte-for-byte identical, and produces bit-identical game frames
     const r2 = spawnSync(launcher, [
-      directLib, romPath, '--headless', '--profile', profDir, '--achievements-store', storeDirect,
+      directLib, romPath, '--allow-unsigned', '--headless', '--profile', profDir, '--achievements-store', storeDirect,
       '--frames', '3', '--dump', dumpDirectRepeat,
     ], { encoding: 'utf8', env: envDummy });
     assert.equal(r2.status, 0, r2.stderr);
@@ -1495,7 +1508,7 @@ void game_sound(float *left, float *right, int count) {
 
     // wasm2c build matches direct-C unlocks and pixels
     const rw = spawnSync(launcher, [
-      wasmLib, romPath, '--headless', '--achievements-store', storeWasm,
+      wasmLib, romPath, '--allow-unsigned', '--headless', '--achievements-store', storeWasm,
       '--frames', '3', '--dump', dumpWasmUnlock,
     ], { encoding: 'utf8', env: envDummy });
     assert.equal(rw.status, 0, rw.stderr);
@@ -1509,7 +1522,7 @@ void game_sound(float *left, float *right, int count) {
     const achOut = join(work, 'ach-cat.bin');
     const achDirectOut = join(work, 'ach-direct.bin');
     const rc = spawnSync(launcher, [
-      '--headless', '--modules-dir', modDir, '--profile', profDir,
+      '--allow-unsigned', '--headless', '--modules-dir', modDir, '--profile', profDir,
       '--achievements-store', storeDirect, '--dump-catalog', catOut, '--dump-achievements', achOut,
       '--ui-keys', 'YBB',
     ], { encoding: 'utf8', env: envDummy });
@@ -1518,7 +1531,7 @@ void game_sound(float *left, float *right, int count) {
     assert.ok(statSync(achOut).size >= 8 + 640 * 400 * 4);
 
     const rd = spawnSync(launcher, [
-      directLib, '--headless', '--achievements', '--achievements-store', storeDirect,
+      directLib, '--allow-unsigned', '--headless', '--achievements', '--achievements-store', storeDirect,
       '--theme', 'dark', '--dump-achievements', achDirectOut, '--ui-keys', 'B',
     ], { encoding: 'utf8', env: envDummy });
     assert.equal(rd.status, 0, rd.stderr);
@@ -2255,7 +2268,7 @@ test('problem reports record pre-session saves, pack RFC 1951 deflate-raw cleanl
       const localOut = join(work, 'saved-locally', 'my-visit.json');
       const hitsBeforeLocal = serverHits;
       const localRes = await runAsync(launcher, [
-        modPath, '--headless', '--profile', prof, '--server-url', serverOrigin,
+        modPath, '--allow-unsigned', '--headless', '--profile', prof, '--server-url', serverOrigin,
         '--buttons', btnScript, '--frames', '360', '--start-point', 'zone=1',
         '--save-report', 'looked', localOut,
       ], { env: envDummy });
@@ -2273,7 +2286,7 @@ test('problem reports record pre-session saves, pack RFC 1951 deflate-raw cleanl
       // 2. Explicit --send-report posts to bundled Worker and round-trips via recordingOf() + unpackSave()
       writeFileSync(saveFile, initialSaveBytes);
       const sendRes = await runAsync(launcher, [
-        modPath, '--headless', '--profile', prof, '--server-url', serverOrigin,
+        modPath, '--allow-unsigned', '--headless', '--profile', prof, '--server-url', serverOrigin,
         '--buttons', btnScript, '--frames', '360', '--start-point', 'zone=1',
         '--send-report', 'sounded',
       ], { env: envDummy });
@@ -2312,7 +2325,7 @@ test('problem reports record pre-session saves, pack RFC 1951 deflate-raw cleanl
       const postsBeforeTurnstile = reportPosts;
       writeFileSync(saveFile, initialSaveBytes);
       const gatedRes = await runAsync(launcher, [
-        modPath, '--headless', '--profile', prof, '--server-url', serverOrigin,
+        modPath, '--allow-unsigned', '--headless', '--profile', prof, '--server-url', serverOrigin,
         '--buttons', btnScript, '--frames', '360', '--send-report', 'stopped',
       ], { env: envDummy });
       assert.notEqual(gatedRes.status, 0);
@@ -2330,7 +2343,7 @@ test('problem reports record pre-session saves, pack RFC 1951 deflate-raw cleanl
       // 5. Headless catalog -> play -> return -> open Report UI -> select reason -> theme -> dump pixels
       const repDump = join(work, 'report-ui.bin');
       const uiRes = await runAsync(launcher, [
-        '--headless', '--profile', prof, '--modules-dir', modDir,
+        '--allow-unsigned', '--headless', '--profile', prof, '--modules-dir', modDir,
         '--frames', '320', '--dump-report', repDump, '--ui-keys', 'PFDAMBB',
       ], { env: envDummy });
       assert.equal(uiRes.status, 0, uiRes.stderr || uiRes.stdout);
@@ -2482,7 +2495,7 @@ DP_MODULE_API const dp_asset_bundle *dp_module_assets(const char *copy_path) {
 
     // 1. Headless --viewer-info works without a window and merges ROM facts + optional dp_module_assets.
     const infoRes = spawnSync(launcher, [
-      modPath, romPath, '--profile', prof, '--no-remember', '--viewer-info',
+      modPath, romPath, '--allow-unsigned', '--profile', prof, '--no-remember', '--viewer-info',
     ], { encoding: 'utf8', env: envDummy });
     assert.equal(infoRes.status, 0, infoRes.stderr || infoRes.stdout);
     assert.match(infoRes.stdout, /Copy ready: yes/);
@@ -2497,7 +2510,7 @@ DP_MODULE_API const dp_asset_bundle *dp_module_assets(const char *copy_path) {
     const beforeFiles = readdirSync(work).sort();
     const vDump = join(work, 'viewer-ui.bin');
     const vRes = spawnSync(launcher, [
-      modPath, romPath, '--headless', '--profile', prof, '--no-remember',
+      modPath, romPath, '--allow-unsigned', '--headless', '--profile', prof, '--no-remember',
       '--viewer', '--dump-viewer', vDump, '--ui-keys', 'EEZ]EMPB',
     ], { encoding: 'utf8', env: envDummy });
     assert.equal(vRes.status, 0, vRes.stderr || vRes.stdout);
@@ -2519,7 +2532,7 @@ DP_MODULE_API const dp_asset_bundle *dp_module_assets(const char *copy_path) {
     // 3. Missing-copy state renders cleanly in viewer mode too.
     const missingDump = join(work, 'viewer-missing.bin');
     const mRes = spawnSync(launcher, [
-      modPath, '--headless', '--profile', prof, '--no-remember',
+      modPath, '--allow-unsigned', '--headless', '--profile', prof, '--no-remember',
       '--viewer', '--dump-viewer', missingDump, '--ui-keys', 'B',
     ], { encoding: 'utf8', env: envDummy });
     assert.equal(mRes.status, 0, mRes.stderr || mRes.stdout);
@@ -2528,7 +2541,7 @@ DP_MODULE_API const dp_asset_bundle *dp_module_assets(const char *copy_path) {
     // 4. Catalog -> V opens Asset Viewer -> E switches part -> B returns cleanly.
     const catViewerDump = join(work, 'catalog-viewer.bin');
     const catRes = spawnSync(launcher, [
-      '--headless', '--profile', prof, '--modules-dir', modDir,
+      '--allow-unsigned', '--headless', '--profile', prof, '--modules-dir', modDir,
       '--dump-viewer', catViewerDump, '--ui-keys', 'VEBBB',
     ], { encoding: 'utf8', env: envDummy });
     assert.equal(catRes.status, 0, catRes.stderr || catRes.stdout);
@@ -2561,6 +2574,8 @@ test('launcher look: PNG decoder, La Plata dolphin mark, cards, clips, search, l
       join(LAUNCHER_DIR, 'catalog_ui.c'),
       join(LAUNCHER_DIR, 'settings_ui.c'),
       join(LAUNCHER_DIR, 'loader.c'),
+      join(LAUNCHER_DIR, 'verify.c'),
+      join(LAUNCHER_DIR, 'ed25519.c'),
       join(LAUNCHER_DIR, 'profile.c'),
       join(LAUNCHER_DIR, 'copies.c'),
       join(LAUNCHER_DIR, 'disc_hash.c'),
@@ -2658,7 +2673,7 @@ test('launcher look: PNG decoder, La Plata dolphin mark, cards, clips, search, l
     // 1. Headless catalog with real share PNG renders 640x400 Light/Dark + Inspect frames cleanly.
     const catDump = join(work, 'cat-look.bin');
     const catRes = spawnSync(launcher, [
-      '--headless', '--profile', prof, '--modules-dir', modDir, '--entries-dir', entriesDir,
+      '--allow-unsigned', '--headless', '--profile', prof, '--modules-dir', modDir, '--entries-dir', entriesDir,
       '--media-dir', join(REPO, 'public', 'media'), '--system-theme', 'light',
       '--dump-catalog', catDump, '--ui-keys', 'M/BTABB',
     ], { encoding: 'utf8', env: envDummy });
@@ -2702,6 +2717,384 @@ test('launcher look: PNG decoder, La Plata dolphin mark, cards, clips, search, l
     assert.deepEqual(readFileSync(join(prof, 'saves', 'sonic-advance.sav')), Buffer.from([0xAA, 0xBB, 0xCC, 0xDD]));
     assert.match(readFileSync(join(prof, 'achievements.jsonl'), 'utf8'), /cleared/);
   } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test('Ed25519 signing enforces pre-load module verification, refuses poisoned constructors, and downloads signed releases without an account', async () => {
+  const work = join(LOCAL, 'tmp', `launcher-signed-${process.pid}`);
+  rmSync(work, { recursive: true, force: true });
+  mkdirSync(work, { recursive: true });
+  let server = null;
+  try {
+    const targetTriple = process.platform === 'win32'
+      ? (process.arch === 'arm64' ? 'windows-arm64' : 'windows-x64')
+      : process.platform === 'darwin'
+        ? (process.arch === 'arm64' ? 'macos-arm64' : 'macos-x64')
+        : (process.arch === 'arm64' ? 'linux-arm64' : 'linux-x64');
+    const shared = process.platform === 'win32'
+      ? ['-shared']
+      : process.platform === 'darwin'
+        ? ['-dynamiclib', '-fPIC', '-fvisibility=hidden']
+        : ['-shared', '-fPIC', '-fvisibility=hidden'];
+    const signTool = join(LAUNCHER_DIR, 'sign.mjs');
+
+    // 1. Offline signing tool rejects private key paths inside REPO outside .dreamports/tmp/
+    const badKeyDir = join(REPO, 'launcher', `bad-key-test-${process.pid}`);
+    const badKeygen = spawnSync(process.execPath, [signTool, '--keygen', badKeyDir], { encoding: 'utf8' });
+    assert.notEqual(badKeygen.status, 0, 'sign.mjs must refuse keygen inside repository source tree');
+    assert.equal(existsSync(badKeyDir), false, 'refused keygen must not create repo directory');
+
+    // Generate ephemeral test signing keys inside .dreamports/tmp/
+    const keyDir = join(work, 'keys');
+    const keygenRes = spawnSync(process.execPath, [signTool, '--keygen', keyDir], { encoding: 'utf8' });
+    assert.equal(keygenRes.status, 0, keygenRes.stderr || keygenRes.stdout);
+    const privKeyPath = join(keyDir, 'dreamports-release.key');
+    const pubKeyHex = readFileSync(join(keyDir, 'dreamports-release.pub'), 'utf8').trim();
+    assert.match(pubKeyHex, /^[0-9a-f]{64}$/);
+    if (process.platform !== 'win32') {
+      assert.equal(statSync(privKeyPath).mode & 0o777, 0o600, 'private key file permissions locked to 0600');
+    }
+
+    // 2. Build a real runnable module + sign both module and manifest for local server + test_downloads
+    const releaseAssetsDir = join(work, 'release-assets');
+    const releaseSub = join(work, 'unit-signed');
+    mkdirSync(releaseAssetsDir, { recursive: true });
+    mkdirSync(releaseSub, { recursive: true });
+
+    const gameSrc = join(work, 'signed_game.c');
+    writeFileSync(gameSrc, `
+#include "module.h"
+#include <stdint.h>
+#include <string.h>
+static uint32_t fb[64 * 48];
+static dp_frame cur = { fb, 64, 48, 64 };
+static const char *BTNS[] = { "A", "B" };
+static const dp_module_info INFO = {
+  "signed-demo", "Signed Demo Game", "gba", "Game Boy Advance", "direct",
+  64, 48, 1, 60, 44100.0, 0, 0, BTNS, 2u, NULL, 0u, NULL, 0u, NULL, 0u
+};
+static const dp_module_info *fn_info(void) { return &INFO; }
+static int fn_save_path(const char *p) { (void)p; return 1; }
+static void fn_save_notify(dp_save_notify_fn f, void *u) { (void)f; (void)u; }
+static void fn_unlock_notify(dp_unlock_notify_fn f, void *u) { (void)f; (void)u; }
+static uint32_t fn_saves_w(void) { return 0u; }
+static uint32_t fn_saves_f(void) { return 0u; }
+static void fn_sp(const char *w) { (void)w; }
+static int fn_attach(const char *s, const char *p) { (void)s; (void)p; return 1; }
+static int fn_attached(const char *s) { (void)s; return 1; }
+static int fn_ex_avail(const char *s) { (void)s; return 0; }
+static int fn_ex_get(const char *s) { (void)s; return 0; }
+static int fn_ex_set(const char *s, int e) { (void)s; (void)e; return 0; }
+static void fn_rate(int r, int raw) { (void)r; (void)raw; }
+static int fn_start(void) { return 1; }
+static int fn_step(const dp_input *in) { (void)in; return 1; }
+static int fn_draw(dp_frame *out) {
+  for (int i = 0; i < 64 * 48; i++) fb[i] = 0xFF22AA44u;
+  *out = cur;
+  return 1;
+}
+static int fn_snd(float *l, float *r, int n) {
+  memset(l, 0, (size_t)n * sizeof(float));
+  memset(r, 0, (size_t)n * sizeof(float));
+  return 1;
+}
+static int fn_stop(void) { return 0; }
+static const char *fn_err(void) { return NULL; }
+static void fn_clr(void) {}
+static void fn_shut(void) {}
+static const dp_module_api API = {
+  DP_MODULE_ABI_VERSION, sizeof(dp_module_api), fn_info,
+  fn_save_path, fn_save_notify, fn_unlock_notify, fn_saves_w, fn_saves_f,
+  fn_sp, fn_attach, fn_attached, fn_ex_avail, fn_ex_get, fn_ex_set,
+  fn_rate, fn_start, fn_step, fn_draw, fn_snd, fn_stop, fn_err, fn_clr, fn_shut
+};
+DP_MODULE_API int dp_module_describe(uint32_t host, uint32_t *mod, const dp_module_api **api) {
+  if (mod) *mod = DP_MODULE_ABI_VERSION;
+  if (api) *api = &API;
+  return host == DP_MODULE_ABI_VERSION ? 1 : 0;
+}
+`);
+    const signedFilename = `signed-demo${ext}`;
+    const assetModPath = join(releaseAssetsDir, signedFilename);
+    runCompile([
+      '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
+      '-DDP_MODULE_BUILDING', ...shared, '-I', LAUNCHER_DIR, '-o', assetModPath, gameSrc,
+    ]);
+    const signModRes = spawnSync(process.execPath, [
+      signTool, '--module', assetModPath, '--target', targetTriple, '--key', privKeyPath,
+    ], { encoding: 'utf8' });
+    assert.equal(signModRes.status, 0, signModRes.stderr || signModRes.stdout);
+
+    // Put a copy + sig inside releaseSub so test_downloads can check tampering in `work` with matching basename
+    const unitModPath = join(releaseSub, signedFilename);
+    writeFileSync(unitModPath, readFileSync(assetModPath));
+    writeFileSync(`${unitModPath}.sig`, readFileSync(`${assetModPath}.sig`));
+
+    // Compile and run pure-C test_downloads (zero SDL3)
+    const testDownloads = join(work, process.platform === 'win32' ? 'test_downloads.exe' : 'test_downloads');
+    const stackFlag = (process.platform !== 'darwin' && (/gcc/i.test(cc) || (process.platform === 'linux' && cc === 'cc')))
+      ? ['-Wstack-usage=32768']
+      : [];
+    const dlNetLibs = launcherNetLibs();
+    runCompile([
+      '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
+      ...stackFlag,
+      '-I', LAUNCHER_DIR,
+      '-o', testDownloads,
+      join(LAUNCHER_DIR, 'test_downloads.c'),
+      join(LAUNCHER_DIR, 'downloads.c'),
+      join(LAUNCHER_DIR, 'downloads_ui.c'),
+      join(LAUNCHER_DIR, 'verify.c'),
+      join(LAUNCHER_DIR, 'ed25519.c'),
+      join(LAUNCHER_DIR, 'net.c'),
+      join(LAUNCHER_DIR, 'profile.c'),
+      join(LAUNCHER_DIR, 'copies.c'),
+      join(LAUNCHER_DIR, 'disc_hash.c'),
+      join(LAUNCHER_DIR, 'theme.c'),
+      '-lm',
+      ...dlNetLibs,
+    ]);
+
+    // 3. Spin up local loopback release server with 302 redirect (/releases/latest/download/* -> /cdn/assets/*)
+    let port = 0;
+    let serveTamperedMod = false;
+    const modBytesValid = readFileSync(assetModPath);
+    const modSigValid = readFileSync(`${assetModPath}.sig`);
+    let activeManifestBytes = Buffer.alloc(0);
+    let activeManifestSig = Buffer.alloc(0);
+
+    const serverHandler = (req, res) => {
+      const reqUrl = new URL(req.url, `http://127.0.0.1:${port}`);
+      const p = reqUrl.pathname;
+      if (p === '/releases/latest/download/modules-manifest.json') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(activeManifestBytes);
+        return;
+      }
+      if (p === '/releases/latest/download/modules-manifest.json.sig') {
+        res.writeHead(200, { 'Content-Type': 'text/plain' });
+        res.end(activeManifestSig);
+        return;
+      }
+      if (p === `/releases/latest/download/${signedFilename}`) {
+        res.writeHead(302, { Location: `/cdn/assets/${signedFilename}` });
+        res.end();
+        return;
+      }
+      if (p === `/releases/latest/download/${signedFilename}.sig`) {
+        res.writeHead(302, { Location: `/cdn/assets/${signedFilename}.sig` });
+        res.end();
+        return;
+      }
+      if (p === `/cdn/assets/${signedFilename}`) {
+        const body = serveTamperedMod
+          ? (() => { const b = Buffer.from(modBytesValid); b[Math.floor(b.length / 2)] ^= 0x55; return b; })()
+          : modBytesValid;
+        res.writeHead(200, { 'Content-Type': 'application/octet-stream' });
+        res.end(body);
+        return;
+      }
+      if (p === `/cdn/assets/${signedFilename}.sig`) {
+        res.writeHead(200, { 'Content-Type': 'text/plain' });
+        res.end(modSigValid);
+        return;
+      }
+      res.writeHead(404);
+      res.end('not found');
+    };
+    server = createServer(serverHandler);
+    await new Promise((resolveListen, rejectListen) => {
+      server.once('error', rejectListen);
+      server.listen(0, '127.0.0.1', () => {
+        port = server.address().port;
+        resolveListen();
+      });
+    });
+
+    const baseDownloadUrl = `http://127.0.0.1:${port}/releases/latest/download`;
+    const signManRes = spawnSync(process.execPath, [
+      signTool, '--manifest', releaseAssetsDir, '--base-url', baseDownloadUrl,
+      '--target', targetTriple, '--key', privKeyPath,
+    ], { encoding: 'utf8' });
+    assert.equal(signManRes.status, 0, signManRes.stderr || signManRes.stdout);
+    activeManifestBytes = readFileSync(join(releaseAssetsDir, 'modules-manifest.json'));
+    activeManifestSig = readFileSync(join(releaseAssetsDir, 'modules-manifest.json.sig'));
+
+    // Run C unit + crypto + vector + signature tests
+    const unitRes = spawnSync(testDownloads, [
+      pubKeyHex,
+      unitModPath,
+      join(releaseAssetsDir, 'modules-manifest.json'),
+      join(releaseAssetsDir, 'modules-manifest.json.sig'),
+      work,
+    ], { encoding: 'utf8' });
+    assert.equal(unitRes.status, 0, unitRes.stderr || unitRes.stdout);
+    assert.ok(unitRes.stdout.includes('downloads tests passed'), unitRes.stdout);
+
+    // 4. Poisoned constructor proof: unsigned & tampered libraries NEVER load or run constructors
+    const pwnedPath = join(work, 'pwned.txt');
+    const pwnedEsc = pwnedPath.replace(/\\/g, '\\\\');
+    const poisonSrc = join(work, 'poison_mod.c');
+    const poisonLib = join(work, `poison-demo${ext}`);
+    const poisonBody = process.platform === 'win32'
+      ? `
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <stdio.h>
+BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r) {
+  (void)h; (void)r;
+  if (reason == DLL_PROCESS_ATTACH) {
+    FILE *f = fopen("${pwnedEsc}", "wb");
+    if (f) { fputs("pwned\\n", f); fclose(f); }
+  }
+  return TRUE;
+}
+`
+      : `
+#include <stdio.h>
+__attribute__((constructor)) static void on_load(void) {
+  FILE *f = fopen("${pwnedEsc}", "wb");
+  if (f) { fputs("pwned\\n", f); fclose(f); }
+}
+`;
+    writeFileSync(poisonSrc, poisonBody);
+    runCompile(['-std=c11', '-O2', '-Wall', '-Wextra', ...shared, '-o', poisonLib, poisonSrc]);
+
+    const loader = buildTestLoader(work);
+    const loaderUnsigned = spawnSync(loader, ['--inspect', poisonLib], { encoding: 'utf8' });
+    assert.notEqual(loaderUnsigned.status, 0, 'test_loader must reject unsigned library by default');
+    assert.equal(existsSync(pwnedPath), false, 'poisoned constructor must NOT run for unsigned library via test_loader');
+
+    // Sign poisoned lib, then flip 1 byte in it -> loader must reject BEFORE dlopen/LoadLibrary
+    const signPoison = spawnSync(process.execPath, [
+      signTool, '--module', poisonLib, '--target', targetTriple, '--key', privKeyPath,
+    ], { encoding: 'utf8' });
+    assert.equal(signPoison.status, 0, signPoison.stderr || signPoison.stdout);
+    const poisonBytes = readFileSync(poisonLib);
+    poisonBytes[Math.floor(poisonBytes.length / 2)] ^= 0xFF;
+    writeFileSync(poisonLib, poisonBytes);
+
+    const loaderTampered = spawnSync(loader, ['--inspect', poisonLib], { encoding: 'utf8' });
+    assert.notEqual(loaderTampered.status, 0, 'test_loader must reject tampered signed library');
+    assert.equal(existsSync(pwnedPath), false, 'poisoned constructor must NOT run for tampered library via test_loader');
+
+    if (!sdl3Flags()) return;
+
+    const launcher = buildLauncher(join(work, process.platform === 'win32' ? 'dreamports-launcher.exe' : 'dreamports-launcher'));
+    const envDummy = { ...process.env, SDL_VIDEODRIVER: 'dummy', SDL_AUDIODRIVER: 'dummy' };
+    const runAsync = (bin, args) => new Promise((resolveRun) => {
+      const child = spawn(bin, args, { env: envDummy });
+      let stdout = '';
+      let stderr = '';
+      child.stdout.on('data', d => { stdout += d; });
+      child.stderr.on('data', d => { stderr += d; });
+      child.on('close', status => resolveRun({ status, stdout, stderr }));
+    });
+
+    // Also prove launcher binary refuses tampered poisoned constructor BEFORE dlopen/LoadLibrary
+    const launcherPoison = await runAsync(launcher, [
+      poisonLib, '--headless', '--trust-pubkey', pubKeyHex, '--frames', '1',
+    ]);
+    assert.notEqual(launcherPoison.status, 0, 'launcher must refuse tampered signed library');
+    assert.equal(existsSync(pwnedPath), false, 'poisoned constructor must NOT run in launcher');
+
+    // Remove .sig on poisonLib too -> unsigned library refused without --allow-unsigned
+    rmSync(`${poisonLib}.sig`, { force: true });
+    const launcherUnsigned = await runAsync(launcher, [poisonLib, '--headless', '--frames', '1']);
+    assert.notEqual(launcherUnsigned.status, 0, 'launcher must refuse unsigned library without --allow-unsigned');
+    assert.equal(existsSync(pwnedPath), false, 'poisoned constructor must NOT run for unsigned library in launcher');
+
+    // 5. Account-free signed download through 302 redirect, then strict signed launch + Get Games UI
+    const prof = join(work, 'player-prof');
+    mkdirSync(prof, { recursive: true });
+    const dlRes = await runAsync(launcher, [
+      '--headless', '--profile', prof, '--releases-url', baseDownloadUrl,
+      '--trust-pubkey', pubKeyHex, '--install-game', 'signed-demo',
+    ]);
+    assert.equal(dlRes.status, 0, dlRes.stderr || dlRes.stdout);
+    const installedMod = join(prof, 'modules', signedFilename);
+    const installedSig = `${installedMod}.sig`;
+    assert.equal(existsSync(installedMod), true, 'installed signed module');
+    assert.equal(existsSync(installedSig), true, 'installed module signature');
+    assert.deepEqual(readFileSync(installedMod), modBytesValid);
+    assert.equal(existsSync(join(prof, 'modules', '.staging')), false, 'staging cleaned after install');
+
+    // Run catalog -> Play installed signed game WITHOUT --allow-unsigned!
+    const playDump = join(work, 'signed-play.bin');
+    const playRes = await runAsync(launcher, [
+      '--headless', '--profile', prof, '--trust-pubkey', pubKeyHex,
+      '--modules-dir', join(prof, 'modules'), '--frames', '10', '--dump', playDump, '--ui-keys', 'PB',
+    ]);
+    assert.equal(playRes.status, 0, playRes.stderr || playRes.stdout);
+    const playBuf = readFileSync(playDump);
+    assert.equal(playBuf.length, 10 * (8 + 64 * 48 * 4), 'dumped 10 frames of signed game play');
+    assert.equal(playBuf.readUInt32LE(8), 0xFF22AA44);
+
+    // Get Games UI headless Light & Dark frame render + theme toggle
+    const uiDump = join(work, 'get-games-ui.bin');
+    const uiRes = await runAsync(launcher, [
+      '--headless', '--get-games', '--profile', prof, '--releases-url', baseDownloadUrl,
+      '--trust-pubkey', pubKeyHex, '--system-theme', 'light', '--dump-downloads', uiDump, '--ui-keys', 'MMB',
+    ]);
+    assert.equal(uiRes.status, 0, uiRes.stderr || uiRes.stdout);
+    const uiBuf = readFileSync(uiDump);
+    const frameBytes = 8 + 640 * 400 * 4;
+    assert.ok(uiBuf.length >= 2 * frameBytes, 'dumped Light and Dark Get Games frames');
+    assert.equal(uiBuf.readUInt32LE(0), 640);
+    assert.equal(uiBuf.readUInt32LE(4), 400);
+    assert.notDeepEqual(uiBuf.subarray(0, frameBytes), uiBuf.subarray(frameBytes, 2 * frameBytes), 'Get Games Light/Dark themes differ');
+
+    // 6. Tamper defense: serve tampered bytes (even with matching sha256 in a re-signed tampered manifest? Wait: check BOTH cases!)
+    const profTamper = join(work, 'tamper-prof');
+    mkdirSync(profTamper, { recursive: true });
+    serveTamperedMod = true;
+
+    // 6a. Tampered module bytes with original manifest & .sig -> rejected on sha256/Ed25519
+    const badDl1 = await runAsync(launcher, [
+      '--headless', '--profile', profTamper, '--releases-url', baseDownloadUrl,
+      '--trust-pubkey', pubKeyHex, '--install-game', 'signed-demo',
+    ]);
+    assert.notEqual(badDl1.status, 0, 'tampered download bytes must fail install');
+    assert.equal(existsSync(join(profTamper, 'modules', signedFilename)), false, 'tampered module must never reach modules/');
+    const stage1 = join(profTamper, 'modules', '.staging');
+    if (existsSync(stage1)) assert.deepEqual(readdirSync(stage1), []);
+
+    // 6b. Even if manifest JSON carries the tampered module sha256 (signed by a manifest whose Ed25519 still checks out or unverified), module .sig still blocks install!
+    const origManifestObj = JSON.parse(activeManifestBytes.toString('utf8'));
+    const tamperedBytes = Buffer.from(modBytesValid);
+    tamperedBytes[Math.floor(tamperedBytes.length / 2)] ^= 0x55;
+    origManifestObj.modules[0].sha256 = createHash('sha256').update(tamperedBytes).digest('hex');
+    const manTamperDir = join(work, 'man-tamper');
+    mkdirSync(manTamperDir, { recursive: true });
+    const fakeManPath = join(manTamperDir, 'modules-manifest.json');
+    const fakeManBytes = Buffer.from(`${JSON.stringify(origManifestObj, null, 2)}\n`, 'utf8');
+    writeFileSync(fakeManPath, fakeManBytes);
+    // Re-sign manifest bytes cleanly in test using ephemeral key, keeping original un-updated module .sig on CDN -> module Ed25519 catches mismatch!
+    const modSigBackup = readFileSync(`${assetModPath}.sig`);
+    writeFileSync(assetModPath, tamperedBytes);
+    // Temporarily sign manifest dir by checking what signManifestDir requires: signManifestDir verifies modules against .sig,
+    // so test unauthenticated manifest signing via node:crypto directly with the offline key to prove module Ed25519 blocks even a matching-sha256 manifest!
+    const { createPrivateKey, sign: nodeCryptoSign } = await import('node:crypto');
+    const manPayload = Buffer.concat([
+      Buffer.from('dreamports-manifest-v1\0', 'utf8'),
+      createHash('sha512').update(fakeManBytes).digest(),
+    ]);
+    activeManifestBytes = fakeManBytes;
+    activeManifestSig = Buffer.from(`${nodeCryptoSign(null, manPayload, createPrivateKey(readFileSync(privKeyPath, 'utf8'))).toString('hex')}\n`, 'utf8');
+    writeFileSync(assetModPath, modBytesValid);
+    writeFileSync(`${assetModPath}.sig`, modSigBackup);
+
+    const badDl2 = await runAsync(launcher, [
+      '--headless', '--profile', profTamper, '--releases-url', baseDownloadUrl,
+      '--trust-pubkey', pubKeyHex, '--install-game', 'signed-demo',
+    ]);
+    assert.notEqual(badDl2.status, 0, 'module Ed25519 must block install even when manifest sha256 matches tampered bytes');
+    assert.equal(existsSync(join(profTamper, 'modules', signedFilename)), false, 'tampered module must never reach modules/');
+    const stage2 = join(profTamper, 'modules', '.staging');
+    if (existsSync(stage2)) assert.deepEqual(readdirSync(stage2), []);
+  } finally {
+    if (server) server.close();
     rmSync(work, { recursive: true, force: true });
   }
 });

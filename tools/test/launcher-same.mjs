@@ -36,6 +36,8 @@ function compileInspector(work) {
     `-I${LAUNCHER_DIR}`,
     join(LAUNCHER_DIR, 'test_loader.c'),
     join(LAUNCHER_DIR, 'loader.c'),
+    join(LAUNCHER_DIR, 'verify.c'),
+    join(LAUNCHER_DIR, 'ed25519.c'),
     ...(process.platform === 'linux' ? ['-ldl'] : []),
     '-o', out,
   ];
@@ -66,6 +68,7 @@ function runHeadless(launcher, lib, copyPath, buttonsPath, work, name) {
   const copiesStore = join(work, `${name}-copies.txt`);
   const args = [
     lib, copyPath,
+    '--allow-unsigned',
     '--headless',
     '--frames', String(FRAMES),
     '--start-point', 'later=37',
@@ -110,7 +113,7 @@ async function runSuite() {
 
     const realModule = join(work, `ghosts-n-goblins${ext}`);
     await buildGameModule(REAL_MODULE_FOLDER, realModule);
-    const inspectOut = execFileSync(inspector, ['--inspect', realModule], { cwd: REPO, encoding: 'utf8' });
+    const inspectOut = execFileSync(inspector, ['--allow-unsigned', '--inspect', realModule], { cwd: REPO, encoding: 'utf8' });
     const realFields = parseInspectOutput(inspectOut);
     assert.equal(realFields.abi, '2');
     assert.equal(realFields.game_id, 'ghosts-n-goblins');

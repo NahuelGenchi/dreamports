@@ -9,6 +9,7 @@ Dreamports is served from Cloudflare Static Assets alongside a small Cloudflare 
 - **Achievements.** Achievements earned while signed in are stored in D1 and validated against static per-game lists generated at build time (`/achievements/<game>.json`).
 - **Gameplay bug reports (`POST /api/reports`).** Reports sent from a game's settings menu carry compressed input recordings and optional save-state snapshots (never ROMs). They are guarded by Cloudflare Turnstile, payload size limits, and per-sender/global rate limits using daily salted hashes rather than stored IP addresses. Reading reports (`GET /api/reports`) requires the owner's `REPORTS_KEY` secret.
 - **Local tools and automation.** Contributor proof tools (`tools/`) run only on contributors' computers, and repository workflows (`.github/`) handle checks, claims, and moderation.
+- **Signed native launcher modules.** Official Dreamports release modules and manifests are signed offline with Ed25519 (`launcher/sign.mjs`); the private signing key never lives on release servers or in the repository. The launcher ships only the built-in public key (`DP_RELEASE_PUBKEY` in `launcher/verify.h`) and verifies Ed25519 signatures before parsing release manifests or dynamically loading modules (`dlopen` / `LoadLibrary`).
 
 ## Reporting a problem
 

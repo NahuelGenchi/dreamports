@@ -321,9 +321,25 @@ static int cmd_run(int argc, char **argv) {
 }
 
 int main(int argc, char **argv) {
+  int allow_unsigned = 0;
+  int out_argc = 1;
+  for (int i = 1; i < argc; i++) {
+    if (strcmp(argv[i], "--allow-unsigned") == 0) {
+      allow_unsigned = 1;
+    } else {
+      argv[out_argc++] = argv[i];
+    }
+  }
+  argc = out_argc;
+
+  dp_verify_policy vp;
+  dp_verify_policy_default(&vp);
+  vp.allow_unsigned = allow_unsigned;
+  dp_verify_set_global_policy(&vp);
+
   if (argc >= 3 && strcmp(argv[1], "--refuse") == 0) return cmd_refuse(argv[2]);
   if (argc >= 3 && strcmp(argv[1], "--inspect") == 0) return cmd_inspect(argc, argv);
   if (argc >= 2 && strcmp(argv[1], "--run") == 0) return cmd_run(argc, argv);
-  fprintf(stderr, "usage: %s (--refuse <lib> | --inspect <lib> [...] | --run <lib> ...)\n", argc > 0 ? argv[0] : "test_loader");
+  fprintf(stderr, "usage: %s [--allow-unsigned] (--refuse <lib> | --inspect <lib> [...] | --run <lib> ...)\n", argc > 0 ? argv[0] : "test_loader");
   return 2;
 }

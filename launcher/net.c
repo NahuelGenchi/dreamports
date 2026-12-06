@@ -330,7 +330,7 @@ static int valid_path_query(const char *pq) {
   if (!pq || pq[0] != '/') return 0;
   if (pq[1] == '/') return 0;
   size_t len = strlen(pq);
-  if (len >= 1024u) return 0;
+  if (len >= 4096u) return 0;
   for (size_t i = 0u; i < len; i++) {
     unsigned char ch = (unsigned char)pq[i];
     if (ch <= 0x20u || ch == 0x7Fu || ch == '#') return 0;
@@ -482,7 +482,7 @@ static const char *find_nocase_substr(const char *hay, size_t hay_len, const cha
   return NULL;
 }
 
-static int decode_chunked_body(const char *src, size_t src_len, dyn_buf *out) {
+static int decode_chunked_body(const char *src, size_t src_len, size_t max_resp, dyn_buf *out) {
   size_t pos = 0u;
   for (;;) {
     const char *crlf = NULL;
@@ -506,17 +506,37 @@ static int decode_chunked_body(const char *src, size_t src_len, dyn_buf *out) {
       else if (c >= 'A' && c <= 'F') chunk_sz = (chunk_sz << 4) | (size_t)(10 + c - 'A');
       else return 0;
       digits++;
-      if (chunk_sz > DP_NET_MAX_RESPONSE_BYTES) return 0;
+      if (chunk_sz > max_resp) return 0;
     }
     if (!digits) return 0;
     pos = (size_t)(crlf - src) + 2u;
 
     if (chunk_sz == 0u) return 1;
     if (pos + chunk_sz + 2u > src_len) return 0;
-    if (!buf_append(out, src + pos, chunk_sz, DP_NET_MAX_RESPONSE_BYTES)) return 0;
+    if (!buf_append(out, src + pos, chunk_sz, max_resp)) return 0;
     pos += chunk_sz;
     if (src[pos] != '\r' || src[pos + 1u] != '\n') return 0;
     pos += 2u;
+  }
+}
+
+static void extract_location_header(const char *hdr_data, size_t hdr_len, char *out_loc, size_t loc_sz) {
+  if (!out_loc || loc_sz == 0u) return;
+  out_loc[0] = '\0';
+  if (!hdr_data || hdr_len == 0u) return;
+  const char *loc = find_nocase_substr(hdr_data, hdr_len, "\r\nlocation:");
+  if (!loc) return;
+  const char *val = loc + 11;
+  const char *end = hdr_data + hdr_len;
+  const char *eol = (const char *)memchr(val, '\r', (size_t)(end - val));
+  if (!eol) eol = (const char *)memchr(val, '\n', (size_t)(end - val));
+  if (!eol) eol = end;
+  while (val < eol && (*val == ' ' || *val == '\t')) val++;
+  while (eol > val && (eol[-1] == ' ' || eol[-1] == '\t')) eol--;
+  size_t len = (size_t)(eol - val);
+  if (len > 0u && len < loc_sz) {
+    memcpy(out_loc, val, len);
+    out_loc[len] = '\0';
   }
 }
 
@@ -525,15 +545,21 @@ static int run_http1_exchange(
   http_write_fn wfn,
   http_read_fn rfn,
   const dp_http_req *req,
+  const char *path_query,
   const char *host,
   int port,
   int is_https,
+  size_t max_resp,
   dp_http_res *res,
+  char *out_loc,
+  size_t loc_sz,
   char *err,
   size_t err_size
 ) {
+  if (out_loc && loc_sz > 0u) out_loc[0] = '\0';
   dyn_buf wire = { NULL, 0u, 0u };
-  char hdr[1792];
+  char *hdr = (char *)malloc(4800u);
+  if (!hdr) goto oom;
   char host_hdr[224];
   if ((is_https && port == 443) || (!is_https && port == 80)) {
     snprintf(host_hdr, sizeof host_hdr, "%s", host);
@@ -541,36 +567,46 @@ static int run_http1_exchange(
     snprintf(host_hdr, sizeof host_hdr, "%s:%d", host, port);
   }
 
+  const char *accept_hdr = (req->accept && req->accept[0]) ? req->accept : "application/json";
   int hlen = snprintf(
-    hdr, sizeof hdr,
+    hdr, 4800u,
     "%s %s HTTP/1.1\r\n"
     "Host: %s\r\n"
     "User-Agent: DreamportsLauncher/1\r\n"
-    "Accept: application/json\r\n"
+    "Accept: %s\r\n"
     "Accept-Encoding: identity\r\n"
     "Connection: close\r\n",
-    req->method, req->path_query, host_hdr
+    req->method, path_query, host_hdr, accept_hdr
   );
-  if (hlen <= 0 || (size_t)hlen >= sizeof hdr) {
+  if (hlen <= 0 || (size_t)hlen >= 4800u) {
+    free(hdr);
     set_err(err, err_size, "Request header overflow.");
     return 0;
   }
-  if (!buf_append(&wire, hdr, (size_t)hlen, 65536u)) goto oom;
+  if (!buf_append(&wire, hdr, (size_t)hlen, 65536u)) {
+    free(hdr);
+    goto oom;
+  }
 
   if (req->bearer_token && req->bearer_token[0]) {
-    int alen = snprintf(hdr, sizeof hdr, "Authorization: Bearer %s\r\n", req->bearer_token);
-    if (alen <= 0 || (size_t)alen >= sizeof hdr) goto oom;
-    if (!buf_append(&wire, hdr, (size_t)alen, 65536u)) goto oom;
+    int alen = snprintf(hdr, 4800u, "Authorization: Bearer %s\r\n", req->bearer_token);
+    if (alen <= 0 || (size_t)alen >= 4800u || !buf_append(&wire, hdr, (size_t)alen, 65536u)) {
+      free(hdr);
+      goto oom;
+    }
   }
   if (strcmp(req->method, "POST") == 0) {
     int blen = snprintf(
-      hdr, sizeof hdr,
+      hdr, 4800u,
       "Content-Type: application/json\r\nContent-Length: %zu\r\n",
       req->body_len
     );
-    if (blen <= 0 || (size_t)blen >= sizeof hdr) goto oom;
-    if (!buf_append(&wire, hdr, (size_t)blen, 65536u)) goto oom;
+    if (blen <= 0 || (size_t)blen >= 4800u || !buf_append(&wire, hdr, (size_t)blen, 65536u)) {
+      free(hdr);
+      goto oom;
+    }
   }
+  free(hdr);
   if (!buf_append(&wire, "\r\n", 2u, 65536u)) goto oom;
 
   for (size_t sent = 0u; sent < wire.len;) {
@@ -610,7 +646,7 @@ static int run_http1_exchange(
       return 0;
     }
     if (n == 0) break;
-    if (!buf_append(&raw, chunk, (size_t)n, DP_NET_MAX_RESPONSE_BYTES + 65536u)) {
+    if (!buf_append(&raw, chunk, (size_t)n, max_resp + 65536u)) {
       free(chunk);
       free(raw.data);
       set_err(err, err_size, "Server response exceeded maximum size.");
@@ -652,6 +688,7 @@ static int run_http1_exchange(
     return 0;
   }
   res->status_code = atoi(sp + 1);
+  extract_location_header(raw.data, hdr_len, out_loc, loc_sz);
 
   const char *body_src = sep + 4;
   size_t body_raw_len = raw.len - hdr_len - 4u;
@@ -667,7 +704,7 @@ static int run_http1_exchange(
   }
 
   if (is_chunked) {
-    if (!decode_chunked_body(body_src, body_raw_len, &body_out)) {
+    if (!decode_chunked_body(body_src, body_raw_len, max_resp, &body_out)) {
       free(body_out.data);
       free(raw.data);
       set_err(err, err_size, "Invalid chunked HTTP body.");
@@ -678,9 +715,9 @@ static int run_http1_exchange(
     const char *cl = find_nocase_substr(raw.data, hdr_len, "\r\ncontent-length:");
     if (cl) {
       size_t declared = (size_t)strtoull(cl + 17, NULL, 10);
-      if (declared <= take && declared <= DP_NET_MAX_RESPONSE_BYTES) take = declared;
+      if (declared <= take && declared <= max_resp) take = declared;
     }
-    if (take > DP_NET_MAX_RESPONSE_BYTES || !buf_append(&body_out, body_src, take, DP_NET_MAX_RESPONSE_BYTES)) {
+    if (take > max_resp || !buf_append(&body_out, body_src, take, max_resp)) {
       free(body_out.data);
       free(raw.data);
       set_err(err, err_size, "Server response exceeded maximum size.");
@@ -719,9 +756,13 @@ static int ssl_read_cb(void *ctx, char *buf, size_t cap) {
 
 static int https_request_openssl(
   const dp_http_req *req,
+  const char *path_query,
   const char *host,
   int port,
+  size_t max_resp,
   dp_http_res *res,
+  char *out_loc,
+  size_t loc_sz,
   char *err,
   size_t err_size
 ) {
@@ -776,7 +817,8 @@ static int https_request_openssl(
     return 0;
   }
 
-  int ok = run_http1_exchange(ssl, ssl_write_cb, ssl_read_cb, req, host, port, 1, res, err, err_size);
+  int ok = run_http1_exchange(ssl, ssl_write_cb, ssl_read_cb, req, path_query, host, port, 1,
+                              max_resp, res, out_loc, loc_sz, err, err_size);
   SSL_shutdown(ssl);
   SSL_free(ssl);
   SSL_CTX_free(ctx);
@@ -798,16 +840,21 @@ static wchar_t *utf8_to_wide(const char *s) {
 
 static int https_request_winhttp(
   const dp_http_req *req,
+  const char *path_query,
   const char *host,
   int port,
+  size_t max_resp,
   dp_http_res *res,
+  char *out_loc,
+  size_t loc_sz,
   char *err,
   size_t err_size
 ) {
+  if (out_loc && loc_sz > 0u) out_loc[0] = '\0';
   int ms = req->timeout_ms > 0 ? req->timeout_ms : DP_NET_DEFAULT_TIMEOUT_MS;
   wchar_t *w_host = utf8_to_wide(host);
   wchar_t *w_method = utf8_to_wide(req->method);
-  wchar_t *w_path = utf8_to_wide(req->path_query);
+  wchar_t *w_path = utf8_to_wide(path_query);
   if (!w_host || !w_method || !w_path) {
     free(w_host);
     free(w_method);
@@ -839,7 +886,16 @@ static int https_request_winhttp(
   DWORD dis = WINHTTP_DISABLE_REDIRECTS;
   WinHttpSetOption(hreq, WINHTTP_OPTION_DISABLE_FEATURE, &dis, sizeof dis);
 
-  WinHttpAddRequestHeaders(hreq, L"Accept: application/json\r\n", (DWORD)-1, WINHTTP_ADDREQ_FLAG_ADD);
+  {
+    const char *acc = (req->accept && req->accept[0]) ? req->accept : "application/json";
+    char acc_line[160];
+    snprintf(acc_line, sizeof acc_line, "Accept: %s\r\n", acc);
+    wchar_t *w_acc = utf8_to_wide(acc_line);
+    if (w_acc) {
+      WinHttpAddRequestHeaders(hreq, w_acc, (DWORD)-1, WINHTTP_ADDREQ_FLAG_ADD);
+      free(w_acc);
+    }
+  }
   if (req->bearer_token && req->bearer_token[0]) {
     char auth_line[300];
     snprintf(auth_line, sizeof auth_line, "Authorization: Bearer %s\r\n", req->bearer_token);
@@ -869,6 +925,18 @@ static int https_request_winhttp(
   }
   res->status_code = (int)status;
 
+  if (out_loc && loc_sz > 0u) {
+    DWORD wbytes = 4096u * (DWORD)sizeof(wchar_t);
+    wchar_t *wloc = (wchar_t *)calloc(4096u, sizeof(wchar_t));
+    if (wloc) {
+      if (WinHttpQueryHeaders(hreq, WINHTTP_QUERY_LOCATION, WINHTTP_HEADER_NAME_BY_INDEX,
+                              wloc, &wbytes, WINHTTP_NO_HEADER_INDEX)) {
+        (void)WideCharToMultiByte(CP_UTF8, 0, wloc, -1, out_loc, (int)loc_sz, NULL, NULL);
+      }
+      free(wloc);
+    }
+  }
+
   dyn_buf out = { NULL, 0u, 0u };
   char *chunk = (char *)malloc(8192u);
   if (!chunk) goto cleanup;
@@ -891,7 +959,7 @@ static int https_request_winhttp(
         goto cleanup;
       }
       if (got == 0) break;
-      if (!buf_append(&out, chunk, got, DP_NET_MAX_RESPONSE_BYTES)) {
+      if (!buf_append(&out, chunk, got, max_resp)) {
         free(chunk);
         free(out.data);
         set_err(err, err_size, "Server response exceeded maximum size.");
@@ -919,44 +987,89 @@ cleanup:
 #endif
 
 #if defined(__APPLE__)
+typedef struct curl_write_ctx {
+  dyn_buf buf;
+  size_t max_bytes;
+} curl_write_ctx;
+
+typedef struct curl_loc_ctx {
+  char *out;
+  size_t cap;
+} curl_loc_ctx;
+
 static size_t curl_write_cb(void *ptr, size_t size, size_t nmemb, void *userdata) {
-  dyn_buf *out = (dyn_buf *)userdata;
+  curl_write_ctx *ctx = (curl_write_ctx *)userdata;
   if (size == 0u || nmemb == 0u) return 0u;
-  if (nmemb > DP_NET_MAX_RESPONSE_BYTES / size) return 0u;
+  if (nmemb > ctx->max_bytes / size) return 0u;
   size_t total = size * nmemb;
-  if (!buf_append(out, ptr, total, DP_NET_MAX_RESPONSE_BYTES)) return 0u;
+  if (!buf_append(&ctx->buf, ptr, total, ctx->max_bytes)) return 0u;
+  return total;
+}
+
+static size_t curl_header_cb(char *buffer, size_t size, size_t nitems, void *userdata) {
+  curl_loc_ctx *lctx = (curl_loc_ctx *)userdata;
+  size_t total = size * nitems;
+  if (lctx && lctx->out && lctx->cap > 0u && total > 9u &&
+      find_nocase_substr(buffer, total, "location:") == buffer) {
+    const char *v = buffer + 9;
+    const char *e = buffer + total;
+    while (v < e && (*v == ' ' || *v == '\t')) v++;
+    while (e > v && (e[-1] == '\r' || e[-1] == '\n' || e[-1] == ' ' || e[-1] == '\t')) e--;
+    size_t n = (size_t)(e - v);
+    if (n > 0u && n < lctx->cap) {
+      memcpy(lctx->out, v, n);
+      lctx->out[n] = '\0';
+    }
+  }
   return total;
 }
 
 static int https_request_curl(
   const dp_http_req *req,
   const char *norm_origin,
+  const char *path_query,
+  size_t max_resp,
   dp_http_res *res,
+  char *out_loc,
+  size_t loc_sz,
   char *err,
   size_t err_size
 ) {
+  if (out_loc && loc_sz > 0u) out_loc[0] = '\0';
   static int curl_inited = 0;
   if (!curl_inited) {
     curl_global_init(CURL_GLOBAL_DEFAULT);
     curl_inited = 1;
   }
 
-  char full_url[1400];
-  if (snprintf(full_url, sizeof full_url, "%s%s", norm_origin, req->path_query) >= (int)sizeof full_url) {
+  char *full_url = (char *)malloc(4608u);
+  if (!full_url) {
+    set_err(err, err_size, "Out of memory building URL.");
+    return 0;
+  }
+  if (snprintf(full_url, 4608u, "%s%s", norm_origin, path_query) >= 4608) {
+    free(full_url);
     set_err(err, err_size, "Request URL too long.");
     return 0;
   }
 
   CURL *curl = curl_easy_init();
   if (!curl) {
+    free(full_url);
     set_err(err, err_size, "Failed initializing libcurl.");
     return 0;
   }
 
-  dyn_buf out = { NULL, 0u, 0u };
+  curl_write_ctx wctx = { { NULL, 0u, 0u }, max_resp };
+  curl_loc_ctx lctx = { out_loc, loc_sz };
   struct curl_slist *headers = NULL;
   headers = curl_slist_append(headers, "User-Agent: DreamportsLauncher/1");
-  headers = curl_slist_append(headers, "Accept: application/json");
+  {
+    const char *acc = (req->accept && req->accept[0]) ? req->accept : "application/json";
+    char acc_hdr[160];
+    snprintf(acc_hdr, sizeof acc_hdr, "Accept: %s", acc);
+    headers = curl_slist_append(headers, acc_hdr);
+  }
   if (req->bearer_token && req->bearer_token[0]) {
     char auth_hdr[300];
     snprintf(auth_hdr, sizeof auth_hdr, "Authorization: Bearer %s", req->bearer_token);
@@ -982,7 +1095,9 @@ static int https_request_curl(
   curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, ms);
   curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, ms);
   curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, curl_write_cb);
-  curl_easy_setopt(curl, CURLOPT_WRITEDATA, &out);
+  curl_easy_setopt(curl, CURLOPT_WRITEDATA, &wctx);
+  curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, curl_header_cb);
+  curl_easy_setopt(curl, CURLOPT_HEADERDATA, &lctx);
 
   if (strcmp(req->method, "POST") == 0) {
     curl_easy_setopt(curl, CURLOPT_POST, 1L);
@@ -997,22 +1112,150 @@ static int https_request_curl(
   if (cc == CURLE_OK) curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &code);
   curl_slist_free_all(headers);
   curl_easy_cleanup(curl);
+  free(full_url);
 
   if (cc != CURLE_OK) {
-    free(out.data);
+    free(wctx.buf.data);
     set_err(err, err_size, curl_easy_strerror(cc));
     return 0;
   }
-  if (!out.data) {
-    out.data = (char *)calloc(1u, 1u);
-    if (!out.data) return 0;
+  if (!wctx.buf.data) {
+    wctx.buf.data = (char *)calloc(1u, 1u);
+    if (!wctx.buf.data) return 0;
   }
   res->status_code = (int)code;
-  res->body = out.data;
-  res->body_len = out.len;
+  res->body = wctx.buf.data;
+  res->body_len = wctx.buf.len;
   return 1;
 }
 #endif
+
+static int eq_nocase_prefix(const char *s, const char *p) {
+  while (*p) {
+    if (tolower((unsigned char)*s) != tolower((unsigned char)*p)) return 0;
+    s++;
+    p++;
+  }
+  return 1;
+}
+
+int dp_net_resolve_redirect(
+  const char *prev_origin,
+  const char *prev_path,
+  const char *location,
+  char *out_origin,
+  size_t origin_sz,
+  char *out_path,
+  size_t path_sz,
+  char *err,
+  size_t err_size
+) {
+  if (!prev_origin || !location || !location[0] || !out_origin || !out_path || origin_sz < 16u || path_sz < 4u) {
+    set_err(err, err_size, "Empty or missing redirect location.");
+    return 0;
+  }
+  int prev_https = eq_nocase_prefix(prev_origin, "https://");
+
+  size_t loc_len = strlen(location);
+  const char *hash = (const char *)memchr(location, '#', loc_len);
+  if (hash) loc_len = (size_t)(hash - location);
+  while (loc_len > 0u && (location[loc_len - 1u] == ' ' || location[loc_len - 1u] == '\t')) loc_len--;
+  if (loc_len == 0u || loc_len >= path_sz) {
+    set_err(err, err_size, "Redirect location is empty or too long.");
+    return 0;
+  }
+  for (size_t i = 0u; i < loc_len; i++) {
+    unsigned char ch = (unsigned char)location[i];
+    if (ch <= 0x20u || ch == 0x7Fu) {
+      set_err(err, err_size, "Invalid control character in redirect location.");
+      return 0;
+    }
+  }
+
+  const char *scheme_sep = strstr(location, "://");
+  if (scheme_sep && (size_t)(scheme_sep - location) < loc_len) {
+    int loc_https = eq_nocase_prefix(location, "https://");
+    int loc_http = eq_nocase_prefix(location, "http://");
+    if (!loc_https && !loc_http) {
+      set_err(err, err_size, "Refused non-HTTP redirect scheme.");
+      return 0;
+    }
+    if (prev_https && !loc_https) {
+      set_err(err, err_size, "Refused unsafe HTTPS-to-HTTP redirect downgrade.");
+      return 0;
+    }
+    const char *auth = location + (loc_https ? 8u : 7u);
+    size_t rem = (location + loc_len) - auth;
+    const char *slash = (const char *)memchr(auth, '/', rem);
+    const char *qmark = (const char *)memchr(auth, '?', rem);
+    const char *end_auth = (!slash || (qmark && qmark < slash)) ? qmark : slash;
+    size_t alen = end_auth ? (size_t)(end_auth - auth) : rem;
+    if (alen == 0u || alen >= 240u) {
+      set_err(err, err_size, "Invalid authority in redirect location.");
+      return 0;
+    }
+    char raw_orig[260];
+    snprintf(raw_orig, sizeof raw_orig, "%s://%.*s", loc_https ? "https" : "http", (int)alen, auth);
+    if (!dp_profile_normalize_server_url(raw_orig, out_origin, origin_sz)) {
+      set_err(err, err_size, "Refused insecure or invalid redirect target.");
+      return 0;
+    }
+    if (!end_auth) {
+      snprintf(out_path, path_sz, "/");
+    } else if (*end_auth == '?') {
+      snprintf(out_path, path_sz, "/%.*s", (int)(rem - alen), end_auth);
+    } else {
+      snprintf(out_path, path_sz, "%.*s", (int)(rem - alen), end_auth);
+    }
+  } else if (loc_len >= 2u && location[0] == '/' && location[1] == '/') {
+    const char *auth = location + 2u;
+    size_t rem = loc_len - 2u;
+    const char *slash = (const char *)memchr(auth, '/', rem);
+    size_t alen = slash ? (size_t)(slash - auth) : rem;
+    if (alen == 0u || alen >= 240u) {
+      set_err(err, err_size, "Invalid authority in protocol-relative redirect.");
+      return 0;
+    }
+    char raw_orig[260];
+    snprintf(raw_orig, sizeof raw_orig, "%s://%.*s", prev_https ? "https" : "http", (int)alen, auth);
+    if (!dp_profile_normalize_server_url(raw_orig, out_origin, origin_sz)) {
+      set_err(err, err_size, "Refused insecure or invalid redirect target.");
+      return 0;
+    }
+    if (!slash) snprintf(out_path, path_sz, "/");
+    else snprintf(out_path, path_sz, "%.*s", (int)(rem - alen), slash);
+  } else if (location[0] == '/') {
+    snprintf(out_origin, origin_sz, "%s", prev_origin);
+    snprintf(out_path, path_sz, "%.*s", (int)loc_len, location);
+  } else {
+    snprintf(out_origin, origin_sz, "%s", prev_origin);
+    const char *base = (prev_path && prev_path[0] == '/') ? prev_path : "/";
+    if (location[0] == '?') {
+      const char *q = strchr(base, '?');
+      size_t blen = q ? (size_t)(q - base) : strlen(base);
+      snprintf(out_path, path_sz, "%.*s%.*s", (int)blen, base, (int)loc_len, location);
+    } else {
+      const char *q = strchr(base, '?');
+      size_t blen = q ? (size_t)(q - base) : strlen(base);
+      const char *last_sl = NULL;
+      for (size_t i = 0u; i < blen; i++) {
+        if (base[i] == '/') last_sl = base + i;
+      }
+      size_t dlen = last_sl ? (size_t)(last_sl - base + 1) : 1u;
+      snprintf(out_path, path_sz, "%.*s%.*s", (int)dlen, base, (int)loc_len, location);
+    }
+  }
+
+  if (!valid_path_query(out_path)) {
+    set_err(err, err_size, "Invalid redirect path.");
+    return 0;
+  }
+  return 1;
+}
+
+static int is_redirect_status(int status) {
+  return status == 301 || status == 302 || status == 303 || status == 307 || status == 308;
+}
 
 int dp_http_request(const dp_http_req *req, dp_http_res *res, char *err, size_t err_size) {
   if (res) memset(res, 0, sizeof *res);
@@ -1024,47 +1267,100 @@ int dp_http_request(const dp_http_req *req, dp_http_res *res, char *err, size_t 
     set_err(err, err_size, "Unsupported HTTP method.");
     return 0;
   }
+  if (req->max_response_bytes > DP_NET_MAX_DOWNLOAD_BYTES || req->body_len > DP_NET_MAX_RESPONSE_BYTES) {
+    set_err(err, err_size, "Configured HTTP size limit too large.");
+    return 0;
+  }
+  size_t max_resp = req->max_response_bytes > 0u ? req->max_response_bytes : DP_NET_MAX_RESPONSE_BYTES;
 
-  char norm_origin[256];
-  if (!dp_profile_normalize_server_url(req->server_url, norm_origin, sizeof norm_origin)) {
+  char *cur_origin = (char *)malloc(256u);
+  char *cur_path = (char *)malloc(4096u);
+  char *loc = (char *)malloc(4096u);
+  if (!cur_origin || !cur_path || !loc) {
+    free(cur_origin);
+    free(cur_path);
+    free(loc);
+    set_err(err, err_size, "Out of memory preparing HTTP request.");
+    return 0;
+  }
+
+  if (!dp_profile_normalize_server_url(req->server_url, cur_origin, 256u)) {
+    free(cur_origin); free(cur_path); free(loc);
     set_err(err, err_size, "Server address must use https:// (or http://127.0.0.1 / localhost).");
     return 0;
   }
   if (!valid_path_query(req->path_query) || !valid_token_header(req->bearer_token)) {
+    free(cur_origin); free(cur_path); free(loc);
     set_err(err, err_size, "Malformed request path or credential header.");
     return 0;
   }
-  if (req->body_len > DP_NET_MAX_RESPONSE_BYTES) {
-    set_err(err, err_size, "Request payload too large.");
-    return 0;
-  }
+  snprintf(cur_path, 4096u, "%s", req->path_query);
 
-  int is_https = 0;
-  char host[200];
-  int port = 0;
-  if (!split_origin(norm_origin, &is_https, host, sizeof host, &port)) {
-    set_err(err, err_size, "Could not parse server origin.");
-    return 0;
-  }
+  int allow_redir = (strcmp(req->method, "GET") == 0 && (!req->bearer_token || !req->bearer_token[0]) && req->max_redirects > 0);
+  int max_hops = allow_redir ? (req->max_redirects > DP_NET_MAX_REDIRECTS ? DP_NET_MAX_REDIRECTS : req->max_redirects) : 0;
 
-  if (!is_https) {
-    dp_sock_t sock = tcp_connect_host(host, port, req->timeout_ms, err, err_size);
-    if (sock == DP_INVALID_SOCK) return 0;
-    int ok = run_http1_exchange(&sock, sock_write_cb, sock_read_cb, req, host, port, 0, res, err, err_size);
-    sock_close(sock);
-    return ok;
-  }
+  int ok = 0;
+  for (int hop = 0; ; hop++) {
+    int is_https = 0;
+    char host[200];
+    int port = 0;
+    if (!split_origin(cur_origin, &is_https, host, sizeof host, &port)) {
+      set_err(err, err_size, "Could not parse server origin.");
+      ok = 0;
+      break;
+    }
 
+    loc[0] = '\0';
+    if (!is_https) {
+      dp_sock_t sock = tcp_connect_host(host, port, req->timeout_ms, err, err_size);
+      if (sock == DP_INVALID_SOCK) { ok = 0; break; }
+      ok = run_http1_exchange(&sock, sock_write_cb, sock_read_cb, req, cur_path, host, port, 0,
+                              max_resp, res, loc, 4096u, err, err_size);
+      sock_close(sock);
+    } else {
 #if defined(__linux__)
-  return https_request_openssl(req, host, port, res, err, err_size);
+      ok = https_request_openssl(req, cur_path, host, port, max_resp, res, loc, 4096u, err, err_size);
 #elif defined(_WIN32)
-  return https_request_winhttp(req, host, port, res, err, err_size);
+      ok = https_request_winhttp(req, cur_path, host, port, max_resp, res, loc, 4096u, err, err_size);
 #elif defined(__APPLE__)
-  return https_request_curl(req, norm_origin, res, err, err_size);
+      ok = https_request_curl(req, cur_origin, cur_path, max_resp, res, loc, 4096u, err, err_size);
 #else
-  set_err(err, err_size, "HTTPS is not supported on this platform.");
-  return 0;
+      set_err(err, err_size, "HTTPS is not supported on this platform.");
+      ok = 0;
 #endif
+    }
+    if (!ok) break;
+    if (!is_redirect_status(res->status_code) || max_hops == 0) break;
+    if (hop >= max_hops) {
+      dp_http_res_free(res);
+      set_err(err, err_size, "Too many HTTP redirects.");
+      ok = 0;
+      break;
+    }
+    char next_origin[256];
+    char *next_path = (char *)malloc(4096u);
+    if (!next_path) {
+      dp_http_res_free(res);
+      set_err(err, err_size, "Out of memory following redirect.");
+      ok = 0;
+      break;
+    }
+    int r_ok = dp_net_resolve_redirect(cur_origin, cur_path, loc, next_origin, sizeof next_origin, next_path, 4096u, err, err_size);
+    dp_http_res_free(res);
+    if (!r_ok) {
+      free(next_path);
+      ok = 0;
+      break;
+    }
+    snprintf(cur_origin, 256u, "%s", next_origin);
+    snprintf(cur_path, 4096u, "%s", next_path);
+    free(next_path);
+  }
+
+  free(cur_origin);
+  free(cur_path);
+  free(loc);
+  return ok;
 }
 
 void dp_http_res_free(dp_http_res *res) {
