@@ -55,7 +55,7 @@ const hex = number => number.toString(16).toUpperCase().padStart(8, '0');
 const tracked = () => spawnSync('git', ['status', '--porcelain', '--untracked-files=no'], { cwd: REPO, encoding: 'utf8' }).stdout;
 
 function tidy() {
-  const made = [gameFolder(GAME), join(LOCAL, 'results', GAME), join(LOCAL, 'captures', GAME), join(REPO, '.github', 'readme', 'progress', `${GAME}.svg`), join(REPO, '.github', 'readme', 'progress', `${GAME}-c.svg`),
+  const made = [gameFolder(GAME), join(LOCAL, 'results', GAME), join(LOCAL, 'captures', GAME), join(REPO, 'docs', 'progress', `${GAME}.svg`), join(REPO, 'docs', 'progress', `${GAME}-c.svg`),
     ...readdirSync(MEDIA).filter(file => file.startsWith(GAME)).map(file => join(MEDIA, file))];
   for (const path of made) rmSync(path, { recursive: true, force: true });
 }

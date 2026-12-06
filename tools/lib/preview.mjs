@@ -54,16 +54,16 @@ export function fileAt(commit, path) {
 }
 
 /** The previews branch's last commit on the fork, fetched here; or null before the first preview. */
-export function fetchPreviews(remote) {
-  const found = git(['ls-remote', remote, `refs/heads/${BRANCH}`]).trim();
+export function fetchPreviews(remote, branch = BRANCH) {
+  const found = git(['ls-remote', remote, `refs/heads/${branch}`]).trim();
   if (!found) return null;
-  git(['fetch', '--no-tags', '--quiet', remote, `refs/heads/${BRANCH}`]);
+  git(['fetch', '--no-tags', '--quiet', remote, `refs/heads/${branch}`]);
   return found.split(/\s/)[0];
 }
 
 /** Sends the new commit of the previews branch to the fork. */
-export function pushPreviews(remote, commit) {
-  git(['push', '--quiet', remote, `${commit}:refs/heads/${BRANCH}`]);
+export function pushPreviews(remote, commit, branch = BRANCH) {
+  git(['push', '--quiet', remote, `${commit}:refs/heads/${branch}`]);
 }
 
 /** Every file under these paths in a commit: [{ mode, sha, path }]. */

@@ -13,9 +13,9 @@ Never describe something as working or complete unless a recorded check establis
 | Path | Contents |
 | :--- | :--- |
 | `README.md`, `CONTRIBUTING.md` | The repository's front page, for non-technical readers, and how to contribute |
-| `docs/` | One record per decision or process (`docs/TRACKING.md`) |
+| `docs/` | One record per decision or process (`docs/TRACKING.md`), plus each game's and console's progress maps in `docs/progress/` |
 | `.claude/skills/`, `.agents/skills/`, `.gemini/commands/` | The `/dreamport` command for each agent, written by `npm run dp -- commands` from `tools/commands/`: never edit them by hand |
-| `.github/` | Issue forms, PR template, workflows, the moderation bot, first entries, the live site's guard, each game's progress map |
+| `.github/` | Issue forms, PR template, workflows, the moderation bot, first entries, the live site's guard |
 | `games/` | The games made here, one folder each, with `entry.md`, served at `/play/<game>/` (`games/README.md`) |
 | `kit/` | What the games on one console share, one folder per console, served at `/kit/<console>/` |
 | `tools/` | The proof tools, run on the contributor's computer only (`tools/README.md`) |
@@ -44,7 +44,7 @@ ROMs, game files, saves, extracted assets, private email addresses, Cloudflare a
 
 ## Tracking and delivery
 
-Every change (code, bug fixes, enhancements, docs, research and repository operations) belongs to an issue with a milestone in `NahuelGenchi/dreamports`, reused or created before editing. Every work item gets its own new branch created from the latest `origin/main`: `<type>/<issue>-<slug>` (`feat`, `fix`, `enh`, `docs`, `research`, `ops`). Never reuse a branch for a second item, never mix two issues on one branch, and never push to `main`. Use `type: summary (#N)` commits. Delete the branch after its PR merges. PRs follow `.github/pull_request_template.md`: a standalone `Closes #N` line, the issue's milestone, and `Refs #N` for unfinished parent work. Nothing public credits a coding agent: no commit, PR, issue or comment names one, a model or its maker as author, co-author or what it was made with, which Check fails a PR for (`.github/credit/`). Decisions, exact changed paths and blockers go in the issue or PR. See `CONTRIBUTING.md` and `docs/TRACKING.md`.
+Every change (code, bug fixes, enhancements, docs, research and repository operations) belongs to an issue with a portable `Milestone:` line (or `milestone:<slug>` label) on the active forge (GitHub, Codeberg, or Radicle), reused or created before editing. Every work item gets its own new branch created from the latest `origin/main`: `<type>/<issue>-<slug>` (`feat`, `fix`, `enh`, `docs`, `research`, `ops`). Never reuse a branch for a second item, never mix two issues on one branch, and never push to `main`. Use `type: summary (#N)` commits. Delete the branch after its PR merges. PRs follow `.github/pull_request_template.md`: a standalone `Closes #N` line, the issue's `Milestone:` line, and `Refs #N` for unfinished parent work. Nothing public credits a coding agent: no commit, PR, issue or comment names one, a model or its maker as author, co-author or what it was made with, which Check fails a PR for (`.github/credit/`). Decisions, exact changed paths and blockers go in the issue or PR. See `CONTRIBUTING.md` and `docs/TRACKING.md`.
 
 ## Final report
 

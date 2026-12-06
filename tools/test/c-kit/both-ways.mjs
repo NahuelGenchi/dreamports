@@ -1,16 +1,17 @@
 // The kit in C built for the computer it's on, next to the same C as WebAssembly: a game on a console with no kit of
 // its own, a game that waits from inside its functions, sums of products to their last bits, a game that overruns its
 // stack, and the kits of the Game Boy Advance, the NES, the Game Boy, the Nintendo DS, the PlayStation, the Super
-// Nintendo, the PlayStation Portable and the Nintendo 64, every frame's picture and every sound sample the same.
-// test:c-kit runs these among its other checks, and test:c-kit-computer runs them by themselves, with no browser, on
-// the chips Check doesn't have (../c-kit-computer.mjs). Everything played is made up: nothing from any game is in it.
+// Nintendo, the PlayStation Portable, the Nintendo 64, the PlayStation 2 and the GameCube, every frame's picture and
+// every sound sample the same. test:c-kit runs these among its other checks, and test:c-kit-computer runs them by
+// themselves, with no browser, on the chips Check doesn't have (../c-kit-computer.mjs). Everything played is made up:
+// nothing from any game is in it.
 
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { C_BASE, buildNative, buildWasm, cKit } from '../../lib/c.mjs';
+import { C_BASE, LAUNCHER_DIR, buildLauncher, buildModule, buildNative, buildWasm, cKit, sdl3Flags, sharedLibExt } from '../../lib/c.mjs';
 import { fileSource, openDisc } from '../../lib/read-copy.mjs';
 import { openDisc as openPageDisc } from '../../../kit/copy/disc.js';
 import { startingFiles } from '../../lib/new-game.mjs';
@@ -38,6 +39,13 @@ import { madeUpPspVfpu } from '../made-up-psp-vfpu.mjs';
 import { COLOUR, HDMA, HIRES, MODE7, MODES, MUSIC, PICTURE, RASTER, SPRITES, STATUS, madeUpColourCartridge, madeUpHdmaCartridge, madeUpHiresCartridge, madeUpMode7Cartridge, madeUpModesCartridge, madeUpMusicCartridge, madeUpPictureCartridge, madeUpRasterCartridge, madeUpSpriteCartridge, madeUpStatusCartridge } from '../made-up-snes.mjs';
 import { CD_SOUND, SOUND as PS1_SOUND, cdDreamport, cdScript, cdSoundScript, clockDreamport, drawDreamport, gpuDreamport, madeUpCdDisc, madeUpCdSoundDisc, padDreamport, padRecording, soundDreamport } from '../made-up-ps1.mjs';
 import { KIT as N64_KIT, KIT_COMMANDS as N64_COMMANDS, LOAD as N64_LOAD, VECTOR_AT as N64_VECTOR_AT, madeUpKitCartridge as madeUpN64Cartridge, madeUpKitMicrocode as madeUpN64Microcode } from '../made-up-n64.mjs';
+import { BACKGROUND as PS2_BACKGROUND, BACKGROUND_3D as PS2_BACKGROUND_3D, CORNERS as PS2_CORNERS, CORNER_DEPTH as PS2_CORNER_DEPTH, COS as PS2_COS, DEPTH_ACROSS as PS2_DEPTH_ACROSS, FRAME_PACKET as PS2_FRAME_PACKET, LOAD_AT as PS2_LOAD_AT, MIDDLE as PS2_MIDDLE, MOVING_AT as PS2_MOVING_AT, MOVING_Y as PS2_MOVING_Y, RADIUS as PS2_RADIUS, SIN as PS2_SIN, SQUARE as PS2_SQUARE, SQUARE_SIZE as PS2_SQUARE_SIZE, SQUARE_Y as PS2_SQUARE_Y, STEP as PS2_STEP, STILL as PS2_STILL, TURNING as PS2_TURNING, UPLOAD as PS2_UPLOAD, VU1_TAG as PS2_VU1_TAG, madeUpPs2In3d, madeUpPs2OnVu1, madeUpPs2Textured } from '../made-up-ps2.mjs';
+import { SCREENS as PS2_SCREENS, madeUpPs2Events, madeUpPs2Layout, madeUpPs2Screens } from '../made-up-ps2-gs.mjs';
+import { madeUpPs2EeVu } from '../made-up-ps2-ee-vu.mjs';
+import * as ps2Sound from '../made-up-ps2-iop.mjs';
+import { madeUpPs2Reads } from '../made-up-ps2-reads.mjs';
+import { madeUpPs2Cards } from '../made-up-ps2-cards.mjs';
+import * as gcProgram from '../made-up-gamecube.mjs';
 
 export const SEED = Number(process.env.SEED || 0x5EED);
 
@@ -173,18 +181,59 @@ export async function bothWaysChecks({ work, check, exe }) {
   // buildNative's `module`), the game's own C left out, and `pausedBy` names the module's function that says a frame is
   // paused partway through. With `touches`, each frame's touch of the console's touched screen, { x, y } or null, is
   // given both ways too, as the page gives it before each frame
-  async function bothWays({ what, name, source, kit, machine, cartridge, words, held, forComputer = source, differs = false, disc = null, anySize = false, module = false, pausedBy, touches = null }) {
+  let testLoaderExe = null;
+  const ensureLoader = () => {
+    if (testLoaderExe) return testLoaderExe;
+    const compiler = process.env.CC || (process.platform === 'win32' ? 'gcc' : 'cc');
+    const out = exe('test-loader');
+    const libs = process.platform === 'linux' ? ['-ldl'] : [];
+    execFileSync(compiler, [
+      '-std=c11', '-O2', '-Wall', '-Wextra', '-Wno-unused-parameter',
+      '-I', LAUNCHER_DIR, '-o', out,
+      join(LAUNCHER_DIR, 'test_loader.c'), join(LAUNCHER_DIR, 'loader.c'), ...libs,
+    ], { encoding: 'utf8' });
+    testLoaderExe = out;
+    return out;
+  };
+
+  async function bothWays({ what, name, source, kit, machine, cartridge, words, held, forComputer = source, differs = false, disc = null, anySize = false, module = false, pausedBy, touches = null, lists = false, cards = false, sharedModule = false, launcherBin = null, meta = null }) {
     const step = machine.sound * (machine.frame[0] / machine.frame[1]);
     if (!disc) writeFileSync(join(work, `${name}.copy`), cartridge);
     writeFileSync(join(work, `${name}-buttons`), `${held.map((buttons, n) => (touches?.[n] ? `${buttons} ${touches[n].x} ${touches[n].y}` : buttons)).join('\n')}\n`);
     const wasmFile = await buildWasm([source, ...kit.sources], join(work, `${name}.wasm`), kit);
     // from the module of the C the computer's program is to be, which is another C only to find a difference
     const computerModule = forComputer === source ? wasmFile : module ? await buildWasm([forComputer, ...kit.sources], join(work, `${name}-computer.wasm`), kit) : null;
-    const program = module ? await buildNative(kit.forModule, exe(name), { ...kit, module: computerModule, ...(pausedBy ? { paused: pausedBy } : {}) }) : buildNative([forComputer, ...kit.native], exe(name), kit);
-    // what the program says of its host as it ends (kit/c/native.c): frames that went on after a pause, and saves kept
-    const said = execFileSync(program, [disc ?? join(work, `${name}.copy`), join(work, `${name}-buttons`), join(work, `${name}.out`), words, join(work, `${name}.sound`)], { encoding: 'utf8' });
+    const outFile = join(work, `${name}.out`), soundFile = join(work, `${name}.sound`), listsFile = join(work, `${name}.lists`), savFile = `${outFile}.sav`;
+    rmSync(savFile, { force: true });
+    let said;
+    if (sharedModule) {
+      const lib = join(work, `${name}${sharedLibExt()}`);
+      await buildModule(
+        module ? kit.launcherHost.module : [...kit.launcherHost.direct, forComputer],
+        lib,
+        { ...kit, ...(module ? { module: computerModule, ...(pausedBy ? { paused: pausedBy } : {}) } : {}), meta },
+      );
+      if (launcherBin) {
+        said = execFileSync(launcherBin, [
+          lib, disc ?? join(work, `${name}.copy`),
+          '--headless', '--frames', String(held.length),
+          '--buttons', join(work, `${name}-buttons`),
+          '--dump', outFile, '--dump-sound', soundFile,
+          '--start-point', words,
+        ], { encoding: 'utf8', env: { ...process.env, SDL_VIDEODRIVER: 'dummy', SDL_AUDIODRIVER: 'dummy' } });
+      } else {
+        const loader = ensureLoader();
+        said = execFileSync(loader, ['--run', lib, disc ?? join(work, `${name}.copy`), join(work, `${name}-buttons`), outFile, words, soundFile], { encoding: 'utf8' });
+      }
+    } else {
+      const program = module ? await buildNative(kit.forModule, exe(name), { ...kit, module: computerModule, ...(pausedBy ? { paused: pausedBy } : {}) }) : buildNative([forComputer, ...kit.native], exe(name), kit);
+      said = execFileSync(program, [disc ?? join(work, `${name}.copy`), join(work, `${name}-buttons`), outFile, words, soundFile, ...(lists ? [listsFile] : [])], { encoding: 'utf8' });
+    }
     const went = Number(/^(\d+) frames went on after a pause/m.exec(said)?.[1] ?? NaN);
-    const frames = readFileSync(join(work, `${name}.out`)), heard = readFileSync(join(work, `${name}.sound`));
+    const frames = readFileSync(outFile), heard = readFileSync(soundFile), listBytes = lists ? readFileSync(listsFile) : null;
+    rmSync(outFile, { force: true });
+    rmSync(soundFile, { force: true });
+    if (lists) rmSync(listsFile, { force: true });
     const compiled = new WebAssembly.Module(readFileSync(wasmFile));
     const nothing = () => {};
     const { exports: wasm } = new WebAssembly.Instance(compiled, { dreamports: { save_read: nothing, save_write: nothing } });
@@ -211,8 +260,8 @@ export async function bothWaysChecks({ work, check, exe }) {
     new Uint8Array(wasm.memory.buffer, wordsAt, text.length).set(text);
     wasm.dp_start();
     await serve();
-    let frameAt = 0, soundAt = 0, wrongFrame = -1, wrongSound = -1, loudest = 0;
-    const sizes = new Set(), firsts = [];
+    let frameAt = 0, soundAt = 0, wrongFrame = -1, wrongSound = -1, wrongDrawList = -1, wrongSoundList = -1, loudest = 0;
+    const sizes = new Set(), firsts = [], drawLists = new Set(), soundLists = new Set();
     const max = wasm.dp_sound_render_max();
     let again = 0;
     const paused = () => !!(wasm.waits_paused ?? wasm.dp_paused)?.();
@@ -229,6 +278,15 @@ export async function bothWaysChecks({ work, check, exe }) {
         if (!paused()) break;
         again++;
         wasm.dp_step(buttons);
+      }
+      if (lists) {
+        const at = n * 16;
+        const dl = listBytes.readUInt32LE(at), dlc = listBytes.readUInt32LE(at + 4);
+        const sl = listBytes.readUInt32LE(at + 8), slc = listBytes.readUInt32LE(at + 12);
+        drawLists.add(dl);
+        soundLists.add(sl);
+        if ((dl !== (wasm.dp_draw_list() >>> 0) || dlc !== (wasm.dp_draw_list_count() >>> 0)) && wrongDrawList < 0) wrongDrawList = n;
+        if ((sl !== (wasm.dp_sound_list() >>> 0) || slc !== (wasm.dp_sound_list_count() >>> 0)) && wrongSoundList < 0) wrongSoundList = n;
       }
       const count = Math.floor((n + 1) * step) - Math.floor(n * step), first = wasm.dp_sound_render(count) >> 2, samples = new Float32Array(wasm.memory.buffer);
       for (let i = 0; i < count; i++) {
@@ -247,16 +305,28 @@ export async function bothWaysChecks({ work, check, exe }) {
       firsts.push(frames.readUInt32LE(frameAt + 8));
       frameAt += 8 + width * height * 4;
     }
+    const cardBytes = cards ? new Uint8Array(wasm.memory.buffer, wasm.dp_memory_cards(), wasm.dp_memory_cards_size() >>> 0) : null;
+    const savedBytes = cards && existsSync(savFile) ? readFileSync(savFile) : Buffer.alloc(0);
+    rmSync(savFile, { force: true });
     await theirDisc?.close();
     // built for the computer from C written wrong on purpose, the difference has to be found
+    if (differs === 'draw') {
+      check(wrongFrame >= 0 && wrongDrawList >= 0, `${what}: is found, the picture from frame ${wrongFrame} and the draw list from frame ${wrongDrawList}`);
+      return { frames, firsts, loudest, again, went, wrongFrame, wrongSound, wrongDrawList, wrongSoundList, drawLists, soundLists };
+    }
     if (differs) {
-      check(wrongFrame >= 0 && wrongSound >= 0, `${what}: is found, the picture from frame ${wrongFrame} and the sound from frame ${wrongSound}`);
-      return { frames, firsts, loudest, again, went, wrongFrame, wrongSound };
+      check(wrongFrame >= 0 && wrongSound >= 0 && (!lists || wrongSoundList >= 0), `${what}: is found, the picture from frame ${wrongFrame} and the sound from frame ${wrongSound}${lists ? `, sound list from frame ${wrongSoundList}` : ''}`);
+      return { frames, firsts, loudest, again, went, wrongFrame, wrongSound, wrongDrawList, wrongSoundList, drawLists, soundLists };
     }
     check(wrongFrame < 0 && frameAt === frames.length, `${what}: its ${held.length} frames are the same built for this computer and as WebAssembly${wrongFrame < 0 ? '' : `, but not frame ${wrongFrame}`}`);
     check(wrongSound < 0 && soundAt === heard.length, `${what}: and so is every sound sample, ${soundAt / 4} of them${wrongSound < 0 ? '' : `, but not at frame ${wrongSound}`}`);
+    if (lists) {
+      check(wrongDrawList < 0 && listBytes.length === held.length * 16, `${what}: and so is every frame's draw list${wrongDrawList < 0 ? '' : `, but not at frame ${wrongDrawList}`}`);
+      check(wrongSoundList < 0, `${what}: and so is every frame's sound list${wrongSoundList < 0 ? '' : `, but not at frame ${wrongSoundList}`}`);
+    }
+    if (cards) check(cardBytes.length > 0 && savedBytes.equals(cardBytes), `${what}: and the memory cards hold the same ${savedBytes.length} bytes`);
     if (!anySize) check(sizes.size === 1 && sizes.has(machine.screen.join(' by ')), `${what}: at the console's screen, ${[...sizes].join(', ')}`);
-    return { frames, firsts, loudest, again, went, served };
+    return { frames, firsts, loudest, again, went, served, drawLists, soundLists };
   }
 
   // a game on a console with no kit in C of its own, on the base alone: the made-up console's test game (made-up-game.c)
@@ -684,6 +754,9 @@ export async function bothWaysChecks({ work, check, exe }) {
     // some of it noise, some sound and some words, so a CHD of it packs some hunk with each codec
     const dvd = madeUpPs2Disc({ dvd: true, sectors: 1200, files: { 'DATA.BIN': fill(Buffer.alloc(300000), 3), 'SOUND.BIN': madeUpSound(80), 'WORDS.TXT': Buffer.from('A DISC OF THE PROJECT\'S OWN, MADE UP. '.repeat(4000)) } });
     await same('an ISO of a DVD', put('dvd.iso', dvd));
+    const gcDisc = gcProgram.madeUpGameCubeDisc().image;
+    await same('a GameCube disc (GCM)', put('made-up.gcm', gcDisc));
+    await same('a GameCube disc ending partway through its last sector', put('made-up-part.gcm', gcDisc.subarray(0, gcDisc.length - 500)));
     const big = join(discs, 'big.iso'), SECTORS = 2400000, GB4 = 2 ** 32 / 2048;
     const disc = madeUpPs2Disc({ dvd: true, sectors: SECTORS, path: big });
     for (const lba of [GB4 - 2, GB4 - 1, GB4, GB4 + 1, GB4 + 5000, SECTORS - 3, SECTORS - 1]) disc.place(lba, fill(Buffer.alloc(2048), lba));
@@ -1011,5 +1084,279 @@ export async function bothWaysChecks({ work, check, exe }) {
     writeFileSync(other, mainCode.replace(shadeFrom, `(uint32_t)${hex(N64_KIT.SQUARE + 0x40)} << 16`).replace(soundFrom, 'void game_sound(float *left, float *right, int count) { for (int i = 0; i < count; i++) left[i] = right[i] = 0.25f; }'));
     const found = await bothWays({ what: 'the Nintendo 64 program written another way on the computer, from its module', name: 'n64-kit-other', source, forComputer: other, kit: N64, machine, cartridge, words: 'proof', held: still, module: true, differs: true });
     check(found.wrongFrame === 0 && found.wrongSound === 0, `the Nintendo 64 program written another way: found at once in the picture (frame ${found.wrongFrame}) and in the sound (frame ${found.wrongSound})`);
+  }
+
+  // The PlayStation 2's kit, built for the computer from each game's module, as a game on the PlayStation 2 is
+  // (lib/c.mjs, FROM_MODULE): the 3D, VU1 and textured programs of test:ps2-kit, the layout, events and screens
+  // programs of test:ps2-gs, the EE and vector unit program of test:ps2-ee-vu, the IOP sound, pad and SIF program of
+  // test:ps2-sound with every button and left stick direction, the timed IOP program of test:ps2-iop-time, the disc
+  // drive program of test:ps2-disc, and the memory card program of test:ps2-cards. Every frame's picture, sound sample,
+  // draw list, sound list and memory card file has to match WebAssembly's, and mismatches written on the computer only
+  // have to be found
+  console.log('\nThe PlayStation 2\'s kit, from its module, on a computer and as WebAssembly');
+  {
+    const PS2 = cKit('ps2'), machine = CONSOLES.ps2;
+    const here = path => fileURLToPath(new URL(path, import.meta.url));
+    const hex = value => `0x${(value >>> 0).toString(16).toUpperCase()}`;
+    const bitsOf = float => new Uint32Array(new Float32Array([float]).buffer)[0];
+    const table = rows => `{ ${rows.map(row => `{ ${row.map(hex).join(', ')} }`).join(', ')} }`;
+    const pairTable = list => `{ ${list.map(([r, v]) => `{ ${hex(r)}, ${hex(v)} }`).join(', ')} }`;
+    const written = (name, text) => {
+      const source = join(work, `${name}.c`);
+      writeFileSync(source, text);
+      return source;
+    };
+
+    const ps2Template = readFileSync(here('../made-up-ps2.c'), 'utf8');
+    const ps2Source = (program, { plainSums = false } = {}) => {
+      const numbers = {
+        PROGRAM: program, SHOWN_FORMAT: program === 'TEXTURED' ? '0xA' : '0',
+        UPLOAD: `{ ${PS2_UPLOAD.map(hex).join(', ')} }`, FRAME_PACKET: `{ ${PS2_FRAME_PACKET.map(hex).join(', ')} }`,
+        MOVING_AT: PS2_MOVING_AT, MOVING_Y: PS2_MOVING_Y, PLAIN_SUMS: plainSums ? 1 : 0, RADIUS: PS2_RADIUS,
+        COS_BITS: hex(bitsOf(PS2_COS)), SIN_BITS: hex(bitsOf(PS2_SIN)), MIDDLE_X: PS2_MIDDLE[0], MIDDLE_Y: PS2_MIDDLE[1],
+        CORNER_COUNT: PS2_CORNERS.length, PLACES: `{ ${PS2_CORNERS.map(([x, y]) => `{ ${x}, ${y}, ${PS2_CORNER_DEPTH}, 1 }`).join(', ')} }`,
+        COLOURS: table(PS2_CORNERS.map(([, , ...colour]) => [...colour, 0x80])), DEPTH_ACROSS: `${PS2_DEPTH_ACROSS}f`,
+        VU1_TAG: `{ ${PS2_VU1_TAG.map(hex).join(', ')} }`, STILL: table(PS2_STILL), TURNING: table(PS2_TURNING),
+        BACKGROUND_3D: hex(PS2_BACKGROUND_3D), BACKGROUND: hex(PS2_BACKGROUND), SQUARE: hex(PS2_SQUARE),
+        SQUARE_Y: PS2_SQUARE_Y, SQUARE_SIZE: PS2_SQUARE_SIZE, STEP: PS2_STEP,
+      };
+      return ps2Template.replace(/@([A-Z_0-9]+)@/g, (_, key) => numbers[key]);
+    };
+    const blank = Buffer.from('PS2');
+    const solidSrc = written('ps2-3d', ps2Source('IN_3D'));
+    for (const [what, name, source, count] of [
+      ['two shaded triangles in 3D, one turning by the EE\'s floats', 'ps2-3d', solidSrc, 150],
+      ['a square turned on vector unit 1 and kicked as a PACKED packet', 'ps2-vu1', written('ps2-vu1', ps2Source('ON_VU1')), 60],
+      ['textured sprites with 4-bit and 8-bit palettes into a 16-bit framebuffer', 'ps2-textured', written('ps2-textured', ps2Source('TEXTURED')), 60],
+    ]) {
+      const held = Array.from({ length: count }, () => 0);
+      const played = await bothWays({ what: `${what}, from its module`, name, source, kit: PS2, machine, cartridge: blank, words: 'proof', held, module: true, lists: true });
+      check(pictures(played.frames) > 1, `${what}: its picture changes as it plays, ${pictures(played.frames)} pictures of its own`);
+    }
+    const solidPlain = written('ps2-3d-plain', ps2Source('IN_3D', { plainSums: true }));
+    const plainDiff = await bothWays({ what: 'the 3D program with a computer\'s float rounding on the computer, from its module', name: 'ps2-3d-plain', source: solidSrc, forComputer: solidPlain, kit: PS2, machine, cartridge: blank, words: 'proof', held: Array.from({ length: 150 }, () => 0), module: true, lists: true, differs: 'draw' });
+    check(plainDiff.wrongFrame === 119 && plainDiff.wrongDrawList === 119, `the 3D program with a computer's rounding: found at frame ${plainDiff.wrongFrame} in the picture and frame ${plainDiff.wrongDrawList} in the draw list`);
+
+    const gsTemplate = readFileSync(here('../made-up-ps2-gs.c'), 'utf8');
+    const gsRow = step => {
+      if (step.gif !== undefined) return [0, step.gif, step.qwords];
+      if (step.read !== undefined) return [1, step.read, step.qwords];
+      if (step.screen !== undefined) return [2, hex(step.screen), hex(step.value)];
+      if (step.peek !== undefined) return [3, hex(step.peek), step.at];
+      if (step.wait !== undefined) return [step.clear ? 5 : 4, hex(step.wait), hex(step.mask)];
+      return [6, step.handler, step.counter];
+    };
+    const gsSource = (name, made) => {
+      let first = 0;
+      const numbers = {
+        MEMORY: `{ ${made.blob.map(hex).join(', ')} }`, SHOWN: hex(made.shownFormat),
+        START: table(made.start.map(gsRow)), STEPS: table(made.frames.flat().map(gsRow)),
+        TURNS: table(made.frames.map(steps => [first, (first += steps.length, steps.length)])),
+      };
+      return written(name, gsTemplate.replace(/@([A-Z_0-9]+)@/g, (_, key) => numbers[key]));
+    };
+    for (const [what, name, made, count] of [
+      ['the GS memory layout, formats, palettes and picture readback', 'ps2-gs-layout32', madeUpPs2Layout(32), 30],
+      ['SIGNAL, FINISH, LABEL and the GS interrupt', 'ps2-gs-events', madeUpPs2Events(), 30],
+      ['both read circuits, PMODE merging, DISPLAY and interlace', 'ps2-gs-screens', madeUpPs2Screens(), PS2_SCREENS.length * 2],
+    ]) {
+      const held = Array.from({ length: count }, () => 0);
+      const played = await bothWays({ what: `${what}, from its module`, name, source: gsSource(name, made), kit: PS2, machine, cartridge: blank, words: 'proof', held, module: true, lists: true });
+      if (name === 'ps2-gs-layout32') check(played.frames.subarray(8, 8 + 640 * 448 * 4).some(b => b !== 0 && b !== 0xFF), `${what}: draws its layout into the framebuffer`);
+      else check(pictures(played.frames) > 1, `${what}: its picture changes as it plays, ${pictures(played.frames)} pictures of its own`);
+    }
+
+    const eeVu = madeUpPs2EeVu();
+    const eeVuBlocks = eeVu.memory.map(([at, words], i) => `static const uint32_t block${i}[] = { ${words.map(w => `0x${w.toString(16)}u`).join(', ')} };`);
+    const eeVuTable = `static const struct { uint32_t at, count; const uint32_t *words; } blocks[] = { ${eeVu.memory.map(([at, words], i) => `{ ${at}u, ${words.length}, block${i} }`).join(', ')} };`;
+    const eeVuCode = readFileSync(here('../made-up-ps2-ee-vu.c'), 'utf8')
+      .replace(/@([A-Z_]+)@/g, (_, key) => String({ ...eeVu.names, BLOCKS: [...eeVuBlocks, eeVuTable].join('\n'), STEPS: eeVu.steps.map(l => `  ${l}`).join('\n') }[key]));
+    const eeVuPlayed = await bothWays({ what: 'the EE FPU, MMI, DMAC, VIFs, vector units and all three GIF paths, from its module', name: 'ps2-ee-vu', source: written('ps2-ee-vu', eeVuCode), kit: PS2, machine, cartridge: blank, words: 'proof', held: Array.from({ length: 30 }, () => 0), module: true, lists: true });
+    check(eeVuPlayed.drawLists.size > 1, `the EE and vector units: ${eeVuPlayed.drawLists.size} draw lists of their own`);
+
+    const soundMade = ps2Sound.madeUpPs2Sound(), modData = ps2Sound.moduleData(), { R } = ps2Sound;
+    const soundNumbers = {
+      CORE1: hex(ps2Sound.CORE1), REVERB: pairTable(ps2Sound.REVERB), VOICES: pairTable(ps2Sound.VOICES),
+      IRX_IN_IOP: hex(ps2Sound.IRX_IN_IOP), IRX_BODY: hex(ps2Sound.IRX_BODY), TONE_IN_MODULE: hex(modData.tone), CLICK_IN_MODULE: hex(modData.click),
+      TONE_SIZE: ps2Sound.TONE.length, CLICK_SIZE: ps2Sound.CLICK.length, LOAD_AT: hex(PS2_LOAD_AT),
+      REPLY: hex(soundMade.places.reply), RECEIVED: hex(soundMade.places.received), SIF_REND: hex(ps2Sound.SIF_REND),
+      SERVER: hex(ps2Sound.SERVER), RPC_BUFFER_IN_MODULE: hex(modData.rpcBuffer), SERVER_ARGUMENTS: hex(soundMade.places.serverArguments),
+      ANSWERED: hex(soundMade.places.answered), SERVER_BIND_TRANSFERS: hex(soundMade.places.serverBindTransfers),
+      SERVER_CALL_TRANSFERS: hex(soundMade.places.serverCallTransfers), INIT_TRANSFERS: hex(soundMade.places.initTransfers),
+      IRX_TRANSFERS: hex(soundMade.places.irxTransfers), BIND_TRANSFERS: hex(soundMade.places.bindTransfers),
+      CALL_TRANSFERS: hex(soundMade.places.callTransfers), PAD_READ: `{ ${ps2Sound.PAD_READ.map(hex).join(', ')} }`,
+      PAD_ANSWER: ps2Sound.PAD_ANSWER, PAD_ASKED: ps2Sound.PAD_ANSWER,
+      PAD_SET_UP: ps2Sound.PAD_SET_UP.map(([bytes, answered]) => `  { static const uint8_t command[] = { ${bytes.map(hex).join(', ')} }; sio2(command, sizeof command, ${answered}); }`).join('\n'),
+      LABEL_ENUM: ps2Sound.LABEL_NAMES.map(name => name.toUpperCase().replace(/[^A-Z0-9]+/g, '_')).join(', '),
+      ATTR: hex(R.ATTR), TSA_HI: hex(R.TSA_HI), TSA_LO: hex(R.TSA_LO), STD: hex(R.STD), IRQA_HI: hex(R.IRQA_HI), IRQA_LO: hex(R.IRQA_LO),
+      KON_HI: hex(R.KON_HI), KOFF_HI: hex(R.KOFF_HI), NOTE: hex(R.NOTE), ENDX_HI: hex(R.ENDX_HI), IRQINFO: hex(R.IRQINFO),
+      VOICE0_VOLR: hex(ps2Sound.voice(0, R.VOLR)), VOICE0_PITCH: hex(ps2Sound.voice(0, R.PITCH)), VOICE1_VOLL: hex(ps2Sound.voice(1, R.VOLL)),
+      ATTR_SET_UP: hex(ps2Sound.ATTR_SET_UP), ATTR_PLAYING: hex(ps2Sound.ATTR_PLAYING), TONE_AT: hex(ps2Sound.TONE_AT),
+      CLICK_AT: hex(ps2Sound.CLICK_AT), IRQ_AT: hex(ps2Sound.IRQ_AT), MVOLR: hex(R.MVOLR),
+      MASTER_SWEEP_AT: ps2Sound.MASTER_SWEEP_AT, MASTER_BACK_AT: ps2Sound.MASTER_BACK_AT, MASTER_SWEEP: hex(ps2Sound.MASTER_SWEEP),
+      MASTER_RIGHT: hex(ps2Sound.MASTER_RIGHT), SWEEP_UP: hex(ps2Sound.SWEEP_UP), SWEEP_DOWN: hex(ps2Sound.SWEEP_DOWN),
+      SWEEP_AT: ps2Sound.SWEEP_AT, PITCH_START: hex(ps2Sound.PITCH_START), PITCH_STEP: hex(ps2Sound.PITCH_STEP),
+      PITCH_END: hex(ps2Sound.PITCH_END), TONE_EVERY: ps2Sound.TONE_EVERY, TONE_OFF: ps2Sound.TONE_OFF, CLICK_EVERY: ps2Sound.CLICK_EVERY,
+      BACKGROUND: hex(PS2_BACKGROUND), SQUARE: hex(PS2_SQUARE), SQUARE_Y: PS2_SQUARE_Y, SQUARE_SIZE: PS2_SQUARE_SIZE,
+    };
+    const soundCode = readFileSync(here('../made-up-ps2-sound.c'), 'utf8').replace(/@([A-Z_0-9]+)@/g, (_, key) => soundNumbers[key]);
+    const soundSource = written('ps2-sound', soundCode);
+    const ps2Pressed = heldOf({ held: [[0, []], [30, ['CROSS']], [45, ['UP', 'L1']], [60, ['STICK_LEFT']], [75, ['STICK_DOWN', 'R2', 'START']], [90, ['STICK_RIGHT', 'STICK_UP', 'TRIANGLE']], [105, ['CIRCLE', 'SQUARE', 'DOWN', 'LEFT']], [120, ['RIGHT', 'R1', 'L2', 'SELECT']], [135, ['L3', 'R3']], [150, ['STICK_LEFT', 'STICK_RIGHT']], [165, []], [200, ['CROSS', 'CIRCLE']], [230, []]] }, machine, 240);
+    const soundPlayed = await bothWays({ what: 'the IOP sound chip, SIF, RPC and SIO2 pad with every button and stick direction, from its module', name: 'ps2-sound', source: soundSource, kit: PS2, machine, cartridge: soundMade.elf, words: 'proof', held: ps2Pressed, module: true, lists: true });
+    check(soundPlayed.loudest > 50, `the IOP sound chip: heard, as loud as ${soundPlayed.loudest} of the proof tools' steps`);
+    check(soundPlayed.soundLists.size > 1, `the IOP sound chip: ${soundPlayed.soundLists.size} sound lists of its own`);
+    const soundBroken = soundCode.replace(/W\(([^,]+), (0x[0-9A-F]+ \+ \(frame \* [^;]+)\);/, 'W($1, $2 + (frame == 20));').replace(`${hex(PS2_SQUARE)} | ONE << 32`, `${hex(PS2_SQUARE + 8)} | ONE << 32`);
+    check(soundBroken !== soundCode && !soundBroken.includes(`${hex(PS2_SQUARE)} | ONE << 32`), 'the PS2 sound program has the lines the test writes another way');
+    const soundDiff = await bothWays({ what: 'the PS2 sound program written another way on the computer, from its module', name: 'ps2-sound-other', source: soundSource, forComputer: written('ps2-sound-other', soundBroken), kit: PS2, machine, cartridge: soundMade.elf, words: 'proof', held: ps2Pressed.slice(0, 60), module: true, lists: true, differs: true });
+    check(soundDiff.wrongFrame === 0 && soundDiff.wrongSoundList === 20 && soundDiff.wrongSound >= 20, `the PS2 sound program written another way: found at frame ${soundDiff.wrongFrame} in the picture, frame ${soundDiff.wrongSoundList} in the sound list and frame ${soundDiff.wrongSound} in the samples`);
+
+    const timedMade = ps2Sound.madeUpPs2Sound({ timed: true });
+    const timedNumbers = {
+      SHORT_WAIT: ps2Sound.SHORT_WAIT, LONG_WAIT: ps2Sound.LONG_WAIT, TIMED_EVERY: ps2Sound.TIMED_EVERY, TIMED_AT: ps2Sound.TIMED_AT,
+      LONG_WAIT_TAKEN: 'LONG_WAIT', MARK_0: hex(ps2Sound.TIMED_MARKS[0]), MARK_1: hex(ps2Sound.TIMED_MARKS[1]), MARK_2: hex(ps2Sound.TIMED_MARKS[2]),
+      NOTE: hex(R.NOTE), KEEP_TIME: '  iop_keep_time();', LOAD_AT: hex(PS2_LOAD_AT), REPLY: hex(timedMade.places.reply),
+      RECEIVED: hex(timedMade.places.received), SIF_REND: hex(ps2Sound.SIF_REND), INIT_TRANSFERS: hex(timedMade.places.initTransfers),
+      IRX_TRANSFERS: hex(timedMade.places.irxTransfers), BIND_TRANSFERS: hex(timedMade.places.bindTransfers), CALL_TRANSFERS: hex(timedMade.places.callTransfers),
+      LABEL_ENUM: ps2Sound.LABEL_NAMES.map(name => name.toUpperCase().replace(/[^A-Z0-9]+/g, '_')).join(', '),
+      BACKGROUND: hex(PS2_BACKGROUND), SQUARE: hex(PS2_SQUARE), SQUARE_Y: PS2_SQUARE_Y, SQUARE_SIZE: PS2_SQUARE_SIZE,
+    };
+    const timedCode = readFileSync(here('../made-up-ps2-iop-time.c'), 'utf8').replace(/@([A-Z_0-9]+)@/g, (_, key) => timedNumbers[key]);
+    const timedPlayed = await bothWays({ what: 'the IOP\'s own time on threads beside the EE (iop_keep_time), from its module', name: 'ps2-iop-time', source: written('ps2-iop-time', timedCode), kit: PS2, machine, cartridge: timedMade.elf, words: 'proof', held: Array.from({ length: 120 }, () => 0), module: true, lists: true });
+    check(timedPlayed.soundLists.size > 1, `the IOP's own time: ${timedPlayed.soundLists.size} sound lists of its own`);
+
+    const rpcTemplate = readFileSync(here('../made-up-ps2-rpc.c'), 'utf8');
+    const rpcSource = (name, made) => {
+      const numbers = {
+        ...made.forC, LOAD_AT: hex(PS2_LOAD_AT), ELF_AT: made.sectors['MADE_UP.ELF'].at, ELF_SECTORS: made.sectors['MADE_UP.ELF'].count,
+        BACKGROUND: hex(PS2_BACKGROUND), SQUARE: hex(PS2_SQUARE), SQUARE_Y: PS2_SQUARE_Y, SQUARE_SIZE: PS2_SQUARE_SIZE,
+      };
+      return written(name, rpcTemplate.replace(/@([A-Z_0-9]+)@/g, (_, key) => numbers[key]));
+    };
+    const discMade = madeUpPs2Reads(), discPath = join(work, 'ps2-disc.iso');
+    writeFileSync(discPath, discMade.disc);
+    const discPlayed = await bothWays({ what: 'the PS2 disc drive RPC servers reading an ISO, from its module', name: 'ps2-disc', source: rpcSource('ps2-disc', discMade), kit: PS2, machine, words: 'proof', held: Array.from({ length: 60 }, () => 0), disc: discPath, module: true, lists: true });
+    check(discPlayed.served > 0 && discPlayed.again > 0 && discPlayed.went === discPlayed.again && discPlayed.drawLists.size > 1, `the PS2 disc drive: asked for ${discPlayed.served} sectors, paused ${discPlayed.again} times as WebAssembly and ${discPlayed.went} times on the computer, ${discPlayed.drawLists.size} draw lists`);
+
+    const cardsMade = madeUpPs2Cards(), cardsPath = join(work, 'ps2-cards.iso');
+    writeFileSync(cardsPath, cardsMade.disc);
+    const cardsPlayed = await bothWays({ what: 'the PS2 memory cards RPC server, from its module', name: 'ps2-cards', source: rpcSource('ps2-cards', cardsMade), kit: PS2, machine, words: 'proof', held: Array.from({ length: 75 }, () => 0), disc: cardsPath, module: true, lists: true, cards: true });
+    check(cardsPlayed.served > 0 && cardsPlayed.again > 0 && cardsPlayed.went === cardsPlayed.again && cardsPlayed.drawLists.size > 1, `the PS2 memory cards: asked for ${cardsPlayed.served} sectors, paused ${cardsPlayed.again} times as WebAssembly and ${cardsPlayed.went} times on the computer, ${cardsPlayed.drawLists.size} draw lists`);
+  }
+
+  // The GameCube's kit, built for the computer from each game's module, as a game on the GameCube is (lib/c.mjs,
+  // FROM_MODULE): the program test:gamecube-kit proves against Dolphin, booted from its disc (GCM) with every button,
+  // both sticks and both triggers held in turn and as a standalone program (DOL), plus the starting point. Every frame's
+  // picture and every sample of sound has to be the same, and a field colour and sound change on the computer found
+  console.log('\nThe GameCube\'s kit, from its module, on a computer and as WebAssembly');
+  {
+    const GC = cKit('gamecube'), machine = CONSOLES.gamecube, FRAMES = 300;
+    const hex = value => `0x${(value >>> 0).toString(16).toUpperCase()}`;
+    const made = gcProgram.madeUpGameCube(), tone = gcProgram.tone();
+    const numbers = { ...gcProgram, TONE: made.tone, TONE_BLOCKS: tone.length / 32 };
+    const gcTemplate = readFileSync(fileURLToPath(new URL('../gamecube-kit/main.c', import.meta.url)), 'utf8')
+      .replace('@VIDEO@', gcProgram.VIDEO.map(([at, value]) => `{ ${hex(at)}, ${hex(value)} }`).join(', '))
+      .replace('@TONE_BYTES@', [...tone].map(byte => hex(byte)).join(', '))
+      .replace(/@([A-Z_]+)@/g, (_, key) => `${hex(numbers[key])}u`);
+    const gcSource = join(work, 'gc-kit.c'), gcOtherSource = join(work, 'gc-kit-other.c'), startGc = join(work, 'start-gc.c');
+    writeFileSync(gcSource, gcTemplate);
+    writeFileSync(startGc, startingFiles('test-gamecube', { console: 'gamecube', name: 'Test GameCube (World)', title: 'TEST', code: '', sha1: '' }, { language: 'c' })['src/main.c']);
+    const PRESSES = [
+      [30, ['A']], [36, ['B']], [42, ['X']], [48, ['Y']], [54, ['Z']], [60, ['START']], [66, ['UP']], [72, ['DOWN']], [78, ['LEFT']],
+      [84, ['RIGHT']], [90, ['L']], [96, ['R']], [102, ['L_ANALOG']], [108, ['R_ANALOG']], [114, ['STICK_LEFT']], [120, ['STICK_RIGHT']],
+      [126, ['STICK_UP']], [132, ['STICK_DOWN']], [138, ['STICK_LEFT', 'STICK_UP']], [144, ['STICK_RIGHT', 'STICK_DOWN']], [150, ['C_LEFT']],
+      [156, ['C_RIGHT']], [162, ['C_UP']], [168, ['C_DOWN']], [174, ['C_RIGHT', 'C_UP']], [180, ['A', 'B', 'X', 'Y', 'Z']], [186, []],
+    ];
+    const buttons = heldOf({ held: [[0, []], ...PRESSES] }, machine, FRAMES);
+    const gcDiscPath = join(work, 'made-up-gc.iso');
+    writeFileSync(gcDiscPath, gcProgram.madeUpGameCubeDisc({ program: made }).image);
+    const played = await bothWays({ what: 'the GameCube program on its disc, every button, stick and trigger, from its module', name: 'gc-kit', source: gcSource, kit: GC, machine, words: 'proof', held: buttons, disc: gcDiscPath, module: true });
+    check(pictures(played.frames) > 50, `the GameCube program on its disc: its picture changes as it plays, ${pictures(played.frames)} pictures of its own`);
+    check(played.loudest > 50, `the GameCube program on its disc: heard, as loud as ${played.loudest} of the proof tools' steps`);
+    const dolPlayed = await bothWays({ what: 'the GameCube program given alone (DOL), from its module', name: 'gc-kit-dol', source: gcSource, kit: GC, machine, cartridge: made.dol, words: 'proof', held: buttons.slice(0, 60), module: true });
+    check(!dolPlayed.frames.subarray(0, 8 + 640 * 240 * 4).equals(played.frames.subarray(0, 8 + 640 * 240 * 4)), 'the GameCube program: a disc shows the bottom field first, and a program alone the top field');
+    const started = await bothWays({ what: 'the GameCube starting point, from its module', name: 'start-gc', source: startGc, kit: GC, machine, cartridge: made.dol, words: 'proof', held: buttons.slice(0, 60), module: true });
+    check(pictures(started.frames) === 2, `the GameCube starting point: blue, and green while a button is held, ${pictures(started.frames)} pictures`);
+    const changes = [
+      ['square(x, SQUARE, SQUARE_ODD);', 'square(x, SQUARE_ODD, SQUARE);'],
+      ['for (unsigned i = 0; i < sizeof tone; i++) gc_write8(TONE + i, tone[i]);', 'for (unsigned i = 0; i < sizeof tone; i++) gc_write8(TONE + i, i % 4 < 2 ? 0 : tone[i]);'],
+    ];
+    check(changes.every(([from]) => gcTemplate.includes(from)), 'the GameCube program has the lines the test writes another way');
+    writeFileSync(gcOtherSource, changes.reduce((code, [from, to]) => code.replace(from, to), gcTemplate));
+    const found = await bothWays({ what: 'the GameCube program written another way on the computer, from its module', name: 'gc-kit-other', source: gcSource, forComputer: gcOtherSource, kit: GC, machine, words: 'proof', held: buttons.slice(0, 60), disc: gcDiscPath, module: true, differs: true });
+    check(found.wrongFrame === 0 && found.wrongSound >= 0 && found.wrongSound <= 2, `the GameCube program written another way: found at frame ${found.wrongFrame} in the picture and frame ${found.wrongSound} in the sound`);
+  }
+
+  // Launcher game shared libraries: direct C and wasm2c modules behind launcher/module.h, ABI version check,
+  // copy/extra metadata reporting, byte-exact frame/sample comparison with WebAssembly, and mismatch detection
+  console.log('\nLauncher game modules (shared libraries, direct C and wasm2c)');
+  {
+    const loader = ensureLoader();
+    const MADE_UP = cKit('made-up'), machine = CONSOLES['made-up'];
+    const compiler = process.env.CC || (process.platform === 'win32' ? 'gcc' : 'cc');
+    const shared = process.platform === 'win32' ? ['-shared'] : process.platform === 'darwin' ? ['-dynamiclib', '-fPIC', '-fvisibility=hidden'] : ['-shared', '-fPIC', '-fvisibility=hidden'];
+    const badSrc = join(work, 'launcher-bad-abi.c'), badLib = join(work, `launcher-bad-abi${sharedLibExt()}`);
+    writeFileSync(badSrc, '#include "module.h"\nDP_MODULE_API int dp_module_describe(uint32_t host, uint32_t *mod, const dp_module_api **api) { if (mod) *mod = 999u; if (api) *api = NULL; (void)host; return 0; }\n');
+    execFileSync(compiler, ['-std=c11', '-O2', '-Wall', '-Wextra', '-DDP_MODULE_BUILDING', '-I', LAUNCHER_DIR, ...shared, '-o', badLib, badSrc], { encoding: 'utf8' });
+    const refused = spawnSync(loader, ['--refuse', badLib], { encoding: 'utf8' });
+    check(refused.status === 0 && refused.stdout.includes('version 1, module reported version 999'), `launcher ABI version mismatch: ${refused.stdout.trim()}`);
+
+    const game = fileURLToPath(new URL('../made-up-game.c', import.meta.url));
+    const cartridge = Buffer.concat([Buffer.from('MADEUP'), Buffer.from(new Uint16Array([0x001F, 0x07E0, 0xF800, 0xFFFF, 0x0000, 0, 0, 0]).buffer)]);
+    const r = random(SEED + 29), words = 'proof&later=37';
+    const held = Array.from({ length: 200 }, () => (r.chance(0.5) ? 0 : 1 << r.int(machine.buttons.length)));
+    const cartSha1 = createHash('sha1').update(cartridge).digest('hex');
+    const meta = {
+      gameId: 'made-up',
+      title: 'Made-up Test Module',
+      consoleId: 'made-up',
+      consoleName: machine.name,
+      screenWidth: machine.screen[0],
+      screenHeight: machine.screen[1],
+      frameTicks: machine.frame[0],
+      frameClock: machine.frame[1],
+      soundRate: machine.sound,
+      hasTouch: false,
+      usesDisc: false,
+      buttons: machine.buttons,
+      copies: [
+        { id: 'main', label: 'Made-up cartridge', kind: 'cartridge', required: true, extensions: '.mu', maxBytes: machine.largest, versions: [{ name: 'Made Up (World)', sha1: cartSha1, title: 'MADEUP', code: 'MU', sizeBytes: cartridge.length }] },
+        { id: 'addon', label: 'Add-on cartridge', kind: 'cartridge', required: false, extensions: '.mu', maxBytes: machine.largest, versions: [] },
+      ],
+      extras: [
+        { id: 'widescreen', name: 'Widescreen', description: 'Wider view.', needsCopy: null, defaultOn: false },
+        { id: 'boost', name: 'Boost Mode', description: 'Needs add-on.', needsCopy: 'addon', defaultOn: false },
+      ],
+      hasExtraSet: false,
+    };
+
+    await bothWays({ what: 'made-up shared library, built directly', name: 'shared-direct', source: game, kit: MADE_UP, machine, cartridge, words, held, sharedModule: true, meta });
+    await bothWays({ what: 'made-up shared library, from its module (wasm2c)', name: 'shared-module', source: game, kit: MADE_UP, machine, cartridge, words, held, module: true, sharedModule: true, meta });
+
+    const bonusFile = join(work, 'shared-addon.mu');
+    writeFileSync(bonusFile, Buffer.from([1, 2, 3, 4]));
+    for (const [label, lib] of [['direct', join(work, `shared-direct${sharedLibExt()}`)], ['wasm2c', join(work, `shared-module${sharedLibExt()}`)]]) {
+      const inspected = execFileSync(loader, ['--inspect', lib, '--toggle', 'boost=1', '--attach', `addon=${bonusFile}`, '--toggle', 'boost=1'], { encoding: 'utf8' });
+      const ok = inspected.includes(`build_way=${label === 'wasm2c' ? 'module' : 'direct'}`) &&
+        inspected.includes(`copy=main:1:0:1:${cartSha1}`) &&
+        inspected.includes('toggle=boost:0:0:0:') &&
+        inspected.includes('attach=addon:1:1:') &&
+        inspected.includes('toggle=boost:1:1:1:');
+      check(ok, `made-up ${label} shared library reports copy metadata and optional-copy extras gating`);
+    }
+
+    const gameCode = readFileSync(game, 'utf8'), brokenSrc = join(work, 'shared-broken.c');
+    check(gameCode.includes('pixels[y * width + frame % width] = bar;') && gameCode.includes('left[i] = right[i] = pressed < 0 ? 0 :'), 'made-up game has the lines altered on the shared library');
+    const brokenCode = gameCode.replace('pixels[y * width + frame % width] = bar;', 'pixels[y * width + frame % width] = bar ^ 1u;').replace('left[i] = right[i] = pressed < 0 ? 0 :', 'left[i] = right[i] = pressed < 0 ? 0.125f :');
+    writeFileSync(brokenSrc, brokenCode);
+    await bothWays({ what: 'made-up shared library with altered frame and sample', name: 'shared-broken', source: game, forComputer: brokenSrc, kit: MADE_UP, machine, cartridge, words, held: held.slice(0, 60), differs: true, sharedModule: true, meta });
+
+    const sdl = sdl3Flags();
+    if (sdl) {
+      const sdlLauncher = buildLauncher(exe('dreamports-launcher'));
+      await bothWays({ what: `SDL3 launcher (${sdl.version}), made-up shared library built directly`, name: 'sdl3-direct', source: game, kit: MADE_UP, machine, cartridge, words, held, sharedModule: true, launcherBin: sdlLauncher, meta });
+      await bothWays({ what: `SDL3 launcher (${sdl.version}), made-up shared library from its module (wasm2c)`, name: 'sdl3-module', source: game, kit: MADE_UP, machine, cartridge, words, held, module: true, sharedModule: true, launcherBin: sdlLauncher, meta });
+    } else {
+      console.log('  skip: SDL3 launcher checks (libsdl3-dev is not installed on this runner)');
+    }
   }
 }

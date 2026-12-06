@@ -5,7 +5,7 @@
 // proven yet, or not written yet. The blocks sit in rows that wrap, and every cell of the map is on one grid. It
 // follows the reader's light or dark theme, with each colour at least 3:1 against what it's drawn on. The proof tools
 // draw it from each library's library.json and the versions' proofs (tools/libraries.mjs, sharedCode), into
-// .github/readme/progress/ with the games' maps, and docs/STATUS.md shows it (tools/readme.mjs). It holds the
+// docs/progress/ with the games' maps, and docs/STATUS.md and each kit README show it (tools/readme.mjs). It holds the
 // libraries' names and counts, which come from public sources, and nothing of any game.
 
 import { FONT } from './progress-map.mjs';

@@ -1,6 +1,6 @@
 # Work tracking
 
-[Back to README](../README.md) · [Contribution workflow](../CONTRIBUTING.md) · [Issues](https://github.com/NahuelGenchi/dreamports/issues) · [Milestones](https://github.com/NahuelGenchi/dreamports/milestones) · [PRs](https://github.com/NahuelGenchi/dreamports/pulls)
+[Back to README](../README.md) · [Contribution workflow](../CONTRIBUTING.md) · [Mirrors and backup](MIRRORS.md)
 
 ## In plain words
 
@@ -39,11 +39,11 @@ Track all meaningful work: pages, features, bugs, enhancements, docs, research, 
 | M8 | M8 — Lighter tools, on any console | The proof tools and `/dreamport` take less memory, processor, graphics chip, electricity and agent tokens, go faster with the same proof, and are ready for games on other consoles |
 | M9 | M9 — Dreamports made with publishers | Rights holders can work with the Dreamports team instead of only asking for takedowns: a way to get in touch, a written offer, and Dreamports made under their license and approval |
 
-The first issue is #1 (M0). Later milestones may be created deliberately; assign them directly in GitHub.
+The first issue is #1 (M0). Milestones are tracked portably across GitHub, Codeberg, and Radicle using `Milestone:` text lines and `milestone:<slug>` plain labels (such as `milestone:m8`), without requiring GitHub-specific Milestone objects.
 
-A kit's issues, opened with the Kit task form, go in the kit's milestone the same way ([A console's kit](TEAMS.md#a-consoles-kit)). A Dreamport's own issues, opened with the New Dreamport and Task forms, go in the game's milestone instead: the one its issues already use, which for Sonic Advance Dreamport is M4, or one named after the game, such as *Sonic Battle Dreamport*, which the claims workflow makes ([Claims and teams](TEAMS.md#how-the-bot-works)).
+A kit's issues, opened with `npm run dp -- kit` or the Kit task form, carry the plain `kit` and `kit-<folder>` labels ([A console's kit](TEAMS.md#a-consoles-kit)). A Dreamport's own issues, opened with `npm run dp -- tasks` or the New Dreamport and Task forms, carry the game's plain folder label (such as `sonic-battle`) and `### Game folder` heading ([Claims and teams](TEAMS.md#how-claims-and-progress-maps-work)).
 
-M0, M1, M2 and M6 are finished and closed. M3 is on hold: for now the work is Sonic Advance Dreamport, in M4, the game launcher, in M5, and Sonic Battle Dreamport, in its own milestone. A new issue or pull request with no milestone gets the one its text names, by its whole name or its M number, and with none named, or a name no milestone has, it gets none and the `needs-tracking` label until someone chooses one.
+M0, M1, M2 and M6 are finished. M3 is on hold: current project work uses M4 for Sonic Advance Dreamport, M5 for the game launcher, M8 for lighter tools and multi-console kits, and game labels for each Dreamport. A new non-game issue or pull request with no `Milestone:` line or `milestone:<slug>` label gets `needs-tracking` until one is added.
 
 ## Issue and PR conventions
 
@@ -53,7 +53,7 @@ The work-item form requires a work type, milestone, scope, completion criteria, 
 Milestone: M4 — Sonic Advance Dreamport on dreamports.net
 ```
 
-Issue and PR titles may start with a type prefix (`feat:`, `fix:`, `enh:`, `docs:`, `research:`, `ops:`), which the workflow turns into a label. Every work item gets its own new branch created from the latest `origin/main`, named `<type>/<issue>-<slug>`, and `npm run dp -- update <game>` brings a game's branch up to date when `main` moves. The Readme workflow is the one exception to all of this: every three hours it writes the table in `docs/STATUS.md` and the progress maps from `main`, in a small pull request of its own on `ops/readme-table`, which it merges itself and which has no issue of its own or checks, as it only holds what the tools wrote. One branch holds one issue; branches are not reused after merge and are deleted once their PR merges. Every PR must include a standalone closing reference to its scoped issue:
+Issue and PR titles may start with a type prefix (`feat:`, `fix:`, `enh:`, `docs:`, `research:`, `ops:`), which the workflow turns into a label. Every work item gets its own new branch created from the latest `origin/main`, named `<type>/<issue>-<slug>` (using the numeric issue ID on GitHub or Codeberg, or the hex issue ID on Radicle), and `npm run dp -- update <game>` brings a game's branch up to date when `main` moves. Across all three tiers (GitHub, Codeberg, and Radicle), milestones are carried by `Milestone:` text lines and `milestone:<slug>` labels so tracking stays identical everywhere (`docs/MIRRORS.md`). The Readme workflow is the one exception to all of this: every three hours it writes the table in `docs/STATUS.md` and the progress maps from `main`, in a small pull request of its own on `ops/readme-table`, which it merges itself and which has no issue of its own or checks, as it only holds what the tools wrote (and `npm run dp -- forge readme --commit --push` does the same locally without GitHub Actions). One branch holds one issue; branches are not reused after merge and are deleted once their PR merges. Every PR must include a standalone closing reference to its scoped issue:
 
 ```text
 Closes #123
@@ -63,9 +63,9 @@ Use one closing line per completed issue and `Refs #123` for unfinished parent o
 
 ## Metadata-only automation
 
-[`.github/workflows/project-tracking.yml`](../.github/workflows/project-tracking.yml) manages metadata, not software quality. It creates the milestones and tracking labels idempotently, processes issues before PRs, and fills missing milestones. An issue's explicit GitHub milestone wins; otherwise the form or `Milestone:` line is used, and unclassified issues fall back to M4. Issues with a *Game folder*, from the New Dreamport and Task forms, are left to [`claims.yml`](../.github/workflows/claims.yml), which puts them in their game's milestone.
+[`.github/workflows/project-tracking.yml`](../.github/workflows/project-tracking.yml) manages plain labels only, not software quality or GitHub-specific Milestone objects. It maintains the work-type labels (`documentation`, `research`, `implementation`, `bug`, `enhancement`, `operations`, `needs-tracking`) and portable `milestone:<slug>` labels (matching Codeberg and Radicle) from `Milestone:` / `### Milestone` lines, existing `milestone:*` labels, or historical GitHub milestones. Issues with a *Game folder* or *Kit folder* are tracked by their game or kit label and never flagged `needs-tracking` for lacking a milestone.
 
-PRs inherit a missing milestone from their first valid closing issue, or, with no closing line, from the first issue a standalone `Refs` line names. PRs with no valid issue either way, or with a milestone mismatch, get the `needs-tracking` label; fix the body or milestone to clear it. A milestone a PR already has stays, so a PR in a different milestone from its issue stays marked until someone changes it. The workflow does not comment.
+PRs inherit a missing `milestone:<slug>` label from their first valid closing issue, or, with no closing line, from the first issue a standalone `Refs` line names. PRs with no valid issue either way, or with a conflicting milestone label, get the `needs-tracking` label; fix the body or labels to clear it. The workflow does not comment.
 
 The job uses inline Node.js and the repository's `GITHUB_TOKEN` with only issue and PR write permissions. It has no checkout, third-party action, build, or test. PR text is parsed as data, never executed. To repair metadata after a missed run, use **Actions → Project tracking → Run workflow**.
 

@@ -1,4 +1,4 @@
-// Tests of which milestone the tracking workflow gives a record (docs/TRACKING.md): the script in
+// Tests of portable milestone and label tracking (docs/TRACKING.md): the script in
 // .github/workflows/project-tracking.yml itself, run as it is against a stand-in for GitHub. npm run check runs them.
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -21,31 +21,26 @@ const SCRIPT = workflow.slice(first + 1, last).map(line => line.slice(indent)).j
 const folder = mkdtempSync(join(tmpdir(), 'tracking-'));
 after(() => rmSync(folder, { recursive: true, force: true }));
 
-// the milestones the workflow keeps, as its own list names them, and two more: a later M one and a game's
-const kept = [...SCRIPT.matchAll(/^\s+M\d: \['(M\d — [^']+)'/gm)].map(match => match[1]);
-const MILESTONES = [...kept, 'M8 — Lighter tools, on any console', 'M10 — Dreamports in more languages', 'One Dreamport'].map((title, at) => ({ number: at + 1, title }));
-const numbered = title => MILESTONES.find(each => each.title === title).number;
-
-/** A stand-in for GitHub's API with these issues and pull requests, as far as the workflow asks. A request it has no
- *  answer for throws, so a test never passes on a guess. */
+/** A stand-in for GitHub's API with these issues and pull requests, with zero /milestones endpoints. */
 function github(records) {
-  const all = records.map(record => ({ state: 'open', labels: [], milestone: null, body: '', ...record, labels: (record.labels ?? []).map(name => ({ name })) }));
+  const all = records.map(record => ({ state: 'open', milestone: null, body: '', ...record, labels: (record.labels ?? []).map(name => ({ name })) }));
+  const knownLabels = new Set(['documentation', 'research', 'implementation', 'bug', 'enhancement', 'operations', 'needs-tracking']);
   const answer = (body, status = 200) => new Response(body === null ? null : JSON.stringify(body), { status });
   return {
     records: all,
+    knownLabels,
     async fetch(url, { method = 'GET', body } = {}) {
       const { pathname, searchParams } = new URL(url);
       const path = pathname.slice(new URL(ROOT).pathname.length), sent = body ? JSON.parse(body) : undefined;
-      const found = /^\/issues\/(\d+)(\/labels(?:\/([\w-]+))?)?$/.exec(path), record = found && all.find(each => each.number === Number(found[1]));
+      const found = /^\/issues\/(\d+)(\/labels(?:\/([\w:-]+))?)?$/.exec(path), record = found && all.find(each => each.number === Number(found[1]));
       const page = list => answer(searchParams.get('page') === '1' ? list : []);
-      if (method === 'GET' && path === '/milestones') return page(MILESTONES);
-      if (method === 'GET' && path === '/labels') return page(['documentation', 'research', 'implementation', 'bug', 'enhancement', 'operations', 'needs-tracking'].map(name => ({ name })));
+      if (method === 'GET' && path === '/labels') return page([...knownLabels].map(name => ({ name })));
+      if (method === 'POST' && path === '/labels') {
+        knownLabels.add(sent.name);
+        return answer(sent, 201);
+      }
       if (method === 'GET' && path === '/issues') return page(all.filter(each => searchParams.get('state') === 'all' || each.state === 'open'));
       if (method === 'GET' && found && !found[2]) return record ? answer(record) : answer({}, 404);
-      if (method === 'PATCH' && record && !found[2]) {
-        record.milestone = MILESTONES.find(each => each.number === sent.milestone);
-        return answer(record);
-      }
       if (method === 'POST' && record && found[2] === '/labels') {
         record.labels.push(...sent.labels.map(name => ({ name })));
         return answer(record.labels);
@@ -59,7 +54,6 @@ function github(records) {
   };
 }
 
-// one run of the workflow, as GitHub starts it for a record, and each record as it left it
 let runs = 0;
 async function run(records) {
   const site = github(records), file = name => join(folder, `${runs}-${name}`);
@@ -76,47 +70,50 @@ async function run(records) {
   }
   return number => {
     const record = site.records.find(each => each.number === number);
-    return { milestone: record.milestone?.title ?? null, waits: record.labels.some(label => label.name === 'needs-tracking') };
+    const names = record.labels.map(label => label.name);
+    return {
+      milestone: names.find(name => name.startsWith('milestone:')) ?? null,
+      waits: names.includes('needs-tracking'),
+      labels: names,
+    };
   };
 }
 
-test('a record goes in the milestone its text names, by its whole name or its M number, whichever milestone that is', async () => {
+test('a record gets its portable milestone:<slug> label without needing GitHub native milestones', async () => {
   const of = await run([
     { number: 1, title: 'fix: one', body: '### Milestone\n\nM8 — Lighter tools, on any console\n' },
     { number: 2, title: 'fix: two', body: 'Milestone: One Dreamport\n' },
     { number: 3, title: 'fix: three', body: 'Milestone: M10\n' },
-    { number: 4, title: 'fix: four', body: `Milestone: ${kept[1]}\n` },
-    { number: 5, title: 'fix: five', body: 'Milestone: M1\n' },
+    { number: 4, title: 'fix: four', body: 'Milestone: M1 — First version\n' },
+    { number: 5, title: 'enh: five', body: 'Already labeled.', labels: ['milestone:m8'] },
   ]);
-  assert.deepEqual(of(1), { milestone: 'M8 — Lighter tools, on any console', waits: false });
-  assert.deepEqual(of(2), { milestone: 'One Dreamport', waits: false });
-  assert.deepEqual(of(3), { milestone: 'M10 — Dreamports in more languages', waits: false });
-  assert.deepEqual(of(4), { milestone: kept[1], waits: false });
-  // M1 is M1, not M10
-  assert.equal(numbered(of(5).milestone), numbered(kept[1]));
+  assert.equal(of(1).milestone, 'milestone:m8');
+  assert.equal(of(1).waits, false);
+  assert.equal(of(2).milestone, 'milestone:one-dreamport');
+  assert.equal(of(2).waits, false);
+  assert.equal(of(3).milestone, 'milestone:m10');
+  assert.equal(of(4).milestone, 'milestone:m1');
+  assert.equal(of(5).milestone, 'milestone:m8');
+  assert.equal(of(5).waits, false);
 });
 
-test('one that names none, or none there is, gets none and waits for someone to choose', async () => {
+test('an issue with no milestone line or label gets needs-tracking, except game/kit tasks', async () => {
   const of = await run([
     { number: 1, title: 'fix: one', body: 'Nothing about it.' },
-    { number: 2, title: 'fix: two', body: 'Milestone: Another Dreamport\n' },
-    { number: 3, title: 'fix: three', body: 'Milestone: <same milestone as the primary issue; also set the GitHub sidebar>\n' },
-    { number: 4, title: 'Task: a part', body: '### Game folder\n\none\n' },
+    { number: 2, title: 'fix: two', body: 'Milestone: <same milestone as the primary issue>\n' },
+    { number: 3, title: 'Task: a part', body: '### Game folder\n\none\n' },
   ]);
-  assert.deepEqual(of(1), { milestone: null, waits: true });
-  assert.deepEqual(of(2), { milestone: null, waits: true });
-  assert.deepEqual(of(3), { milestone: null, waits: true });
-  // a game's issue is the claims workflow's to place
-  assert.deepEqual(of(4), { milestone: null, waits: false });
+  assert.deepEqual([of(1).milestone, of(1).waits], [null, true]);
+  assert.deepEqual([of(2).milestone, of(2).waits], [null, true]);
+  assert.deepEqual([of(3).milestone, of(3).waits], [null, false]);
 });
 
-test('a pull request takes its issue\'s milestone, and one set by hand is kept and stops waiting', async () => {
-  const game = MILESTONES.find(each => each.title === 'One Dreamport');
+test('a pull request inherits its issue\'s portable milestone label and clears needs-tracking', async () => {
   const of = await run([
     { number: 1, title: 'feat: the kit', body: 'Milestone: One Dreamport\n' },
-    { number: 2, title: 'feat: the kit (#1)', body: 'Closes #1\nMilestone: One Dreamport\n', pull_request: {} },
-    { number: 3, title: 'fix: three', body: 'Nothing about it.', milestone: game, labels: ['needs-tracking'] },
+    { number: 2, title: 'feat: the kit (#1)', body: 'Closes #1\n', pull_request: {}, labels: ['needs-tracking'] },
+    { number: 3, title: 'fix: historical', body: 'Nothing about it.', milestone: { number: 9, title: 'M8 — Lighter tools, on any console' }, labels: ['needs-tracking'] },
   ]);
-  assert.deepEqual(of(2), { milestone: 'One Dreamport', waits: false });
-  assert.deepEqual(of(3), { milestone: 'One Dreamport', waits: false });
+  assert.deepEqual([of(2).milestone, of(2).waits], ['milestone:one-dreamport', false]);
+  assert.deepEqual([of(3).milestone, of(3).waits], ['milestone:m8', false]);
 });

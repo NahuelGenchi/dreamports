@@ -36,7 +36,7 @@ const WORK = join(LOCAL, 'test-same-memory');
 const COPIES = join(LOCAL, 'copies.json');
 const STATUS = join(REPO, 'docs', 'STATUS.md');
 const MEDIA = join(REPO, 'public', 'media');
-const PROGRESS = join(REPO, '.github', 'readme', 'progress');
+const PROGRESS = join(REPO, 'docs', 'progress');
 // the work memory compared: all of the slow one, and the fast one up to where the console's processor keeps its stack,
 // as a Dreamport's C keeps its own elsewhere
 const WORK_MEMORY = [{ address: '02000000', bytes: 0x40000 }, { address: '03000000', bytes: 0x7E00 }];
@@ -46,10 +46,11 @@ const check = (ok, what) => {
   console.log(`  ${ok ? 'ok' : 'FAILED'}: ${what}`);
   if (!ok) failures.push(what);
 };
-const dp = (...args) => {
-  const { status, stdout, stderr } = spawnSync(process.execPath, [join(REPO, 'tools', 'dp.mjs'), ...args], { cwd: REPO, encoding: 'utf8', maxBuffer: 2 ** 26 });
+const dpWith = (env, ...args) => {
+  const { status, stdout, stderr } = spawnSync(process.execPath, [join(REPO, 'tools', 'dp.mjs'), ...args], { cwd: REPO, encoding: 'utf8', maxBuffer: 2 ** 26, env: { ...process.env, ...env } });
   return { status, out: stdout + stderr };
 };
+const dp = (...args) => dpWith({}, ...args);
 // what prove found, or nothing when it ended before it wrote any
 const report = () => {
   const file = join(resultFolder(C_GAME, 'buttons'), 'report.json');
@@ -215,10 +216,67 @@ async function main() {
   writeProgram();
   run = dp('prove', C_GAME, 'buttons', '--quick');
   check(run.status === 0 && run.out.includes('all 600 frames the same'), 'and the program as it is matches again');
+
+  if (process.platform === 'win32') console.log('Not tried on Windows: prove --computer (#2205)');
+  else {
+    console.log('prove --computer on the same Dreamport built for this computer (#2205)');
+    const noBrowser = { CHROME: '/nonexistent-chrome' };
+    const cleanOut = resultFolder(C_GAME, 'buttons');
+    run = dpWith(noBrowser, 'prove', C_GAME, 'buttons', '--computer');
+    found = report();
+    check(run.status === 0 && found.matched === 600, `built for this computer, every frame's picture and sound is the same: ${found.matched} of ${found.frames}, ${JSON.stringify(found.firstDifference)}`);
+    check(found.memory?.bytes === compared && found.memory.differs.length === 0, `and so are all ${compared.toLocaleString('en-US')} bytes of the work memory after every frame: ${JSON.stringify(found.memory?.firstDifference ?? null)}`);
+    check(run.out.includes('bytes of work memory after each'), `prove --computer says so: ${run.out.trim().split('\n').find(line => line.includes('work memory'))?.trim()}`);
+    check(existsSync(join(cleanOut, 'clip-start.png')) && existsSync(join(cleanOut, 'dreamport.png')), 'prove --computer keeps clip stills');
+    if (run.status) console.log(run.out);
+
+    const hasFfmpeg = spawnSync('ffmpeg', ['-hide_banner', '-encoders'], { encoding: 'utf8' });
+    if (hasFfmpeg.status === 0 && /\blibx264\b/.test(hasFfmpeg.stdout)) {
+      check(existsSync(join(cleanOut, 'clip.mp4')) && existsSync(join(cleanOut, 'dreamport.mp4')) && found.clip?.bytes > 0 && found.clip.bytes <= 2_000_000, `prove --computer writes MP4 clips with ffmpeg: ${found.clip?.bytes} bytes`);
+    }
+
+    const wrongComputer = async (what, change, expects) => {
+      writeProgram(change);
+      run = dpWith(noBrowser, 'prove', C_GAME, 'buttons', '--computer');
+      found = report();
+      if (found.frames !== 600) console.log(run.out);
+      check(run.status !== 0 && found.frames === 600 && expects(found), `computer: ${what}: ${JSON.stringify({ frame: found.firstDifference?.frame, pixels: found.firstDifference?.pixels, memory: found.memory?.firstDifference && { frame: found.memory.firstDifference.frame, bytes: found.memory.firstDifference.bytes, first: found.memory.firstDifference.first?.address } })}`);
+    };
+    await wrongComputer('a sprite that goes down two at a time is found at frame 100 on screen and in work memory',
+      { from: 'if (gKeys & KEY_DOWN) obj->y++;', to: 'if (gKeys & KEY_DOWN) obj->y += 2;' },
+      r => r.firstDifference?.frame === 100 && r.firstDifference.pixels > 0 && r.memory.firstDifference?.frame === 100 && r.memory.firstDifference.first.address === '0x0300002E');
+    await wrongComputer('a count nothing shows is found by the work memory alone at frame 181',
+      { from: 'if ((keys & KEY_A) && !(gKeys & KEY_A)) gPresses++;', to: 'if (keys & KEY_A) gPresses++;' },
+      r => r.firstDifference?.frame === 181 && r.firstDifference.pixels === 0 && !r.firstPictureDifference && r.memory.firstDifference?.frame === 181 && r.memory.firstDifference.first.address === '0x03000100' && r.memory.firstDifference.bytes === 1);
+    await wrongComputer('a flash that waits a frame short is found as it ends at frame 355',
+      { from: 'for (i = 0; i < 16; i++) {\n    COLOURS[0] = i * 0x0842;', to: 'for (i = 0; i < 15; i++) {\n    COLOURS[0] = i * 0x0842;' },
+      r => r.firstDifference?.frame === 355);
+    await wrongComputer('a byte written to video memory directly is found at frame 0 with hardware state',
+      { from: '#define VRAM_BYTE(at, value) gba_vram_write8(at, value)', to: '#define VRAM_BYTE(at, value) (gba_vram[at] = (value))', inHeader: true },
+      r => r.firstDifference?.frame === 0 && r.firstDifference.pixels > 0 && r.memory.differs.length === 0 && r.states?.length > 0);
+    await wrongComputer('a call to a function with no C yet stops at frame 340 and names it',
+      { from: '    Flash();', to: '    { void sub_8000800(void); sub_8000800(); }' },
+      r => r.firstDifference?.frame === 340 && /sub_8000800/.test(r.stopped?.error ?? '') && /no code in it yet/.test(r.stopped?.error ?? ''));
+    await wrongComputer('a call through an address with no twin stops at frame 340 and names the address',
+      { from: '    Flash();', to: '    CALL((void (*)(void))0x08000901)();' },
+      r => r.firstDifference?.frame === 340 && /0x08000901, which has no code in it yet/.test(r.stopped?.error ?? ''));
+
+    // --quick on a broken build stops early
+    writeProgram({ from: 'if (gKeys & KEY_DOWN) obj->y++;', to: 'if (gKeys & KEY_DOWN) obj->y += 2;' });
+    run = dpWith(noBrowser, 'prove', C_GAME, 'buttons', '--computer', '--quick');
+    check(run.status !== 0 && run.out.includes('frame 100'), `--quick --computer stops at the first differing frame: ${run.out.trim().split('\n').at(-1)}`);
+
+    writeProgram();
+    run = dpWith(noBrowser, 'prove', C_GAME, 'buttons', '--computer', '--quick');
+    check(run.status === 0 && run.out.includes('all 600 frames the same'), 'and --quick --computer passes on the clean build');
+
+    run = dpWith(noBrowser, 'prove', GAME, 'buttons', '--computer');
+    check(run.status !== 0 && run.out.includes('in JavaScript'), 'prove --computer refuses a JavaScript-only version clearly');
+  }
 }
 
 const kept = { status: readFileSync(STATUS), copies: existsSync(COPIES) ? readFileSync(COPIES) : null };
-const untouched = () => execFileSync('git', ['status', '--porcelain', '--', 'docs/STATUS.md', '.github/readme/progress', 'public/media', 'games'], { cwd: REPO, encoding: 'utf8' });
+const untouched = () => execFileSync('git', ['status', '--porcelain', '--', 'docs/STATUS.md', 'docs/progress', 'public/media', 'games'], { cwd: REPO, encoding: 'utf8' });
 const dirtyBefore = untouched();
 try {
   await main();

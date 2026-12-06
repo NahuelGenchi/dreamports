@@ -4,12 +4,12 @@ on:
   push:
     branches: [main]
   issues:
-    types: [opened, edited, reopened, closed, milestoned, demilestoned, labeled, unlabeled]
+    types: [opened, edited, reopened, closed, labeled, unlabeled]
   pull_request_target:
-    types: [opened, edited, reopened, synchronize, closed, milestoned, demilestoned, labeled, unlabeled]
+    types: [opened, edited, reopened, synchronize, closed, labeled, unlabeled]
   workflow_dispatch:
 
-# Metadata only. No checkout, dependencies, tests, or builds.
+# Metadata only (plain labels). No checkout, dependencies, tests, builds, or GitHub-only milestone objects.
 permissions:
   issues: write
   pull-requests: write
@@ -22,11 +22,11 @@ concurrency:
 
 jobs:
   reconcile:
-    name: Reconcile issue and PR metadata
+    name: Reconcile issue and PR labels
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Maintain milestones and tracking labels
+      - name: Maintain portable tracking and milestone labels
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -63,29 +63,25 @@ jobs:
             }
           }
 
-          const definitions = {
-            M0: ['M0 — Project foundation', 'Repository, documentation, the tracking system, and the presentation of the project.'],
-            M1: ['M1 — First version of the site', 'The Dreamports website built with Astro: the home page, Dreamports, external ports, other games, and the about and legal page, easy to read on phones and computers.'],
-            M2: ['M2 — Live on dreamports.net', 'The site hosted on Cloudflare at dreamports.net and updated from main, with HTTPS, the www redirect, privacy-friendly analytics, and a contact address.'],
-            M3: ['M3 — Growth', 'New entries, and features that make the catalog easier to explore, such as search, filters, news, and link previews.'],
-            M4: ['M4 — Sonic Advance Dreamport on dreamports.net', 'Sonic Advance Dreamport played at dreamports.net, with accounts, achievements and leaderboards, on free Cloudflare services.'],
-            M5: ['M5 — Game launcher', 'The site as a one-screen game launcher: a row of games to move through, filters, panels such as settings and about, and a launch animation, on phones and computers.'],
-            M6: ['M6 — Anyone can make a Dreamport', 'Anyone can make or help with a Dreamport in this repository: the Dreamport standard, games played from here, proof of progress with clips and a percentage, previews on GitHub Pages that need no approval, claims and teams, and a step-by-step guide with commands for coding agents.']
+          // Portable milestone label: matches the milestone:<slug> convention shared across GitHub, Codeberg, and Radicle.
+          const milestoneLabelOf = raw => {
+            const text = String(raw ?? '').trim();
+            if (!text || text.startsWith('<') || text === '_No response_') return null;
+            const mKey = text.match(/^M(\d+)(?![\w.])/i)?.[1];
+            if (mKey) return `milestone:m${mKey}`;
+            const slug = text.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+            return slug ? `milestone:${slug}` : null;
           };
-          const existingMilestones = await list('/milestones?state=all');
-          for (const [title, description] of Object.values(definitions)) {
-            if (!existingMilestones.some(item => item.title === title)) existingMilestones.push(await api('/milestones', 'POST', { title, description }));
-          }
-          // The milestone a record's text names, among all the repository has: by its whole name, such as a game's, or
-          // by its number for an M one, as "M8" names "M8 — Lighter tools, on any console". None for a name no
-          // milestone has, as a guess would file the record under someone else's work (#1853).
           const milestoneNamed = body => {
             const named = body.match(/(?:^Milestone:[ \t]*|^### Milestone[ \t]*\n\s*)(\S.*)$/im)?.[1].trim();
-            if (!named) return null;
-            const number = named.match(/^M\d+(?![\w.])/i)?.[0].toUpperCase();
-            return existingMilestones.find(item => item.title === named)
-              ?? (number ? existingMilestones.find(item => item.title.match(/^M\d+(?![\w.])/)?.[0] === number) : null) ?? null;
+            return milestoneLabelOf(named);
           };
+          const milestoneOf = (item, labels) => {
+            const fromLabel = [...labels].find(name => name.startsWith('milestone:'));
+            if (fromLabel) return fromLabel;
+            return milestoneNamed(item.body ?? '') ?? milestoneLabelOf(item.milestone?.title);
+          };
+
           const labelDefinitions = [
             ['documentation', '0075ca', 'Project documentation and instructions'],
             ['research', '7057ff', 'Source-backed investigation and design decisions'],
@@ -93,28 +89,34 @@ jobs:
             ['bug', 'd73a4a', 'A reported defect'],
             ['enhancement', 'a2eeef', 'Improvement to existing behavior'],
             ['operations', '5319e7', 'Repository, hosting, and development operations'],
-            ['needs-tracking', 'b60205', 'Needs a milestone, or a PR a valid closing issue in the same one']
+            ['needs-tracking', 'b60205', 'Needs a milestone label/line, or a PR a valid closing/refs issue']
           ];
           const existingLabels = new Set((await list('/labels')).map(item => item.name));
+          async function ensureLabel(name, color, description) {
+            if (existingLabels.has(name)) return;
+            await api('/labels', 'POST', { name, color, description }).catch(error => {
+              if (error.status !== 422) throw error;
+            });
+            existingLabels.add(name);
+          }
           for (const [name, color, description] of labelDefinitions) {
-            if (!existingLabels.has(name)) await api('/labels', 'POST', { name, color, description });
+            await ensureLabel(name, color, description);
           }
 
           const full = ['push', 'workflow_dispatch'].includes(process.env.GITHUB_EVENT_NAME);
           const items = await list(`/issues?state=${full ? 'all' : 'open'}`);
           const target = event.issue?.number ?? event.pull_request?.number;
           if (target && !items.some(item => item.number === target)) items.push(await api(`/issues/${target}`));
-          // Process issues first so PRs inherit the current milestone, including during bootstrap.
+          // Process issues first so PRs inherit their issue's portable milestone label.
           items.sort((a, b) => Number(Boolean(a.pull_request)) - Number(Boolean(b.pull_request)) || a.number - b.number);
           const byNumber = new Map(items.map(item => [item.number, item]));
+          const resolvedMilestone = new Map();
           const needsTracking = [];
           for (const item of items) {
             const path = `/issues/${item.number}`;
             const body = item.body ?? '';
             const labels = new Set(item.labels.map(label => label.name));
-            let desired = item.milestone ?? milestoneNamed(body);
-            // a game's issues, from the New Dreamport and Task forms, go in the game's milestone, which the claims workflow sets
-            // and so do a kit's, from the Kit task form, in the kit's milestone (#2125)
+            let desired = milestoneOf(item, labels);
             const gameIssue = !item.pull_request && /^###\s*(?:Game|Kit) folder\s*$/m.test(body);
             let incomplete = false;
             if (item.pull_request) {
@@ -139,31 +141,33 @@ jobs:
                 }
                 if (issue && !issue.pull_request) linked.push(issue);
               }
-              if (!item.milestone && linked[0]?.milestone) desired = linked[0].milestone;
-              incomplete = tooMany || !desired || linked.length === 0 || linked.length !== numbers.length
-                || linked.some(issue => issue.milestone?.number !== desired.number);
+              const linkedMilestone = issue => resolvedMilestone.get(issue.number) ?? milestoneOf(issue, new Set((issue.labels ?? []).map(l => l.name)));
+              if (!desired && linked[0]) desired = linkedMilestone(linked[0]);
+              const linkedMilestones = linked.map(linkedMilestone).filter(Boolean);
+              const mismatch = desired && linkedMilestones.some(m => m !== desired);
+              incomplete = tooMany || linked.length === 0 || linked.length !== numbers.length || Boolean(mismatch);
               if (incomplete) needsTracking.push(item.number);
+            } else if (!desired && !gameIssue && item.state === 'open') {
+              incomplete = true;
             }
-            // an issue that names no milestone the repository has waits for someone to choose one
-            else if (!desired && !gameIssue && item.state === 'open') incomplete = true;
-            if (!item.milestone && !gameIssue && desired) {
-              await api(path, 'PATCH', { milestone: desired.number });
-              item.milestone = desired;
-            }
+            if (desired) resolvedMilestone.set(item.number, desired);
             const prefix = item.title.match(/^(docs|research|feat|fix|enh|ops)(?:\([^)]*\))?:/i)?.[1]?.toLowerCase();
             const fromPrefix = { docs: 'documentation', research: 'research', feat: 'implementation', fix: 'bug', enh: 'enhancement', ops: 'operations' }[prefix];
             const fromForm = body.match(/^### Work type\s*\n\s*(documentation|research|implementation|bug|enhancement|operations)\b/im)?.[1]?.toLowerCase();
             const wanted = [fromForm ?? fromPrefix];
+            if (desired && !gameIssue) {
+              await ensureLabel(desired, 'bfdadc', `Portable milestone label (${desired.slice('milestone:'.length)})`);
+              wanted.push(desired);
+            }
             if (incomplete) wanted.push('needs-tracking');
             const additions = [...new Set(wanted.filter(label => label && !labels.has(label)))];
             if (additions.length) await api(`${path}/labels`, 'POST', { labels: additions });
             if (!incomplete && labels.has('needs-tracking')) {
-              // A full run and an event run can reach the same PR together, so it may be gone already.
               await api(`${path}/labels/needs-tracking`, 'DELETE').catch(error => { if (error.status !== 404) throw error; });
             }
           }
           appendFileSync(process.env.GITHUB_STEP_SUMMARY,
-            `# Project tracking\n\nReconciled ${items.length} issue/PR records. Initial milestones and labels are present.\n\n`
+            `# Project tracking\n\nReconciled ${items.length} issue/PR records using portable labels.\n\n`
             + (needsTracking.length ? `PRs needing tracking: ${needsTracking.map(number => '#' + number).join(', ')}.\n\n` : 'No processed PRs need tracking repairs.\n\n')
             + 'Metadata operations only. No source checkout, builds, or tests. This job is not branch protection.\n');
           NODE

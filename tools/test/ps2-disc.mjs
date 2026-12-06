@@ -32,10 +32,11 @@ const check = (ok, what) => {
   console.log(`  ${ok ? 'ok' : 'FAILED'}: ${what}`);
   if (!ok) failures.push(what);
 };
-const dp = (...args) => {
-  const { status, stdout, stderr } = spawnSync(process.execPath, [join(REPO, 'tools', 'dp.mjs'), ...args], { cwd: REPO, encoding: 'utf8', maxBuffer: 2 ** 26 });
+const dpWith = (env, ...args) => {
+  const { status, stdout, stderr } = spawnSync(process.execPath, [join(REPO, 'tools', 'dp.mjs'), ...args], { cwd: REPO, encoding: 'utf8', maxBuffer: 2 ** 26, env: { ...process.env, ...env } });
   return { status, out: stdout + stderr };
 };
+const dp = (...args) => dpWith({}, ...args);
 const inC = `${GAME}/c`;
 const report = () => {
   const file = join(resultFolder(inC, 'still'), 'report.json');
@@ -59,7 +60,7 @@ function writeGame(made, { wrongSector = false } = {}) {
 
 function tidy() {
   const kept = readdirSync(MEDIA).filter(file => file.startsWith(GAME)).map(file => join(MEDIA, file));
-  const made = [gameFolder(GAME), join(LOCAL, 'results', GAME), join(LOCAL, 'captures', GAME), join(REPO, '.github', 'readme', 'progress', `${GAME}.svg`)];
+  const made = [gameFolder(GAME), join(LOCAL, 'results', GAME), join(LOCAL, 'captures', GAME), join(REPO, 'docs', 'progress', `${GAME}.svg`)];
   for (const path of [...made, WORK, ...kept]) rmSync(path, { recursive: true, force: true });
 }
 
@@ -98,14 +99,25 @@ function main() {
   let found = report();
   check(run.status === 0 && found.matched === FRAMES, `the drive's servers give the Dreamport what the emulator's give the program, every frame: ${found.matched} of ${found.frames}, ${JSON.stringify(found.firstDifference)}, ${found.drawListApart ? `${found.drawListApart.original} against ${found.drawListApart.dreamport}` : ''}`);
   if (run.status) console.log(run.out);
+  if (process.platform !== 'win32') {
+    run = dpWith({ CHROME: '/nonexistent-chrome' }, 'prove', inC, 'still', '--computer');
+    found = report();
+    check(run.status === 0 && found.matched === FRAMES, `prove --computer on a PlayStation 2 disc matches every frame: ${found.matched} of ${found.frames}`);
+    if (run.status) console.log(run.out);
+  }
   writeGame(made, { wrongSector: true });
   run = dp('prove', inC, 'still');
   found = report();
   check(run.status !== 0 && found.firstDifference?.frame === 0 && /^LABEL = /.test(found.drawListApart?.original ?? ''), `a Dreamport that reads the sector after is found at once, by the LABEL write that carries the sector's first word: ${found.drawListApart?.original} in the original, ${found.drawListApart?.dreamport} in the Dreamport`);
+  if (process.platform !== 'win32') {
+    run = dpWith({ CHROME: '/nonexistent-chrome' }, 'prove', inC, 'still', '--computer');
+    found = report();
+    check(run.status !== 0 && found.firstDifference?.frame === 0 && /^LABEL = /.test(found.drawListApart?.original ?? ''), `prove --computer finds the wrong sector at frame 0 too: ${found.drawListApart?.original} against ${found.drawListApart?.dreamport}`);
+  }
 }
 
 const kept = { status: readFileSync(STATUS), copies: existsSync(COPIES) ? readFileSync(COPIES) : null };
-const untouched = () => execFileSync('git', ['status', '--porcelain', '--', 'docs/STATUS.md', '.github/readme/progress', 'public/media', 'games'], { cwd: REPO, encoding: 'utf8' });
+const untouched = () => execFileSync('git', ['status', '--porcelain', '--', 'docs/STATUS.md', 'docs/progress', 'public/media', 'games'], { cwd: REPO, encoding: 'utf8' });
 const dirtyBefore = untouched();
 try {
   main();

@@ -1,21 +1,81 @@
-// npm run dp -- claim <issue's number> [--for <comment's id>|issue] [--repo <owner/name>]: claims a task with a
-// `/claim` comment on its issue, as whoever is signed in to the GitHub CLI, waits for the claims bot's answer to that
-// comment, and says whether the task is theirs or someone was faster (#1869). The bot is a workflow, which answers when
-// GitHub starts it, in half a minute or in five, so the tool waits for the answer marked with the comment's id
-// (lib/claim-answer.mjs) and not for a length of time. One run waits a minute and a half, under what coding agents
-// give a command, and then prints the command that waits on without claiming again: --for with the comment's id. A
-// claim waits ten minutes in all. --for issue waits for the answer to the issue itself, which is how a New Dreamport
-// issue claims its game. --repo claims in another copy of the repository, such as a fork that tries the workflow.
+// npm run dp -- claim <issue's id or number> [--for <comment's id>|issue] [--repo <owner/name>] [--forge <github|codeberg|radicle>]:
+// claims a task with a `/claim` comment on its issue and resolves ownership deterministically from the issue's
+// comments (src/lib/claims-state.mjs). Works identically across GitHub, Codeberg, and Radicle with zero bots or
+// waiting. `--for issue` checks ownership of a New Dreamport issue without posting a comment.
 
-import { UPSTREAM, api } from './lib/github.mjs';
-import { LIMIT, claim } from './lib/claim-answer.mjs';
-import { createForge, loadForgeConfig } from './lib/forge.mjs';
+import { UPSTREAM } from './lib/github.mjs';
+import { createForge, loadForgeConfig, resolveLiveForge } from './lib/forge.mjs';
+import { createGitHubDriver } from './lib/forge/github.mjs';
+import { field, isNewDreamport } from './lib/claims.mjs';
 import { resolveClaim } from '../src/lib/claims-state.mjs';
+import { holdsTasks } from '../src/lib/pieces.mjs';
+import { holdsKitTasks } from '../src/lib/kits.mjs';
 
-const USAGE = 'Usage: npm run dp -- claim <issue\'s id or number> [--for <comment\'s id>|issue] [--repo <owner/name>] [--forge <github|codeberg|radicle>] [--no-bot]';
+const USAGE = 'Usage: npm run dp -- claim <issue\'s id or number> [--for <comment\'s id>|issue] [--repo <owner/name>] [--forge <github|codeberg|radicle>]';
+
+/**
+ * Claims an issue (or checks an existing claim / New Dreamport issue with `about`) deterministically using the
+ * given forge adapter. Works identically across GitHub, Codeberg, and Radicle without any bot.
+ */
+export function claimOnForge(forge, issueId, { about = null } = {}) {
+  const issue = forge.getIssue(issueId);
+  if (!issue) throw new Error(`${forge.repo} has no issue #${issueId} to claim.`);
+  if (holdsTasks(issue) || holdsKitTasks(issue)) {
+    return {
+      state: 'not-a-task',
+      holder: null,
+      who: forge.signedInAs(),
+      message: `#${issueId} holds tasks and isn't a task itself, so it can't be claimed.`,
+    };
+  }
+  const who = forge.signedInAs();
+
+  if (about === 'issue' || isNewDreamport(issue)) {
+    const folder = field(issue.body, 'Game folder')?.replace(/`/g, '').trim()?.toLowerCase() ?? null;
+    if (folder) {
+      const openLeads = forge.listIssues({ state: 'open' })
+        .filter(item => isNewDreamport(item) && field(item.body, 'Game folder')?.replace(/`/g, '').trim()?.toLowerCase() === folder)
+        .sort((a, b) => (typeof a.number === 'number' && typeof b.number === 'number' ? a.number - b.number : String(a.id ?? a.number).localeCompare(String(b.id ?? b.number))));
+      const first = openLeads[0];
+      if (first && String(first.id ?? first.number) !== String(issue.id ?? issue.number)) {
+        const firstLead = resolveClaim(first, forge.listComments(first.id ?? first.number), { authorClaims: true }).holder ?? first.user?.login ?? 'someone';
+        return {
+          state: 'taken',
+          holder: firstLead,
+          who,
+          message: `#${issueId} isn't yours on ${forge.id}: #${first.number} (@${firstLead}) already claimed ${folder}.`,
+        };
+      }
+    }
+    const comments = forge.listComments(issueId);
+    const state = resolveClaim(issue, comments, { authorClaims: true });
+    if (state.holder && state.holder.toLowerCase() === who.toLowerCase()) {
+      return { state: 'theirs', holder: state.holder, who, message: `#${issueId} is yours to lead on ${forge.id}.` };
+    }
+    return {
+      state: 'taken',
+      holder: state.holder,
+      who,
+      message: `#${issueId} isn't yours on ${forge.id}${state.holder ? `: it's @${state.holder}'s` : ''}.`,
+    };
+  }
+
+  if (about === null) forge.addComment(issueId, '/claim');
+  const comments = forge.listComments(issueId);
+  const state = resolveClaim(issue, comments);
+  if (state.holder && state.holder.toLowerCase() === who.toLowerCase()) {
+    return { state: 'theirs', holder: state.holder, who, message: `#${issueId} is yours on ${forge.id}.` };
+  }
+  return {
+    state: 'taken',
+    holder: state.holder,
+    who,
+    message: `#${issueId} isn't yours on ${forge.id}${state.holder ? `: it's @${state.holder}'s` : ''}.`,
+  };
+}
 
 export async function run(args) {
-  let issueId = null, about = null, repository = UPSTREAM, tier = null, noBot = false;
+  let issueId = null, about = null, repository = UPSTREAM, tier = null;
   for (let index = 0; index < args.length; index++) {
     const arg = args[index];
     if (arg === '--for' || arg === '--repo' || arg === '--forge') {
@@ -25,7 +85,7 @@ export async function run(args) {
       else if (arg === '--forge') tier = value;
       else about = value;
     } else if (arg === '--no-bot') {
-      noBot = true;
+      // Accepted for backward compatibility; deterministic claiming is now always the default.
     } else if (/^(?:#?\d+|[0-9a-f]{7,40})$/i.test(arg) && issueId === null) {
       issueId = arg.replace(/^#/, '');
     } else throw new Error(USAGE);
@@ -33,46 +93,27 @@ export async function run(args) {
   if (issueId === null || !/^[\w.-]+\/[\w.-]+$/.test(repository) || (about !== null && !/^(issue|\d+)$/.test(about))) throw new Error(USAGE);
 
   const chosenTier = tier || process.env.DREAMPORTS_FORGE || loadForgeConfig().active;
-  // On Codeberg, Radicle, or with --no-bot, claim deterministically via comments with zero bots required
-  if (chosenTier !== 'github' || noBot) {
-    const forge = createForge({ tier: chosenTier });
-    const issue = forge.getIssue(issueId);
-    if (!issue) throw new Error(`${forge.repo} has no issue ${issueId}.`);
-    const who = forge.signedInAs();
-    if (about === null) forge.addComment(issueId, '/claim');
-    const comments = forge.listComments(issueId);
-    const state = resolveClaim(issue, comments);
-    if (state.holder && state.holder.toLowerCase() === who.toLowerCase()) {
-      console.log(`#${issueId} is yours on ${forge.id} (deterministic claim, no bot needed).`);
-      return 0;
-    }
-    console.log(`#${issueId} isn't yours on ${forge.id}${state.holder ? `: it's @${state.holder}'s` : ''}.`);
-    return 0;
+  let forge;
+  if (chosenTier !== 'github') {
+    forge = createForge({ tier: chosenTier });
+  } else if (!/^\d+$/.test(issueId)) {
+    forge = resolveLiveForge({ mode: 'write' }).forge;
+  } else if (repository !== UPSTREAM || process.env.DREAMPORTS_GH) {
+    forge = createGitHubDriver({ id: 'github', repo: repository });
+  } else {
+    forge = createForge({ tier: 'github' });
   }
 
-  const number = Number(issueId);
-  if (!Number.isInteger(number)) throw new Error(USAGE);
-  const started = Date.now();
-  const found = await claim({ repository, number, about }, { api, sleep: ms => new Promise(resolve => setTimeout(resolve, ms)) });
-  const again = `npm run dp -- claim ${number} --for ${found.about}${repository === UPSTREAM ? '' : ` --repo ${repository}`}`;
-  // the bot's own first lines, which say what the task waits on or who has it, without its list of what else is free
-  const said = found.text?.split(/\n\s*\n/)[0].replace(/\s+/g, ' ');
-  if (found.state === 'theirs') {
-    console.log(`#${number} is yours: the claims bot answered ${about === 'issue' ? 'the issue' : 'the claim'}.`);
-    console.log(`  It said: ${said}`);
-    return 0;
+  let result;
+  try {
+    result = claimOnForge(forge, issueId, { about });
+  } catch (error) {
+    if (tier || chosenTier !== 'github' || repository !== UPSTREAM || process.env.DREAMPORTS_GH || /has no issue/.test(error.message)) throw error;
+    const resolved = resolveLiveForge({ mode: 'write' });
+    if (resolved.tier === 'github') throw error;
+    console.log(`GitHub couldn't be reached (${error.message}); using live tier ${resolved.tier}.`);
+    result = claimOnForge(resolved.forge, issueId, { about });
   }
-  if (found.state === 'taken') {
-    console.log(`#${number} isn't yours${found.holders.length ? `: it's @${found.holders.join(', @')}'s` : ''}.`);
-    console.log(`  The claims bot said: ${said}`);
-    return 0;
-  }
-  if (found.state === 'waiting') {
-    console.log(`The claims bot hasn't answered yet, ${Math.round((Date.now() - started) / 1000)} seconds on. It can take minutes, so nothing is settled: #${number} isn't yours until it says so.`);
-    console.log(`  Run this now, which waits on without claiming again: ${again}`);
-    return 0;
-  }
-  console.log(`The claims bot hasn't answered in ${LIMIT / 60_000} minutes, so the claim on #${number} isn't settled, and it isn't yours.`);
-  console.log(`  Its runs are at https://github.com/${repository}/actions/workflows/claims.yml. This reads its answer if it comes later: ${again}`);
-  return 1;
+  console.log(result.message);
+  return 0;
 }

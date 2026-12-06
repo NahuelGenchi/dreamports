@@ -23,7 +23,7 @@ import { madeUpNdsParts } from './made-up-nds-parts.mjs';
 const HERE = fileURLToPath(new URL('./nds-flow/', import.meta.url));
 const NAME = 'test-nds-flow', VERSION = `${NAME}/c`, REPOSITORY = 'stand-in/dreamports', HOME = 900;
 const work = join(LOCAL, 'tmp', 'nds-flow-test'), COPIES = join(LOCAL, 'copies.json');
-const STATUS = join(REPO, 'docs', 'STATUS.md'), MAPS = join(REPO, '.github', 'readme', 'progress'), MEDIA = join(REPO, 'public', 'media');
+const STATUS = join(REPO, 'docs', 'STATUS.md'), MAPS = join(REPO, 'docs', 'progress'), MEDIA = join(REPO, 'public', 'media');
 const source = join(gameFolder(VERSION), 'src');
 const proofs = join(proofFolder(VERSION), 'proofs.json'), partFunctions = join(proofFolder(NAME), 'part-functions.json');
 const FIRST = 'Counting the frames', SECOND = 'Holding A';
@@ -36,32 +36,37 @@ const check = (ok, what) => {
 const last = run => run.out.trim().split('\n').at(-1);
 const line = (run, pattern) => run.out.split('\n').find(each => pattern.test(each))?.trim();
 
-// GitHub, as far as the tools ask it: issues in a file, each new one put under the game's issue at once
+// GitHub, as far as the tools ask it: plain issues, plain labels, and comments in a file
 const GH = `#!/usr/bin/env node
 import { readFileSync, writeFileSync } from 'node:fs';
 const file = process.env.STAND_IN_GITHUB, state = JSON.parse(readFileSync(file, 'utf8'));
 const args = process.argv.slice(2);
 const path = args.find(arg => /^(repos\\/|user$)/.test(arg)), method = args.includes('-X') ? args[args.indexOf('-X') + 1] : 'GET';
 const at = 'https://api.github.com/repos/${REPOSITORY}';
-const shown = issue => ({ ...issue, repository_url: at, html_url: 'https://github.test/${REPOSITORY}/issues/' + issue.number, labels: [], user: { login: 'pat-lead' }, ...(issue.parent ? { parent_issue_url: at + '/issues/' + issue.parent } : {}) });
+const shown = issue => ({ ...issue, repository_url: at, html_url: 'https://github.test/${REPOSITORY}/issues/' + issue.number, labels: (issue.labels ?? []).map(l => typeof l === 'string' ? { name: l } : l), comments: (issue.comments ?? []).length, user: { login: 'pat-lead' } });
 const answer = value => { process.stdout.write(args.includes('--jq') ? String(value.login) + '\\n' : JSON.stringify(value)); process.exit(0); };
 state.log.push(method + ' ' + path);
 const save = () => writeFileSync(file, JSON.stringify(state, null, 2));
 save();
 if (path === 'user') answer({ login: 'sam' });
-const [, , , kind, number, under] = path.split('?')[0].split('/');
+const [base, qs = ''] = path.split('?');
+const query = new URLSearchParams(qs);
+const [, , , kind, number, under] = base.split('/');
 if (kind === 'pulls') answer([]);
-if (kind === 'issues' && !number && method === 'GET') answer(state.issues.filter(issue => issue.state === 'open').map(shown));
+if (kind === 'issues' && !number && method === 'GET') {
+  const st = query.get('state') ?? 'open', label = query.get('labels');
+  answer(state.issues.filter(issue => (st === 'all' || issue.state === st) && (!label || (issue.labels ?? []).some(l => (l.name ?? l) === label))).map(shown));
+}
 if (kind === 'issues' && !number && method === 'POST') {
-  const { title, body } = JSON.parse(readFileSync(0, 'utf8'));
-  const issue = { number: state.next++, title, body, state: 'open', assignees: [], parent: ${HOME} };
+  const { title, body, labels = [] } = JSON.parse(readFileSync(0, 'utf8'));
+  const issue = { number: state.next++, title, body, state: 'open', assignees: [], labels: labels.map(name => ({ name })), comments: [] };
   state.issues.push(issue);
   save();
   answer(shown(issue));
 }
 const issue = state.issues.find(each => each.number === Number(number));
 if (!issue) { process.stderr.write('gh: Not Found (HTTP 404)\\n'); process.exit(1); }
-if (under === 'sub_issues') answer(state.issues.filter(each => each.parent === issue.number).map(shown));
+if (under === 'comments') answer(issue.comments ?? []);
 if (method === 'PATCH') { Object.assign(issue, JSON.parse(readFileSync(0, 'utf8'))); save(); }
 answer(shown(issue));
 `;
@@ -82,7 +87,7 @@ const tidy = () => {
 
 rmSync(work, { recursive: true, force: true });
 mkdirSync(bin, { recursive: true });
-const tracked = spawnSync('git', ['status', '--porcelain', '--', 'docs/STATUS.md', '.github/readme/progress', 'public/media', 'games'], { cwd: REPO, encoding: 'utf8' }).stdout;
+const tracked = spawnSync('git', ['status', '--porcelain', '--', 'docs/STATUS.md', 'docs/progress', 'public/media', 'games'], { cwd: REPO, encoding: 'utf8' }).stdout;
 const copies = existsSync(COPIES) ? readFileSync(COPIES) : null, status = readFileSync(STATUS);
 // npm run dp -- readme writes every game's progress map, the test's own and its version's among them, from what this
 // computer has: each is put back as it was, and those it made go
@@ -194,7 +199,7 @@ try {
   if (copies) writeFileSync(COPIES, copies);
   else rmSync(COPIES, { force: true });
 }
-const changed = spawnSync('git', ['status', '--porcelain', '--', 'docs/STATUS.md', '.github/readme/progress', 'public/media', 'games'], { cwd: REPO, encoding: 'utf8' }).stdout;
+const changed = spawnSync('git', ['status', '--porcelain', '--', 'docs/STATUS.md', 'docs/progress', 'public/media', 'games'], { cwd: REPO, encoding: 'utf8' }).stdout;
 check(!existsSync(gameFolder(NAME)) && changed === tracked, `nothing is left behind${changed === tracked ? '' : `: ${changed}`}`);
 
 rmSync(work, { recursive: true, force: true });

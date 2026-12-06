@@ -168,3 +168,36 @@ test('a main that can\'t be fetched leaves the folder as it was, and says so', (
   git(folder, 'remote', 'remove', 'origin');
   assert.equal(bringNewest({ folder, fetch }).state, 'unreached');
 });
+
+test('falls back across origin -> codeberg -> rad when higher-priority remotes fail', () => {
+  const { folder, onMain, head } = folders();
+  const newer = onMain('tools/find.mjs', '// newer from radicle\n');
+  git(folder, 'remote', 'add', 'codeberg', 'https://codeberg.invalid/repo.git');
+  git(folder, 'remote', 'add', 'rad', 'rad://invalid');
+  const tried = [];
+  const fetch = (run, remote) => {
+    tried.push(remote);
+    if (remote !== 'rad') return `${remote} unreachable`;
+    return run(['update-ref', 'refs/remotes/rad/main', newer]).status === 0 ? null : 'failed';
+  };
+  const found = bringNewest({ folder, fetch });
+  assert.deepEqual(tried, ['origin', 'codeberg', 'rad']);
+  assert.equal(found.state, 'moved');
+  assert.equal(found.remote, 'rad');
+  assert.equal(head(), newer);
+});
+
+test('when checking all configured remotes, prefers a strictly newer descendant commit from a backup tier', () => {
+  const { folder, onMain, head } = folders();
+  const staleGh = onMain('tools/find.mjs', '// v2 on recovering github\n');
+  const aheadCb = onMain('tools/find.mjs', '// v3 merged on codeberg during outage\n');
+  git(folder, 'remote', 'add', 'codeberg', 'https://codeberg.invalid/repo.git');
+  const fetch = (run, remote) => {
+    const sha = remote === 'origin' ? staleGh : aheadCb;
+    return run(['update-ref', `refs/remotes/${remote}/main`, sha]).status === 0 ? null : 'failed';
+  };
+  const found = bringNewest({ folder, fetch, checkAllConfigured: true });
+  assert.equal(found.state, 'moved');
+  assert.equal(found.remote, 'codeberg');
+  assert.equal(head(), aheadCb);
+});

@@ -39,14 +39,21 @@ git config --local alias.sync-mirrors '!f() { git fetch origin main && git push 
 
 `forge.json` at the top of the repository lists all three tiers and names the single active tier (`"active"`).
 
-- **Code maps and progress maps** (`games/*/proof/`, `.github/readme/progress/*.svg`, `docs/STATUS.md`, and console shared-code maps) live inside Git itself and render on GitHub, Codeberg, Radicle and offline.
-- **Updating `main` (`npm run dp -- newest`)** tries `upstream`, `origin`, `codeberg`, and `rad` in order, so `/dreamport` still reaches the latest `main` if GitHub is unreachable.
+- **Code maps and progress maps** (`games/*/proof/`, `docs/progress/*.svg`, `docs/STATUS.md`, each Dreamport's `games/<game>/README.md`, and console kit READMEs with shared-code maps) live inside Git itself and render on GitHub, Codeberg, Radicle and offline.
+- **Live tier detection (`npm run dp -- forge probe`)** checks GitHub, Codeberg, and Radicle in priority order for Git reachability, tracker read/write capability, and current `main` commit. Writes never go to a read-only mirror (such as Codeberg while its issues and pull requests are turned off), preventing split-brain claims while automatically falling through to a live writable tier when GitHub is down.
+- **Updating `main` (`npm run dp -- newest` and `npm run dp -- update`)** tries `upstream`, `origin`, `codeberg`, and `rad` in order (falling back to direct URLs from `forge.json` even on fresh clones without extra remotes), so `/dreamport` still reaches the latest `main` if GitHub is unreachable.
+- **3-way fast-forward recovery (`npm run dp -- forge sync --yes`)** compares `refs/heads/main` across all reachable tiers and fast-forwards every lagging live tier to the strictly newest descendant commit (so when GitHub or Codeberg comes back online after an outage, it automatically receives work merged on another tier without ever force-pushing on divergence).
+- **End-to-end work without GitHub (`forge issue`, `forge submit`, `forge readme`, `share`, `tasks`)** opens issues, submits PRs or Radicle patches, publishes Codeberg Pages (`pages` branch) or local Radicle preview commits, supports Radicle hex issue IDs in `entry.md` and branch names, and regenerates `docs/STATUS.md`, `docs/progress/*.svg`, and game/kit READMEs locally with zero GitHub Actions dependency.
 - **Tasks and console kits (`tools/lib/forge.mjs`, `tools/lib/claims.mjs`, `tools/kit.mjs`)** discover a game's tasks by label and `### Game folder` without needing GitHub Sub-issues, and `src/lib/claims-state.mjs` resolves `/claim` and `/release` comments deterministically (14-day expiry, 7 days for foundations) with no bot or server required.
 - **Milestones on Radicle** are stored as `milestone:<slug>` labels and a `Milestone:` line so grouping stays consistent across all three tiers.
 
-## Backing up tracker metadata and failing over
+## Mirroring issues, pull requests, and failing over
 
-Git mirrors copy code and history, while issues, comments, labels, milestones and pull requests live in the active forge. Back them up locally at any time (never commit the backup file):
+Git mirrors copy code and history, while issues, comments, labels, and pull requests can also be mirrored 1:1 across GitHub, Codeberg, and Radicle:
+
+- **Codeberg (24/7 via GitHub Actions)**: for true 1:1 historical issue and merged PR numbers (`#1` onward), run Codeberg's built-in **New Migration -> GitHub** once into `dreamports/dreamports` (checking Issues, Pull Requests, Labels, and Comments), then add a `CODEBERG_TOKEN` secret in GitHub repository Settings → Secrets and variables → Actions. [`.github/workflows/mirror-codeberg.yml`](../.github/workflows/mirror-codeberg.yml) then keeps `main`, tags, new/updated issues, comments, labels, and open pull requests synced to Codeberg 24/7 even when no local computer is on (and skips cleanly while `CODEBERG_TOKEN` is unset or Codeberg Issues are turned off).
+- **Radicle (local signing with TPM2 background sync)**: `npm run dp -- forge mirror --to radicle --all` mirrors all historical and active GitHub issues (with `gh:<N>` labels, comments, and open/closed state) plus live open pull requests as Radicle patches using `--no-announce` batching and a single `rad sync --announce` at the end. Subsequent incremental runs (`npm run dp -- forge mirror --to radicle`) sync only changes since the last checkpoint in `.dreamports/mirror-state-radicle.json` (gitignored), keeping your Radicle signing key strictly on your own machine.
+- **Offline JSON snapshot**: back up the active forge locally at any time (never commit the backup file):
 
 ```bash
 npm run dp -- forge status
@@ -67,9 +74,9 @@ If GitHub becomes unavailable and you decide to fail over to Codeberg or Radicle
    ```
 4. **Commit, push to all reachable tiers, and publish the static site** (`npm run build` produces static `dist/` files that can be deployed to Cloudflare, Codeberg Pages, or any static host).
 
-## What stays GitHub-coupled while GitHub is Tier 1
+## What stays GitHub-hosted while GitHub is Tier 1
 
-While GitHub is active, the automated workflows in `.github/workflows/` (CI emulator checks, claims bot, moderation bot, issue-maps updater, first-entry bot and `live-site.yml`) and GitHub Pages previews run on GitHub. On Codeberg or Radicle, every proof and check still runs locally with `npm run dp -- ready`, `npm run check` and `npm run build`; Codeberg Pages (`pages` branch) can host playable previews, and a self-hosted runner is optional if remote automation is wanted later.
+Claims, task discovery, progress maps, and milestone labels now work identically across GitHub, Codeberg, and Radicle using only plain issues, plain labels, `/claim` comments, pull requests or patches, and Git files — with zero reliance on GitHub Sub-issues, `issue-maps.yml`, `claims.yml` bot polling, or native GitHub Milestones. While GitHub is active, convenience workflows in `.github/workflows/` (CI emulator checks, moderation bot, first-entry bot, `project-tracking.yml` label helper, `readme.yml`, and `live-site.yml`) and GitHub Pages previews run on GitHub. On Codeberg or Radicle, every proof and check still runs locally with `npm run dp -- ready`, `npm run check` and `npm run build`; Codeberg Pages (`pages` branch) hosts playable previews, and a self-hosted runner is optional if remote CI is wanted later.
 
 ## Offline Radicle key backup and recovery
 

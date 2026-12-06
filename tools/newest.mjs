@@ -10,16 +10,19 @@
 //   Exit 0 always, as nothing here is a reason to stop: what it prints says what to do.
 
 import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { REPO } from './lib/paths.mjs';
+import { FORGE_FILE, loadForgeConfig, tierGitTarget } from './lib/forge.mjs';
 
 /** Where the /dreamport command is written, and what says which packages the tools need. */
 const COMMAND = 'tools/commands', PACKAGES = 'package-lock.json';
 
-/** Fetches main from a remote into the folder's name for it, once more if the first try fails: what went wrong, or null. */
-function fetchMain(git, remote) {
+/** Fetches main from a remote or URL into `refs/remotes/<refName>/main`, once more if the first try fails: what went wrong, or null. */
+function fetchMain(git, target, refName = target) {
   let fetched;
   for (let tries = 0; tries < 2; tries++) {
-    fetched = git(['fetch', '--quiet', '--no-tags', remote, `+refs/heads/main:refs/remotes/${remote}/main`]);
+    fetched = git(['fetch', '--quiet', '--no-tags', target, `+refs/heads/main:refs/remotes/${refName}/main`]);
     if (fetched.status === 0) return null;
   }
   return (fetched.stderr || '').trim().split('\n').pop() || 'git fetch failed';
@@ -34,32 +37,62 @@ function fetchMain(git, remote) {
  * `command` lists the command's files that differ on main, and `packages` says the packages do. `here()` is the task
  * another session makes in this folder, or null, and `fetch(git, remote)` fetches main, which the tests give.
  */
-export function bringNewest({ folder = REPO, here = () => null, fetch = fetchMain } = {}) {
+export function bringNewest({ folder = REPO, here = () => null, fetch = fetchMain, checkAllConfigured = false } = {}) {
   const git = args => spawnSync('git', args, { cwd: folder, encoding: 'utf8' });
   const said = args => {
     const ran = git(args);
     return ran.status === 0 ? ran.stdout.trim() : null;
   };
   const names = (said(['remote']) ?? '').split('\n').filter(Boolean);
-  // Try remotes in 3-tier failover order: upstream/origin (GitHub) -> codeberg (Forgejo) -> rad (Radicle P2P)
-  const candidates = ['upstream', 'origin', 'codeberg', 'rad'].filter(name => names.includes(name));
-  if (!candidates.length) return { state: 'unreached', why: 'this folder has no remote named upstream or origin' };
-  let remote = null, failed = null, main = null, tip = null;
-  for (const candidate of candidates) {
-    failed = fetch(git, candidate);
-    const ref = `${candidate}/main`, foundTip = said(['rev-parse', '--verify', '--quiet', ref]);
-    if (!failed && foundTip) {
-      remote = candidate;
-      main = ref;
-      tip = foundTip;
-      break;
+  // Build ordered candidates: upstream (fork parent) -> configured remotes in 3-tier order (origin -> codeberg -> rad)
+  // -> direct URLs from forge.json (so failover still works on fresh clones that only configured origin).
+  const seen = new Set();
+  const candidates = [];
+  const pushCandidate = (target, refName, configured) => {
+    if (!target || seen.has(refName)) return;
+    seen.add(refName);
+    candidates.push({ target, refName, configured });
+  };
+  if (names.includes('upstream')) pushCandidate('upstream', 'upstream', true);
+  if (existsSync(join(folder, FORGE_FILE))) {
+    const config = loadForgeConfig(folder);
+    for (const tier of config.tiers ?? []) {
+      const resolved = tierGitTarget(tier, names);
+      if (resolved) pushCandidate(resolved.target, resolved.refName, resolved.configured);
     }
   }
-  if (!remote || !tip) return { state: 'unreached', why: failed || `${candidates[0]} has no main` };
-  if (git(['merge-base', '--is-ancestor', tip, 'HEAD']).status === 0) return { state: 'newest', main };
+  for (const name of ['origin', 'codeberg', 'rad']) {
+    if (names.includes(name)) pushCandidate(name, name, true);
+  }
+  if (!candidates.length) return { state: 'unreached', why: 'this folder has no remote named upstream or origin' };
+
+  let remote = null, failed = null, main = null, tip = null;
+  for (const candidate of candidates) {
+    // Only fall back to unconfigured URLs after configured ones fail (or if fetch is the default real fetcher)
+    if (!candidate.configured && remote) continue;
+    const err = fetch === fetchMain ? fetchMain(git, candidate.target, candidate.refName) : fetch(git, candidate.target);
+    const ref = `${candidate.refName}/main`, foundTip = said(['rev-parse', '--verify', '--quiet', ref]);
+    if (!err && foundTip) {
+      if (!remote) {
+        remote = candidate.refName;
+        main = ref;
+        tip = foundTip;
+        if (!checkAllConfigured) break;
+      } else if (foundTip !== tip && git(['merge-base', '--is-ancestor', tip, foundTip]).status === 0) {
+        // Another reachable configured tier is strictly ahead of a recovering higher-priority tier: prefer the newest commit.
+        remote = candidate.refName;
+        main = ref;
+        tip = foundTip;
+      }
+    } else if (!failed) {
+      failed = err;
+    }
+  }
+  if (!remote || !tip) return { state: 'unreached', why: failed || `${candidates[0].refName} has no main` };
+  if (git(['merge-base', '--is-ancestor', tip, 'HEAD']).status === 0) return { state: 'newest', main, remote };
 
   const differs = path => (said(['diff', '--name-only', 'HEAD', tip, '--', path]) ?? '').split('\n').filter(Boolean);
-  const found = { main, command: differs(COMMAND), packages: differs(PACKAGES).length > 0 };
+  const found = { main, remote, command: differs(COMMAND), packages: differs(PACKAGES).length > 0 };
   if (here() !== null) return { state: 'left', why: 'session', ...found };
   if (said(['status', '--porcelain', '--untracked-files=no']) !== '') return { state: 'left', why: 'changes', ...found };
 

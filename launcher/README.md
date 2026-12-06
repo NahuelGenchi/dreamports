@@ -1,0 +1,51 @@
+# Dreamports native launcher
+
+This folder holds the browserless C launcher ([`docs/NATIVE-LAUNCHER.md`](../docs/NATIVE-LAUNCHER.md)), starting with the versioned C game module ABI header and loader.
+
+Code in `launcher/` is under the [MIT License](LICENSE), matching the Dreamports website. Compiled game modules and console kits in `kit/` and `games/` remain under GPL-3.0-or-later, loaded as separate shared libraries across [`module.h`](module.h). Repository locations and mirror targets live in [`forge.json`](../forge.json) and port progress lives under [`docs/progress/`](../docs/progress/).
+
+## What is in here
+
+| File | Purpose |
+| :--- | :--- |
+| [`module.h`](module.h) | Versioned C ABI (`DP_MODULE_ABI_VERSION`, currently `1`) shared by direct C modules and `wasm2c`-compiled modules |
+| [`loader.h`](loader.h), [`loader.c`](loader.c) | Cross-platform dynamic loader (`dlopen`/`dlsym`/`dlclose` on POSIX, `LoadLibraryA`/`GetProcAddress`/`FreeLibrary` on Windows) with strict ABI version and handshake validation |
+| [`host/host.h`](host/host.h), [`host/sdl3.c`](host/sdl3.c) | Isolated platform host interface and SDL3 backend (window, nearest-pixel scaling, pull-based audio stream, drag-and-drop, file dialogs, keyboard, Xbox-layout gamepad, and mouse touch) |
+| [`audio.h`](audio.h), [`audio.c`](audio.c) | Standalone lock-free SPSC ring buffer, linear resampler, bounded +/-0.5% dynamic rate controller (~50 ms target, ~200 ms overrun cap), smooth underrun fade/recovery, and gain/mute controls |
+| [`disc_hash.h`](disc_hash.h), [`disc_hash.c`](disc_hash.c) | Standalone streaming SHA-1 and disc image hashing (.cue, CSO/ZSO, CHD v3-v5 codecs, ISO, BIN, GCM) matching dreamports.net verification |
+| [`copies.h`](copies.h), [`copies.c`](copies.c) | Copy slot verification, multi-file auto-matching, disabled-extras reporting when an optional copy is missing, and atomic remembered-path storage |
+| [`profile.h`](profile.h), [`profile.c`](profile.c) | Self-contained profile folder (`saves/`, `copies.tsv`, atomic `settings.tsv`), OS path resolution (`--profile`, `DREAMPORTS_PROFILE`, OS defaults), legacy copy-store migration, and external save `.sav.bak` guard |
+| [`setup_ui.h`](setup_ui.h), [`setup_ui.c`](setup_ui.c) | Pixel-font interactive copy setup screen supporting keyboard, gamepad, mouse, drag-and-drop, file picker, Remember on device, Forget saved copies, and extras switches |
+| [`main.c`](main.c), [`build.mjs`](build.mjs) | CLI launcher executable and build helper (`buildLauncher` in `tools/lib/c.mjs`, using `libsdl3-dev`) |
+| [`test_loader.c`](test_loader.c), [`test_audio.c`](test_audio.c), [`test_copies.c`](test_copies.c), [`test_profile.c`](test_profile.c) | Headless tests for ABI handshake/execution/saves, pull-based audio resampling/soaks, copy/disc verification and setup UI, and profile folder/settings/save-guard persistence |
+
+## Building and running
+
+Install SDL3 (`libsdl3-dev` on Ubuntu/Debian) and build the launcher binary into `.dreamports/launcher/`:
+
+```bash
+node launcher/build.mjs
+.dreamports/launcher/dreamports-launcher <module.so> [<copy>...] [--profile <dir>] [--save <path>] [--copies-store <path>] [--setup] [--remember | --no-remember] [--forget-copies] [--start-point <words>] [--optional <slot>=<path>] [--extra <id>=0|1] [--integer-scale] [--volume <0..2>] [--mute]
+```
+
+When remembered copies are already saved for a game, `<copy>` may be omitted to launch directly. Pass `--setup` (or omit required copies interactively) to open the pixel-font copy setup screen where files can be dropped onto the window or chosen per slot.
+
+Default controls follow [`kit/consoles.js`](../kit/consoles.js): arrow keys for directional pad or left stick, `Enter` for Start, `Backspace` for Select/Mode, `Z`, `X`, `A`, `S`, `C`, `D`, `Q`, `W`, `E`, `R` for face and shoulder inputs, Xbox-layout gamepads (DPAD, left stick, right stick, face buttons, shoulders, triggers), left mouse button for touch screens, `F11` to toggle integer scaling, and `Esc` to quit.
+
+For headless verification without opening a visible window, run with `SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy --headless --frames <n> --buttons <path> --dump <frames> --dump-sound <sound>`.
+
+## ABI handshake and version check
+
+Every loadable game shared library exports one public function named `dp_module_describe`:
+
+```c
+int dp_module_describe(uint32_t host_abi_version,
+                       uint32_t *out_module_abi_version,
+                       const dp_module_api **out_api);
+```
+
+When `dp_loader_open` loads a module:
+
+1. It resolves `dp_module_describe` and passes `DP_MODULE_ABI_VERSION`.
+2. The module always writes its own `DP_MODULE_ABI_VERSION` to `out_module_abi_version` if non-null, and returns `0` with `*out_api = NULL` if `host_abi_version` does not match.
+3. The loader refuses and immediately closes the library if the symbol is missing, the handshake returns `0`, `out_module_abi_version != DP_MODULE_ABI_VERSION`, `api->abi_version != DP_MODULE_ABI_VERSION`, `api->struct_size != sizeof(dp_module_api)`, or any required API callback pointer is `NULL`.

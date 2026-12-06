@@ -7,8 +7,8 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { STATUS, sharedPart, splitTable, withShared } from '../readme.mjs';
 
-const MAPS = '.github/readme/progress';
-const MAP = /^\.github\/readme\/progress\/[^/]+\.svg$/;
+const MAPS = 'docs/progress';
+const MAP = /^docs\/progress\/[^/]+\.svg$/;
 // a game's, or its version's in another language, such as games/sonic-battle/c/proof/ (src/lib/languages.mjs)
 const PORT_MAP = /^games\/[^/]+(?:\/[^/]+)?\/proof\/port-map\.json$/;
 const PROGRESS = /^games\/([^/]+(?:\/[^/]+)?)\/proof\/progress\.json$/;

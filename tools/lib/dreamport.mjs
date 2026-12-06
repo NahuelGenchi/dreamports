@@ -3,19 +3,38 @@
 // to run each frame (kit/gba/proof.js). A version whose code is in C is built to WebAssembly first, so the page runs
 // the C as it is now, on its console's kit in C (kit/c/README.md).
 
-import { existsSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { go, until, giveFile } from './chrome.mjs';
-import { gameFolder } from './paths.mjs';
+import { LOCAL, gameFolder } from './paths.mjs';
 import { otherVersions } from './proof-files.mjs';
 import { copyFiles } from './read-copy.mjs';
 
+/** Whether `game`'s or version's src/ has any C source files. */
+export function hasC(game) {
+  const src = join(gameFolder(game), 'src');
+  return existsSync(src) && readdirSync(src).some(name => name.endsWith('.c'));
+}
+
 /** Builds the game's or version's C, if its src/ has any, to src/game.wasm. */
 export async function buildIfC(game) {
-  const src = join(gameFolder(game), 'src');
-  if (!existsSync(src) || !readdirSync(src).some(name => name.endsWith('.c'))) return;
+  if (!hasC(game)) return;
   const { buildGame } = await import('./c.mjs');
   await buildGame(gameFolder(game));
+}
+
+/** Builds the game's or version's C for this computer via buildGameNative and returns the program path. */
+export async function buildForComputer(game) {
+  if (!hasC(game)) {
+    const others = otherVersions(game);
+    throw new Error(others.length
+      ? `${game} is in JavaScript, and --computer needs a version in C: try ${others.map(v => `${v} --computer`).join(' or ')}.`
+      : `games/${game}/src/ has no C for --computer to build.`);
+  }
+  const { buildGameNative } = await import('./c.mjs');
+  const out = join(LOCAL, 'c', 'native', ...game.split('/'), process.platform === 'win32' ? 'game.exe' : 'game');
+  mkdirSync(dirname(out), { recursive: true });
+  return buildGameNative(gameFolder(game), out);
 }
 
 /** Loads games/<game>/ with `query`, gives it the copy and, when `start`, presses Play and waits for the game. `game`

@@ -27,4 +27,16 @@ int kit_module_stopped(void);
  *  says that function's name, as the page says it. */
 void kit_module_missing(const char *name);
 
+/** Which optional proof interfaces this module exports. */
+int kit_module_has_draw_list(void);
+int kit_module_has_sound_list(void);
+int kit_module_has_memory_cards(void);
+int kit_module_has_video_state(void);
+
+/** Releases the wasm2c module instance and runtime before unloading a shared library. */
+void kit_module_shutdown(void);
+
+/** Forwards an optional extra toggle into the module if dp_extra_set is exported. */
+void dp_extra_set(uint32_t index, int32_t enabled);
+
 #endif

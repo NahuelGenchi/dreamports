@@ -19,6 +19,7 @@ const normalizeIssue = issue => ({
   created_at: issue.created_at ?? null,
   updated_at: issue.updated_at ?? null,
   html_url: issue.html_url ?? null,
+  comments: typeof issue.comments === 'number' ? issue.comments : null,
 });
 
 const normalizeComment = comment => ({
@@ -36,6 +37,7 @@ const normalizeProposal = pull => ({
   state: pull.state ?? 'open',
   draft: Boolean(pull.draft),
   head: pull.head?.ref ?? null,
+  headSha: pull.head?.sha ?? null,
   base: pull.base?.ref ?? null,
   user: pull.user ? { login: pull.user.login, type: pull.user.type ?? 'User' } : null,
   merged_at: pull.merged_at ?? null,
@@ -64,8 +66,8 @@ export function createGitHubDriver(tier, { api = githubApi, whoami = signedInAs 
     webUrl: web,
     gitUrl: tier.git || `${web}.git`,
     remote: tier.remote || 'origin',
-    supportsSubIssues: true,
-    hasBot: true,
+    supportsSubIssues: false,
+    hasBot: false,
 
     signedInAs: () => whoami(),
 

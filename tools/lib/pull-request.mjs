@@ -8,13 +8,19 @@ import { proofOf, percentText } from '../../src/lib/entries.mjs';
 import { languageOf, versionOf } from '../../src/lib/languages.mjs';
 import { notesIn } from '../../src/lib/notes.mjs';
 import { UPSTREAM, api, signedInAs } from './github.mjs';
+import { createForge, loadForgeConfig, resolveLiveForge } from './forge.mjs';
 import { REPO } from './paths.mjs';
 import { parseCodeMap } from './proof-files.mjs';
 import { parsePartFunctions, partGroups } from './part-functions.mjs';
 import { groupNamed, groupsOf, parseProofs } from './proofs.mjs';
 
-/** The issue a branch is for, from its name, as in feat/741-ice-mountain-act-2, or null. */
-export const issueOfBranch = branch => Number(/^[a-z]+\/(\d+)-/.exec(branch ?? '')?.[1]) || null;
+/** The issue a branch is for, from its name: numeric id (feat/741-...) or Radicle hex id (feat/a1b2c3d-...), or null. */
+export function issueOfBranch(branch) {
+  const num = /^[a-z]+\/(\d+)-/.exec(branch ?? '')?.[1];
+  if (num) return Number(num) || null;
+  const hex = /^[a-z]+\/([0-9a-f]{7,40})-/i.exec(branch ?? '')?.[1];
+  return hex ? hex.toLowerCase() : null;
+}
 
 /**
  * A game's or a version's proof as a commit has it, measured as the site measures it (src/lib/entries.mjs), or null
@@ -188,7 +194,7 @@ export function commitReader(wanted, game) {
  * on main, or null, and `about`, `preview`, `clips` and optional `login` what share was told and made. What GitHub
  * can't say now is left out, and stays in the text to fill in.
  */
-export function knownOf({ game, branch, commit, base, about, preview, clips, login = null }) {
+export function knownOf({ game, branch, commit, base, about, preview, clips, login = null, forge = null }) {
   const git = args => execFileSync('git', args, { cwd: REPO, encoding: 'utf8', maxBuffer: 2 ** 28, stdio: ['ignore', 'pipe', 'ignore'] });
   const has = args => {
     try {
@@ -204,19 +210,44 @@ export function knownOf({ game, branch, commit, base, about, preview, clips, log
   // the game's lead, when it's someone else than whoever is signed in: whoever its game's issue is assigned to, or else
   // its entry's lead
   const entry = atCommit[0](`games/${versionOf(game).game}/entry.md`) ?? '';
-  const home = Number(/^issue:\s*(\d+)/m.exec(entry)?.[1]) || null;
+  const rawHome = /^issue:\s*['"]?([0-9a-f]+)['"]?/im.exec(entry)?.[1] ?? null;
+  const home = rawHome ? (/^\d+$/.test(rawHome) ? Number(rawHome) : rawHome.toLowerCase()) : null;
   let milestone = null, title = null, buildsOn = [], lead = /^lead:\s*['"]?([\w-]+)/m.exec(entry)?.[1] ?? null;
-  try {
-    const item = issue ? api(`repos/${UPSTREAM}/issues/${issue}`) : null;
+  const activeForge = forge ?? (process.env.DREAMPORTS_FORGE || loadForgeConfig().active !== 'github' ? createForge() : null);
+  const readFromForge = driver => {
+    const item = issue ? driver.getIssue(issue) : null;
     milestone = item?.milestone?.title ?? null;
     title = item?.title ?? null;
-    lead = (home ? api(`repos/${UPSTREAM}/issues/${home}`)?.assignees?.[0]?.login : null) ?? lead;
-    if (lead && lead.toLowerCase() === (login ?? signedInAs()).toLowerCase()) lead = null;
-    // the pull requests in review whose commits the branch carries and main doesn't have, as a piece on top of one starts from it
-    const carried = sha => has(['merge-base', '--is-ancestor', sha, commit]) && !(base && has(['merge-base', '--is-ancestor', sha, base]));
-    buildsOn = (api(`repos/${UPSTREAM}/pulls?state=open&per_page=100`) ?? []).filter(pull => !pull.draft && pull.head.ref !== branch && carried(pull.head.sha)).map(pull => pull.number);
+    lead = (home ? driver.getIssue(home)?.assignees?.[0]?.login : null) ?? lead;
+    const who = login ?? (() => { try { return driver.signedInAs(); } catch { return ''; } })();
+    if (lead && who && lead.toLowerCase() === who.toLowerCase()) lead = null;
+    const carried = sha => sha && has(['merge-base', '--is-ancestor', sha, commit]) && !(base && has(['merge-base', '--is-ancestor', sha, base]));
+    buildsOn = (driver.listProposals({ state: 'open' }) ?? [])
+      .filter(pull => !pull.draft && pull.head !== branch && carried(pull.headSha))
+      .map(pull => pull.number);
+  };
+  try {
+    if (activeForge) {
+      readFromForge(activeForge);
+    } else {
+      const item = issue ? api(`repos/${UPSTREAM}/issues/${issue}`) : null;
+      milestone = item?.milestone?.title ?? null;
+      title = item?.title ?? null;
+      lead = (home ? api(`repos/${UPSTREAM}/issues/${home}`)?.assignees?.[0]?.login : null) ?? lead;
+      if (lead && lead.toLowerCase() === (login ?? signedInAs()).toLowerCase()) lead = null;
+      // the pull requests in review whose commits the branch carries and main doesn't have, as a piece on top of one starts from it
+      const carried = sha => has(['merge-base', '--is-ancestor', sha, commit]) && !(base && has(['merge-base', '--is-ancestor', sha, base]));
+      buildsOn = (api(`repos/${UPSTREAM}/pulls?state=open&per_page=100`) ?? []).filter(pull => !pull.draft && pull.head.ref !== branch && carried(pull.head.sha)).map(pull => pull.number);
+    }
   } catch {
-    // GitHub can't be read now
+    if (!activeForge && !process.env.DREAMPORTS_GH) {
+      try {
+        const resolved = resolveLiveForge({ mode: 'read' });
+        if (resolved.tier !== 'github') readFromForge(resolved.forge);
+      } catch {
+        // No live forge can be read now
+      }
+    }
   }
   const before = atBase ? proofAt(game, ...atBase) : null, after = proofAt(game, ...atCommit);
   let closes = true;

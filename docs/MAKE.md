@@ -8,20 +8,19 @@ Every Dreamport being made has a page in the Make tab on [dreamports.net](https:
 
 ## What a page shows
 
-- **Pieces free to take** are the open issues under the game's issue, its [New Dreamport issue](TEAMS.md), that nobody has claimed and that [wait on nothing](TEAMS.md#what-a-task-needs). The same number shows under the game's name in the Make row, such as "19 pieces free to take", and nothing shows there while none is free.
-- **Steps** are the game's merged pull requests: those in the game's milestone, which the claims workflow makes for each game, and those with the game's label, such as `sonic-advance`. Each shows its title without its `feat:` and issue number, the day it merged and a link to it. The page shows the latest one, with the others folded under it.
+- **Pieces free to take** are the open task issues with the game's label that nobody has claimed (by native assignee or deterministic `/claim` comment) and that [wait on nothing](TEAMS.md#what-a-task-needs). The same number shows under the game's name in the Make row, such as "19 pieces free to take", and nothing shows there while none is free.
+- **Steps** are the game's merged pull requests with the game's label (or historical milestone when present), such as `sonic-advance`. Each shows its title without its `feat:` and issue number, the day it merged and a link to it. The page shows the latest one, with the others folded under it.
 
-A game's pieces and its pull requests get their milestone and label from the claims and tracking workflows, so a step or a piece shows up on its own. An older pull request that belongs to a game shows up once it has the game's label.
+A game's tasks are opened with the game's label by `npm run dp -- tasks`, and pull requests carry the game's label so steps and pieces show up without any bot or GitHub Sub-issues.
 
 ## How it stays current
 
-The site is built on Cloudflare, and each build reads GitHub's API: about three requests for each game, which `src/lib/making.ts` makes. So the pages are as current as the last build, and each of these starts one:
+The site is built on Cloudflare, and each build reads GitHub's API through `src/lib/making.ts`. So the pages are as current as the last build, and each of these starts one:
 
 | What happens | What starts the build |
 | :--- | :--- |
 | A pull request merges | Cloudflare builds every change to `main`, and [the Live site workflow](LIVE-SITE.md) makes sure it went live |
-| The bot gives, takes back or releases a claim, or puts a new piece under its game | The claims workflow, `.github/workflows/claims.yml`, after its answer |
-| Someone assigns, unassigns, closes, reopens, deletes or moves a piece by hand | The Make pages workflow, `.github/workflows/make-pages.yml` |
+| A task is opened, closed, reopened, assigned, unassigned, deleted, moved, or receives a `/claim` or `/release` comment | The Make pages workflow, `.github/workflows/make-pages.yml` |
 
 Both workflows start the build through a **Deploy Hook**, a private address Cloudflare gives that builds `main` when anything sends it a request. A build takes about two minutes, so a page shows a claim a few minutes after it's made. Cloudflare skips a second request while a build is still waiting, so many changes close together make one build.
 

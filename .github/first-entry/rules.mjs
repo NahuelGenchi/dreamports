@@ -45,7 +45,7 @@ export function pathsOf(game, language = 'js') {
   const code = language === 'js' ? ['index.html', 'src/main.js'] : ['c/index.html', 'c/src/main.c', 'c/src/main.js'];
   return [
     ...['LICENSE', ...code, 'entry.md', 'proof/original.json', 'proof/code-map.json', `${versionAt(language)}proof/port-map.json`].map(f => `games/${game}/${f}`),
-    `.github/readme/progress/${game}${language === 'js' ? '' : `-${language}`}.svg`,
+    `docs/progress/${game}${language === 'js' ? '' : `-${language}`}.svg`,
   ];
 }
 

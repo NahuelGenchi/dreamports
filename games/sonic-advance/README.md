@@ -610,3 +610,25 @@ The project's own code, documentation and artwork are licensed under [GPL-3.0-or
 <div align="center">
 <sub>Built by <a href="https://github.com/NahuelGenchi">Nahuel Genchi</a> &nbsp;·&nbsp; 音速</sub>
 </div>
+
+## Progress map
+
+<!-- dreamports-status -->
+
+![Sonic Advance Dreamport’s progress in C. Code ported: 24.11% (164,962/684,228 bytes). Gameplay proven: 13.01% (56,928/317,179 instructions and branch ways, 8/40 parts).](../../docs/progress/sonic-advance-c.svg)
+
+<details>
+<summary>JavaScript version: code ported 32.75%, gameplay proven 61.1%</summary>
+
+![Sonic Advance Dreamport’s progress in JavaScript. Code ported: 32.75% (224,086/684,228 bytes). Gameplay proven: 61.1% (205,290/321,464 instructions and branch ways, 18/40 parts).](../../docs/progress/sonic-advance.svg)
+
+</details>
+
+| Version | Folder | Code ported | Gameplay proven |
+| :--- | :--- | :--- | :--- |
+| C | [`c/`](c/) | 24.11% | 13.01% (8 of 40 parts) |
+| JavaScript | `./` | 32.75% | 61.1% (18 of 40 parts) |
+
+Lead: NahuelGenchi · [▶&nbsp;Play](https://dreamports.net/play/sonic-advance/) · [Tracking issue #146](https://github.com/NahuelGenchi/dreamports/issues/146) · [All Dreamports](../../docs/STATUS.md)
+
+<!-- /dreamports-status -->

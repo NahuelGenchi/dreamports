@@ -29,7 +29,7 @@ const merged = (...files) => workflowsFor(files, repo, all, { merged: true });
 const EVERY = Object.keys(WORKFLOWS).sort();
 
 test('a change to the docs alone starts only the light part', () => {
-  assert.deepEqual(started('docs/STATUS.md', 'README.md', 'docs/HISTORY.md', '.github/readme/progress/sonic-advance.svg'), ['light: check']);
+  assert.deepEqual(started('docs/STATUS.md', 'README.md', 'docs/HISTORY.md', 'docs/progress/sonic-advance.svg'), ['light: check']);
   assert.deepEqual(started('CONTRIBUTING.md', 'tools/README.md', 'AGENTS.md', '.github/ISSUE_TEMPLATE/task.yml'), ['light: check']);
   assert.deepEqual(started('tools/commands/dreamport.md', '.claude/skills/dreamport/SKILL.md'), ['light: check']);
   assert.deepEqual(pulled('docs/STATUS.md', 'README.md', 'tools/README.md'), []);
@@ -155,7 +155,7 @@ test('what only a build for a computer reads starts only the tests that build on
     assert.deepEqual(pulled(file), [], file);
   }
   // the host's files are all of it, and nothing else of kit/c/ is
-  assert.deepEqual(repo.files.filter(file => computerOnly(file) === 'kit/c/host*').sort(), ['kit/c/host-disc.c', 'kit/c/host-disc.h', 'kit/c/host-module.c', 'kit/c/host-module.h', 'kit/c/host-unpack.c', 'kit/c/host-unpack.h', 'kit/c/host.c', 'kit/c/host.h']);
+  assert.deepEqual(repo.files.filter(file => computerOnly(file) === 'kit/c/host*').sort(), ['kit/c/host-disc.c', 'kit/c/host-disc.h', 'kit/c/host-launcher.c', 'kit/c/host-module.c', 'kit/c/host-module.h', 'kit/c/host-prove.c', 'kit/c/host-prove.h', 'kit/c/host-unpack.c', 'kit/c/host-unpack.h', 'kit/c/host.c', 'kit/c/host.h']);
   for (const file of ['kit/c/pause.c', 'kit/c/disc.c', 'kit/c/kit.c']) assert.equal(computerOnly(file), null, file);
   // and a workflow's paths leave them out with the one name, which matches what GitHub's would
   assert.ok(covers(['kit/c/**', '!kit/c/host*'], 'kit/c/disc.c') && !covers(['kit/c/**', '!kit/c/host*'], 'kit/c/host-disc.c') && covers(['kit/c/**', '!kit/c/host*'], 'kit/c/hosts/a.c'));
@@ -169,6 +169,12 @@ test('what only a build for a computer reads starts only the tests that build on
     assert.ok(repo.files.includes(file), file);
     for (const part of ['site', 'n64 kit', 'consoles', 'snes', 'snes kit', 'functions', 'ps1 kit', 'part tasks', 'ps2', 'game boy']) assert.ok(partsOf(file).includes(part), `${file}: ${part}`);
   }
+  // the launcher's own docs stay light, while its C ABI/loader code runs only tests that build for a computer
+  assert.deepEqual(started('launcher/README.md', 'launcher/LICENSE'), ['light: check']);
+  assert.deepEqual(pulled('launcher/README.md', 'launcher/LICENSE', 'launcher/module.h', 'launcher/loader.c', 'launcher/audio.h', 'launcher/audio.c', 'launcher/test_audio.c', 'launcher/disc_hash.h', 'launcher/disc_hash.c', 'launcher/copies.h', 'launcher/copies.c', 'launcher/profile.h', 'launcher/profile.c', 'launcher/test_profile.c', 'launcher/setup_ui.h', 'launcher/setup_ui.c', 'launcher/test_copies.c', 'launcher/host/host.h', 'launcher/host/sdl3.c', 'launcher/main.c'), []);
+  assert.deepEqual(merged('launcher/README.md', 'launcher/LICENSE'), []);
+  assert.deepEqual(started('launcher/module.h', 'launcher/loader.c', 'launcher/audio.h', 'launcher/audio.c', 'launcher/test_audio.c', 'launcher/disc_hash.h', 'launcher/disc_hash.c', 'launcher/copies.h', 'launcher/copies.c', 'launcher/profile.h', 'launcher/profile.c', 'launcher/test_profile.c', 'launcher/setup_ui.h', 'launcher/setup_ui.c', 'launcher/test_copies.c', 'launcher/host/host.h', 'launcher/host/sdl3.c', 'launcher/main.c'), ['light: check', 'consoles: test:c-kit']);
+  assert.deepEqual(merged('launcher/module.h', 'launcher/loader.c', 'launcher/audio.h', 'launcher/audio.c', 'launcher/test_audio.c', 'launcher/disc_hash.h', 'launcher/disc_hash.c', 'launcher/copies.h', 'launcher/copies.c', 'launcher/profile.h', 'launcher/profile.c', 'launcher/test_profile.c', 'launcher/setup_ui.h', 'launcher/setup_ui.c', 'launcher/test_copies.c', 'launcher/host/host.h', 'launcher/host/sdl3.c', 'launcher/main.c').sort(), ['gba.yml', 'mac.yml']);
 });
 
 test('a folder stands for its files beside its docs, so a new file changes no workflow', () => {

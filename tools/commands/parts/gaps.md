@@ -10,7 +10,7 @@ Someone may have met it already. When it's the console's kit that lacks it, `npm
 
 ## Fix it
 
-Otherwise open its issue with `gh issue create --repo NahuelGenchi/dreamports --title "fix: <what's missing>" --body-file <file>`, under the headings `### Work type`, `### Milestone`, `### Goal and scope`, `### Completion criteria` and `### Dependencies, evidence, and constraints`, with the open milestone that fits best, as `gh api repos/NahuelGenchi/dreamports/milestones --jq '.[].title'` lists them. Start a branch for it alone, `fix/<issue>-<a few words>`, from the latest `main` of `NahuelGenchi/dreamports`, never from the task's branch, and put nothing of the game's task on it.
+Otherwise open its issue with `npm run dp -- forge issue --title "fix: <what's missing>" --body-file <file> --milestone "<milestone>"` (which works on whichever live host is active: GitHub, Codeberg, or Radicle), under the headings `### Work type`, `### Milestone`, `### Goal and scope`, `### Completion criteria` and `### Dependencies, evidence, and constraints`, using the fitting milestone from `docs/TRACKING.md` (such as `M8 — Lighter tools, on any console`). Start a branch for it alone, `fix/<issue>-<a few words>`, from the latest `main`, never from the task's branch, and put nothing of the game's task on it.
 
 Three rules hold whatever it is:
 

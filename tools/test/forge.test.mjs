@@ -6,11 +6,22 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { LOCAL } from '../lib/paths.mjs';
-import { createForge, issuesSearchUrlFor, loadForgeConfig, readWithFallback } from '../lib/forge.mjs';
+import {
+  DEFAULT_FORGE_CONFIG,
+  createForge,
+  issuesSearchUrlFor,
+  loadForgeConfig,
+  probeTier,
+  readWithFallback,
+  reconcileMainTips,
+  resolveLiveForge,
+  tierGitTarget,
+} from '../lib/forge.mjs';
 import { createForgejoDriver } from '../lib/forge/forgejo.mjs';
 import { createRadicleDriver, milestoneLabel } from '../lib/forge/radicle.mjs';
 import { portablePiecesOf } from '../lib/claims.mjs';
-import { applyFailover, exportForge, restoreForge } from '../forge.mjs';
+import { applyFailover, exportForge, openIssueOnForge, restoreForge, submitProposalOnForge } from '../forge.mjs';
+import { issueOfBranch } from '../lib/pull-request.mjs';
 import { bringNewest } from '../newest.mjs';
 import { TABLE_END, TABLE_START } from '../kit.mjs';
 
@@ -51,7 +62,7 @@ test('Forgejo (Codeberg) driver normalizes issues, comments, labels, milestones,
   const posted = cb.addComment(42, '/claim');
   assert.equal(posted.body, '/claim');
   assert.equal(cb.listProposals()[0].number, 5);
-  assert.equal(cb.rawUrl('abc123', '.github/readme/progress/sonic-advance.svg'), 'https://codeberg.org/dreamports/dreamports/raw/commit/abc123/.github/readme/progress/sonic-advance.svg');
+  assert.equal(cb.rawUrl('abc123', 'docs/progress/sonic-advance.svg'), 'https://codeberg.org/dreamports/dreamports/raw/commit/abc123/docs/progress/sonic-advance.svg');
   assert.equal(cb.pagesUrlFor('alice/dreamports'), 'https://alice.codeberg.page/dreamports/');
   assert.ok(calls.length >= 5);
 });
@@ -62,7 +73,9 @@ test('Radicle P2P driver maps issues, comments, milestone labels, and patches wi
     calls.push(args);
     if (args[0] === 'self' && args[1] === '--did') return 'did:key:z6MkTest';
     if (args[0] === 'self' && args[1] === '--alias') return 'nahuel';
-    if (args[0] === 'issue' && args[1] === 'open') return '✓ Issue a1b2c3d4 opened';
+    if (args[0] === 'issue' && args[1] === 'open') {
+      return '╭────────────────────────────────────────────────────╮\n│ Title   Task: code around 08000000 in C            │\n│ Issue   a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2   │\n╰────────────────────────────────────────────────────╯';
+    }
     if (args[0] === 'issue' && args[1] === 'list') {
       return JSON.stringify([{ id: 'a1b2c3d4', title: 'Task: Arena in C', description: '### Game folder\n\nsonic-battle', state: { status: 'open' }, labels: ['sonic-battle', milestoneLabel('Sonic Battle Dreamport')], assignees: [] }]);
     }
@@ -83,11 +96,28 @@ test('Radicle P2P driver maps issues, comments, milestone labels, and patches wi
     }
     return '';
   };
-  const rad = createRadicleDriver({ id: 'radicle', rid: 'rad:z3gqcJUoA1n9HaHKufZs5FCSGazv5', seed: 'iris.radicle.xyz' }, { exec });
+  const gitCalls = [];
+  const rad = createRadicleDriver(
+    { id: 'radicle', rid: 'rad:z3gqcJUoA1n9HaHKufZs5FCSGazv5', seed: 'iris.radicle.xyz' },
+    {
+      exec,
+      gitExec: args => {
+        gitCalls.push(args);
+        return 'To rad://z3gqcJUoA1n9HaHKufZs5FCSGazv5\n * [new reference] 1111111 -> refs/patches\nremote: ✓ Patch 99887766554433221100 opened';
+      },
+    },
+  );
   assert.equal(rad.signedInAs(), 'nahuel');
-  const opened = rad.createIssue({ title: 'Task: Arena in C', body: '### Game folder\n\nsonic-battle', labels: ['sonic-battle'], milestone: 'Sonic Battle Dreamport' });
-  assert.equal(opened.id, 'a1b2c3d4');
+  const opened = rad.createIssue({ title: 'Task: code around 08000000 in C', body: '### Game folder\n\nsonic-battle', labels: ['sonic-battle'], milestone: 'Sonic Battle Dreamport' });
+  assert.equal(opened.id, 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2', 'ignores hex address in Title line and reads Issue line');
   assert.ok(opened.labels.some(l => l.name === 'milestone:sonic-battle-dreamport'));
+  const openCall = calls.find(a => a[0] === 'issue' && a[1] === 'open');
+  const labelPairs = openCall.flatMap((v, i) => (v === '--labels' ? [openCall[i + 1]] : []));
+  assert.deepEqual(labelPairs, ['sonic-battle', 'milestone:sonic-battle-dreamport']);
+  const createdPatch = rad.createProposal({ title: 'feat: arena', body: 'Line 1\n\nCloses #42', head: 'FETCH_HEAD' });
+  assert.equal(createdPatch.id, '99887766554433221100');
+  assert.ok(!gitCalls[0].some(a => a.includes('\n')), 'git push options never contain newlines');
+  assert.ok(calls.some(a => a[0] === 'patch' && a[1] === 'edit' && a[2] === '99887766554433221100'));
   const listed = rad.listIssues({ state: 'open', labels: ['sonic-battle'] });
   assert.equal(listed.length, 1);
   assert.equal(listed[0].milestone.title, 'sonic-battle-dreamport');
@@ -207,4 +237,155 @@ test('exportForge, restoreForge, and applyFailover round-trip cleanly without mu
   assert.equal(JSON.parse(readFileSync(join(fdir, 'forge.json'), 'utf8')).active, 'codeberg');
   assert.match(readFileSync(join(fdir, 'public/_redirects'), 'utf8'), /https:\/\/codeberg\.org\/dreamports\/dreamports/);
   assert.match(readFileSync(join(fdir, 'README.md'), 'utf8'), /https:\/\/codeberg\.org\/dreamports\/dreamports\/issues\?state=open&labels=kit-gba/);
+});
+
+test('probeTier distinguishes read-only Codeberg mirror from write-enabled failover and live Radicle P2P', () => {
+  const ghTier = DEFAULT_FORGE_CONFIG.tiers[0];
+  const cbTier = DEFAULT_FORGE_CONFIG.tiers[1];
+  const radTier = { ...DEFAULT_FORGE_CONFIG.tiers[2], rid: 'rad:z4RM3Dzp3YbfKwRXg2Y98cVrXn13P' };
+
+  const ghDown = probeTier(ghTier, {
+    existingRemotes: ['origin'],
+    httpJson: () => ({ ok: false, status: 503, data: null, error: 'HTTP 503' }),
+    lsRemote: () => null,
+  });
+  assert.equal(ghDown.reachable, false);
+  assert.equal(ghDown.writable, false);
+
+  const cbReadOnly = probeTier(cbTier, {
+    existingRemotes: ['origin'],
+    httpJson: () => ({ ok: true, status: 200, data: { has_issues: false, has_pull_requests: false, archived: false }, error: null }),
+    lsRemote: () => 'a'.repeat(40),
+  });
+  assert.equal(cbReadOnly.reachable, true);
+  assert.equal(cbReadOnly.hasIssues, false);
+  assert.equal(cbReadOnly.writable, false);
+  assert.match(cbReadOnly.reason, /read-only mirror/);
+
+  const cbWritable = probeTier(cbTier, {
+    existingRemotes: ['codeberg'],
+    httpJson: () => ({ ok: true, status: 200, data: { has_issues: true, has_pull_requests: true, archived: false }, error: null }),
+    lsRemote: () => 'a'.repeat(40),
+  });
+  assert.equal(cbWritable.reachable, true);
+  assert.equal(cbWritable.writable, true);
+
+  const radLive = probeTier(radTier, {
+    existingRemotes: ['rad'],
+    radStorageMain: () => 'b'.repeat(40),
+    radIdentity: () => true,
+  });
+  assert.equal(radLive.reachable, true);
+  assert.equal(radLive.writable, true);
+  assert.equal(radLive.mainSha, 'b'.repeat(40));
+});
+
+test('resolveLiveForge follows GitHub -> Codeberg -> Radicle and skips read-only Codeberg for writes', () => {
+  const dir = join(root, 'live-forge-dir');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'forge.json'), JSON.stringify({
+    ...DEFAULT_FORGE_CONFIG,
+    tiers: DEFAULT_FORGE_CONFIG.tiers.map(t => (t.id === 'radicle' ? { ...t, rid: 'rad:z4RM3Dzp3YbfKwRXg2Y98cVrXn13P' } : t)),
+  }, null, 2));
+
+  const probeReadOnlyCb = tier => ({
+    github: { id: 'github', driver: 'github', reachable: false, hasIssues: false, writable: false, mainSha: null, reason: 'HTTP 503' },
+    codeberg: { id: 'codeberg', driver: 'forgejo', reachable: true, hasIssues: false, writable: false, mainSha: 'a'.repeat(40), reason: 'read-only mirror' },
+    radicle: { id: 'radicle', driver: 'radicle', reachable: true, hasIssues: true, writable: true, mainSha: 'a'.repeat(40), reason: 'live (P2P)' },
+  }[tier.id]);
+
+  const gitPick = resolveLiveForge({ folder: dir, mode: 'git', probe: probeReadOnlyCb });
+  assert.equal(gitPick.tier, 'codeberg');
+  assert.equal(gitPick.fellBack, true);
+
+  const writePick = resolveLiveForge({ folder: dir, mode: 'write', probe: probeReadOnlyCb });
+  assert.equal(writePick.tier, 'radicle');
+  assert.equal(writePick.fellBack, true);
+
+  const probeActiveCb = tier => ({
+    github: { id: 'github', driver: 'github', reachable: false, hasIssues: false, writable: false, mainSha: null, reason: 'HTTP 503' },
+    codeberg: { id: 'codeberg', driver: 'forgejo', reachable: true, hasIssues: true, writable: true, mainSha: 'b'.repeat(40), reason: 'live' },
+    radicle: { id: 'radicle', driver: 'radicle', reachable: true, hasIssues: true, writable: true, mainSha: 'a'.repeat(40), reason: 'live (P2P)' },
+  }[tier.id]);
+
+  const cbPick = resolveLiveForge({ folder: dir, mode: 'write', probe: probeActiveCb });
+  assert.equal(cbPick.tier, 'codeberg');
+  assert.equal(cbPick.fellBack, true);
+});
+
+test('tierGitTarget uses local remote when configured and direct forge.json URL otherwise', () => {
+  const cb = DEFAULT_FORGE_CONFIG.tiers[1];
+  const rad = { ...DEFAULT_FORGE_CONFIG.tiers[2], rid: 'rad:z4RM3Dzp3YbfKwRXg2Y98cVrXn13P' };
+  assert.deepEqual(tierGitTarget(cb, ['origin', 'codeberg']), { target: 'codeberg', refName: 'codeberg', configured: true });
+  assert.deepEqual(tierGitTarget(cb, ['origin']), { target: 'https://codeberg.org/dreamports/dreamports.git', refName: 'codeberg', configured: false });
+  assert.deepEqual(tierGitTarget(rad, ['origin']), { target: 'rad://z4RM3Dzp3YbfKwRXg2Y98cVrXn13P', refName: 'rad', configured: false });
+});
+
+test('reconcileMainTips fast-forwards recovering providers and refuses to force-push on divergence', () => {
+  const linear = new Set(['v1->v2', 'v2->v3', 'v1->v3']);
+  const isAnc = (a, b) => a === b || linear.has(`${a}->${b}`);
+
+  const synced = reconcileMainTips([{ id: 'github', sha: 'v2' }, { id: 'codeberg', sha: 'v2' }, { id: 'radicle', sha: 'v2' }], isAnc);
+  assert.equal(synced.state, 'synced');
+  assert.equal(synced.winner.sha, 'v2');
+
+  const recover = reconcileMainTips([{ id: 'github', sha: 'v1' }, { id: 'codeberg', sha: 'v3' }, { id: 'radicle', sha: 'v2' }], isAnc);
+  assert.equal(recover.state, 'fast-forward');
+  assert.equal(recover.winner.id, 'codeberg');
+  assert.equal(recover.winner.sha, 'v3');
+  assert.deepEqual(recover.behind.map(b => b.id), ['github', 'radicle']);
+
+  const div = reconcileMainTips([{ id: 'github', sha: 'v2' }, { id: 'codeberg', sha: 'sideB' }], isAnc);
+  assert.equal(div.state, 'diverged');
+  assert.equal(div.a.id, 'github');
+  assert.equal(div.b.id, 'codeberg');
+});
+
+test('issueOfBranch parses both numeric GitHub/Codeberg IDs and Radicle hex IDs', () => {
+  assert.equal(issueOfBranch('feat/741-ice-mountain-act-2'), 741);
+  assert.equal(issueOfBranch('enh/a1b2c3d4-radicle-patch'), 'a1b2c3d4');
+  assert.equal(issueOfBranch('fix/deadbeefcafebabe-something'), 'deadbeefcafebabe');
+  assert.equal(issueOfBranch('main'), null);
+});
+
+test('openIssueOnForge and submitProposalOnForge work across Codeberg and Radicle drivers', () => {
+  const created = [], pushed = [];
+  let synced = false;
+  const cbForge = {
+    id: 'codeberg',
+    driver: 'forgejo',
+    remote: 'codeberg',
+    repo: 'dreamports/dreamports',
+    ensureLabel: () => ({}),
+    ensureMilestone: title => ({ id: 9, title }),
+    createIssue: payload => { created.push(payload); return { id: '55', number: 55, html_url: 'https://codeberg.org/dreamports/dreamports/issues/55' }; },
+    createProposal: payload => ({ id: '56', number: 56, html_url: 'https://codeberg.org/dreamports/dreamports/pulls/56', ...payload }),
+  };
+  const cbIssue = openIssueOnForge(cbForge, { title: 'Dreamport: Demo', body: 'Body', labels: ['demo'], milestone: 'M8' });
+  assert.equal(cbIssue.number, 55);
+  assert.equal(created[0].milestone, 9);
+
+  const cbPr = submitProposalOnForge(cbForge, {
+    title: 'feat: demo',
+    body: 'Closes #55',
+    head: 'feat/55-demo',
+    push: (remote, ref) => pushed.push([remote, ref]),
+  });
+  assert.deepEqual(pushed, [['codeberg', 'feat/55-demo']]);
+  assert.equal(cbPr.number, 56);
+
+  const radForge = {
+    id: 'radicle',
+    driver: 'radicle',
+    remote: 'rad',
+    repo: 'rad:z4RM3Dzp3YbfKwRXg2Y98cVrXn13P',
+    ensureLabel: () => ({}),
+    ensureMilestone: title => ({ number: title, title }),
+    createIssue: payload => ({ id: 'a1b2c3d', number: 'a1b2c3d', ...payload }),
+    createProposal: payload => ({ id: 'deadbeef', number: 'deadbeef', html_url: 'https://app.radicle.xyz/patches/deadbeef', ...payload }),
+    sync: () => { synced = true; },
+  };
+  const radPatch = submitProposalOnForge(radForge, { title: 'feat: p2p patch', body: 'Closes #a1b2c3d', head: 'feat/a1b2c3d-demo' });
+  assert.equal(radPatch.id, 'deadbeef');
+  assert.equal(synced, true);
 });

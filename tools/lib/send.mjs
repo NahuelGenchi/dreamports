@@ -6,6 +6,7 @@ import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { REPO } from './paths.mjs';
 import { api, findFork, repositoryOf } from './github.mjs';
+import { createForge, loadForgeConfig, resolveLiveForge } from './forge.mjs';
 import { fileAt, remotes } from './preview.mjs';
 import { captureMessage, firstFilesMessage, withCapture } from './new-game.mjs';
 
@@ -62,7 +63,45 @@ export const captureBranch = issue => `feat/${issue}-capture`;
  * `name` is the game's and `issue` its game's issue. Gives the line to say: where it went, or why it goes in with the
  * branch's own pull request.
  */
+function sendViaPortableForge(forge, { commit, branch, title, issue, started, changes, review, follows }) {
+  const body = [
+    '## Tracking', '', `Refs #${issue}`, 'Milestone: none', `Branch: ${branch}, ${started}`, '',
+    '## Changes', '', changes, '',
+    '## Delivery record', '', 'Site build: not run', 'Browser checks: none', 'Preview: none', `Source/diff review: ${review}`, 'Private data: none committed (no ROMs, game files, extracted game assets, private email addresses, or credentials)', '',
+    '## Limitations and follow-up', '', follows,
+  ].join('\n');
+  if (forge.driver === 'radicle') {
+    const created = forge.createProposal({ title, body, base: 'main', head: commit });
+    try { forge.sync?.(); } catch { /* local storage updated */ }
+    return created;
+  }
+  const remote = forge.remote || 'codeberg';
+  git(['push', '--quiet', '--force', remote, `${commit}:refs/heads/${branch}`]);
+  return forge.createProposal({ title, body, base: 'main', head: branch });
+}
+
+function portableForgeOrNull() {
+  const active = process.env.DREAMPORTS_FORGE || loadForgeConfig().active;
+  if (active !== 'github') return createForge({ tier: active });
+  if (process.env.DREAMPORTS_GH) return null;
+  try {
+    const resolved = resolveLiveForge({ mode: 'write' });
+    return resolved.tier !== 'github' ? resolved.forge : null;
+  } catch {
+    return null;
+  }
+}
+
 export function sendFirstFiles({ name, issue, repository }) {
+  const details = {
+    branch: `feat/${issue}-first-files`,
+    title: firstFilesMessage(name, issue),
+    issue,
+    started: 'the game\'s first files, on the latest main',
+    changes: `${name} Dreamport's first files, written by \`npm run dp -- new\`: the start every new game has, unchanged, with the map of the original's code. Nothing of the game is in them.`,
+    review: 'what the tool wrote',
+    follows: 'The Dreamports bot writes every file again and merges this by itself once its checks pass, so the game\'s README and issue show its progress map. Its card comes in a pull request of its own, and every step after that in one that\'s reviewed.',
+  };
   try {
     const from = pushesTo(repository);
     const { into, main } = mainOf(repository, from);
@@ -72,14 +111,19 @@ export function sendFirstFiles({ name, issue, repository }) {
     } catch {
       return 'Its first files go in with this branch\'s pull request, as this branch doesn\'t start from main alone.';
     }
-    const pull = openPull({
-      repository, from, into, commit, branch: `feat/${issue}-first-files`, issue, title: firstFilesMessage(name, issue), started: 'the game\'s first files, on the latest main',
-      changes: `${name} Dreamport's first files, written by \`npm run dp -- new\`: the start every new game has, unchanged, with the map of the original's code. Nothing of the game is in them.`,
-      review: 'what the tool wrote',
-      follows: 'The Dreamports bot writes every file again and merges this by itself once its checks pass, so the game\'s issue shows its progress map. Its card comes in a pull request of its own, and every step after that in one that\'s reviewed.',
-    });
+    const pull = openPull({ repository, from, into, commit, ...details });
     return `Sent as a pull request of their own, which merges by itself once its checks pass: ${pull.html_url}`;
   } catch (error) {
+    const forge = portableForgeOrNull();
+    if (forge) {
+      try {
+        const commit = git(['rev-parse', 'HEAD']);
+        const pull = sendViaPortableForge(forge, { commit, ...details });
+        return `Sent on ${forge.id} as a proposal of their own: ${pull.html_url ?? pull.id}`;
+      } catch {
+        // fall through to original message
+      }
+    }
     return `Its first files go in with this branch's pull request, as they couldn't go by themselves: ${error.message}`;
   }
 }

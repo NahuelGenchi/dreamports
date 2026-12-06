@@ -20,7 +20,7 @@ const RESULTS = join(LOCAL, 'results', GAME);
 const CAPTURES = join(LOCAL, 'captures', GAME);
 const COPIES = join(LOCAL, 'copies.json');
 const STATUS = join(REPO, 'docs', 'STATUS.md');
-const MAP = join(REPO, '.github', 'readme', 'progress', `${GAME}.svg`);
+const MAP = join(REPO, 'docs', 'progress', `${GAME}.svg`);
 const MEDIA = join(REPO, 'public', 'media');
 
 // what its cartridge holds: a colour for no button, A, B and Start, then its bar's
@@ -396,6 +396,19 @@ async function inC(original) {
   run = dp('prove', C, 'rates');
   check(run.status === 0 && report('rates', C).matched === 120 && report('rates', C).sound.heard, `in C, its sound is heard at the console's rate while the original chooses another: ${report('rates', C).matched} of ${report('rates', C).frames}`);
   if (run.status) console.log(run.out);
+  if (process.platform !== 'win32') {
+    const noBrowser = { CHROME: '/nonexistent-chrome' };
+    run = dpWith(noBrowser, 'prove', C, 'buttons', '--computer');
+    const compSame = report('buttons', C);
+    check(run.status === 0 && compSame.matched === 260 && compSame.sound.heard, `prove --computer on C: every frame matches: ${compSame.matched} of ${compSame.frames}`);
+    if (run.status) console.log(run.out);
+    run = dpWith(noBrowser, 'prove', C, 'later', '--computer');
+    check(run.status === 0 && report('later', C).matched === 40, `prove --computer: a start point works: ${report('later', C).matched} of ${report('later', C).frames}`);
+    run = dpWith(noBrowser, 'prove', C, 'buttons', '--computer', '--quick');
+    check(run.status === 0 && run.out.includes('all 260 frames the same'), 'prove --computer --quick passes cleanly');
+    run = dpWith(noBrowser, 'prove', GAME, 'buttons', '--computer');
+    check(run.status !== 0 && run.out.includes('in JavaScript'), 'prove --computer refuses the JavaScript version');
+  }
   writeFileSync(main, game.replace('? 0.5f : -0.5f', '? 0.0f : -0.0f'));
   run = dp('prove', C, 'buttons');
   const silent = report('buttons', C);
@@ -403,6 +416,10 @@ async function inC(original) {
   writeFileSync(main, game.replace('colours[pressed < 0 ? 0 : pressed]', '(pressed == 2 ? 0x001F : colours[pressed < 0 ? 0 : pressed])'));
   run = dp('prove', C, 'buttons');
   check(run.status !== 0 && report('buttons', C).firstDifference?.frame === 120, `in C, a wrong colour is found where it first shows, at frame 120: ${report('buttons', C).firstDifference?.frame}`);
+  if (process.platform !== 'win32') {
+    run = dpWith({ CHROME: '/nonexistent-chrome' }, 'prove', C, 'buttons', '--computer');
+    check(run.status !== 0 && report('buttons', C).firstDifference?.frame === 120, `prove --computer finds a wrong colour at frame 120: ${report('buttons', C).firstDifference?.frame}`);
+  }
   rmSync(gameFolder(C), { recursive: true, force: true });
 }
 
@@ -522,7 +539,7 @@ async function ownScreen(cartridge) {
 }
 
 const kept = { status: readFileSync(STATUS), copies: existsSync(COPIES) ? readFileSync(COPIES) : null };
-const untouched = () => execFileSync('git', ['status', '--porcelain', '--', 'docs/STATUS.md', '.github/readme/progress', 'public/media', 'games'], { cwd: REPO, encoding: 'utf8' });
+const untouched = () => execFileSync('git', ['status', '--porcelain', '--', 'docs/STATUS.md', 'docs/progress', 'public/media', 'games'], { cwd: REPO, encoding: 'utf8' });
 const dirtyBefore = untouched();
 try {
   await main();

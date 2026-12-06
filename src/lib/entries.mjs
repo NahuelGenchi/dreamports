@@ -13,9 +13,9 @@ export const ENTRY = 'entry.md';
 /** The id of a Dreamport's page, which is at /dreamports/<id>/: its folder's name, then "-dreamport". */
 export const pageOf = game => `${game}-dreamport`;
 
-/** Where a Dreamport's progress map is kept in the repository, next to the README's pictures (progress-map.mjs), and
+/** Where a Dreamport's progress map is kept in the repository (progress-map.mjs), and
  *  a version's in another language, such as sonic-battle-c.svg for 'sonic-battle/c' (languages.mjs). */
-export const mapOf = game => `.github/readme/progress/${game.replaceAll('/', '-')}.svg`;
+export const mapOf = game => `docs/progress/${game.replaceAll('/', '-')}.svg`;
 
 /** A GitHub account's name, as a lead or a member of a team writes it. */
 export const GITHUB_NAME = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;

@@ -1,7 +1,8 @@
-// The player's disc from a file, on a computer (host-disc.h): what kit/copy/disc.js, cd.js, cso.js and chd.js are to the
-// page, carried into C for an ISO, a BIN, a .cue with the files beside it, a CSO or a ZSO, and a CHD, so the game is
-// given the same sectors, byte for byte, as in the browser. What a packed file's pieces are packed with is undone by
-// host-unpack.c. It's built only for a computer, and only for a console whose games come on discs.
+// The player's disc from a file, on a computer (host-disc.h): what kit/copy/disc.js, cd.js, gcm.js, cso.js and chd.js
+// are to the page, carried into C for an ISO, a GameCube disc (GCM), a BIN, a .cue with the files beside it, a CSO or
+// a ZSO, and a CHD, so the game is given the same sectors, byte for byte, as in the browser. What a packed file's pieces
+// are packed with is undone by host-unpack.c. It's built only for a computer, and only for a console whose games come on
+// discs.
 //
 // The game's side is disc.c, unchanged: it says which sectors it wants, pauses partway through its frame when it can't
 // go on without them, and is given them here, where the page would fetch them.
@@ -1214,6 +1215,21 @@ static int cso_disc(const char *path) {
   return found == 1 ? sector_disc(PACKED, path) : found;
 }
 
+// a GameCube disc (kit/copy/gcm.js): 0xC2339F3D at 0x1C, read as a DVD of 2048-byte sectors, zero-padded past its end
+static int is_gcm(const uint8_t *head, size_t there) { return there >= 0x20 && be32(head + 0x1C) == 0xC2339F3Du; }
+
+static int gcm_disc(int file, const char *path) {
+  uint64_t count = (disc.files[file].size + DATA - 1) / DATA;
+  if (count > 0xFFFFFFFFu) return went_wrong("The disc has more sectors than a disc can", path, 0);
+  uint32_t sectors = (uint32_t)count;
+  disc.kind = KIT_DISC_DVD;
+  disc.sectors = sectors;
+  disc.layer_break = 0;
+  add_track(1, KIT_TRACK_MODE1, 0, 0, sectors);
+  add_extent(0, sectors, DATA, file, 0, DATA, 0, KIT_TRACK_MODE1);
+  return 1;
+}
+
 // --- opening one ---------------------------------------------------------------------------------------------------
 
 int kit_host_disc(const char *path) {
@@ -1227,6 +1243,7 @@ int kit_host_disc(const char *path) {
   else if (has(head, there, 0, "MComprHD")) found = chd_disc(path);
   else if (has(head, there, 0, "CISO") || has(head, there, 0, "ZISO")) found = cso_disc(path);
   else if (looks_like_cue(head, there)) found = cue_disc(path, file);
+  else if (is_gcm(head, there)) found = gcm_disc(file, path);
   else {
     // a BIN: raw sectors, the mode in the first one's header, or where its volume is
     int mode = there >= 16 && memcmp(head, SYNC, 12) == 0 && (head[15] == 1 || head[15] == 2) ? head[15] : has(head, there, 16 * RAW + 25, "CD001") ? 2 : has(head, there, 16 * RAW + 17, "CD001") ? 1 : 0;

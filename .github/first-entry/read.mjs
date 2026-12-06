@@ -9,6 +9,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } fr
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { field, readClaims } from '../../tools/lib/claims.mjs';
+import { resolveClaim } from '../../src/lib/claims-state.mjs';
 import { BOT, api, graphql, list, name, owner, repository } from '../moderation/github.mjs';
 import { cardOf, checkCard, checkFirstFiles, gameOf, languageOf, mediaOf, mostFor, pathsOf, plainHistory } from './rules.mjs';
 import { MARK } from './text.mjs';
@@ -119,14 +120,19 @@ const files = pr?.state === 'open' && !pr.draft && pr.head.repo && pr.base.ref =
 const game = files && files.length <= 100 ? gameOf(files) : null;
 const card = files && !game ? cardOf(files) : null;
 const sha = pr?.head.sha, head = pr?.head.repo?.full_name;
-// the game's open New Dreamport issue, which names its active assigned lead (unassigned/released issues never qualify)
-const claimOf = (name, issue = readClaims(repository).leads.get(name)) => (issue && issue.assignees?.length ? { issue, number: issue.number, lead: issue.assignees[0].login, game: field(issue.body, 'Game') ?? '' } : null);
+// the game's open New Dreamport issue, which names its active lead (deterministically resolved; released issues never qualify)
+const claimOf = async (name, issue = readClaims(repository).leads.get(name)) => {
+  if (!issue) return null;
+  const issueComments = (issue.comments ?? 0) > 0 ? await list(`/issues/${issue.number}/comments`) : [];
+  const { holder } = resolveClaim(issue, issueComments, { authorClaims: true });
+  return holder ? { issue, number: issue.number, lead: holder, game: field(issue.body, 'Game') ?? '' } : null;
+};
 
 if (game) {
   // a new game's first files
   const paths = [...pathsOf(game, languageOf(game, files)), 'docs/STATUS.md'];
   const found = paths.every(path => files.some(f => f.filename === path)) && files.length === paths.length ? await readHead(head, sha, paths) : null;
-  const claim = claimOf(game);
+  const claim = await claimOf(game);
   let verdict = !found ? { why: 'files' } : checkFirstFiles({
     game, files, modes: found.modes, read: path => found.bytes.get(path), claim, author: pr.user.login, onSite: existsSync(join(REPO, 'games', game)),
   });
@@ -155,7 +161,7 @@ if (game) {
     const path = join(REPO, 'games', card, name);
     return [key, existsSync(path) ? readFileSync(path, 'utf8') : null];
   }));
-  const claim = claimOf(card);
+  const claim = await claimOf(card);
   let verdict = !found || !paths.every(path => found.bytes.has(path)) ? { why: 'files' }
     : checkCard({ game: card, files, modes: found.modes, read: path => found.bytes.get(path), onMain, claim, author: pr.user.login });
   if (!verdict.why && await closesAnIssue()) verdict = { why: 'closes' };
