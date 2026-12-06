@@ -11,3 +11,8 @@ u16 console_io[0x210];
 void Linked(void) {
   if (console_io[0x120 >> 1] == 0xFEFE) gFrame = 1;
 }
+
+/** Slot, 0x08000DB0: the frame 2 when SIOCNT says this console is slot 2. */
+void Slot(void) {
+  if (((console_io[0x128 >> 1] >> 4) & 3) == 2) gFrame = 2;
+}

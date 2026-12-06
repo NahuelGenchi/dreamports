@@ -40,10 +40,10 @@ export const GIVES = { Count: 0x08000580, Keep: 0x080005A0 };
 // and the number it loads beside them
 export const TURN = { Turn: 0x08000900 };
 export const TURN_LENGTH = 16;
-// a function of ARM code written by hand, which reads what the link port received and compares it with a mark
-// (withLinked, link.c): 44 bytes of code and the address it loads beside them
-export const LINKED = { Linked: 0x08000D80 };
-export const LINKED_LENGTH = 44;
+// a function of ARM code written by hand, which reads what the link port received and compares it with a mark,
+// and one that reads SIOCNT (0x04000128) and branches on slot (withLinked, link.c): 48 bytes each
+export const LINKED = { Linked: 0x08000D80, Slot: 0x08000DB0 };
+export const LINKED_LENGTH = 48;
 // a Thumb start that goes on into ARM code, as a library's veneer does, with its ARM part an entry of its own as a code
 // map has it (withTwice, twice.c): 4 bytes of Thumb, then 20 of ARM and the address it loads
 export const TWICE = { Twice: 0x08000A80 };
@@ -121,13 +121,13 @@ export function withPeek(rom) {
   return peeked;
 }
 
-// The same cartridge with Linked, in ARM: mov r12, #0x04000000   add r12, r12, #0x120   ldrh r0, [r12]
-// ldr r1, =gFrame   mov r2, #0xFE   add r2, r2, #0xFE00   cmp r0, r2   bne past the next two   mov r0, #1
-// str r0, [r1]   bx lr. The mark, 0xFEFE, is made of two numbers and named only by the cmp.
+// The same cartridge with Linked and Slot, in ARM: Linked reads 0x04000120 and checks 0xFEFE;
+// Slot reads SIOCNT at 0x04000128, shifts (value << 26) >> 30 for the console slot, and writes 2 to gFrame on slot 2.
 export function withLinked(rom) {
-  const linked = Buffer.from(rom), at = LINKED.Linked - CARTRIDGE;
-  if (!linked.subarray(at, at + LINKED_LENGTH + 4).every(byte => byte === linked[at])) throw new Error('Linked has no room in the made-up cartridge.');
+  const linked = Buffer.from(rom), at = LINKED.Linked - CARTRIDGE, slotAt = LINKED.Slot - CARTRIDGE;
+  if (!linked.subarray(at, slotAt + LINKED_LENGTH).every(byte => byte === linked[at])) throw new Error('Linked has no room in the made-up cartridge.');
   [0xE3A0C301, 0xE28CCE12, 0xE1DC00B0, 0xE59F1018, 0xE3A020FE, 0xE2822CFE, 0xE1500002, 0x1A000001, 0xE3A00001, 0xE5810000, 0xE12FFF1E, NAMED.get('gFrame')].forEach((word, i) => linked.writeUInt32LE(word, at + 4 * i));
+  [0xE3A0C301, 0xE28CCE12, 0xE1DC00B8, 0xE59F1018, 0xE1A00D00, 0xE1A00F20, 0xE3500002, 0x1A000001, 0xE3A00002, 0xE5810000, 0xE12FFF1E, NAMED.get('gFrame')].forEach((word, i) => linked.writeUInt32LE(word, slotAt + 4 * i));
   return linked;
 }
 

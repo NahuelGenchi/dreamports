@@ -289,15 +289,17 @@ try {
   check(shifted.by.Picture?.kind === 'same' && shifted.by.Picture.whole === true, `and one that adds 228 to a line of the picture takes that way too, as a call outside the V-blank starts on one: ${shifted.by.Picture?.line ?? shifted.error}`);
   check(shifted.by.Mode?.kind === 'same' && shifted.by.Mode.compared === CALLS, `a twin that reads the display's control through the kit's display registers starts each call from the original's, as the console set it at power-on${shifted.by.Mode?.kind === 'same' ? '' : `: ${shifted.by.Mode?.line ?? shifted.error}`}`);
 
-  console.log('What the link port received, in ARM code:');
-  const link = { isArm: address => address === LINKED.Linked, sizeOf: address => (address === LINKED.Linked ? LINKED_LENGTH : sizeOf(address)) };
+  console.log('What the link port received and SIOCNT, in ARM code:');
+  const link = { isArm: address => address === LINKED.Linked || address === LINKED.Slot, sizeOf: address => (address === LINKED.Linked || address === LINKED.Slot ? LINKED_LENGTH : sizeOf(address)) };
   const linked = await checking(join(HERE, 'link.c'), {}, link);
   check(linked.by.Linked?.kind === 'same' && linked.by.Linked.compared === CALLS && linked.by.Linked.whole === true, `a function that reads what the first console sent is given other values there, the mark its ARM code compares with among them, so every path is taken, and its twin leaves the same memory: ${linked.by.Linked?.line ?? linked.error}`);
+  check(linked.by.Slot?.kind === 'same' && linked.by.Slot.compared === CALLS && linked.by.Slot.whole === true, `and a function that reads SIOCNT (0x04000128) is given other slot values there too, so every path is taken, and its twin leaves the same memory: ${linked.by.Slot?.line ?? linked.error}`);
   const otherMark = join(work, `changed-${++variants}`);
   cpSync(HERE, otherMark, { recursive: true });
-  writeFileSync(join(otherMark, 'link.c'), readFileSync(join(HERE, 'link.c'), 'utf8').replace('== 0xFEFE', '== 0xFEFF'));
+  writeFileSync(join(otherMark, 'link.c'), readFileSync(join(HERE, 'link.c'), 'utf8').replace('== 0xFEFE', '== 0xFEFF').replace('== 2)', '== 3)'));
   const mismarked = await checking(join(otherMark, 'link.c'), {}, link);
   check(mismarked.by.Linked?.kind === 'differs', `and a twin that waits for another mark differs: ${mismarked.by.Linked?.line ?? mismarked.error}`);
+  check(mismarked.by.Slot?.kind === 'differs', `and a twin that checks another SIOCNT slot differs: ${mismarked.by.Slot?.line ?? mismarked.error}`);
 
   console.log('A word read where none starts, in ARM code:');
   const arm = { isArm: address => address === TURN.Turn, sizeOf: address => (address === TURN.Turn ? TURN_LENGTH : sizeOf(address)) };

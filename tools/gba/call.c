@@ -28,7 +28,7 @@
 //                       first). Answers 0.
 //   'c' address span r0 r1 r2 r3 limit onStack [words] changes [address bytes value]
 //                       changes those values, the display's status at 0x04000004 and its line at 0x04000006 among them,
-//                       and what the link port received, 0x04000120 to 0x04000126, for this call only, then calls the
+//                       and the link port registers, 0x04000120 to 0x04000128, for this call only, then calls the
 //                       function at the address, odd for Thumb code, `span`
 //                       bytes long, with its first four arguments in the registers and the rest on the stack, and
 //                       lets it run up to `limit` instructions. Answers:
@@ -149,10 +149,11 @@ static uint8_t undo[IMAGE], before[IMAGE], after[IMAGE];
 // what a call did
 static int watching;
 static uint32_t hardware, leftFor, stackLow, stackHigh;
-// What the link port received from each console, four halfwords the hardware alone writes, so no function can be
-// given them through memory: whether the call read them, which the check then gives other values in later calls
+// What the link port received from each console and its serial control register (SIOCNT at 0x04000128), five
+// halfwords the hardware alone writes, so no function can be given them through memory: whether the call read them,
+// which the check then gives other values in later calls
 #define LINK_AT 0x04000120u
-#define LINK_BYTES 8
+#define LINK_BYTES 10
 static uint32_t linkRead;
 // whether a swi has the call in the BIOS, and the stack of the BIOS's own mode, from where it starts down to the
 // lowest the swi took it
@@ -849,10 +850,12 @@ static void call(void* state) {
 	giveImage(before);
 	core->saveState(core, state);
 	// after the state is kept, so the hardware is the console's own again once the call is over
+	uint16_t sioCntWas = gba->sio.siocnt;
 	for (int i = 0; i < LINK_BYTES / 2; i++) {
 		linkWas[i] = gba->memory.io[((LINK_AT - 0x04000000u) >> 1) + i];
 		if (linkSet[i]) gba->memory.io[((LINK_AT - 0x04000000u) >> 1) + i] = linkGiven[i];
 	}
+	if (linkSet[4]) gba->sio.siocnt = linkGiven[4];
 
 	int thumb = address & 1;
 	ARMSetPrivilegeMode(cpu, MODE_SYSTEM);
@@ -990,6 +993,7 @@ static void call(void* state) {
 	takeImage(after);
 	core->loadState(core, state);
 	for (int i = 0; i < LINK_BYTES / 2; i++) gba->memory.io[((LINK_AT - 0x04000000u) >> 1) + i] = linkWas[i];
+	gba->sio.siocnt = sioCntWas;
 	// the stack is the original's own business
 	for (uint32_t a = stackLow & ~3u; a < stackHigh; a++) {
 		long at = inImage(a);
@@ -1203,7 +1207,10 @@ int main(int argc, char** argv) {
 		} else if (command == 'r') {
 			// the hardware's registers as the console has them now, as the calls start from them: each halfword at its
 			// distance from 0x04000000, as a version that keeps them itself has them (#1527)
-			out(gba->memory.io, sizeof gba->memory.io);
+			uint16_t io[sizeof gba->memory.io / 2];
+			memcpy(io, gba->memory.io, sizeof io);
+			io[0x128 >> 1] = gba->sio.siocnt;
+			out(io, sizeof io);
 			answer();
 		} else if (command == 'm') {
 			takeImage(after);

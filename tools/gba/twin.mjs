@@ -87,8 +87,9 @@ const KIT_NAMES = ['kit_copy', 'kit_copy_size', '__global_base', '__data_end', '
 const REGISTERS = 0x400;
 // the display's status, and its bit that says the display is in the V-blank, and the line count
 const DISPSTAT = 0x04000004, DISPSTAT_VBLANK = 1, VCOUNT = 0x04000006;
-// what the link port received from each of the four consoles, a halfword each, which the hardware alone writes
-const LINK = 0x04000120, LINKED = 4;
+// what the link port received from each of the four consoles and SIOCNT at 0x04000128, a halfword each, which the
+// hardware alone writes
+const LINK = 0x04000120, LINKED = 5;
 // whether some code keeps a word beside it, where words start
 const holdsWord = (bytes, word) => {
   for (let at = 0; at + 4 <= bytes.length; at += 4) if (bytes.readUInt32LE(at) === word) return true;
