@@ -30,7 +30,14 @@ typedef enum dp_settings_action {
   DP_SETTINGS_ACT_SCALE_TOGGLE = 6,
   DP_SETTINGS_ACT_CONTROLS = 7,
   DP_SETTINGS_ACT_EXPORT = 8,
-  DP_SETTINGS_ACT_IMPORT = 9
+  DP_SETTINGS_ACT_IMPORT = 9,
+  DP_SETTINGS_ACT_SYNC_TOGGLE = 10,
+  DP_SETTINGS_ACT_SERVER_RESET = 11,
+  DP_SETTINGS_ACT_SIGN_IN_BROWSER = 12,
+  DP_SETTINGS_ACT_SIGN_IN_CODE = 13,
+  DP_SETTINGS_ACT_SYNC_NOW = 14,
+  DP_SETTINGS_ACT_SIGN_OUT = 15,
+  DP_SETTINGS_ACT_FLOW_CANCEL = 16
 } dp_settings_action;
 
 typedef struct dp_settings_view {
@@ -40,11 +47,20 @@ typedef struct dp_settings_view {
   uint32_t save_count;
   uint32_t achievement_count;
   int drag_hover;
+  int sync_enabled;
+  int signed_in;
+  const char *server_url;
+  const char *player_name;
+  int flow_kind;
+  const char *flow_code;
+  const char *flow_url;
 } dp_settings_view;
 
 typedef struct dp_settings_ui {
   uint32_t pixels[DP_SETTINGS_UI_WIDTH * DP_SETTINGS_UI_HEIGHT];
   int focus;
+  int scroll_top;
+  int flow_active;
   int prev_mouse_x;
   int prev_mouse_y;
   char note[256];

@@ -152,6 +152,12 @@ const char *dp_host_dialog_path(const dp_host *host, int index);
 /** Clears completed file dialog results after handling them. */
 void dp_host_clear_dialog(dp_host *host);
 
+/**
+ * Opens `url` in the user's default browser (suppressed cleanly in headless mode,
+ * returning 0 immediately without opening a browser). Returns 1 if launched.
+ */
+int dp_host_open_url(dp_host *host, const char *url);
+
 /** Monotonic clock in nanoseconds. */
 uint64_t dp_host_now_ns(void);
 

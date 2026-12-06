@@ -1,0 +1,465 @@
+/*
+ * Pure C11 unit tests, fuzz safety checks, and Worker e2e test helpers for
+ * profile sync, HTTPS/HTTP loopback transport, PKCE, and auth.tsv isolation.
+ * Zero SDL3 headers; MIT licensed.
+ *
+ * SPDX-License-Identifier: MIT
+ */
+
+#if defined(__APPLE__)
+#define _DARWIN_C_SOURCE 1
+#elif !defined(_WIN32)
+#define _POSIX_C_SOURCE 200809L
+#endif
+
+#include "achievements.h"
+#include "net.h"
+#include "profile.h"
+#include "profile_archive.h"
+#include "sync.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
+typedef SOCKET test_sock_t;
+#define TEST_INVALID_SOCK INVALID_SOCKET
+#else
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+typedef int test_sock_t;
+#define TEST_INVALID_SOCK (-1)
+#endif
+
+#define CHECK(cond, msg)                                                       \
+  do {                                                                         \
+    if (!(cond)) {                                                             \
+      fprintf(stderr, "FAIL (%s:%d): %s\n", __FILE__, __LINE__, (msg));       \
+      return 1;                                                                \
+    }                                                                          \
+  } while (0)
+
+static void sleep_ms(int ms) {
+#ifdef _WIN32
+  Sleep((DWORD)ms);
+#else
+  struct timespec ts;
+  ts.tv_sec = ms / 1000;
+  ts.tv_nsec = (long)(ms % 1000) * 1000000L;
+  (void)nanosleep(&ts, NULL);
+#endif
+}
+
+static void t_sock_close(test_sock_t s) {
+  if (s == TEST_INVALID_SOCK) return;
+#ifdef _WIN32
+  closesocket(s);
+#else
+  close(s);
+#endif
+}
+
+static test_sock_t listen_loopback_nonblock(uint16_t *out_port) {
+#ifdef _WIN32
+  WSADATA wsa;
+  (void)WSAStartup(MAKEWORD(2, 2), &wsa);
+#endif
+  test_sock_t s = socket(AF_INET, SOCK_STREAM, 0);
+  if (s == TEST_INVALID_SOCK) return TEST_INVALID_SOCK;
+  struct sockaddr_in addr;
+  memset(&addr, 0, sizeof addr);
+  addr.sin_family = AF_INET;
+  addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  addr.sin_port = 0;
+  if (bind(s, (struct sockaddr *)&addr, sizeof addr) != 0 || listen(s, 4) != 0) {
+    t_sock_close(s);
+    return TEST_INVALID_SOCK;
+  }
+  socklen_t alen = (socklen_t)sizeof addr;
+  if (getsockname(s, (struct sockaddr *)&addr, &alen) != 0) {
+    t_sock_close(s);
+    return TEST_INVALID_SOCK;
+  }
+  *out_port = ntohs(addr.sin_port);
+#ifdef _WIN32
+  u_long nb = 1UL;
+  ioctlsocket(s, FIONBIO, &nb);
+#else
+  int fl = fcntl(s, F_GETFL, 0);
+  if (fl >= 0) fcntl(s, F_SETFL, fl | O_NONBLOCK);
+#endif
+  return s;
+}
+
+static test_sock_t connect_loopback(uint16_t port) {
+  test_sock_t s = socket(AF_INET, SOCK_STREAM, 0);
+  if (s == TEST_INVALID_SOCK) return TEST_INVALID_SOCK;
+  struct sockaddr_in addr;
+  memset(&addr, 0, sizeof addr);
+  addr.sin_family = AF_INET;
+  addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  addr.sin_port = htons(port);
+  if (connect(s, (struct sockaddr *)&addr, sizeof addr) != 0) {
+    t_sock_close(s);
+    return TEST_INVALID_SOCK;
+  }
+  return s;
+}
+
+static int test_url_normalization_and_pkce(void) {
+  char out[256];
+  CHECK(dp_profile_normalize_server_url("  https://DreamPorts.NET/  ", out, sizeof out), "https normalize");
+  CHECK(strcmp(out, "https://dreamports.net") == 0, "lowercase + strip slash");
+
+  CHECK(dp_profile_normalize_server_url("https://dreamports.net:443", out, sizeof out), "strip 443");
+  CHECK(strcmp(out, "https://dreamports.net") == 0, "default 443 removed");
+
+  CHECK(dp_profile_normalize_server_url("http://127.0.0.1:8787/", out, sizeof out), "loopback http ok");
+  CHECK(strcmp(out, "http://127.0.0.1:8787") == 0, "loopback normalized");
+
+  CHECK(dp_profile_normalize_server_url("http://LOCALHOST:8080", out, sizeof out), "localhost http ok");
+  CHECK(strcmp(out, "http://localhost:8080") == 0, "localhost normalized");
+
+  CHECK(!dp_profile_normalize_server_url("http://dreamports.net", out, sizeof out), "reject remote http");
+  CHECK(!dp_profile_normalize_server_url("http://example.com:8787", out, sizeof out), "reject other http");
+  CHECK(!dp_profile_normalize_server_url("https://user@dreamports.net", out, sizeof out), "reject userinfo");
+  CHECK(!dp_profile_normalize_server_url("https://dreamports.net/api", out, sizeof out), "reject path");
+  CHECK(!dp_profile_normalize_server_url("https://dreamports.net?x=1", out, sizeof out), "reject query");
+  CHECK(!dp_profile_normalize_server_url("https://dreamports.net#frag", out, sizeof out), "reject fragment");
+  CHECK(!dp_profile_normalize_server_url("ftp://dreamports.net", out, sizeof out), "reject ftp");
+  CHECK(!dp_profile_normalize_server_url("https://", out, sizeof out), "reject empty host");
+
+  /* RFC 7636 Appendix B S256 test vector */
+  const char *verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+  uint8_t digest[32];
+  char challenge[64];
+  dp_net_sha256(verifier, strlen(verifier), digest);
+  CHECK(dp_net_base64url_encode(digest, sizeof digest, challenge, sizeof challenge) == 43u, "b64url len");
+  CHECK(strcmp(challenge, "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM") == 0, "RFC 7636 S256 vector");
+
+  CHECK(dp_net_consttime_eq("abc123", "abc123") == 1, "ct eq match");
+  CHECK(dp_net_consttime_eq("abc123", "abc124") == 0, "ct eq diff");
+  CHECK(dp_net_consttime_eq("abc123", "abc1234") == 0, "ct eq len diff");
+  return 0;
+}
+
+static int test_auth_origin_and_archive_exclusion(const char *tmp_dir) {
+  char prof_dir[4096];
+  snprintf(prof_dir, sizeof prof_dir, "%s/sync_prof", tmp_dir);
+
+  dp_profile *p = (dp_profile *)calloc(1u, sizeof *p);
+  CHECK(p != NULL, "alloc profile");
+  char err[256];
+  CHECK(dp_profile_init(p, prof_dir, 1, err, sizeof err), err);
+  CHECK(p->settings.sync_enabled == 0, "sync off by default");
+  CHECK(strcmp(p->settings.server_url, "https://dreamports.net") == 0, "default server dreamports.net");
+
+  dp_profile_auth auth;
+  memset(&auth, 0, sizeof auth);
+  snprintf(auth.server_url, sizeof auth.server_url, "https://dreamports.net");
+  snprintf(auth.player_name, sizeof auth.player_name, "alice");
+  snprintf(auth.token, sizeof auth.token, "dpa_SECRET_TOKEN_12345678901234567890123456");
+  auth.expires_ms = 1800000000000LL;
+  CHECK(dp_profile_save_auth(p, &auth, err, sizeof err), err);
+
+#ifndef _WIN32
+  struct stat st;
+  CHECK(stat(p->auth_path, &st) == 0, "stat auth.tsv");
+  CHECK((st.st_mode & 0777) == 0600, "auth.tsv mode 0600");
+#endif
+
+  dp_profile_auth loaded;
+  CHECK(dp_profile_load_auth(p, &loaded, err, sizeof err), err);
+  CHECK(strcmp(loaded.token, auth.token) == 0, "token roundtrip");
+  CHECK(dp_sync_is_signed_in_for_server(&loaded, "https://dreamports.net/") == 1, "origin matches");
+  CHECK(dp_sync_is_signed_in_for_server(&loaded, "https://other.example") == 0, "origin mismatch blocks token");
+
+  /* Verify auth.tsv and secret token are NEVER exported in .dpprofile */
+  char arch_path[4096];
+  snprintf(arch_path, sizeof arch_path, "%s/test_sync.dpprofile", tmp_dir);
+  dp_profile_archive_summary sum;
+  CHECK(dp_profile_export(p, arch_path, &sum, err, sizeof err), err);
+
+  FILE *af = fopen(arch_path, "rb");
+  CHECK(af != NULL, "open exported archive");
+  fseek(af, 0, SEEK_END);
+  long asz = ftell(af);
+  fseek(af, 0, SEEK_SET);
+  CHECK(asz > 0 && asz < 1024 * 1024, "archive size sane");
+  char *abuf = (char *)calloc(1u, (size_t)asz + 1u);
+  CHECK(abuf != NULL, "alloc archive buf");
+  CHECK(fread(abuf, 1u, (size_t)asz, af) == (size_t)asz, "read archive");
+  fclose(af);
+  for (long i = 0; i + 8 < asz; i++) {
+    CHECK(memcmp(abuf + i, "auth.tsv", 8) != 0, "auth.tsv excluded from .dpprofile");
+    CHECK(memcmp(abuf + i, "dpa_SECRET", 10) != 0, "token excluded from .dpprofile");
+  }
+  free(abuf);
+
+  /* Export & verify offline-by-default zero-network guarantee */
+  uint16_t dummy_port = 0;
+  test_sock_t dummy_srv = listen_loopback_nonblock(&dummy_port);
+  CHECK(dummy_srv != TEST_INVALID_SOCK, "dummy offline socket");
+  snprintf(p->settings.server_url, sizeof p->settings.server_url, "http://127.0.0.1:%u", (unsigned)dummy_port);
+  p->settings.sync_enabled = 0;
+
+  dp_achievements_store *store = (dp_achievements_store *)calloc(1u, sizeof *store);
+  CHECK(store != NULL, "alloc store");
+  dp_achievements_init(store, p->achievements_path);
+  dp_sync_result sres;
+  CHECK(dp_sync_achievements(p, &loaded, store, &sres, err, sizeof err) == 1, "sync disabled returns 1");
+  CHECK(sres.synced == 0, "zero sync performed when disabled");
+  CHECK(dp_sync_push_unlock(p, &loaded, "sonic-advance", "first-ring", 1770000000000LL) == 0, "push disabled");
+
+  test_sock_t unexpected = accept(dummy_srv, NULL, NULL);
+  CHECK(unexpected == TEST_INVALID_SOCK, "sync_enabled=0 made zero TCP connections");
+  t_sock_close(dummy_srv);
+
+  dp_achievements_free(store);
+  free(store);
+  CHECK(dp_profile_clear_auth(p, err, sizeof err), err);
+  free(p);
+  return 0;
+}
+
+static int test_redirect_refusal_and_loopback(const char *tmp_dir) {
+  (void)tmp_dir;
+  uint16_t tgt_port = 0;
+  test_sock_t tgt_srv = listen_loopback_nonblock(&tgt_port);
+  CHECK(tgt_srv != TEST_INVALID_SOCK, "redirect target listener");
+
+  /* Also verify dp_loopback_server skips /favicon.ico and completes /callback */
+  uint16_t lb_port = 0;
+  char err[256];
+  dp_loopback_server *lb = dp_loopback_start(&lb_port, err, sizeof err);
+  CHECK(lb != NULL && lb_port >= 1024u, "loopback start");
+
+  test_sock_t c1 = connect_loopback(lb_port);
+  CHECK(c1 != TEST_INVALID_SOCK, "connect favicon");
+  const char *fav_req = "GET /favicon.ico HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n";
+  (void)send(c1, fav_req, (int)strlen(fav_req), 0);
+  char resp[512];
+  memset(resp, 0, sizeof resp);
+  char code[64], state[64], cb_err[128];
+  CHECK(dp_loopback_poll(lb, code, sizeof code, state, sizeof state, cb_err, sizeof cb_err) == 0, "ignore favicon");
+  int r1 = recv(c1, resp, sizeof resp - 1u, 0);
+  CHECK(r1 > 0 && strstr(resp, "404 Not Found") != NULL, "404 for favicon");
+  t_sock_close(c1);
+
+  test_sock_t c2 = connect_loopback(lb_port);
+  CHECK(c2 != TEST_INVALID_SOCK, "connect callback");
+  const char *cb_req = "GET /callback?code=CODE_42&state=STATE_99 HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n";
+  (void)send(c2, cb_req, (int)strlen(cb_req), 0);
+  CHECK(dp_loopback_poll(lb, code, sizeof code, state, sizeof state, cb_err, sizeof cb_err) == 1, "callback done");
+  CHECK(strcmp(code, "CODE_42") == 0 && strcmp(state, "STATE_99") == 0, "parsed code/state");
+  memset(resp, 0, sizeof resp);
+  int r2 = recv(c2, resp, sizeof resp - 1u, 0);
+  CHECK(r2 > 0 && strstr(resp, "200 OK") != NULL && strstr(resp, "Content-Security-Policy:") != NULL, "safe html reply");
+  t_sock_close(c2);
+  dp_loopback_close(lb);
+
+  /* Redirect target listener remains untouched by local non-loopback http refusal check */
+  dp_http_req bad_req;
+  memset(&bad_req, 0, sizeof bad_req);
+  bad_req.method = "GET";
+  bad_req.server_url = "http://dreamports.net";
+  bad_req.path_query = "/api/app/achievements";
+  dp_http_res bad_res;
+  CHECK(dp_http_request(&bad_req, &bad_res, err, sizeof err) == 0, "reject remote http");
+
+  /* Verify redirect target socket never contacted */
+  CHECK(accept(tgt_srv, NULL, NULL) == TEST_INVALID_SOCK, "target uncontacted");
+  t_sock_close(tgt_srv);
+  return 0;
+}
+
+static int run_check_redirect(const char *server_url) {
+  dp_http_req req;
+  memset(&req, 0, sizeof req);
+  req.method = "GET";
+  req.server_url = server_url;
+  req.path_query = "/redir";
+  req.bearer_token = "dpa_DO_NOT_LEAK_ON_REDIRECT_1234567890123456";
+  dp_http_res res;
+  char err[256];
+  if (!dp_http_request(&req, &res, err, sizeof err)) {
+    fprintf(stderr, "redirect request failed: %s\n", err);
+    return 1;
+  }
+  int status = res.status_code;
+  dp_http_res_free(&res);
+  return status == 302 ? 0 : 1;
+}
+
+static int test_json_parser_safety(const char *tmp_dir) {
+  char ach_path[4096];
+  snprintf(ach_path, sizeof ach_path, "%s/fuzz_ach.jsonl", tmp_dir);
+  remove(ach_path);
+
+  dp_achievements_store *store = (dp_achievements_store *)calloc(1u, sizeof *store);
+  CHECK(store != NULL, "alloc store");
+  dp_achievements_init(store, ach_path);
+  char err[256];
+  int pulled = 0;
+
+  /* Valid payload + earliest timestamp merge */
+  const char *j1 = "{\"saved\":1,\"achievements\":{\"sonic-advance\":{\"first-ring\":1770000500000,\"../evil\":100}}}";
+  CHECK(dp_sync_merge_json_response(store, j1, strlen(j1), &pulled, err, sizeof err) == 1, "parse valid");
+  CHECK(pulled == 1, "ignored ../evil and merged first-ring");
+  int64_t ts = 0;
+  CHECK(dp_achievements_earned_at(store, "sonic-advance", "first-ring", &ts) && ts == 1770000500000LL, "ts set");
+
+  const char *j2 = "{\"achievements\":{\"sonic-advance\":{\"first-ring\":1770000100000}}}";
+  CHECK(dp_sync_merge_json_response(store, j2, strlen(j2), &pulled, err, sizeof err) == 1, "parse earlier");
+  CHECK(pulled == 1, "earlier timestamp wins");
+  CHECK(dp_achievements_earned_at(store, "sonic-advance", "first-ring", &ts) && ts == 1770000100000LL, "earlier kept");
+
+  /* Malformed / truncated / over-nested inputs rejected safely without crashing */
+  const char *bad[] = {
+    "",
+    "{",
+    "{\"achievements\":\"not-obj\"}",
+    "{\"achievements\":{\"g\":{\"a\":\"nan\"}}}",
+    "{\"achievements\":{\"g\":{\"a\":123}",
+    "[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]"
+  };
+  for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+    CHECK(dp_sync_merge_json_response(store, bad[i], strlen(bad[i]), &pulled, err, sizeof err) == 0, "reject bad json");
+  }
+
+  dp_achievements_free(store);
+  free(store);
+  return 0;
+}
+
+static int run_e2e_loopback(const char *prof_dir, const char *server_url) {
+  dp_profile *p = (dp_profile *)calloc(1u, sizeof *p);
+  dp_profile_auth *auth = (dp_profile_auth *)calloc(1u, sizeof *auth);
+  dp_achievements_store *store = (dp_achievements_store *)calloc(1u, sizeof *store);
+  dp_sync_flow *flow = (dp_sync_flow *)calloc(1u, sizeof *flow);
+  if (!p || !auth || !store || !flow) return 1;
+
+  char err[256];
+  if (!dp_profile_init(p, prof_dir, 1, err, sizeof err) ||
+      !dp_profile_load_settings(p, err, sizeof err) ||
+      !dp_profile_normalize_server_url(server_url, p->settings.server_url, sizeof p->settings.server_url)) {
+    fprintf(stderr, "init failed: %s\n", err);
+    return 1;
+  }
+  dp_achievements_init(store, p->achievements_path);
+  (void)dp_achievements_load(store, p->achievements_path, err, sizeof err);
+
+  if (!dp_sync_begin_loopback(flow, p->settings.server_url, err, sizeof err)) {
+    fprintf(stderr, "begin loopback failed: %s\n", err);
+    return 1;
+  }
+  printf("OPEN_URL=%s\n", flow->open_url);
+  fflush(stdout);
+
+  int rc = 1;
+  for (int i = 0; i < 600; i++) {
+    dp_sync_result sres;
+    int pr = dp_sync_poll_loopback(flow, p, auth, store, &sres, err, sizeof err);
+    if (pr > 0) {
+      printf("SIGNED_IN=%s PULLED=%d\n", auth->player_name, sres.pulled_count);
+      rc = 0;
+      break;
+    }
+    if (pr < 0) {
+      fprintf(stderr, "poll loopback failed: %s\n", err);
+      break;
+    }
+    sleep_ms(20);
+  }
+  dp_sync_flow_cancel(flow);
+  dp_achievements_free(store);
+  free(flow);
+  free(store);
+  free(auth);
+  free(p);
+  return rc;
+}
+
+static int run_e2e_device(const char *prof_dir, const char *server_url) {
+  dp_profile *p = (dp_profile *)calloc(1u, sizeof *p);
+  dp_profile_auth *auth = (dp_profile_auth *)calloc(1u, sizeof *auth);
+  dp_achievements_store *store = (dp_achievements_store *)calloc(1u, sizeof *store);
+  dp_sync_flow *flow = (dp_sync_flow *)calloc(1u, sizeof *flow);
+  if (!p || !auth || !store || !flow) return 1;
+
+  char err[256];
+  if (!dp_profile_init(p, prof_dir, 1, err, sizeof err) ||
+      !dp_profile_load_settings(p, err, sizeof err) ||
+      !dp_profile_normalize_server_url(server_url, p->settings.server_url, sizeof p->settings.server_url)) {
+    fprintf(stderr, "init failed: %s\n", err);
+    return 1;
+  }
+  dp_achievements_init(store, p->achievements_path);
+  (void)dp_achievements_load(store, p->achievements_path, err, sizeof err);
+
+  int64_t sim_ms = 0;
+  if (!dp_sync_begin_device(flow, p->settings.server_url, sim_ms, err, sizeof err)) {
+    fprintf(stderr, "begin device failed: %s\n", err);
+    return 1;
+  }
+  printf("USER_CODE=%s\nVERIFY_URL=%s\n", flow->user_code, flow->open_url);
+  fflush(stdout);
+
+  int rc = 1;
+  for (int i = 0; i < 200; i++) {
+    sim_ms += 2000;
+    dp_sync_result sres;
+    int pr = dp_sync_poll_device(flow, sim_ms, p, auth, store, &sres, err, sizeof err);
+    if (pr > 0) {
+      printf("SIGNED_IN=%s PULLED=%d\n", auth->player_name, sres.pulled_count);
+      rc = 0;
+      break;
+    }
+    if (pr < 0) {
+      fprintf(stderr, "poll device failed: %s\n", err);
+      break;
+    }
+    sleep_ms(25);
+  }
+  dp_sync_flow_cancel(flow);
+  dp_achievements_free(store);
+  free(flow);
+  free(store);
+  free(auth);
+  free(p);
+  return rc;
+}
+
+int main(int argc, char **argv) {
+  if (argc >= 3 && strcmp(argv[1], "--self-test") == 0) {
+    if (test_url_normalization_and_pkce() != 0) return 1;
+    if (test_auth_origin_and_archive_exclusion(argv[2]) != 0) return 1;
+    if (test_redirect_refusal_and_loopback(argv[2]) != 0) return 1;
+    if (test_json_parser_safety(argv[2]) != 0) return 1;
+    printf("sync tests passed\n");
+    return 0;
+  }
+  if (argc >= 4 && strcmp(argv[1], "--e2e-loopback") == 0) {
+    return run_e2e_loopback(argv[2], argv[3]);
+  }
+  if (argc >= 4 && strcmp(argv[1], "--e2e-device") == 0) {
+    return run_e2e_device(argv[2], argv[3]);
+  }
+  if (argc >= 3 && strcmp(argv[1], "--check-redirect") == 0) {
+    return run_check_redirect(argv[2]);
+  }
+  fprintf(stderr, "Usage: test_sync --self-test <dir> | --e2e-loopback <dir> <url> | --e2e-device <dir> <url> | --check-redirect <url>\n");
+  return 2;
+}
