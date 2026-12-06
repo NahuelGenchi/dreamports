@@ -5,9 +5,9 @@
 @ number of the quotient's bits, one with nothing to find and one of a negative number, then a loop that waits for nothing, long
 @ enough for the test to leave a frame of it untimed. After it come the interrupts: a handler of the program's own,
 @ which the BIOS reaches through ARM instructions the test puts in the cartridge (../clock.mjs), as a dispatcher; the
-@ V-blank's interrupt taken out of the BIOS's VBlankIntrWait; timer 1's every 4,096 cycles, taken in the middle of a
-@ loop of multiplies and stores, out of another VBlankIntrWait and out of an IntrWait for it; and both, with every
-@ line's H-blank's and line 100's, for as long as the last loop goes on.
+@ V-blank's interrupt taken out of the BIOS's VBlankIntrWait; repeating H-blank DMA 0 and V-blank DMA 2 started;
+@ timer 1's every 4,096 cycles, taken in the middle of a loop of multiplies and stores, out of another VBlankIntrWait
+@ and out of an IntrWait for it; and both, with every line's H-blank's and line 100's, for as long as the last loop goes on.
 	.text
 	.code 16
 	.thumb_func
@@ -95,6 +95,20 @@ main:
 	mov r1, #1
 	strh r1, [r0]
 	swi 5
+	ldr r0, .Ldma0
+	ldr r1, .Lsamples
+	str r1, [r0]
+	ldr r1, .Lbg0hofs
+	str r1, [r0, #4]
+	ldr r1, .Ldma0_control
+	str r1, [r0, #8]
+	ldr r0, .Ldma2
+	ldr r1, .Lfilled
+	str r1, [r0]
+	ldr r1, .Ldma2_dest
+	str r1, [r0, #4]
+	ldr r1, .Ldma2_control
+	str r1, [r0, #8]
 	ldr r0, .Ltimer1
 	ldr r1, .Ltimer1_value
 	str r1, [r0]
@@ -171,3 +185,9 @@ interrupt:
 .Lcopy_words: .word 0x04002000
 .Lhalfwords_copy: .word 0x02038000
 .Lcopy_halfwords: .word 0x00002000
+.Ldma0: .word 0x040000B0
+.Lbg0hofs: .word 0x04000010
+.Ldma0_control: .word 0xA2600002
+.Ldma2: .word 0x040000C8
+.Ldma2_dest: .word 0x02030000
+.Ldma2_control: .word 0x97600010
