@@ -28,6 +28,20 @@ const DAY = 86_400_000;
 const SESSION_DAYS = 365;
 const NEWCOMER_MS = 30 * 60_000;
 const FLIGHT_MS = 10 * 60_000;
+const APP_TOKEN_PREFIX = 'dpa_';
+const APP_TOKEN_MAX = 20;
+const APP_LABEL_MAX = 60;
+const APP_LOOPBACK_MS = 60_000;
+const APP_DEVICE_MS = 10 * 60_000;
+const APP_DEVICE_POLL_S = 5;
+const APP_CODE_PATTERN = /^[A-Za-z0-9_-]{43}$/;
+const APP_TOKEN_PATTERN = /^dpa_[A-Za-z0-9_-]{43}$/;
+const APP_ID_PATTERN = /^[A-Za-z0-9_-]{16,32}$/;
+const PKCE_STATE_PATTERN = /^[A-Za-z0-9_-]{16,64}$/;
+const PKCE_CHALLENGE_PATTERN = /^[A-Za-z0-9_-]{43}$/;
+const PKCE_VERIFIER_PATTERN = /^[A-Za-z0-9._~-]{43,128}$/;
+const DEVICE_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const DEVICE_USER_CODE_PATTERN = /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{8}$/;
 // a game can't have kept an achievement before this, or after now
 const FIRST_DAY = Date.UTC(2026, 0, 1);
 const MOST_PER_GAME = 500;
@@ -185,6 +199,35 @@ const SCHEMA = [
     earned INTEGER NOT NULL,
     PRIMARY KEY (player, game, id)
   ) WITHOUT ROWID`,
+  // an app sign-in token: kept by the SHA-256 of its bearer value, scoped to achievements only
+  `CREATE TABLE IF NOT EXISTS app_tokens (
+    id TEXT PRIMARY KEY,
+    hash TEXT NOT NULL UNIQUE,
+    player TEXT NOT NULL REFERENCES players (id) ON DELETE CASCADE,
+    label TEXT NOT NULL,
+    created INTEGER NOT NULL,
+    used INTEGER,
+    expires INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS app_tokens_player ON app_tokens (player)`,
+  `CREATE INDEX IF NOT EXISTS app_tokens_expires ON app_tokens (expires)`,
+  // short-lived sign-in grants for browser loopback PKCE codes and browserless device codes
+  `CREATE TABLE IF NOT EXISTS app_grants (
+    hash TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    user_code_hash TEXT,
+    player TEXT REFERENCES players (id) ON DELETE CASCADE,
+    label TEXT NOT NULL,
+    challenge TEXT,
+    state TEXT,
+    port INTEGER,
+    status TEXT NOT NULL,
+    created INTEGER NOT NULL,
+    expires INTEGER NOT NULL,
+    polled INTEGER NOT NULL DEFAULT 0
+  )`,
+  `CREATE INDEX IF NOT EXISTS app_grants_user_code ON app_grants (user_code_hash)`,
+  `CREATE INDEX IF NOT EXISTS app_grants_expires ON app_grants (expires)`,
   // a player's report: the presses of their visit, packed, and the reason they chose. The sender is the SHA-256 of
   // their address with the day and a secret, so no address is kept and one sender can't be followed past a day; the
   // hash is of what was sent, so the same report twice is kept once
@@ -244,6 +287,118 @@ async function signedIn(db: D1Database, request: Request): Promise<Player | null
     .first<Player>();
 }
 
+interface AppSession {
+  id: string;
+  player: string;
+  name: string;
+  label: string;
+}
+
+// an app bearer token: valid only for achievement sync and signing that app out
+async function signedInApp(db: D1Database, request: Request): Promise<AppSession | null> {
+  const header = request.headers.get('Authorization') ?? '';
+  const match = /^Bearer\s+(\S+)$/.exec(header.trim());
+  if (!match || !APP_TOKEN_PATTERN.test(match[1])) return null;
+  const now = Date.now();
+  const row = await db
+    .prepare(
+      'SELECT t.id, t.player, t.label, p.name FROM app_tokens t JOIN players p ON p.id = t.player WHERE t.hash = ? AND t.expires > ?',
+    )
+    .bind(await hashOf(match[1]), now)
+    .first<AppSession>();
+  if (!row) return null;
+  await db.prepare('UPDATE app_tokens SET used = ? WHERE id = ?').bind(now, row.id).run();
+  return row;
+}
+
+function cleanAppLabel(raw: unknown): string {
+  if (typeof raw !== 'string') return 'Dreamports app';
+  const cleaned = raw.replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, APP_LABEL_MAX);
+  return cleaned || 'Dreamports app';
+}
+
+function validLoopbackPort(port: unknown): number | null {
+  if (typeof port !== 'number' || !Number.isInteger(port) || port < 1024 || port > 65535) return null;
+  return port;
+}
+
+function normalizeUserCode(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const clean = raw.replace(/[\s-]+/g, '').toUpperCase();
+  return DEVICE_USER_CODE_PATTERN.test(clean) ? clean : null;
+}
+
+function generateUserCode(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(8));
+  let code = '';
+  for (let i = 0; i < 8; i++) code += DEVICE_CODE_ALPHABET[bytes[i] & 31];
+  return code;
+}
+
+async function ensureAppTokenRoom(db: D1Database, playerId: string, now: number) {
+  await db.batch([
+    db.prepare('DELETE FROM app_tokens WHERE expires <= ?').bind(now),
+    db.prepare('DELETE FROM app_grants WHERE expires <= ?').bind(now),
+  ]);
+  const count = await db.prepare('SELECT COUNT(*) AS n FROM app_tokens WHERE player = ? AND expires > ?').bind(playerId, now).first<number>('n');
+  if ((count ?? 0) >= APP_TOKEN_MAX) {
+    throw new Problem(400, `You already have ${APP_TOKEN_MAX} signed-in apps. Take one away on your profile first.`);
+  }
+}
+
+async function mintAppToken(db: D1Database, playerId: string, label: string, now: number) {
+  await ensureAppTokenRoom(db, playerId, now);
+  const token = `${APP_TOKEN_PREFIX}${random(32)}`;
+  const id = random(12);
+  const expires = now + SESSION_DAYS * DAY;
+  await db
+    .prepare('INSERT INTO app_tokens (id, hash, player, label, created, used, expires) VALUES (?, ?, ?, ?, ?, NULL, ?)')
+    .bind(id, await hashOf(token), playerId, label, now, expires)
+    .run();
+  return { id, token, expires };
+}
+
+async function saveAchievementsForGame(
+  db: D1Database,
+  env: Env,
+  url: URL,
+  playerId: string,
+  game: string,
+  given: unknown,
+): Promise<{ saved: number; earned: Record<string, number> }> {
+  const known = GAME_PATTERN.test(game) ? await knownAchievementsOf(env, url, game) : null;
+  if (!known) throw new Problem(400, 'That game doesn’t keep achievements here.');
+  if (!given || typeof given !== 'object' || Array.isArray(given)) throw new Problem(400, 'No achievements were sent.');
+  const entries = Object.entries(given);
+  if (entries.length > MOST_PER_GAME) throw new Problem(400, 'That’s more achievements than the game has.');
+  const now = Date.now();
+  const earned: Record<string, number> = Object.create(null);
+  for (const [id, at] of entries) {
+    if (!ACHIEVEMENT_PATTERN.test(id) || !known.has(id)) continue;
+    earned[id] = typeof at === 'number' && at >= FIRST_DAY && at <= now ? Math.floor(at) : now;
+  }
+  const onProfile = async () => (await earnedBy(db, playerId))[game] ?? {};
+  if (!Object.keys(earned).length) return { saved: 0, earned: await onProfile() };
+  const sent = JSON.stringify(earned);
+  const total = await db
+    .prepare(
+      `SELECT (SELECT COUNT(*) FROM achievements WHERE player = ?1 AND game = ?2)
+            + (SELECT COUNT(*) FROM json_each(?3) WHERE key NOT IN (SELECT id FROM achievements WHERE player = ?1 AND game = ?2)) AS n`,
+    )
+    .bind(playerId, game, sent)
+    .first<number>('n');
+  if ((total ?? 0) > MOST_PER_GAME) throw new Problem(400, 'That’s more achievements than the game has.');
+  const result = await db
+    .prepare(
+      `INSERT INTO achievements (player, game, id, earned)
+       SELECT ?, ?, key, value FROM json_each(?) WHERE true
+       ON CONFLICT (player, game, id) DO UPDATE SET earned = excluded.earned WHERE excluded.earned < achievements.earned`,
+    )
+    .bind(playerId, game, sent)
+    .run();
+  return { saved: result.meta.changes ?? 0, earned: await onProfile() };
+}
+
 // a new session: the statements that keep it, and the cookie that carries it. Signing in again ends
 // the session this browser had.
 async function newSession(db: D1Database, request: Request, player: string) {
@@ -286,12 +441,25 @@ async function earnedBy(db: D1Database, player: string) {
 
 // the signed-in player's own profile
 async function profile(db: D1Database, player: Player) {
-  const { results } = await db.prepare('SELECT way FROM ways WHERE player = ? ORDER BY created').bind(player.id).all<{ way: Way }>();
+  const now = Date.now();
+  const [ways, apps] = await db.batch<Record<string, unknown>>([
+    db.prepare('SELECT way FROM ways WHERE player = ? ORDER BY created').bind(player.id),
+    db
+      .prepare('SELECT id, label, created, used, expires FROM app_tokens WHERE player = ? AND expires > ? ORDER BY created')
+      .bind(player.id, now),
+  ]);
   return {
     name: player.name,
     public: !!player.public,
     since: player.created,
-    ways: results.map((row) => row.way),
+    ways: ways.results.map((row) => row.way as Way),
+    apps: apps.results.map((row) => ({
+      id: row.id as string,
+      label: row.label as string,
+      created: row.created as number,
+      used: (row.used as number | null) ?? null,
+      expires: row.expires as number,
+    })),
     achievements: await earnedBy(db, player.id),
   };
 }
@@ -422,12 +590,26 @@ async function oauth(request: Request, env: Env, url: URL): Promise<Response> {
 
 // ---------- The API ----------
 
+const APP_CLIENT_ROUTES = new Set([
+  '/api/app/token',
+  '/api/app/device/start',
+  '/api/app/device/poll',
+  '/api/app/achievements',
+  '/api/app/sign-out',
+]);
+
 async function api(request: Request, env: Env, url: URL): Promise<Response> {
   const db = env.DB;
   if (!db) return json({ error: 'Profiles aren’t available on this copy of the site.' }, 503);
-  // only the site's own pages can change anything; the cookies' SameSite=Lax already keeps other
-  // sites' forms out
-  if (request.method !== 'GET' && request.method !== 'HEAD' && request.headers.get('Origin') !== url.origin) {
+  const origin = request.headers.get('Origin');
+  if (APP_CLIENT_ROUTES.has(url.pathname)) {
+    // desktop/handheld app requests carry no Origin header; reject cross-site browser origins
+    if ((origin !== null && origin !== url.origin) || request.headers.get('Sec-Fetch-Site') === 'cross-site') {
+      return json({ error: 'That came from another site.' }, 403);
+    }
+  } else if (request.method !== 'GET' && request.method !== 'HEAD' && origin !== url.origin) {
+    // only the site's own pages can change anything; the cookies' SameSite=Lax already keeps other
+    // sites' forms out
     return json({ error: 'That came from another site.' }, 403);
   }
   try {
@@ -437,6 +619,11 @@ async function api(request: Request, env: Env, url: URL): Promise<Response> {
       const player = await signedIn(db, request);
       if (!player) throw new Problem(401, 'Sign in first.');
       return player;
+    };
+    const mustSignInApp = async () => {
+      const app = await signedInApp(db, request);
+      if (!app) throw new Problem(401, 'That app sign-in is no longer active. Sign in again.');
+      return app;
     };
 
     switch (route) {
@@ -459,9 +646,9 @@ async function api(request: Request, env: Env, url: URL): Promise<Response> {
       case 'DELETE /api/me': {
         const player = await mustSignIn();
         await db.batch(
-          ['achievements', 'ways', 'sessions'].map((table) => db.prepare(`DELETE FROM ${table} WHERE player = ?`).bind(player.id)).concat(
-            db.prepare('DELETE FROM players WHERE id = ?').bind(player.id),
-          ),
+          ['achievements', 'app_tokens', 'app_grants', 'ways', 'sessions']
+            .map((table) => db.prepare(`DELETE FROM ${table} WHERE player = ?`).bind(player.id))
+            .concat(db.prepare('DELETE FROM players WHERE id = ?').bind(player.id)),
         );
         return json({ deleted: true }, 200, [ended(SESSION)]);
       }
@@ -469,9 +656,10 @@ async function api(request: Request, env: Env, url: URL): Promise<Response> {
       // all the site keeps about the player, as a file
       case 'GET /api/me/data': {
         const player = await mustSignIn();
-        const [ways, sessions] = await db.batch<Record<string, unknown>>([
+        const [ways, sessions, apps] = await db.batch<Record<string, unknown>>([
           db.prepare('SELECT way, account, created, used FROM ways WHERE player = ? ORDER BY created').bind(player.id),
           db.prepare('SELECT created, expires FROM sessions WHERE player = ? ORDER BY created').bind(player.id),
+          db.prepare('SELECT label, created, used, expires FROM app_tokens WHERE player = ? ORDER BY created').bind(player.id),
         ]);
         const when = (ms: unknown) => (typeof ms === 'number' ? new Date(ms).toISOString() : null);
         const earned = await earnedBy(db, player.id);
@@ -481,6 +669,7 @@ async function api(request: Request, env: Env, url: URL): Promise<Response> {
           player: { name: player.name, public: !!player.public, created: when(player.created) },
           signsInWith: ways.results.map((row) => ({ service: row.way, account: row.account, linked: when(row.created), lastUsed: when(row.used) })),
           sessions: sessions.results.map((row) => ({ started: when(row.created), ends: when(row.expires) })),
+          apps: apps.results.map((row) => ({ label: row.label, signedIn: when(row.created), lastUsed: when(row.used), ends: when(row.expires) })),
           achievements: Object.entries(earned).flatMap(([game, ids]) =>
             Object.entries(ids).map(([id, at]) => ({ game, id, earned: when(at) })),
           ),
@@ -541,41 +730,223 @@ async function api(request: Request, env: Env, url: URL): Promise<Response> {
       case 'POST /api/achievements': {
         const body = await readBody(request);
         const game = typeof body.game === 'string' ? body.game : '';
-        // a game keeps them by publishing its static achievements JSON, so unknown games and unknown ids are rejected
-        const known = GAME_PATTERN.test(game) ? await knownAchievementsOf(env, url, game) : null;
-        if (!known) throw new Problem(400, 'That game doesn’t keep achievements here.');
         const player = await mustSignIn();
-        const given = body.earned;
-        if (!given || typeof given !== 'object' || Array.isArray(given)) throw new Problem(400, 'No achievements were sent.');
-        const entries = Object.entries(given);
-        if (entries.length > MOST_PER_GAME) throw new Problem(400, 'That’s more achievements than the game has.');
+        const result = await saveAchievementsForGame(db, env, url, player.id, game, body.earned);
+        return json(result);
+      }
+
+      // browser consent for an app waiting on http://127.0.0.1:<port>/callback
+      case 'POST /api/app/loopback/approve': {
+        const player = await mustSignIn();
+        const body = await readBody(request);
+        const port = validLoopbackPort(body.port);
+        const state = typeof body.state === 'string' && PKCE_STATE_PATTERN.test(body.state) ? body.state : null;
+        const challenge = typeof body.challenge === 'string' && PKCE_CHALLENGE_PATTERN.test(body.challenge) ? body.challenge : null;
+        if (!port || !state || !challenge) throw new Problem(400, 'That app sign-in link wasn’t valid. Start again from the app.');
         const now = Date.now();
-        const earned: Record<string, number> = Object.create(null);
-        for (const [id, at] of entries) {
-          if (!ACHIEVEMENT_PATTERN.test(id) || !known.has(id)) continue;
-          earned[id] = typeof at === 'number' && at >= FIRST_DAY && at <= now ? Math.floor(at) : now;
-        }
-        const onProfile = async () => (await earnedBy(db, player.id))[game] ?? {};
-        if (!Object.keys(earned).length) return json({ saved: 0, earned: await onProfile() });
-        const sent = JSON.stringify(earned);
-        // what the profile would keep for this game afterwards: what it has, and the ids that are new
-        const total = await db
+        await ensureAppTokenRoom(db, player.id, now);
+        const label = cleanAppLabel(body.label);
+        const code = random(32);
+        await db
           .prepare(
-            `SELECT (SELECT COUNT(*) FROM achievements WHERE player = ?1 AND game = ?2)
-                  + (SELECT COUNT(*) FROM json_each(?3) WHERE key NOT IN (SELECT id FROM achievements WHERE player = ?1 AND game = ?2)) AS n`,
+            `INSERT INTO app_grants (hash, kind, user_code_hash, player, label, challenge, state, port, status, created, expires, polled)
+             VALUES (?, 'loopback', NULL, ?, ?, ?, ?, ?, 'approved', ?, ?, 0)`,
           )
-          .bind(player.id, game, sent)
-          .first<number>('n');
-        if ((total ?? 0) > MOST_PER_GAME) throw new Problem(400, 'That’s more achievements than the game has.');
-        const result = await db
-          .prepare(
-            `INSERT INTO achievements (player, game, id, earned)
-             SELECT ?, ?, key, value FROM json_each(?) WHERE true
-             ON CONFLICT (player, game, id) DO UPDATE SET earned = excluded.earned WHERE excluded.earned < achievements.earned`,
-          )
-          .bind(player.id, game, sent)
+          .bind(await hashOf(`code:${code}`), player.id, label, challenge, state, port, now, now + APP_LOOPBACK_MS)
           .run();
-        return json({ saved: result.meta.changes ?? 0, earned: await onProfile() });
+        return json({ redirect: `http://127.0.0.1:${port}/callback?code=${code}&state=${state}` });
+      }
+
+      // exchange a one-time loopback code and its PKCE verifier for a scoped app token
+      case 'POST /api/app/token': {
+        const body = await readBody(request);
+        const code = typeof body.code === 'string' && APP_CODE_PATTERN.test(body.code) ? body.code : null;
+        const verifier = typeof body.verifier === 'string' && PKCE_VERIFIER_PATTERN.test(body.verifier) ? body.verifier : null;
+        if (!code || !verifier) throw new Problem(400, 'That sign-in code wasn’t valid.');
+        const now = Date.now();
+        const codeHash = await hashOf(`code:${code}`);
+        const grant = await db
+          .prepare('SELECT player, label, challenge, status, expires FROM app_grants WHERE hash = ? AND kind = ?')
+          .bind(codeHash, 'loopback')
+          .first<{ player: string | null; label: string; challenge: string | null; status: string; expires: number }>();
+        if (!grant || !grant.player || !grant.challenge || grant.status !== 'approved' || grant.expires <= now) {
+          await db.prepare('DELETE FROM app_grants WHERE expires <= ?').bind(now).run();
+          throw new Problem(400, 'That sign-in code has expired. Start again from the app.');
+        }
+        const computedChallenge = b64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)));
+        if (!(await timingSafeEqualText(grant.challenge, computedChallenge))) {
+          throw new Problem(403, 'That sign-in code didn’t match.');
+        }
+        const claimed = await db
+          .prepare("DELETE FROM app_grants WHERE hash = ? AND kind = 'loopback' AND status = 'approved' AND expires > ?")
+          .bind(codeHash, now)
+          .run();
+        if (!claimed.meta.changes) throw new Problem(400, 'That sign-in code was already used. Start again from the app.');
+        const player = await db.prepare('SELECT name FROM players WHERE id = ?').bind(grant.player).first<{ name: string }>();
+        if (!player) throw new Problem(404, 'That profile isn’t here any more.');
+        const issued = await mintAppToken(db, grant.player, grant.label, now);
+        return json({ token: issued.token, player: { name: player.name }, label: grant.label, expires: issued.expires });
+      }
+
+      // start a browserless device sign-in: the app shows user_code and polls with device_code
+      case 'POST /api/app/device/start': {
+        const body = await readBody(request);
+        const now = Date.now();
+        const expires = now + APP_DEVICE_MS;
+        await db.prepare('DELETE FROM app_grants WHERE expires <= ?').bind(now).run();
+        const label = cleanAppLabel(body.label);
+        let rawUserCode = '';
+        let userCodeHash = '';
+        for (let attempt = 0; attempt < 8; attempt++) {
+          const candidate = generateUserCode();
+          const candidateHash = await hashOf(`user-code:${candidate}`);
+          const exists = await db
+            .prepare('SELECT 1 FROM app_grants WHERE user_code_hash = ? AND expires > ?')
+            .bind(candidateHash, now)
+            .first();
+          if (!exists) {
+            rawUserCode = candidate;
+            userCodeHash = candidateHash;
+            break;
+          }
+        }
+        if (!rawUserCode) throw new Problem(503, 'Could not start device sign-in right now. Try again in a moment.');
+        const deviceCode = random(32);
+        await db
+          .prepare(
+            `INSERT INTO app_grants (hash, kind, user_code_hash, player, label, challenge, state, port, status, created, expires, polled)
+             VALUES (?, 'device', ?, NULL, ?, NULL, NULL, NULL, 'pending', ?, ?, 0)`,
+          )
+          .bind(await hashOf(`device:${deviceCode}`), userCodeHash, label, now, expires)
+          .run();
+        const formatted = `${rawUserCode.slice(0, 4)}-${rawUserCode.slice(4)}`;
+        return json({
+          device_code: deviceCode,
+          user_code: formatted,
+          url: `${url.origin}/profile/?app=code`,
+          expires_in: Math.floor(APP_DEVICE_MS / 1000),
+          interval: APP_DEVICE_POLL_S,
+        });
+      }
+
+      // browser looks up a pending device code so the player sees the app name before allowing it
+      case 'POST /api/app/device/lookup': {
+        await mustSignIn();
+        const body = await readBody(request);
+        const clean = normalizeUserCode(body.code);
+        if (!clean) throw new Problem(400, 'Enter the 8-character code shown on your device.');
+        const now = Date.now();
+        const grant = await db
+          .prepare("SELECT label, expires FROM app_grants WHERE user_code_hash = ? AND kind = 'device' AND status = 'pending' AND expires > ?")
+          .bind(await hashOf(`user-code:${clean}`), now)
+          .first<{ label: string; expires: number }>();
+        if (!grant) throw new Problem(404, 'That code wasn’t found or has expired.');
+        return json({ label: grant.label, expires: grant.expires });
+      }
+
+      case 'POST /api/app/device/approve': {
+        const player = await mustSignIn();
+        const body = await readBody(request);
+        const clean = normalizeUserCode(body.code);
+        if (!clean) throw new Problem(400, 'Enter the 8-character code shown on your device.');
+        const now = Date.now();
+        await ensureAppTokenRoom(db, player.id, now);
+        const userCodeHash = await hashOf(`user-code:${clean}`);
+        const grant = await db
+          .prepare("SELECT label FROM app_grants WHERE user_code_hash = ? AND kind = 'device' AND status = 'pending' AND expires > ?")
+          .bind(userCodeHash, now)
+          .first<{ label: string }>();
+        if (!grant) throw new Problem(404, 'That code wasn’t found or has expired.');
+        const updated = await db
+          .prepare("UPDATE app_grants SET status = 'approved', player = ? WHERE user_code_hash = ? AND kind = 'device' AND status = 'pending' AND expires > ?")
+          .bind(player.id, userCodeHash, now)
+          .run();
+        if (!updated.meta.changes) throw new Problem(404, 'That code wasn’t found or has expired.');
+        return json({ approved: true, label: grant.label });
+      }
+
+      case 'POST /api/app/device/deny': {
+        await mustSignIn();
+        const body = await readBody(request);
+        const clean = normalizeUserCode(body.code);
+        if (!clean) throw new Problem(400, 'Enter the 8-character code shown on your device.');
+        const now = Date.now();
+        const updated = await db
+          .prepare("UPDATE app_grants SET status = 'denied' WHERE user_code_hash = ? AND kind = 'device' AND status = 'pending' AND expires > ?")
+          .bind(await hashOf(`user-code:${clean}`), now)
+          .run();
+        if (!updated.meta.changes) throw new Problem(404, 'That code wasn’t found or has expired.');
+        return json({ denied: true });
+      }
+
+      case 'POST /api/app/device/poll': {
+        const body = await readBody(request);
+        const deviceCode = typeof body.device_code === 'string' && APP_CODE_PATTERN.test(body.device_code) ? body.device_code : null;
+        if (!deviceCode) throw new Problem(400, 'That sign-in code wasn’t valid.');
+        const now = Date.now();
+        const deviceHash = await hashOf(`device:${deviceCode}`);
+        const grant = await db
+          .prepare("SELECT player, label, status, expires FROM app_grants WHERE hash = ? AND kind = 'device'")
+          .bind(deviceHash)
+          .first<{ player: string | null; label: string; status: string; expires: number }>();
+        if (!grant || grant.expires <= now) {
+          await db.prepare('DELETE FROM app_grants WHERE hash = ? OR expires <= ?').bind(deviceHash, now).run();
+          return json({ status: 'expired', error: 'That sign-in code has expired.' }, 410);
+        }
+        if (grant.status === 'denied') {
+          await db.prepare('DELETE FROM app_grants WHERE hash = ?').bind(deviceHash).run();
+          return json({ status: 'cancelled' });
+        }
+        if (grant.status !== 'approved' || !grant.player) {
+          await db.prepare('UPDATE app_grants SET polled = ? WHERE hash = ?').bind(now, deviceHash).run();
+          return json({ status: 'pending' });
+        }
+        const claimed = await db
+          .prepare("DELETE FROM app_grants WHERE hash = ? AND kind = 'device' AND status = 'approved' AND expires > ?")
+          .bind(deviceHash, now)
+          .run();
+        if (!claimed.meta.changes) return json({ status: 'expired', error: 'That sign-in code was already used.' }, 410);
+        const player = await db.prepare('SELECT name FROM players WHERE id = ?').bind(grant.player).first<{ name: string }>();
+        if (!player) throw new Problem(404, 'That profile isn’t here any more.');
+        const issued = await mintAppToken(db, grant.player, grant.label, now);
+        return json({ status: 'approved', token: issued.token, player: { name: player.name }, label: grant.label, expires: issued.expires });
+      }
+
+      case 'GET /api/app/achievements': {
+        const app = await mustSignInApp();
+        const game = url.searchParams.get('game');
+        if (game !== null) {
+          const known = GAME_PATTERN.test(game) ? await knownAchievementsOf(env, url, game) : null;
+          if (!known) throw new Problem(400, 'That game doesn’t keep achievements here.');
+          return json({ player: { name: app.name }, game, earned: (await earnedBy(db, app.player))[game] ?? {} });
+        }
+        return json({ player: { name: app.name }, achievements: await earnedBy(db, app.player) });
+      }
+
+      case 'POST /api/app/achievements': {
+        const app = await mustSignInApp();
+        const body = await readBody(request);
+        if (typeof body.game === 'string') {
+          const result = await saveAchievementsForGame(db, env, url, app.player, body.game, body.earned);
+          return json(result);
+        }
+        if (body.games && typeof body.games === 'object' && !Array.isArray(body.games)) {
+          const entries = Object.entries(body.games);
+          if (entries.length > 50) throw new Problem(400, 'That’s too many games at once.');
+          let saved = 0;
+          for (const [game, given] of entries) {
+            const result = await saveAchievementsForGame(db, env, url, app.player, game, given);
+            saved += result.saved;
+          }
+          return json({ saved, achievements: await earnedBy(db, app.player) });
+        }
+        throw new Problem(400, 'No achievements were sent.');
+      }
+
+      case 'POST /api/app/sign-out': {
+        const app = await mustSignInApp();
+        await db.prepare('DELETE FROM app_tokens WHERE id = ? AND player = ?').bind(app.id, app.player).run();
+        return json({ signedOut: true });
       }
     }
 
@@ -592,9 +963,23 @@ async function api(request: Request, env: Env, url: URL): Promise<Response> {
         .bind(player.id, way)
         .run();
       if (!gone.meta.changes) throw new Problem(400, 'That’s your only way in, so it stays.');
-      // whoever signed in through that account on another device is signed out
+      // whoever signed in through that account on another device is signed out, and app tokens are taken away
       const token = cookieValue(request, SESSION)!;
-      await db.prepare('DELETE FROM sessions WHERE player = ? AND hash != ?').bind(player.id, await hashOf(token)).run();
+      await db.batch([
+        db.prepare('DELETE FROM sessions WHERE player = ? AND hash != ?').bind(player.id, await hashOf(token)),
+        db.prepare('DELETE FROM app_tokens WHERE player = ?').bind(player.id),
+      ]);
+      return json({ player: await profile(db, player) });
+    }
+
+    // an app sign-in token the player took away
+    const revokeApp = /^\/api\/me\/apps\/([A-Za-z0-9_-]{16,32})$/.exec(url.pathname);
+    if (revokeApp && request.method === 'DELETE') {
+      const player = await mustSignIn();
+      const appId = revokeApp[1];
+      if (!APP_ID_PATTERN.test(appId)) throw new Problem(404, 'That app sign-in wasn’t found.');
+      const gone = await db.prepare('DELETE FROM app_tokens WHERE id = ? AND player = ?').bind(appId, player.id).run();
+      if (!gone.meta.changes) throw new Problem(404, 'That app sign-in wasn’t found.');
       return json({ player: await profile(db, player) });
     }
 
