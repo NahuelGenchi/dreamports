@@ -716,7 +716,7 @@ test('game catalog, entry.md frontmatter, C-only extras filtering, and multi-gam
     const launcher = buildLauncher(join(work, process.platform === 'win32' ? 'dreamports-launcher.exe' : 'dreamports-launcher'));
     const testCatalog = join(work, process.platform === 'win32' ? 'test_catalog.exe' : 'test_catalog');
     const dlLibs = process.platform === 'linux' ? ['-ldl'] : [];
-    const libs = [...dlLibs, ...(process.platform === 'win32' ? ['-lbcrypt'] : [])];
+    const libs = [...dlLibs, '-lm', ...(process.platform === 'win32' ? ['-lbcrypt'] : [])];
     runCompile([
       '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
       '-I', LAUNCHER_DIR,
@@ -724,6 +724,8 @@ test('game catalog, entry.md frontmatter, C-only extras filtering, and multi-gam
       join(LAUNCHER_DIR, 'test_catalog.c'),
       join(LAUNCHER_DIR, 'catalog.c'),
       join(LAUNCHER_DIR, 'catalog_ui.c'),
+      join(LAUNCHER_DIR, 'media.c'),
+      join(LAUNCHER_DIR, 'mark.c'),
       join(LAUNCHER_DIR, 'loader.c'),
       join(LAUNCHER_DIR, 'profile.c'),
       join(LAUNCHER_DIR, 'copies.c'),
@@ -935,8 +937,8 @@ test('game catalog, entry.md frontmatter, C-only extras filtering, and multi-gam
 
     // 2. Launch dreamports-launcher with NO <module.so> argument!
     // Sequence: S (open Copies on Alpha) -> B (back to Catalog) -> P (play Alpha 2f)
-    //        -> D (select Zeta) -> R (Detail) -> D D D (extra 0) -> A (toggle palette ON)
-    //        -> P (play Zeta 2f) -> L (back to List) -> B (quit Catalog cleanly)
+    //        -> D (select Zeta) -> A (Inspect) -> D (extra 0) -> A (toggle palette ON)
+    //        -> P (play Zeta 2f) -> B (back to Row) -> B (quit Catalog cleanly)
     const catDump = join(work, 'catalog.bin');
     const setupDump = join(work, 'cat-setup.bin');
     const gameDump = join(work, 'cat-games.bin');
@@ -949,7 +951,7 @@ test('game catalog, entry.md frontmatter, C-only extras filtering, and multi-gam
       '--dump-setup', setupDump,
       '--dump', gameDump,
       '--frames', '2',
-      '--ui-keys', 'SBPDRDDDAPLB',
+      '--ui-keys', 'SBPDADAPBB',
     ], { encoding: 'utf8', env: envDummy });
     assert.equal(e2e.status, 0, e2e.stderr);
 
@@ -1082,16 +1084,16 @@ test('remappable keyboard and controller bindings persist in profile and drive i
     assert.equal(seed.status, 0, seed.stderr);
 
     // 2. Open Controls screen via Game Catalog's [Controls] button, rebind A -> key K & pad Y, return cleanly!
-    // Catalog: R (Detail 0:Play) -> D (1:Copies) -> D (2:Controls) -> A (open Controls screen)
+    // Catalog: A (Inspect 0:Play) -> R (1:Copies/ROMs) -> R (2:Controls) -> A (open Controls screen)
     // Controls: A (listen key A) -> [capture key:K] -> R (Controller col) -> A (listen pad A) -> [capture pad:Y] -> B (back to Catalog)
-    // Catalog: L (back to List) -> B (quit Catalog)
+    // Catalog: B (back to Row) -> B (quit Catalog)
     const ctrlDump = join(work, 'controls.bin');
     const rebindRun = spawnSync(launcher, [
       '--headless',
       '--modules-dir', modDir,
       '--profile', profDir,
       '--dump-controls', ctrlDump,
-      '--ui-keys', 'RDDAARABLB',
+      '--ui-keys', 'ARRAARABBB',
       '--capture-keys', 'key:K,pad:Y',
     ], { encoding: 'utf8', env: envDummy });
     assert.equal(rebindRun.status, 0, rebindRun.stderr);
@@ -1140,6 +1142,8 @@ test('light and dark theme resolves system preference, updates UI screens, persi
       join(LAUNCHER_DIR, 'theme.c'),
       join(LAUNCHER_DIR, 'catalog.c'),
       join(LAUNCHER_DIR, 'catalog_ui.c'),
+      join(LAUNCHER_DIR, 'media.c'),
+      join(LAUNCHER_DIR, 'mark.c'),
       join(LAUNCHER_DIR, 'setup_ui.c'),
       join(LAUNCHER_DIR, 'controls.c'),
       join(LAUNCHER_DIR, 'controls_ui.c'),
@@ -1538,6 +1542,8 @@ test('portable profile export and import exclude copy paths, back up differing s
       join(LAUNCHER_DIR, 'test_profile_archive.c'),
       join(LAUNCHER_DIR, 'profile_archive.c'),
       join(LAUNCHER_DIR, 'settings_ui.c'),
+      join(LAUNCHER_DIR, 'media.c'),
+      join(LAUNCHER_DIR, 'mark.c'),
       join(LAUNCHER_DIR, 'profile.c'),
       join(LAUNCHER_DIR, 'copies.c'),
       join(LAUNCHER_DIR, 'controls.c'),
@@ -2325,7 +2331,7 @@ test('problem reports record pre-session saves, pack RFC 1951 deflate-raw cleanl
       const repDump = join(work, 'report-ui.bin');
       const uiRes = await runAsync(launcher, [
         '--headless', '--profile', prof, '--modules-dir', modDir,
-        '--frames', '320', '--dump-report', repDump, '--ui-keys', 'AFDAMBB',
+        '--frames', '320', '--dump-report', repDump, '--ui-keys', 'PFDAMBB',
       ], { env: envDummy });
       assert.equal(uiRes.status, 0, uiRes.stderr || uiRes.stdout);
       assert.ok(existsSync(repDump) && statSync(repDump).size >= 8 + 640 * 400 * 4, 'dumped Report UI 640x400 frame');
@@ -2527,6 +2533,174 @@ DP_MODULE_API const dp_asset_bundle *dp_module_assets(const char *copy_path) {
     ], { encoding: 'utf8', env: envDummy });
     assert.equal(catRes.status, 0, catRes.stderr || catRes.stdout);
     assert.ok(existsSync(catViewerDump) && statSync(catViewerDump).size >= frameBytes, 'catalog opened Asset Viewer via V');
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test('launcher look: PNG decoder, La Plata dolphin mark, cards, clips, search, look settings, and Forget my choices', () => {
+  const work = join(LOCAL, 'tmp', `launcher-look-${process.pid}`);
+  rmSync(work, { recursive: true, force: true });
+  mkdirSync(work, { recursive: true });
+  try {
+    const testBin = join(work, process.platform === 'win32' ? 'test_look.exe' : 'test_look');
+    const stackFlag = (process.platform !== 'darwin' && (/gcc/i.test(cc) || (process.platform === 'linux' && cc === 'cc')))
+      ? ['-Wstack-usage=32768']
+      : [];
+    const dlLibs = process.platform === 'linux' ? ['-ldl'] : [];
+    const libs = [...dlLibs, '-lm', ...(process.platform === 'win32' ? ['-lbcrypt'] : [])];
+    runCompile([
+      '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
+      ...stackFlag,
+      '-I', LAUNCHER_DIR,
+      '-o', testBin,
+      join(LAUNCHER_DIR, 'test_look.c'),
+      join(LAUNCHER_DIR, 'media.c'),
+      join(LAUNCHER_DIR, 'mark.c'),
+      join(LAUNCHER_DIR, 'catalog.c'),
+      join(LAUNCHER_DIR, 'catalog_ui.c'),
+      join(LAUNCHER_DIR, 'settings_ui.c'),
+      join(LAUNCHER_DIR, 'loader.c'),
+      join(LAUNCHER_DIR, 'profile.c'),
+      join(LAUNCHER_DIR, 'copies.c'),
+      join(LAUNCHER_DIR, 'disc_hash.c'),
+      join(LAUNCHER_DIR, 'achievements.c'),
+      join(LAUNCHER_DIR, 'theme.c'),
+      ...libs,
+    ]);
+
+    const sharePng = join(REPO, 'public', 'media', 'sonic-advance-dreamport-share.png');
+    const altPng = join(REPO, 'public', 'media', 'sonic-advance-2-dreamport-share.png');
+    const mediaTmp = join(work, 'media');
+    const clipDir = join(mediaTmp, 'sonic-advance-clip');
+    mkdirSync(clipDir, { recursive: true });
+    writeFileSync(join(clipDir, '000.png'), readFileSync(sharePng));
+    writeFileSync(join(clipDir, '001.png'), readFileSync(altPng));
+
+    const unitRes = spawnSync(testBin, [sharePng, mediaTmp], { encoding: 'utf8' });
+    assert.equal(unitRes.status, 0, unitRes.stderr || unitRes.stdout);
+    assert.ok(unitRes.stdout.includes('look tests passed'), unitRes.stdout);
+
+    if (!sdl3Flags()) return;
+
+    const launcher = buildLauncher(join(work, process.platform === 'win32' ? 'dreamports-launcher.exe' : 'dreamports-launcher'));
+    const envDummy = { ...process.env, SDL_VIDEODRIVER: 'dummy', SDL_AUDIODRIVER: 'dummy' };
+    const modDir = join(work, 'modules');
+    const entriesDir = join(work, 'games');
+    const prof = join(work, 'profile');
+    mkdirSync(modDir, { recursive: true });
+    mkdirSync(join(entriesDir, 'sonic-advance'), { recursive: true });
+    mkdirSync(join(entriesDir, 'early-test'), { recursive: true });
+    mkdirSync(join(prof, 'saves'), { recursive: true });
+
+    const rom = Buffer.from([0x11, 0x22, 0x33, 0x44]);
+    const sha = createHash('sha1').update(rom).digest('hex');
+    const shared = process.platform === 'win32'
+      ? ['-shared']
+      : process.platform === 'darwin'
+        ? ['-dynamiclib', '-fPIC', '-fvisibility=hidden']
+        : ['-shared', '-fPIC', '-fvisibility=hidden'];
+    const srcA = join(work, 'look_sonic.c');
+    const modA = join(modDir, `look-sonic${ext}`);
+    writeFileSync(srcA, `
+      #include "module.h"
+      #include <string.h>
+      static uint32_t g_fb[64 * 48];
+      static dp_frame g_cur = { g_fb, 64, 48, 64 };
+      static const char *BTNS[] = { "A", "B" };
+      static const dp_copy_version VERS[] = {{ "usa", "${sha}", "Sonic Advance", "ASOE", 4u }};
+      static const dp_copy_slot SLOTS[] = {{ "main", "Game (.gba)", DP_COPY_CARTRIDGE, 1, ".gba", 64u, VERS, 1u }};
+      static const dp_module_info INFO = {
+        "sonic-advance", "Sonic Advance", "gba", "Game Boy Advance", "direct",
+        64, 48, 1, 60, 44100.0, 0, 0, BTNS, 2u, SLOTS, 1u, NULL, 0u, NULL, 0u
+      };
+      static const dp_module_info *fn_info(void) { return &INFO; }
+      static int fn_save_path(const char *p) { (void)p; return 1; }
+      static void fn_save_notify(dp_save_notify_fn f, void *u) { (void)f; (void)u; }
+      static void fn_unlock_notify(dp_unlock_notify_fn f, void *u) { (void)f; (void)u; }
+      static uint32_t fn_saves_w(void) { return 0u; }
+      static uint32_t fn_saves_f(void) { return 0u; }
+      static void fn_sp(const char *w) { (void)w; }
+      static int fn_attach(const char *s, const char *p) { (void)s; (void)p; return 1; }
+      static int fn_attached(const char *s) { (void)s; return 1; }
+      static int fn_ex_avail(const char *s) { (void)s; return 0; }
+      static int fn_ex_get(const char *s) { (void)s; return 0; }
+      static int fn_ex_set(const char *s, int e) { (void)s; (void)e; return 0; }
+      static void fn_rate(int r, int raw) { (void)r; (void)raw; }
+      static int fn_start(void) { return 1; }
+      static int fn_step(const dp_input *in) { (void)in; return 1; }
+      static int fn_draw(dp_frame *out) { *out = g_cur; return 1; }
+      static int fn_snd(float *l, float *r, int n) { memset(l, 0, (size_t)n * 4u); memset(r, 0, (size_t)n * 4u); return 1; }
+      static int fn_stop(void) { return 0; }
+      static const char *fn_err(void) { return NULL; }
+      static void fn_clr(void) {}
+      static void fn_shut(void) {}
+      static const dp_module_api API = {
+        DP_MODULE_ABI_VERSION, sizeof(dp_module_api), fn_info,
+        fn_save_path, fn_save_notify, fn_unlock_notify, fn_saves_w, fn_saves_f,
+        fn_sp, fn_attach, fn_attached, fn_ex_avail, fn_ex_get, fn_ex_set,
+        fn_rate, fn_start, fn_step, fn_draw, fn_snd, fn_stop, fn_err, fn_clr, fn_shut
+      };
+      DP_MODULE_API int dp_module_describe(uint32_t host, uint32_t *mod, const dp_module_api **api) {
+        if (mod) *mod = DP_MODULE_ABI_VERSION;
+        if (api) *api = &API;
+        return host == DP_MODULE_ABI_VERSION ? 1 : 0;
+      }
+    `);
+    runCompile(['-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter', '-DDP_MODULE_BUILDING', ...shared, '-I', LAUNCHER_DIR, '-o', modA, srcA]);
+
+    writeFileSync(join(entriesDir, 'sonic-advance', 'entry.md'),
+      '---\ntitle: Sonic Advance\nplatform: Game Boy Advance\nglow: "#3076e0"\n---\n');
+    writeFileSync(join(prof, 'saves', 'sonic-advance.sav'), Buffer.from([0xAA, 0xBB, 0xCC, 0xDD]));
+    writeFileSync(join(prof, 'achievements.jsonl'),
+      JSON.stringify({ game: 'sonic-advance', id: 'cleared', timestamp: 1770000100000 }) + '\n');
+
+    // 1. Headless catalog with real share PNG renders 640x400 Light/Dark + Inspect frames cleanly.
+    const catDump = join(work, 'cat-look.bin');
+    const catRes = spawnSync(launcher, [
+      '--headless', '--profile', prof, '--modules-dir', modDir, '--entries-dir', entriesDir,
+      '--media-dir', join(REPO, 'public', 'media'), '--system-theme', 'light',
+      '--dump-catalog', catDump, '--ui-keys', 'M/BTABB',
+    ], { encoding: 'utf8', env: envDummy });
+    assert.equal(catRes.status, 0, catRes.stderr || catRes.stdout);
+    const frameBytes = 8 + 640 * 400 * 4;
+    const catBuf = readFileSync(catDump);
+    assert.ok(catBuf.length >= 3 * frameBytes, 'rendered multiple 640x400 catalog look frames');
+    assert.notDeepEqual(catBuf.subarray(0, frameBytes), catBuf.subarray(frameBytes, 2 * frameBytes),
+      'theme/mode switch changes rendered catalog frame');
+
+    // 2. Settings screen toggles look choices (rows 0..6) cleanly and persists them to settings.tsv.
+    const setDump = join(work, 'set-look.bin');
+    const setRes = spawnSync(launcher, [
+      '--headless', '--settings', '--profile', prof,
+      '--dump-settings', setDump, '--ui-keys', 'ADADADADADADAB',
+    ], { encoding: 'utf8', env: envDummy });
+    assert.equal(setRes.status, 0, setRes.stderr || setRes.stdout);
+    assert.ok(statSync(setDump).size >= 6 * frameBytes, 'rendered settings look frames');
+    const setTsv1 = readFileSync(join(prof, 'settings.tsv'), 'utf8');
+    assert.match(setTsv1, /\nmenu_sounds\t1\n|\bmenu_sounds\t1\n/);
+    assert.match(setTsv1, /\bmotion\tcalm\n/);
+    assert.match(setTsv1, /\bearly_dreamports\t1\n/);
+    assert.match(setTsv1, /\btransition\tpower\n/);
+    assert.match(setTsv1, /\blogo_pose\tjump\n/);
+    assert.match(setTsv1, /\blogo_colour\tsoft\n/);
+
+    // 3. Row 7 (Forget my choices) resets look choices to defaults while preserving saves and trophies.
+    const forgetRes = spawnSync(launcher, [
+      '--headless', '--settings', '--profile', prof,
+      '--ui-keys', 'DDDDDDDAB',
+    ], { encoding: 'utf8', env: envDummy });
+    assert.equal(forgetRes.status, 0, forgetRes.stderr || forgetRes.stdout);
+    const setTsv2 = readFileSync(join(prof, 'settings.tsv'), 'utf8');
+    assert.match(setTsv2, /\btheme\tsystem\n/);
+    assert.match(setTsv2, /\bmenu_sounds\t0\n/);
+    assert.match(setTsv2, /\bmotion\tfull\n/);
+    assert.match(setTsv2, /\bearly_dreamports\t0\n/);
+    assert.match(setTsv2, /\btransition\tpixels\n/);
+    assert.match(setTsv2, /\blogo_pose\tleap\n/);
+    assert.match(setTsv2, /\blogo_colour\tdeep\n/);
+    assert.deepEqual(readFileSync(join(prof, 'saves', 'sonic-advance.sav')), Buffer.from([0xAA, 0xBB, 0xCC, 0xDD]));
+    assert.match(readFileSync(join(prof, 'achievements.jsonl'), 'utf8'), /cleared/);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

@@ -14,6 +14,8 @@
 #include "copies.h"
 #include "host/host.h"
 #include "loader.h"
+#include "mark.h"
+#include "media.h"
 #include "profile.h"
 #include "profile_archive.h"
 #include "report.h"
@@ -62,6 +64,7 @@ typedef struct launcher_opts {
   const char *modules_dirs[MAX_MODULE_DIRS];
   int modules_dir_count;
   const char *entries_dir;
+  const char *media_dir;
   const char *dump_catalog_path;
   const char *profile_arg;
   const char *console_arg;
@@ -196,9 +199,10 @@ static void usage(const char *prog) {
   fprintf(
     stderr,
     "Usage: %s [<module.so> [<copy>...]] [--modules-dir <dir>] [--entries-dir <dir>]\n"
-    "          [--profile <dir>] [--console <id>] [--save <path>] [--start-point <words>]\n"
-    "          [--optional <slot>=<path>] [--extra <id>=0|1] [--copies-store <path>]\n"
-    "          [--setup] [--controls] [--achievements] [--settings] [--viewer] [--viewer-info]\n"
+    "          [--media-dir <dir>] [--profile <dir>] [--console <id>]\n"
+    "          [--save <path>] [--start-point <words>] [--optional <slot>=<path>]\n"
+    "          [--extra <id>=0|1] [--copies-store <path>] [--setup] [--controls]\n"
+    "          [--achievements] [--settings] [--viewer] [--viewer-info]\n"
     "          [--remember | --no-remember] [--forget-copies] [--achievements-store <path>]\n"
     "          [--export-profile <file>] [--import-profile <file>]\n"
     "          [--server-url <url>] [--sync] [--sign-out] [--sync-enable | --sync-disable]\n"
@@ -236,6 +240,7 @@ static uint32_t parse_script_key(char c) {
     case 'Z': case 'z': return DP_UI_ZOOM;
     case '[': return DP_UI_PAGE_PREV;
     case ']': return DP_UI_PAGE_NEXT;
+    case '/': return DP_UI_SEARCH;
     default: return 0u;
   }
 }
@@ -1151,6 +1156,119 @@ static void format_archive_note(
   }
 }
 
+static void play_ui_sound(
+  dp_host *host,
+  int menu_sounds,
+  const launcher_opts *opts,
+  int kind
+) {
+  if (!host || !menu_sounds || !opts || opts->muted || opts->headless || opts->ui_keys_script || kind < 0) {
+    return;
+  }
+  enum { UI_SND_CAP = 3072 };
+  float *buf = (float *)malloc((size_t)UI_SND_CAP * 2u * sizeof(float));
+  if (!buf) return;
+  float *l = buf;
+  float *r = buf + UI_SND_CAP;
+  int n = dp_ui_sound_synth((dp_ui_sound_kind)kind, 48000.0, l, r, UI_SND_CAP);
+  if (n > 0) dp_host_push_audio(host, l, r, n);
+  free(buf);
+}
+
+static void play_catalog_transition(
+  dp_host *host,
+  const uint32_t *menu_pixels,
+  const dp_catalog_game *game,
+  const dp_catalog_ui *ui,
+  dp_transition_kind kind,
+  dp_motion_pref motion,
+  const launcher_opts *opts,
+  int entering
+) {
+  if (!host || !ui || !opts || motion == DP_MOTION_CALM || opts->headless || opts->ui_keys_script) {
+    return;
+  }
+  size_t px_count = (size_t)DP_CATALOG_WIDTH * (size_t)DP_CATALOG_HEIGHT;
+  uint32_t *tmp = (uint32_t *)malloc(px_count * sizeof(uint32_t));
+  if (!tmp) return;
+
+  const dp_media_frame *preview = (game && game->preview.frame_count > 0u) ? &game->preview.frames[0] : NULL;
+  dp_fx_phase phase = entering ? DP_FX_COVER : DP_FX_UNCOVER;
+  const int steps = 8;
+  for (int i = 0; i < steps; i++) {
+    float t = (float)(i + 1) / (float)steps;
+    dp_transition_render(
+      tmp,
+      DP_CATALOG_WIDTH,
+      DP_CATALOG_HEIGHT,
+      menu_pixels,
+      NULL,
+      preview,
+      ui->card_rect_x,
+      ui->card_rect_y,
+      ui->card_rect_w,
+      ui->card_rect_h,
+      kind,
+      phase,
+      t
+    );
+    dp_frame f;
+    f.pixels = tmp;
+    f.width = DP_CATALOG_WIDTH;
+    f.height = DP_CATALOG_HEIGHT;
+    if (!dp_host_present(host, &f)) break;
+    dp_host_delay_ns(14000000ULL);
+  }
+  free(tmp);
+}
+
+typedef struct settings_look_state {
+  int menu_sounds;
+  dp_motion_pref motion;
+  int early_dreamports;
+  dp_transition_kind transition;
+  dp_logo_pose pose;
+  dp_logo_colour colour;
+} settings_look_state;
+
+static void settings_look_sync(settings_look_state *st, const dp_profile *profile, int use_profile) {
+  if (!st) return;
+  if (use_profile && profile) {
+    st->menu_sounds = profile->settings.menu_sounds ? 1 : 0;
+    st->motion = dp_motion_parse(profile->settings.motion, NULL);
+    st->early_dreamports = profile->settings.early_dreamports ? 1 : 0;
+    st->transition = dp_transition_parse(profile->settings.transition, NULL);
+    st->pose = dp_logo_pose_parse(profile->settings.logo_pose, NULL);
+    st->colour = dp_logo_colour_parse(profile->settings.logo_colour, NULL);
+  } else {
+    st->menu_sounds = 0;
+    st->motion = DP_MOTION_FULL;
+    st->early_dreamports = 0;
+    st->transition = DP_TRANSITION_PIXELS;
+    st->pose = DP_LOGO_POSE_LEAP;
+    st->colour = DP_LOGO_COLOUR_DEEP;
+  }
+}
+
+static void sync_catalog_ui_look(
+  dp_catalog_ui *ui,
+  const dp_profile *profile,
+  int use_profile
+) {
+  if (!ui) return;
+  if (use_profile && profile) {
+    dp_catalog_ui_set_look(
+      ui,
+      dp_motion_parse(profile->settings.motion, NULL),
+      profile->settings.early_dreamports,
+      dp_logo_pose_parse(profile->settings.logo_pose, NULL),
+      dp_logo_colour_parse(profile->settings.logo_colour, NULL)
+    );
+  } else {
+    dp_catalog_ui_set_look(ui, DP_MOTION_FULL, 0, DP_LOGO_POSE_LEAP, DP_LOGO_COLOUR_DEEP);
+  }
+}
+
 static int run_settings_screen(
   dp_host *host,
   launcher_opts *opts,
@@ -1191,6 +1309,9 @@ static int run_settings_screen(
   theme_state_sync_from_host(theme, host, NULL);
   if (theme) dp_settings_ui_set_theme(ui, theme->pref, theme->mode);
 
+  settings_look_state look;
+  settings_look_sync(&look, profile, use_profile);
+
   if (use_profile && opts->drop_count > 0) {
     for (int i = 0; i < opts->drop_count; i++) {
       if (!has_dpprofile_ext(opts->drop_paths[i])) continue;
@@ -1198,6 +1319,7 @@ static int run_settings_screen(
       char note[256];
       if (dp_profile_import(profile, opts->drop_paths[i], &sum, note, sizeof note)) {
         reload_profile_live(profile, use_profile, opts, theme, controls, achievements, ach_store_path, cat, host);
+        settings_look_sync(&look, profile, use_profile);
         if (theme) dp_settings_ui_set_theme(ui, theme->pref, theme->mode);
         format_archive_note("imported", &sum, note, sizeof note);
         dp_settings_ui_set_note(ui, note, 0);
@@ -1238,6 +1360,7 @@ static int run_settings_screen(
         char note[256];
         if (dp_profile_import(profile, dp, &sum, note, sizeof note)) {
           reload_profile_live(profile, use_profile, opts, theme, controls, achievements, ach_store_path, cat, host);
+          settings_look_sync(&look, profile, use_profile);
           if (theme) dp_settings_ui_set_theme(ui, theme->pref, theme->mode);
           format_archive_note("imported", &sum, note, sizeof note);
           dp_settings_ui_set_note(ui, note, 0);
@@ -1264,6 +1387,7 @@ static int run_settings_screen(
           } else if (ev.dialog_tag == SETTINGS_DIALOG_IMPORT) {
             if (dp_profile_import(profile, path, &sum, note, sizeof note)) {
               reload_profile_live(profile, use_profile, opts, theme, controls, achievements, ach_store_path, cat, host);
+              settings_look_sync(&look, profile, use_profile);
               if (theme) dp_settings_ui_set_theme(ui, theme->pref, theme->mode);
               format_archive_note("imported", &sum, note, sizeof note);
               dp_settings_ui_set_note(ui, note, 0);
@@ -1468,6 +1592,78 @@ static int run_settings_screen(
       } else {
         dp_settings_ui_set_note(ui, err[0] ? err : "Failed clearing sign-in credential.", 1);
       }
+    } else if (act == DP_SETTINGS_ACT_MENU_SOUNDS_TOGGLE) {
+      look.menu_sounds = !look.menu_sounds;
+      if (use_profile) {
+        profile->settings.menu_sounds = look.menu_sounds;
+        (void)dp_profile_save_settings(profile, err, sizeof err);
+      }
+      play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_TOGGLE);
+      dp_settings_ui_set_note(ui, look.menu_sounds ? "Menu sounds: On" : "Menu sounds: Off", 0);
+    } else if (act == DP_SETTINGS_ACT_MOTION_TOGGLE) {
+      look.motion = (look.motion == DP_MOTION_FULL) ? DP_MOTION_CALM : DP_MOTION_FULL;
+      if (use_profile) {
+        snprintf(profile->settings.motion, sizeof profile->settings.motion, "%.15s", dp_motion_id(look.motion));
+        (void)dp_profile_save_settings(profile, err, sizeof err);
+      }
+      play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_TOGGLE);
+      char mnote[96];
+      snprintf(mnote, sizeof mnote, "Motion: %s", dp_motion_label(look.motion));
+      dp_settings_ui_set_note(ui, mnote, 0);
+    } else if (act == DP_SETTINGS_ACT_EARLY_TOGGLE) {
+      look.early_dreamports = !look.early_dreamports;
+      if (use_profile) {
+        profile->settings.early_dreamports = look.early_dreamports;
+        (void)dp_profile_save_settings(profile, err, sizeof err);
+      }
+      play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_TOGGLE);
+      dp_settings_ui_set_note(ui, look.early_dreamports ? "Early Dreamports: Shown" : "Early Dreamports: Hidden", 0);
+    } else if (act == DP_SETTINGS_ACT_TRANSITION_NEXT || act == DP_SETTINGS_ACT_TRANSITION_PREV) {
+      int dir = (act == DP_SETTINGS_ACT_TRANSITION_NEXT) ? 1 : 2;
+      look.transition = (dp_transition_kind)(((int)look.transition + dir) % 3);
+      if (use_profile) {
+        snprintf(profile->settings.transition, sizeof profile->settings.transition, "%.15s", dp_transition_id(look.transition));
+        (void)dp_profile_save_settings(profile, err, sizeof err);
+      }
+      play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_TOGGLE);
+      char tnote[96];
+      snprintf(tnote, sizeof tnote, "Transition: %s", dp_transition_label(look.transition));
+      dp_settings_ui_set_note(ui, tnote, 0);
+    } else if (act == DP_SETTINGS_ACT_POSE_NEXT || act == DP_SETTINGS_ACT_POSE_PREV) {
+      int dir = (act == DP_SETTINGS_ACT_POSE_NEXT) ? 1 : 2;
+      look.pose = (dp_logo_pose)(((int)look.pose + dir) % 3);
+      if (use_profile) {
+        snprintf(profile->settings.logo_pose, sizeof profile->settings.logo_pose, "%.15s", dp_logo_pose_id(look.pose));
+        (void)dp_profile_save_settings(profile, err, sizeof err);
+      }
+      play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_TOGGLE);
+      char pnote[96];
+      snprintf(pnote, sizeof pnote, "Logo pose: %s", dp_logo_pose_label(look.pose));
+      dp_settings_ui_set_note(ui, pnote, 0);
+    } else if (act == DP_SETTINGS_ACT_COLOUR_NEXT || act == DP_SETTINGS_ACT_COLOUR_PREV) {
+      int dir = (act == DP_SETTINGS_ACT_COLOUR_NEXT) ? 1 : 2;
+      look.colour = (dp_logo_colour)(((int)look.colour + dir) % 3);
+      if (use_profile) {
+        snprintf(profile->settings.logo_colour, sizeof profile->settings.logo_colour, "%.15s", dp_logo_colour_id(look.colour));
+        (void)dp_profile_save_settings(profile, err, sizeof err);
+      }
+      play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_TOGGLE);
+      char cnote[96];
+      snprintf(cnote, sizeof cnote, "Logo colour: %s", dp_logo_colour_label(look.colour));
+      dp_settings_ui_set_note(ui, cnote, 0);
+    } else if (act == DP_SETTINGS_ACT_FORGET_CHOICES) {
+      if (use_profile) {
+        dp_profile_forget_choices(&profile->settings);
+        (void)dp_profile_save_settings(profile, err, sizeof err);
+      }
+      settings_look_sync(&look, profile, 0);
+      if (theme) {
+        theme->pref = DP_THEME_SYSTEM;
+        theme_state_refresh(theme);
+        if (host) dp_host_set_clear_color(host, dp_theme_palette_for(theme->mode)->page);
+        dp_settings_ui_set_theme(ui, theme->pref, theme->mode);
+      }
+      dp_settings_ui_set_note(ui, "Choices forgotten (saves and trophies kept).", 0);
     }
 
     dp_settings_view view;
@@ -1475,6 +1671,12 @@ static int run_settings_screen(
     view.volume = opts->volume;
     view.muted = opts->muted;
     view.integer_scale = opts->integer_scale;
+    view.menu_sounds = look.menu_sounds;
+    view.motion = look.motion;
+    view.early_dreamports = look.early_dreamports;
+    view.transition = look.transition;
+    view.logo_pose = look.pose;
+    view.logo_colour = look.colour;
     view.drag_hover = ev.drag_hover;
     if (use_profile) {
       dp_profile_archive_stats(profile, &view.save_count, &view.achievement_count);
@@ -2479,6 +2681,16 @@ static int run_catalog_mode(
 
   dp_catalog cat;
   dp_catalog_init(&cat);
+  char resolved_media[4096];
+  if (opts->media_dir && opts->media_dir[0]) {
+    dp_catalog_set_media_dir(&cat, opts->media_dir);
+  } else if (opts->entries_dir && opts->entries_dir[0] &&
+             snprintf(resolved_media, sizeof resolved_media, "%s/../public/media", opts->entries_dir) <
+               (int)sizeof resolved_media) {
+    dp_catalog_set_media_dir(&cat, resolved_media);
+  } else {
+    dp_catalog_set_media_dir(&cat, "public/media");
+  }
   dp_catalog_scan_dirs(&cat, scan_dirs, scan_count, opts->entries_dir, use_profile ? profile : NULL, store_path);
   dp_catalog_sync_achievements(&cat, achievements);
 
@@ -2503,6 +2715,7 @@ static int run_catalog_mode(
   }
   dp_catalog_ui_init(ui, &cat);
   if (theme) dp_catalog_ui_set_theme(ui, theme->pref, theme->mode);
+  sync_catalog_ui_look(ui, profile, use_profile);
   if (cat.warning_count > 0u) {
     dp_catalog_ui_set_note(ui, cat.warnings[0], 1);
   }
@@ -2549,6 +2762,7 @@ static int run_catalog_mode(
       if (dp_profile_import(profile, opts->drop_paths[i], &sum, note, sizeof note)) {
         reload_profile_live(profile, use_profile, opts, theme, controls, achievements, ach_store_path, &cat, host);
         if (theme) dp_catalog_ui_set_theme(ui, theme->pref, theme->mode);
+        sync_catalog_ui_look(ui, profile, use_profile);
         format_archive_note("imported", &sum, note, sizeof note);
         dp_catalog_ui_set_note(ui, note, 0);
       } else {
@@ -2563,6 +2777,7 @@ static int run_catalog_mode(
   int cap_count = parse_capture_list(opts->capture_keys_script, cap_steps, MAX_CAPTURES);
   int cap_pos = 0;
   dp_report_session *last_session = NULL;
+  int prev_search_active = 0;
   int exit_code = 0;
 
   for (;;) {
@@ -2586,6 +2801,7 @@ static int run_catalog_mode(
         if (dp_profile_import(profile, dp, &sum, note, sizeof note)) {
           reload_profile_live(profile, use_profile, opts, theme, controls, achievements, ach_store_path, &cat, host);
           if (theme) dp_catalog_ui_set_theme(ui, theme->pref, theme->mode);
+          sync_catalog_ui_look(ui, profile, use_profile);
           format_archive_note("imported", &sum, note, sizeof note);
           dp_catalog_ui_set_note(ui, note, 0);
         } else {
@@ -2606,6 +2822,18 @@ static int run_catalog_mode(
       ui, &cat, use_profile ? profile : NULL, keys,
       ev.mouse_x, ev.mouse_y, ev.mouse_clicked, &game_idx
     );
+    if (ui->search_active && (ev.text_input[0] || ev.text_backspace)) {
+      dp_catalog_ui_handle_text(ui, &cat, ev.text_input, ev.text_backspace);
+    }
+    if (ui->search_active != prev_search_active) {
+      dp_host_set_text_input(host, ui->search_active);
+      prev_search_active = ui->search_active;
+    }
+    dp_catalog_ui_tick(ui, &cat, 16u);
+    if (ui->last_sound >= 0) {
+      int menu_sounds = use_profile ? profile->settings.menu_sounds : 0;
+      play_ui_sound(host, menu_sounds, opts, ui->last_sound);
+    }
     if (act == DP_CATALOG_ACT_THEME && theme) {
       char tnote[128];
       theme_state_cycle(theme, host, tnote, sizeof tnote);
@@ -2622,6 +2850,11 @@ static int run_catalog_mode(
     if (cat_dump) write_frame_pixels(cat_dump, &frame);
 
     if (act == DP_CATALOG_ACT_QUIT) break;
+
+    if (act != DP_CATALOG_ACT_NONE && prev_search_active) {
+      dp_host_set_text_input(host, 0);
+      prev_search_active = 0;
+    }
 
     if (act == DP_CATALOG_ACT_CONTROLS && game_idx >= 0 && (uint32_t)game_idx < cat.count) {
       int closed = 0;
@@ -2652,6 +2885,7 @@ static int run_catalog_mode(
         if (sres < 0) exit_code = 1;
         break;
       }
+      sync_catalog_ui_look(ui, profile, use_profile);
       catalog_host_config(opts, theme, &hcfg);
       if (!dp_host_reconfigure(host, &hcfg, err, sizeof err)) {
         fprintf(stderr, "%s\n", err);
@@ -2733,6 +2967,9 @@ static int run_catalog_mode(
       }
       int should_play = (act == DP_CATALOG_ACT_SETUP_TO_PLAY && sres > 0 && cat.games[game_idx].copies_ready);
       if (should_play) {
+        dp_transition_kind tkind = use_profile ? dp_transition_parse(profile->settings.transition, NULL) : DP_TRANSITION_PIXELS;
+        dp_motion_pref tmot = use_profile ? dp_motion_parse(profile->settings.motion, NULL) : DP_MOTION_FULL;
+        play_catalog_transition(host, ui->pixels, &cat.games[game_idx], ui, tkind, tmot, opts, 1);
         int rc = launch_catalog_game(
           host, &cat.games[game_idx], profile, auth, use_profile, store_path, controls, achievements, theme, opts,
           game_dump, game_sound, &last_session, &closed
@@ -2744,6 +2981,15 @@ static int run_catalog_mode(
         dp_catalog_sync_achievements(&cat, achievements);
         if (rc != 0) exit_code = rc;
         if (closed || rc != 0) break;
+        catalog_host_config(opts, theme, &hcfg);
+        if (!dp_host_reconfigure(host, &hcfg, err, sizeof err)) {
+          fprintf(stderr, "%s\n", err);
+          exit_code = 1;
+          break;
+        }
+        dp_catalog_ui_render(ui, &cat, &frame);
+        play_catalog_transition(host, ui->pixels, &cat.games[game_idx], ui, tkind, tmot, opts, 0);
+        continue;
       }
       catalog_host_config(opts, theme, &hcfg);
       if (!dp_host_reconfigure(host, &hcfg, err, sizeof err)) {
@@ -2756,6 +3002,9 @@ static int run_catalog_mode(
 
     if (act == DP_CATALOG_ACT_PLAY && game_idx >= 0 && (uint32_t)game_idx < cat.count) {
       int closed = 0;
+      dp_transition_kind tkind = use_profile ? dp_transition_parse(profile->settings.transition, NULL) : DP_TRANSITION_PIXELS;
+      dp_motion_pref tmot = use_profile ? dp_motion_parse(profile->settings.motion, NULL) : DP_MOTION_FULL;
+      play_catalog_transition(host, ui->pixels, &cat.games[game_idx], ui, tkind, tmot, opts, 1);
       int rc = launch_catalog_game(
         host, &cat.games[game_idx], profile, auth, use_profile, store_path, controls, achievements, theme, opts,
         game_dump, game_sound, &last_session, &closed
@@ -2776,6 +3025,8 @@ static int run_catalog_mode(
         exit_code = 1;
         break;
       }
+      dp_catalog_ui_render(ui, &cat, &frame);
+      play_catalog_transition(host, ui->pixels, &cat.games[game_idx], ui, tkind, tmot, opts, 0);
       continue;
     }
 
@@ -2840,6 +3091,8 @@ int main(int argc, char **argv) {
       opts->modules_dirs[opts->modules_dir_count++] = argv[++i];
     } else if (strcmp(argv[i], "--entries-dir") == 0 && i + 1 < argc) {
       opts->entries_dir = argv[++i];
+    } else if (strcmp(argv[i], "--media-dir") == 0 && i + 1 < argc) {
+      opts->media_dir = argv[++i];
     } else if (strcmp(argv[i], "--dump-catalog") == 0 && i + 1 < argc) {
       opts->dump_catalog_path = argv[++i];
     } else if (strcmp(argv[i], "--save") == 0 && i + 1 < argc) {

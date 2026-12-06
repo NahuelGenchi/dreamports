@@ -546,19 +546,24 @@ static int test_settings_ui(void) {
   CHECK(f_dark.pixels[0] == dark->page, "dark background");
   CHECK(f_dark.pixels[0] != light_px0, "light vs dark pixels differ");
 
-  CHECK(dp_settings_ui_step_input(ui, DP_UI_ACTIVATE, -1, -1, 0) == DP_SETTINGS_ACT_THEME, "row 0 theme");
-  CHECK(dp_settings_ui_step_input(ui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE, "move row 1");
+  CHECK(dp_settings_ui_step_input(ui, DP_UI_ACTIVATE, -1, -1, 0) == DP_SETTINGS_ACT_MENU_SOUNDS_TOGGLE,
+        "row 0 menu sounds");
+  CHECK(dp_settings_ui_step_input(ui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE, "move row 1 theme");
+  CHECK(dp_settings_ui_step_input(ui, DP_UI_ACTIVATE, -1, -1, 0) == DP_SETTINGS_ACT_THEME, "row 1 theme");
+  for (int r = 0; r < 7; r++) {
+    CHECK(dp_settings_ui_step_input(ui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE, "advance to sound volume");
+  }
   CHECK(dp_settings_ui_step_input(ui, DP_UI_LEFT, -1, -1, 0) == DP_SETTINGS_ACT_VOLUME_DOWN, "vol down");
   CHECK(dp_settings_ui_step_input(ui, DP_UI_RIGHT, -1, -1, 0) == DP_SETTINGS_ACT_VOLUME_UP, "vol up");
-  CHECK(dp_settings_ui_step_input(ui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE, "move row 2");
+  CHECK(dp_settings_ui_step_input(ui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE, "move mute row");
   CHECK(dp_settings_ui_step_input(ui, DP_UI_ACTIVATE, -1, -1, 0) == DP_SETTINGS_ACT_MUTE_TOGGLE, "mute toggle");
-  CHECK(dp_settings_ui_step_input(ui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE, "move row 3");
+  CHECK(dp_settings_ui_step_input(ui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE, "move scale row");
   CHECK(dp_settings_ui_step_input(ui, DP_UI_ACTIVATE, -1, -1, 0) == DP_SETTINGS_ACT_SCALE_TOGGLE, "scale toggle");
-  CHECK(dp_settings_ui_step_input(ui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE, "move row 4");
+  CHECK(dp_settings_ui_step_input(ui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE, "move controls row");
   CHECK(dp_settings_ui_step_input(ui, DP_UI_ACTIVATE, -1, -1, 0) == DP_SETTINGS_ACT_CONTROLS, "controls");
-  CHECK(dp_settings_ui_step_input(ui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE, "move row 5");
+  CHECK(dp_settings_ui_step_input(ui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE, "move export row");
   CHECK(dp_settings_ui_step_input(ui, DP_UI_ACTIVATE, -1, -1, 0) == DP_SETTINGS_ACT_EXPORT, "export");
-  CHECK(dp_settings_ui_step_input(ui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE, "move row 6");
+  CHECK(dp_settings_ui_step_input(ui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE, "move import row");
   CHECK(dp_settings_ui_step_input(ui, DP_UI_ACTIVATE, -1, -1, 0) == DP_SETTINGS_ACT_IMPORT, "import");
   CHECK(dp_settings_ui_step_input(ui, DP_UI_THEME, -1, -1, 0) == DP_SETTINGS_ACT_THEME, "M theme shortcut");
   CHECK(dp_settings_ui_step_input(ui, DP_UI_BACK, -1, -1, 0) == DP_SETTINGS_ACT_BACK, "back shortcut");

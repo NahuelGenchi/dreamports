@@ -48,8 +48,25 @@ static void defaults_of(dp_profile_settings *s) {
   s->window_scale = 0;
   s->integer_scale = 0;
   snprintf(s->theme, sizeof s->theme, "system");
+  s->menu_sounds = 0;
+  snprintf(s->motion, sizeof s->motion, "full");
+  s->early_dreamports = 0;
+  snprintf(s->transition, sizeof s->transition, "pixels");
+  snprintf(s->logo_pose, sizeof s->logo_pose, "leap");
+  snprintf(s->logo_colour, sizeof s->logo_colour, "deep");
   s->sync_enabled = 0;
   snprintf(s->server_url, sizeof s->server_url, "%s", DP_PROFILE_DEFAULT_SERVER);
+}
+
+void dp_profile_forget_choices(dp_profile_settings *s) {
+  if (!s) return;
+  snprintf(s->theme, sizeof s->theme, "system");
+  s->menu_sounds = 0;
+  snprintf(s->motion, sizeof s->motion, "full");
+  s->early_dreamports = 0;
+  snprintf(s->transition, sizeof s->transition, "pixels");
+  snprintf(s->logo_pose, sizeof s->logo_pose, "leap");
+  snprintf(s->logo_colour, sizeof s->logo_colour, "deep");
 }
 
 static char path_sep_of(dp_profile_os os_kind) {
@@ -513,6 +530,26 @@ static int parse_settings_line(dp_profile_settings *s, char *line) {
     if (strcmp(val, "system") == 0 || strcmp(val, "light") == 0 || strcmp(val, "dark") == 0) {
       snprintf(s->theme, sizeof s->theme, "%.15s", val);
     }
+  } else if (strcmp(key, "menu_sounds") == 0) {
+    s->menu_sounds = atoi(val) ? 1 : 0;
+  } else if (strcmp(key, "motion") == 0) {
+    if (strcmp(val, "full") == 0 || strcmp(val, "calm") == 0) {
+      snprintf(s->motion, sizeof s->motion, "%.15s", val);
+    }
+  } else if (strcmp(key, "early_dreamports") == 0) {
+    s->early_dreamports = atoi(val) ? 1 : 0;
+  } else if (strcmp(key, "transition") == 0) {
+    if (strcmp(val, "pixels") == 0 || strcmp(val, "power") == 0 || strcmp(val, "dive") == 0) {
+      snprintf(s->transition, sizeof s->transition, "%.15s", val);
+    }
+  } else if (strcmp(key, "logo_pose") == 0) {
+    if (strcmp(val, "leap") == 0 || strcmp(val, "jump") == 0 || strcmp(val, "sleep") == 0) {
+      snprintf(s->logo_pose, sizeof s->logo_pose, "%.15s", val);
+    }
+  } else if (strcmp(key, "logo_colour") == 0) {
+    if (strcmp(val, "deep") == 0 || strcmp(val, "soft") == 0 || strcmp(val, "lagoon") == 0) {
+      snprintf(s->logo_colour, sizeof s->logo_colour, "%.15s", val);
+    }
   } else if (strcmp(key, "sync_enabled") == 0) {
     s->sync_enabled = atoi(val) ? 1 : 0;
   } else if (strcmp(key, "server_url") == 0) {
@@ -609,6 +646,20 @@ int dp_profile_save_settings(const dp_profile *profile, char *err, size_t err_si
   fprintf(f, "integer_scale\t%d\n", s->integer_scale ? 1 : 0);
   fputs("theme\t", f);
   write_escaped(f, s->theme[0] ? s->theme : "system");
+  fputc('\n', f);
+  fprintf(f, "menu_sounds\t%d\n", s->menu_sounds ? 1 : 0);
+  fputs("motion\t", f);
+  write_escaped(f, s->motion[0] ? s->motion : "full");
+  fputc('\n', f);
+  fprintf(f, "early_dreamports\t%d\n", s->early_dreamports ? 1 : 0);
+  fputs("transition\t", f);
+  write_escaped(f, s->transition[0] ? s->transition : "pixels");
+  fputc('\n', f);
+  fputs("logo_pose\t", f);
+  write_escaped(f, s->logo_pose[0] ? s->logo_pose : "leap");
+  fputc('\n', f);
+  fputs("logo_colour\t", f);
+  write_escaped(f, s->logo_colour[0] ? s->logo_colour : "deep");
   fputc('\n', f);
   fprintf(f, "sync_enabled\t%d\n", s->sync_enabled ? 1 : 0);
   fputs("server_url\t", f);

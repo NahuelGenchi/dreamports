@@ -1,6 +1,7 @@
 /*
  * Interactive pixel-font Settings screen for the Dreamports native launcher
- * (theme, audio, scaling, controls shortcut, and profile export/import).
+ * (site appearance, motion, menu sounds, transitions, logo pose/colour,
+ * sound, scaling, controls, portable archive, profile sync, and Forget my choices).
  * Renders directly to 640x400 RGBA pixels with zero SDL3 dependencies.
  *
  * SPDX-License-Identifier: MIT
@@ -10,6 +11,7 @@
 #define DREAMPORTS_LAUNCHER_SETTINGS_UI_H
 
 #include <stdint.h>
+#include "mark.h"
 #include "setup_ui.h"
 #include "theme.h"
 
@@ -37,13 +39,29 @@ typedef enum dp_settings_action {
   DP_SETTINGS_ACT_SIGN_IN_CODE = 13,
   DP_SETTINGS_ACT_SYNC_NOW = 14,
   DP_SETTINGS_ACT_SIGN_OUT = 15,
-  DP_SETTINGS_ACT_FLOW_CANCEL = 16
+  DP_SETTINGS_ACT_FLOW_CANCEL = 16,
+  DP_SETTINGS_ACT_MENU_SOUNDS_TOGGLE = 17,
+  DP_SETTINGS_ACT_MOTION_TOGGLE = 18,
+  DP_SETTINGS_ACT_EARLY_TOGGLE = 19,
+  DP_SETTINGS_ACT_TRANSITION_NEXT = 20,
+  DP_SETTINGS_ACT_TRANSITION_PREV = 21,
+  DP_SETTINGS_ACT_POSE_NEXT = 22,
+  DP_SETTINGS_ACT_POSE_PREV = 23,
+  DP_SETTINGS_ACT_COLOUR_NEXT = 24,
+  DP_SETTINGS_ACT_COLOUR_PREV = 25,
+  DP_SETTINGS_ACT_FORGET_CHOICES = 26
 } dp_settings_action;
 
 typedef struct dp_settings_view {
   float volume;
   int muted;
   int integer_scale;
+  int menu_sounds;
+  dp_motion_pref motion;
+  int early_dreamports;
+  dp_transition_kind transition;
+  dp_logo_pose logo_pose;
+  dp_logo_colour logo_colour;
   uint32_t save_count;
   uint32_t achievement_count;
   int drag_hover;

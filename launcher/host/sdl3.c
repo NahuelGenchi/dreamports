@@ -525,6 +525,7 @@ static uint32_t ui_key_from_scancode(SDL_Scancode sc) {
     case SDL_SCANCODE_Z: return DP_UI_ZOOM;
     case SDL_SCANCODE_LEFTBRACKET: return DP_UI_PAGE_PREV;
     case SDL_SCANCODE_RIGHTBRACKET: return DP_UI_PAGE_NEXT;
+    case SDL_SCANCODE_SLASH: return DP_UI_SEARCH;
     default: return 0u;
   }
 }
@@ -553,6 +554,12 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
       out->quit = 1;
     } else if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat) {
       event_edges |= ui_key_from_scancode(ev.key.scancode);
+      if (ev.key.scancode == SDL_SCANCODE_F && (ev.key.mod & SDL_KMOD_CTRL)) {
+        event_edges |= DP_UI_SEARCH;
+      }
+      if (ev.key.scancode == SDL_SCANCODE_BACKSPACE) {
+        out->text_backspace = 1;
+      }
       dp_key_code cap = dp_key_from_sdl(ev.key.scancode);
       if (cap != DP_KEY_NONE && out->captured_key == DP_KEY_NONE) out->captured_key = cap;
       if (ev.key.key == SDLK_ESCAPE) {
@@ -567,6 +574,15 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
           ? SDL_LOGICAL_PRESENTATION_INTEGER_SCALE
           : SDL_LOGICAL_PRESENTATION_LETTERBOX;
         SDL_SetRenderLogicalPresentation(host->renderer, host->tex_width, host->tex_height, mode);
+      }
+    } else if (ev.type == SDL_EVENT_TEXT_INPUT) {
+      if (ev.text.text) {
+        size_t cur = strlen(out->text_input);
+        for (const char *p = ev.text.text; *p && cur + 1u < sizeof out->text_input; p++) {
+          unsigned char ch = (unsigned char)*p;
+          if (ch >= 32u && ch <= 126u) out->text_input[cur++] = (char)ch;
+        }
+        out->text_input[cur] = '\0';
       }
     } else if (ev.type == SDL_EVENT_MOUSE_WHEEL) {
       if (ev.wheel.y > 0.0f) out->mouse_wheel_y += 1;
@@ -985,6 +1001,12 @@ void dp_host_clear_dialog(dp_host *host) {
 int dp_host_open_url(dp_host *host, const char *url) {
   if (!host || host->headless || !url || !url[0]) return 0;
   return SDL_OpenURL(url) ? 1 : 0;
+}
+
+void dp_host_set_text_input(dp_host *host, int enabled) {
+  if (!host || !host->window || host->headless) return;
+  if (enabled) (void)SDL_StartTextInput(host->window);
+  else (void)SDL_StopTextInput(host->window);
 }
 
 uint64_t dp_host_now_ns(void) { return SDL_GetTicksNS(); }
