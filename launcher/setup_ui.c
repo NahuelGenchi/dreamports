@@ -374,6 +374,7 @@ int dp_setup_ui_step_input(
       if (!dp_copies_set_extra(copies, ex->id, !copies->extra_enabled[eidx], err, sizeof err)) {
         dp_setup_ui_set_note(ui, err, 1);
       } else {
+        ui->extras_dirty = 1;
         dp_setup_ui_set_note(ui, "", 0);
       }
     }
