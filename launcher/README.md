@@ -42,7 +42,8 @@ Code in `launcher/` is under the [MIT License](LICENSE), matching the Dreamports
 | [`main.c`](main.c), [`build.mjs`](build.mjs), [`sdl3.mjs`](sdl3.mjs), [`sign.mjs`](sign.mjs), [`package.mjs`](package.mjs) | CLI and catalog launcher executable, build helper (`buildLauncher`, `--module <game>`, `--all-modules`), SHA-256-pinned SDL3 provisioner (`.dreamports/sdl3/`), offline Ed25519 release signing tool, and cross-platform packager (AppImage/Flatpak/`.tar.gz`, Windows NSIS installer/`.zip`, signed macOS `.app`/`.dmg`/`.zip`) |
 | [`packaging/`](packaging/icons.mjs) | La Plata dolphin icon generator (`icon_dump.c`, `icons.mjs`), Freedesktop `.desktop` + AppStream metainfo + Flatpak manifest (`net.dreamports.Launcher.yml`), and Windows `.rc`/DPI+UTF-8 manifest/per-user NSIS script (`installer.nsi`) |
 | [`android/`](android/build.mjs) | Gradle-free Android APK builder (`build.mjs`, `AndroidManifest.xml`, `DreamportsActivity.java`), 16 KB aligned ELF64 / `DT_NEEDED` verifier, JNI HTTPS bridge, and `android-arm64`/`android-x64` target support |
-| [`test_loader.c`](test_loader.c), [`test_gpu.c`](test_gpu.c), [`test_audio.c`](test_audio.c), [`test_copies.c`](test_copies.c), [`test_profile.c`](test_profile.c), [`test_profile_archive.c`](test_profile_archive.c), [`test_sync.c`](test_sync.c), [`test_report.c`](test_report.c), [`test_viewer.c`](test_viewer.c), [`test_look.c`](test_look.c), [`test_touch.c`](test_touch.c), [`test_theme.c`](test_theme.c), [`test_controls.c`](test_controls.c), [`test_catalog.c`](test_catalog.c), [`test_achievements.c`](test_achievements.c), [`test_downloads.c`](test_downloads.c) | Headless tests for ABI handshake/execution/saves, 3D draw-list decoding/software/GLES2/SDL3 GPU rendering, pull-based audio resampling/soaks, copy/disc verification and setup UI, profile persistence, `.dpprofile` export/import security + Settings UI, HTTPS/loopback sync + `auth.tsv` isolation, problem report recording/`deflate-raw`/UI, in-memory Asset Viewer decoding + UI, PNG/dolphin mark/card row/transitions/look settings + Forget choices, touch controls/button opacity/Android HTTP hook, light/dark themes, remappable controls, catalog discovery/frontmatter parsing, append-only achievements + UI, and SHA-512/RFC 8032 Ed25519/redirect/download/Get Games UI checks |
+| [`handhelds/`](handhelds/build.mjs), [`host/vita.c`](host/vita.c), [`host/psp.c`](host/psp.c), [`host/3ds.c`](host/3ds.c) | Per-game native runtime (`handheld_core.{h,c}`, FAT32-safe save/achievements writes, GBA video/audio scaling & setup/pause menus), platform hosts, and `.vpk` / `EBOOT.PBP` / `.3dsx`+`.smdh` packagers for PS Vita, PSP, and Nintendo 3DS |
+| [`test_loader.c`](test_loader.c), [`test_gpu.c`](test_gpu.c), [`test_audio.c`](test_audio.c), [`test_copies.c`](test_copies.c), [`test_profile.c`](test_profile.c), [`test_profile_archive.c`](test_profile_archive.c), [`test_sync.c`](test_sync.c), [`test_report.c`](test_report.c), [`test_viewer.c`](test_viewer.c), [`test_look.c`](test_look.c), [`test_touch.c`](test_touch.c), [`test_theme.c`](test_theme.c), [`test_controls.c`](test_controls.c), [`test_catalog.c`](test_catalog.c), [`test_achievements.c`](test_achievements.c), [`test_downloads.c`](test_downloads.c), [`test_handhelds.c`](test_handhelds.c) | Headless tests for ABI handshake/execution/saves, 3D draw-list decoding/software/GLES2/SDL3 GPU rendering, pull-based audio resampling/soaks, copy/disc verification and setup UI, profile persistence, `.dpprofile` export/import security + Settings UI, HTTPS/loopback sync + `auth.tsv` isolation, problem report recording/`deflate-raw`/UI, in-memory Asset Viewer decoding + UI, PNG/dolphin mark/card row/transitions/look settings + Forget choices, touch controls/button opacity/Android HTTP hook, light/dark themes, remappable controls, catalog discovery/frontmatter parsing, append-only achievements + UI, SHA-512/RFC 8032 Ed25519/redirect/download/Get Games UI, and PS Vita/PSP/3DS mock-SDK gameplay/audio/save/trophy checks |
 
 ## Building and running
 
@@ -65,6 +66,21 @@ Run `node launcher/package.mjs --out .dreamports/packages --verify` to build sel
 - **Linux (`x64`, `arm64`)** produces `Dreamports-linux-<arch>.AppImage` (using SHA-256-pinned `type2-runtime` `20251108`, `$ORIGIN/../lib` rpath, and bundled `libSDL3.so.0`) plus `Dreamports-linux-<arch>.tar.gz` and the Flatpak manifest at [`packaging/net.dreamports.Launcher.yml`](packaging/net.dreamports.Launcher.yml).
 - **Windows (`x64`)** produces the per-user installer `Dreamports-Setup-x64.exe` (`RequestExecutionLevel user`, preserving `%APPDATA%\Dreamports` on uninstall) and `Dreamports-windows-x64.zip` with embedded La Plata dolphin `.ico` and UTF-8/PerMonitorV2 DPI manifest.
 - **macOS (`arm64`)** builds `Dreamports.app` with bundled `@rpath/libSDL3.0.dylib`, signs via `codesign` (ad-hoc `-` by default, or `MACOS_SIGN_IDENTITY` with hardened runtime and optional `MACOS_NOTARY_PROFILE` notarization), and emits `Dreamports-macos-arm64.dmg` and `.zip`.
+
+## Handheld per-game builds (PS Vita, PSP, Nintendo 3DS)
+
+Build one standalone package per direct-C Game Boy Advance Dreamport (no ROM or game asset is ever bundled; players place their own `.gba` copy in the folder shown on the setup screen):
+
+```bash
+node launcher/handhelds/build.mjs --target vita --game sonic-battle [--docker] --verify
+node launcher/handhelds/build.mjs --target psp  --game sonic-battle [--docker] --verify
+node launcher/handhelds/build.mjs --target 3ds  --game sonic-battle [--docker] --verify
+```
+
+Expected copy folders and artifacts on hardware or emulator:
+- **PS Vita (`<game>.vpk`)**: `ux0:data/dreamports/<game>/` (960x544 CDRAM RGBA8888, 3x integer scale or fullscreen fit, 48 kHz `sceAudioOut`).
+- **PSP (`EBOOT.PBP`)**: `ms0:/PSP/GAME/<game>/` or `ms0:/dreamports/<game>/` (480x272 GU/display 512-stride RGBA8888, Allegrex MIPS32 coroutine stack switch in `kit/c/pause.c`, 44.1 kHz `sceAudio`).
+- **Nintendo 3DS (`<game>.3dsx` + `<game>.smdh`)**: `sdmc:/3ds/dreamports/<game>/` (rotated 240x400 BGR8 top screen, 320x240 bottom touch menu for extras/scaling/trophies/save & exit, 32,768 Hz `ndsp` audio).
 
 ## Signed modules and key rotation
 
