@@ -1098,9 +1098,9 @@ const originIn = compare => compare.from.some(origin => origin.kind) || (compare
 
 function aroundTarget(f, compares, when, branchWhere, bytesOf) {
   const eligible = compare => originIn(compare) && (!bytesOf || ![undefined, branchWhere].includes(branchAfter(f, compare.pc, bytesOf)?.where));
-  const earlier = compares.filter(compare => compare.when < when && eligible(compare)).reverse();
+  const earlier = compares.filter(compare => compare.when < when && eligible(compare)).reverse().slice(0, 2);
   const later = compares.filter(compare => compare.when > when && eligible(compare)).slice(0, 2);
-  return [...earlier, ...later];
+  return [...later, ...earlier];
 }
 
 function detours(f, { target, targetCompare, compares, ran, call, madeAt, depth, onto = false, root = null, anyWay = false }, bytesOf) {
@@ -1221,7 +1221,9 @@ export function detoursOf(f, aim, theirs, call, bytesOf) {
     return;
   }
   if ((ways.get(aim.branch.where) ?? 0) & (aim.branch.taken ? 2 : 4)) return;
-  const reached = theirs.compares.find(compare => compare.pc === aim.compare.pc);
+  const reached = originIn(aim.compare)
+    ? theirs.compares.find(compare => compare.pc === aim.compare.pc)
+    : theirs.compares.findLast(compare => compare.pc === aim.compare.pc);
   if (aim.back) {
     // a call with what an earlier test compared the place with at the end of its range (atTheEnd): aimed at again from
     // where it is, when it makes the comparison, and brought back to it when it doesn't, at the first test on its way
