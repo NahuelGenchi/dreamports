@@ -54,12 +54,38 @@ void dp_achievements_init(dp_achievements_store *store, const char *path);
 /** Releases heap memory owned by `store`. */
 void dp_achievements_free(dp_achievements_store *store);
 
+/** Validates and parses one JSONL unlock record line (`{"game":...,"id":...,"timestamp":...}`). */
+int dp_achievements_parse_line(
+  const char *line,
+  char *out_game,
+  size_t game_sz,
+  char *out_id,
+  size_t id_sz,
+  int64_t *out_ts
+);
+
 /**
  * Loads `<profile>/achievements.jsonl` cleanly: skips blank, truncated, or corrupt lines,
  * ignores invalid IDs, deduplicates `(game, id)` keeping the earliest positive timestamp,
  * and caps each game cleanly at DP_ACHIEVEMENTS_MAX_PER_GAME entries. Returns 1 on success.
  */
 int dp_achievements_load(dp_achievements_store *store, const char *path, char *err, size_t err_size);
+
+/**
+ * Union-merges a validated unlock record `(game_id, ach_id, timestamp_ms)` into `store`
+ * without requiring a loaded module list (used for portable profile imports). Appends to
+ * `store->path` only when newly added or when `timestamp_ms` improves the earliest recorded
+ * timestamp. Returns 1 if newly added, 2 if timestamp improved, 0 if ignored/unchanged,
+ * or -1 on I/O error.
+ */
+int dp_achievements_merge_unlock(
+  dp_achievements_store *store,
+  const char *game_id,
+  const char *ach_id,
+  int64_t timestamp_ms,
+  char *err,
+  size_t err_size
+);
 
 /**
  * Checks whether `id` exists in the game's static declared achievement list.

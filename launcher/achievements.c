@@ -239,6 +239,21 @@ static int parse_jsonl_line(const char *line, char *out_game, size_t game_sz, ch
   }
 }
 
+int dp_achievements_parse_line(
+  const char *line,
+  char *out_game,
+  size_t game_sz,
+  char *out_id,
+  size_t id_sz,
+  int64_t *out_ts
+) {
+  if (!line || !out_game || game_sz == 0u || !out_id || id_sz == 0u || !out_ts) return 0;
+  out_game[0] = '\0';
+  out_id[0] = '\0';
+  *out_ts = 0;
+  return parse_jsonl_line(line, out_game, game_sz, out_id, id_sz, out_ts);
+}
+
 int dp_achievements_load(dp_achievements_store *store, const char *path, char *err, size_t err_size) {
   if (!store) return 0;
   dp_achievements_free(store);
@@ -410,4 +425,37 @@ int dp_achievements_record(
 
   if (!upsert_memory(store, game_id, ach_id, ts)) return 0;
   return 1;
+}
+
+int dp_achievements_merge_unlock(
+  dp_achievements_store *store,
+  const char *game_id,
+  const char *ach_id,
+  int64_t timestamp_ms,
+  char *err,
+  size_t err_size
+) {
+  if (!store || !dp_achievement_id_valid(game_id) || !dp_achievement_id_valid(ach_id) || timestamp_ms <= 0) return 0;
+  int existing = find_unlock_index(store, game_id, ach_id);
+  int status = 1;
+  if (existing >= 0) {
+    if (timestamp_ms >= store->items[existing].timestamp_ms) return 0;
+    status = 2;
+  } else if (count_for_game(store, game_id) >= DP_ACHIEVEMENTS_MAX_PER_GAME) {
+    return 0;
+  }
+
+  if (store->path[0]) {
+    char row[512];
+    int n = snprintf(row, sizeof row, "{\"game\":\"%s\",\"id\":\"%s\",\"timestamp\":%lld}\n",
+                     game_id, ach_id, (long long)timestamp_ms);
+    if (n <= 0 || (size_t)n >= sizeof row) {
+      set_err(err, err_size, "Achievement record line exceeds buffer.");
+      return -1;
+    }
+    if (!append_line_durable(store->path, row, (size_t)n, err, err_size)) return -1;
+  }
+
+  if (!upsert_memory(store, game_id, ach_id, timestamp_ms)) return 0;
+  return status;
 }

@@ -15,16 +15,18 @@ Code in `launcher/` is under the [MIT License](LICENSE), matching the Dreamports
 | [`disc_hash.h`](disc_hash.h), [`disc_hash.c`](disc_hash.c) | Standalone streaming SHA-1 and disc image hashing (.cue, CSO/ZSO, CHD v3-v5 codecs, ISO, BIN, GCM) matching dreamports.net verification |
 | [`copies.h`](copies.h), [`copies.c`](copies.c) | Copy slot verification, multi-file auto-matching, disabled-extras reporting when an optional copy is missing, and atomic remembered-path storage |
 | [`profile.h`](profile.h), [`profile.c`](profile.c) | Self-contained profile folder (`saves/`, `copies.tsv`, `controls.tsv`, atomic `settings.tsv`), OS path resolution (`--profile`, `DREAMPORTS_PROFILE`, OS defaults), legacy copy-store migration, and external save `.sav.bak` guard |
+| [`profile_archive.h`](profile_archive.h), [`profile_archive.c`](profile_archive.c) | Portable single-file `.dpprofile` archive export and security-hardened non-destructive import (strict privacy allowlist excluding `copies.tsv`/backups/tokens/symlinks, whole-archive SHA-1 digest, `.sav.bak` save preservation, and `achievements.jsonl` union-merge) |
 | [`controls.h`](controls.h), [`controls.c`](controls.c) | Remappable per-console keyboard and Xbox-layout gamepad bindings matching `kit/consoles.js` defaults, conflict swapping, reset to defaults, and atomic `<profile>/controls.tsv` persistence |
 | [`theme.h`](theme.h), [`theme.c`](theme.c) | Dreamports Light and Dark RGBA palettes matching `src/styles/global.css` and `System`/`Light`/`Dark` resolution against the OS preference |
 | [`controls_ui.h`](controls_ui.h), [`controls_ui.c`](controls_ui.c) | Pixel-font interactive Controls screen with per-button Keyboard and Controller columns, live input capture, Reset defaults, and Back |
 | [`catalog.h`](catalog.h), [`catalog.c`](catalog.c) | Shared-library directory discovery, safe `entry.md` YAML frontmatter parser, ABI-mismatch warning isolation, and strict C-module extras filtering (no JavaScript-only extras) |
-| [`catalog_ui.h`](catalog_ui.h), [`catalog_ui.c`](catalog_ui.c) | Pixel-font interactive Game Catalog screen with game details, copy status badges, trophy counts/badges, C-module extra switches, and Copies/Controls/Trophies/Play actions |
+| [`catalog_ui.h`](catalog_ui.h), [`catalog_ui.c`](catalog_ui.c) | Pixel-font interactive Game Catalog screen with game details, copy status badges, trophy counts/badges, C-module extra switches, Settings button, and Copies/Controls/Trophies/Play actions |
 | [`achievements.h`](achievements.h), [`achievements.c`](achievements.c) | Append-only `<profile>/achievements.jsonl` unlock log with strict ID checks, earliest-timestamp deduplication, corrupt/truncated line resilience, and `Beaten`/`Mastered` status |
 | [`achievements_ui.h`](achievements_ui.h), [`achievements_ui.c`](achievements_ui.c) | Pixel-font Trophies screen with earned dates and badges plus non-destructive unlock toast banner |
+| [`settings_ui.h`](settings_ui.h), [`settings_ui.c`](settings_ui.c) | Pixel-font Settings screen (theme, sound volume, mute, integer pixel scaling, controls shortcut, and `.dpprofile` export/import actions) |
 | [`setup_ui.h`](setup_ui.h), [`setup_ui.c`](setup_ui.c) | Pixel-font interactive copy setup screen supporting keyboard, gamepad, mouse, drag-and-drop, file picker, Remember, Forget saved, Controls, and extras switches |
 | [`main.c`](main.c), [`build.mjs`](build.mjs), [`sdl3.mjs`](sdl3.mjs) | CLI and catalog launcher executable, build helper (`buildLauncher`, `--module <game>`, `--all-modules`), and SHA-256-pinned SDL3 provisioner (`.dreamports/sdl3/`) |
-| [`test_loader.c`](test_loader.c), [`test_audio.c`](test_audio.c), [`test_copies.c`](test_copies.c), [`test_profile.c`](test_profile.c), [`test_theme.c`](test_theme.c), [`test_controls.c`](test_controls.c), [`test_catalog.c`](test_catalog.c), [`test_achievements.c`](test_achievements.c) | Headless tests for ABI handshake/execution/saves, pull-based audio resampling/soaks, copy/disc verification and setup UI, profile persistence, light/dark themes, remappable controls, catalog discovery/frontmatter parsing, and append-only achievements + UI |
+| [`test_loader.c`](test_loader.c), [`test_audio.c`](test_audio.c), [`test_copies.c`](test_copies.c), [`test_profile.c`](test_profile.c), [`test_profile_archive.c`](test_profile_archive.c), [`test_theme.c`](test_theme.c), [`test_controls.c`](test_controls.c), [`test_catalog.c`](test_catalog.c), [`test_achievements.c`](test_achievements.c) | Headless tests for ABI handshake/execution/saves, pull-based audio resampling/soaks, copy/disc verification and setup UI, profile persistence, `.dpprofile` export/import security + Settings UI, light/dark themes, remappable controls, catalog discovery/frontmatter parsing, and append-only achievements + UI |
 
 ## Building and running
 
@@ -34,7 +36,7 @@ Provision pinned SDL3 into `.dreamports/sdl3/` (or install `libsdl3-dev` on Ubun
 node launcher/sdl3.mjs
 node launcher/build.mjs
 node launcher/build.mjs --module <game>
-.dreamports/launcher/dreamports-launcher [--modules-dir <dir>] [--entries-dir <dir>] [--profile <dir>] [--theme system|light|dark]
+.dreamports/launcher/dreamports-launcher [--modules-dir <dir>] [--entries-dir <dir>] [--profile <dir>] [--theme system|light|dark] [--settings] [--export-profile <file>] [--import-profile <file>]
 .dreamports/launcher/dreamports-launcher <module> [<copy>...] [--profile <dir>] [--save <path>] [--copies-store <path>] [--achievements-store <path>] [--setup] [--controls] [--achievements] [--theme system|light|dark] [--remember | --no-remember] [--forget-copies] [--start-point <words>] [--optional <slot>=<path>] [--extra <id>=0|1] [--integer-scale] [--volume <0..2>] [--mute]
 ```
 

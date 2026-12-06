@@ -86,7 +86,8 @@ enum {
   DP_UI_BACK = 1u << 7,
   DP_UI_NEXT_PANE = 1u << 8,
   DP_UI_THEME = 1u << 9,
-  DP_UI_TROPHIES = 1u << 10
+  DP_UI_TROPHIES = 1u << 10,
+  DP_UI_SETTINGS = 1u << 11
 };
 
 #ifdef __cplusplus

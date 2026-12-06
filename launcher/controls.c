@@ -302,6 +302,62 @@ static int valid_tsv_token(const char *s) {
   return 1;
 }
 
+static int parse_controls_line(dp_controls_store *store, char *line) {
+  size_t len = strlen(line);
+  while (len > 0u && (line[len - 1u] == '\n' || line[len - 1u] == '\r')) line[--len] = '\0';
+  if (len == 0u || line[0] == '#') return 1;
+
+  char *tab1 = strchr(line, '\t');
+  if (!tab1) return 0;
+  *tab1 = '\0';
+  char *tab2 = strchr(tab1 + 1, '\t');
+  if (!tab2) return 0;
+  *tab2 = '\0';
+  char *tab3 = strchr(tab2 + 1, '\t');
+  if (!tab3) return 0;
+  *tab3 = '\0';
+  char *tab4 = strchr(tab3 + 1, '\t');
+  if (tab4) *tab4 = '\0';
+
+  const char *console_id = line;
+  const char *button = tab1 + 1;
+  const char *kind_str = tab2 + 1;
+  const char *val = tab3 + 1;
+  if (!valid_tsv_token(console_id) || !valid_tsv_token(button) || !valid_tsv_token(val)) return 0;
+
+  int kind = -1;
+  if (strcmp(kind_str, "key") == 0) kind = DP_CTRL_KEY;
+  else if (strcmp(kind_str, "pad") == 0) kind = DP_CTRL_PAD;
+  else return 0;
+
+  upsert_override(store, console_id, button, kind, val);
+  return 1;
+}
+
+int dp_controls_parse_text(dp_controls_store *store, const char *text, size_t len) {
+  if (!store || (!text && len > 0u)) return 0;
+  dp_controls_store_init(store);
+  if (len == 0u) return 1;
+  if (memchr(text, '\0', len) != NULL) return 0;
+  for (size_t i = 0u; i < len; i++) {
+    unsigned char ch = (unsigned char)text[i];
+    if (ch < 0x20u && ch != '\t' && ch != '\n' && ch != '\r') return 0;
+  }
+
+  size_t pos = 0u;
+  while (pos < len) {
+    const char *nl = (const char *)memchr(text + pos, '\n', len - pos);
+    size_t line_len = nl ? (size_t)(nl - (text + pos)) : (len - pos);
+    if (line_len >= 1024u) return 0;
+    char line[1024];
+    memcpy(line, text + pos, line_len);
+    line[line_len] = '\0';
+    if (!parse_controls_line(store, line)) return 0;
+    pos = nl ? (pos + line_len + 1u) : len;
+  }
+  return 1;
+}
+
 int dp_controls_load(dp_controls_store *store, const char *path, char *err, size_t err_size) {
   if (err && err_size > 0u) err[0] = '\0';
   if (!store) return 0;
@@ -317,34 +373,7 @@ int dp_controls_load(dp_controls_store *store, const char *path, char *err, size
 
   char line[1024];
   while (fgets(line, sizeof line, f)) {
-    size_t len = strlen(line);
-    while (len > 0u && (line[len - 1u] == '\n' || line[len - 1u] == '\r')) line[--len] = '\0';
-    if (len == 0u || line[0] == '#') continue;
-
-    char *tab1 = strchr(line, '\t');
-    if (!tab1) continue;
-    *tab1 = '\0';
-    char *tab2 = strchr(tab1 + 1, '\t');
-    if (!tab2) continue;
-    *tab2 = '\0';
-    char *tab3 = strchr(tab2 + 1, '\t');
-    if (!tab3) continue;
-    *tab3 = '\0';
-    char *tab4 = strchr(tab3 + 1, '\t');
-    if (tab4) *tab4 = '\0';
-
-    const char *console_id = line;
-    const char *button = tab1 + 1;
-    const char *kind_str = tab2 + 1;
-    const char *val = tab3 + 1;
-    if (!valid_tsv_token(console_id) || !valid_tsv_token(button) || !valid_tsv_token(val)) continue;
-
-    int kind = -1;
-    if (strcmp(kind_str, "key") == 0) kind = DP_CTRL_KEY;
-    else if (strcmp(kind_str, "pad") == 0) kind = DP_CTRL_PAD;
-    else continue;
-
-    upsert_override(store, console_id, button, kind, val);
+    (void)parse_controls_line(store, line);
   }
   fclose(f);
   return 1;

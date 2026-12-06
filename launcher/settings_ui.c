@@ -1,0 +1,335 @@
+/*
+ * Interactive pixel-font Settings screen for the Dreamports native launcher
+ * (theme, audio, scaling, controls shortcut, and profile export/import).
+ * Renders directly to 640x400 RGBA pixels with zero SDL3 dependencies.
+ *
+ * SPDX-License-Identifier: MIT
+ */
+
+#include "settings_ui.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+enum {
+  ROW_THEME = 0,
+  ROW_VOLUME = 1,
+  ROW_MUTE = 2,
+  ROW_SCALE = 3,
+  ROW_CONTROLS = 4,
+  ROW_EXPORT = 5,
+  ROW_IMPORT = 6,
+  ROW_BACK = 7,
+  SETTINGS_FOCUS_COUNT = 8
+};
+
+/* Standard 5x7 column-encoded bitmap font for printable ASCII (32..126). */
+static const uint8_t FONT5X7[95][5] = {
+  {0x00,0x00,0x00,0x00,0x00}, {0x00,0x00,0x5F,0x00,0x00}, {0x00,0x07,0x00,0x07,0x00}, {0x14,0x7F,0x14,0x7F,0x14},
+  {0x24,0x2A,0x7F,0x2A,0x12}, {0x23,0x13,0x08,0x64,0x62}, {0x36,0x49,0x55,0x22,0x50}, {0x00,0x05,0x03,0x00,0x00},
+  {0x00,0x1C,0x22,0x41,0x00}, {0x00,0x41,0x22,0x1C,0x00}, {0x08,0x2A,0x1C,0x2A,0x08}, {0x08,0x08,0x3E,0x08,0x08},
+  {0x00,0x50,0x30,0x00,0x00}, {0x08,0x08,0x08,0x08,0x08}, {0x00,0x60,0x60,0x00,0x00}, {0x20,0x10,0x08,0x04,0x02},
+  {0x3E,0x51,0x49,0x45,0x3E}, {0x00,0x42,0x7F,0x40,0x00}, {0x42,0x61,0x51,0x49,0x46}, {0x21,0x41,0x45,0x4B,0x31},
+  {0x18,0x14,0x12,0x7F,0x10}, {0x27,0x45,0x45,0x45,0x39}, {0x3C,0x4A,0x49,0x49,0x30}, {0x01,0x71,0x09,0x05,0x03},
+  {0x36,0x49,0x49,0x49,0x36}, {0x06,0x49,0x49,0x29,0x1E}, {0x00,0x36,0x36,0x00,0x00}, {0x00,0x56,0x36,0x00,0x00},
+  {0x00,0x08,0x14,0x22,0x41}, {0x14,0x14,0x14,0x14,0x14}, {0x41,0x22,0x14,0x08,0x00}, {0x02,0x01,0x51,0x09,0x06},
+  {0x32,0x49,0x79,0x41,0x3E}, {0x7E,0x11,0x11,0x11,0x7E}, {0x7F,0x49,0x49,0x49,0x36}, {0x3E,0x41,0x41,0x41,0x22},
+  {0x7F,0x41,0x41,0x22,0x1C}, {0x7F,0x49,0x49,0x49,0x41}, {0x7F,0x09,0x09,0x01,0x01}, {0x3E,0x41,0x41,0x51,0x32},
+  {0x7F,0x08,0x08,0x08,0x7F}, {0x00,0x41,0x7F,0x41,0x00}, {0x20,0x40,0x41,0x3F,0x01}, {0x7F,0x08,0x14,0x22,0x41},
+  {0x7F,0x40,0x40,0x40,0x40}, {0x7F,0x02,0x04,0x02,0x7F}, {0x7F,0x04,0x08,0x10,0x7F}, {0x3E,0x41,0x41,0x41,0x3E},
+  {0x7F,0x09,0x09,0x09,0x06}, {0x3E,0x41,0x51,0x21,0x5E}, {0x7F,0x09,0x19,0x29,0x46}, {0x46,0x49,0x49,0x49,0x31},
+  {0x01,0x01,0x7F,0x01,0x01}, {0x3F,0x40,0x40,0x40,0x3F}, {0x1F,0x20,0x40,0x20,0x1F}, {0x7F,0x20,0x18,0x20,0x7F},
+  {0x63,0x14,0x08,0x14,0x63}, {0x03,0x04,0x78,0x04,0x03}, {0x61,0x51,0x49,0x45,0x43}, {0x00,0x00,0x7F,0x41,0x41},
+  {0x02,0x04,0x08,0x10,0x20}, {0x41,0x41,0x7F,0x00,0x00}, {0x04,0x02,0x01,0x02,0x04}, {0x40,0x40,0x40,0x40,0x40},
+  {0x00,0x01,0x02,0x04,0x00}, {0x20,0x54,0x54,0x54,0x78}, {0x7F,0x48,0x44,0x44,0x38}, {0x38,0x44,0x44,0x44,0x20},
+  {0x38,0x44,0x44,0x48,0x7F}, {0x38,0x54,0x54,0x54,0x18}, {0x08,0x7E,0x09,0x01,0x02}, {0x08,0x14,0x54,0x54,0x3C},
+  {0x7F,0x08,0x04,0x04,0x78}, {0x00,0x44,0x7D,0x40,0x00}, {0x20,0x40,0x44,0x3D,0x00}, {0x00,0x7F,0x10,0x28,0x44},
+  {0x00,0x41,0x7F,0x40,0x00}, {0x7C,0x04,0x18,0x04,0x78}, {0x7C,0x08,0x04,0x04,0x78}, {0x38,0x44,0x44,0x44,0x38},
+  {0x7C,0x14,0x14,0x14,0x08}, {0x08,0x14,0x14,0x18,0x7C}, {0x7C,0x08,0x04,0x04,0x08}, {0x48,0x54,0x54,0x54,0x20},
+  {0x04,0x3F,0x44,0x40,0x20}, {0x3C,0x40,0x40,0x20,0x7C}, {0x1C,0x20,0x40,0x20,0x1C}, {0x3C,0x40,0x30,0x40,0x3C},
+  {0x44,0x28,0x10,0x28,0x44}, {0x0C,0x50,0x50,0x50,0x3C}, {0x44,0x64,0x54,0x4C,0x44}, {0x00,0x08,0x36,0x41,0x00},
+  {0x00,0x00,0x7F,0x00,0x00}, {0x00,0x41,0x36,0x08,0x00}, {0x08,0x08,0x2A,0x1C,0x08}
+};
+
+static void fill_rect(uint32_t *px, int x, int y, int w, int h, uint32_t col) {
+  int x0 = x < 0 ? 0 : x;
+  int y0 = y < 0 ? 0 : y;
+  int x1 = x + w > DP_SETTINGS_UI_WIDTH ? DP_SETTINGS_UI_WIDTH : x + w;
+  int y1 = y + h > DP_SETTINGS_UI_HEIGHT ? DP_SETTINGS_UI_HEIGHT : y + h;
+  for (int yy = y0; yy < y1; yy++) {
+    uint32_t *row = px + yy * DP_SETTINGS_UI_WIDTH;
+    for (int xx = x0; xx < x1; xx++) row[xx] = col;
+  }
+}
+
+static void stroke_rect(uint32_t *px, int x, int y, int w, int h, int thick, uint32_t col) {
+  fill_rect(px, x, y, w, thick, col);
+  fill_rect(px, x, y + h - thick, w, thick, col);
+  fill_rect(px, x, y, thick, h, col);
+  fill_rect(px, x + w - thick, y, thick, h, col);
+}
+
+static void draw_text_clipped(uint32_t *px, int x, int y, const char *text, int scale, uint32_t col, int max_chars) {
+  if (!text) return;
+  int drawn = 0;
+  for (const unsigned char *p = (const unsigned char *)text; *p && drawn < max_chars; p++, drawn++) {
+    unsigned char ch = *p;
+    if (ch < 32 || ch > 126) ch = '?';
+    const uint8_t *glyph = FONT5X7[ch - 32];
+    int gx = x + drawn * (6 * scale);
+    for (int cx = 0; cx < 5; cx++) {
+      uint8_t bits = glyph[cx];
+      for (int cy = 0; cy < 7; cy++) {
+        if (bits & (1u << cy)) fill_rect(px, gx + cx * scale, y + cy * scale, scale, scale, col);
+      }
+    }
+  }
+}
+
+static int point_in_box(int x, int y, int bx, int by, int bw, int bh) {
+  return x >= bx && x < bx + bw && y >= by && y < by + bh;
+}
+
+void dp_settings_ui_init(dp_settings_ui *ui) {
+  if (!ui) return;
+  memset(ui, 0, sizeof *ui);
+  ui->prev_mouse_x = -1;
+  ui->prev_mouse_y = -1;
+  ui->theme_pref = DP_THEME_SYSTEM;
+  ui->theme_mode = DP_THEME_MODE_LIGHT;
+}
+
+void dp_settings_ui_set_theme(dp_settings_ui *ui, dp_theme_pref pref, dp_theme_mode mode) {
+  if (!ui) return;
+  ui->theme_pref = pref;
+  ui->theme_mode = mode;
+}
+
+void dp_settings_ui_set_note(dp_settings_ui *ui, const char *note, int is_error) {
+  if (!ui) return;
+  snprintf(ui->note, sizeof ui->note, "%s", note ? note : "");
+  ui->note_is_error = is_error ? 1 : 0;
+}
+
+static void draw_setting_row(
+  uint32_t *px,
+  const dp_theme_palette *pal,
+  int row,
+  int focused,
+  const char *title,
+  const char *subtitle,
+  const char *chip_text,
+  int is_accent
+) {
+  int ry = 66 + row * 40;
+  fill_rect(px, 20, ry, 600, 34, pal->card);
+  stroke_rect(px, 20, ry, 600, 34, focused ? 2 : 1, focused ? pal->focus : pal->line);
+  draw_text_clipped(px, 32, ry + 7, title, 1, pal->ink, 48);
+  if (subtitle && subtitle[0]) {
+    draw_text_clipped(px, 32, ry + 20, subtitle, 1, pal->dim, 68);
+  }
+  uint32_t bg = is_accent ? pal->act : pal->chip;
+  uint32_t fg = is_accent ? pal->on_act : pal->on_chip;
+  fill_rect(px, 466, ry + 5, 142, 24, bg);
+  stroke_rect(px, 466, ry + 5, 142, 24, 1, focused ? pal->focus : pal->line);
+  draw_text_clipped(px, 476, ry + 13, chip_text, 1, fg, 20);
+}
+
+void dp_settings_ui_render(
+  dp_settings_ui *ui,
+  const dp_settings_view *view,
+  dp_frame *out_frame
+) {
+  if (!ui) return;
+  const dp_theme_palette *pal = dp_theme_palette_for(ui->theme_mode);
+  fill_rect(ui->pixels, 0, 0, DP_SETTINGS_UI_WIDTH, DP_SETTINGS_UI_HEIGHT, pal->page);
+
+  dp_settings_view def_view = { 1.0f, 0, 0, 0u, 0u, 0 };
+  const dp_settings_view *v = view ? view : &def_view;
+
+  draw_text_clipped(ui->pixels, 20, 14, "Settings", 2, pal->ink, 24);
+  draw_text_clipped(ui->pixels, 20, 34, "Appearance, sound, controls, and portable profile archive", 1, pal->dim, 78);
+
+  int back_foc = (ui->focus == ROW_BACK);
+  fill_rect(ui->pixels, 524, 14, 98, 26, pal->chip);
+  stroke_rect(ui->pixels, 524, 14, 98, 26, back_foc ? 2 : 1, back_foc ? pal->focus : pal->line);
+  draw_text_clipped(ui->pixels, 558, 23, "Back", 1, pal->on_chip, 8);
+
+  if (v->drag_hover) {
+    fill_rect(ui->pixels, 20, 48, 600, 14, pal->hover);
+    stroke_rect(ui->pixels, 20, 48, 600, 14, 1, pal->focus);
+    draw_text_clipped(ui->pixels, 28, 51, "Drop .dpprofile file to import saves, settings, controls, and trophies", 1, pal->ink, 96);
+  }
+
+  /* Row 0: Appearance theme */
+  draw_setting_row(
+    ui->pixels, pal, ROW_THEME, ui->focus == ROW_THEME,
+    "Appearance theme", "Matches computer theme when set to System",
+    dp_theme_pref_label(ui->theme_pref), 0
+  );
+
+  /* Row 1: Sound volume */
+  {
+    int ry = 66 + ROW_VOLUME * 40;
+    int foc = (ui->focus == ROW_VOLUME);
+    fill_rect(ui->pixels, 20, ry, 600, 34, pal->card);
+    stroke_rect(ui->pixels, 20, ry, 600, 34, foc ? 2 : 1, foc ? pal->focus : pal->line);
+    draw_text_clipped(ui->pixels, 32, ry + 7, "Sound volume", 1, pal->ink, 48);
+    draw_text_clipped(ui->pixels, 32, ry + 20, "Use Left/Right or - / + to adjust playback volume", 1, pal->dim, 68);
+
+    fill_rect(ui->pixels, 466, ry + 5, 32, 24, pal->chip);
+    stroke_rect(ui->pixels, 466, ry + 5, 32, 24, 1, foc ? pal->focus : pal->line);
+    draw_text_clipped(ui->pixels, 479, ry + 13, "-", 1, pal->on_chip, 2);
+
+    float clamped = isfinite(v->volume) ? v->volume : 1.0f;
+    if (clamped < 0.0f) clamped = 0.0f;
+    if (clamped > 2.0f) clamped = 2.0f;
+    int pct = (int)(clamped * 100.0f + 0.5f);
+    char vbuf[24];
+    snprintf(vbuf, sizeof vbuf, "%d%%", pct);
+    fill_rect(ui->pixels, 502, ry + 5, 70, 24, pal->card_dim);
+    stroke_rect(ui->pixels, 502, ry + 5, 70, 24, 1, pal->line);
+    draw_text_clipped(ui->pixels, 522, ry + 13, vbuf, 1, pal->ink, 8);
+
+    fill_rect(ui->pixels, 576, ry + 5, 32, 24, pal->chip);
+    stroke_rect(ui->pixels, 576, ry + 5, 32, 24, 1, foc ? pal->focus : pal->line);
+    draw_text_clipped(ui->pixels, 589, ry + 13, "+", 1, pal->on_chip, 2);
+  }
+
+  /* Row 2: Mute sound */
+  draw_setting_row(
+    ui->pixels, pal, ROW_MUTE, ui->focus == ROW_MUTE,
+    "Mute sound", "Silence game audio without changing volume level",
+    v->muted ? "Muted" : "Audible", v->muted ? 1 : 0
+  );
+
+  /* Row 3: Integer pixel scaling */
+  draw_setting_row(
+    ui->pixels, pal, ROW_SCALE, ui->focus == ROW_SCALE,
+    "Integer pixel scaling", "Keep crisp whole-pixel multiples on display (F11)",
+    v->integer_scale ? "ON" : "OFF", v->integer_scale ? 1 : 0
+  );
+
+  /* Row 4: Controls */
+  draw_setting_row(
+    ui->pixels, pal, ROW_CONTROLS, ui->focus == ROW_CONTROLS,
+    "Controls", "Remap keyboard and Xbox controller buttons per console",
+    "Customize", 0
+  );
+
+  /* Row 5: Export profile */
+  char stats_sub[128];
+  snprintf(stats_sub, sizeof stats_sub, "Current profile: %u save%s, %u troph%s (excludes copy paths)",
+           (unsigned)v->save_count, v->save_count == 1u ? "" : "s",
+           (unsigned)v->achievement_count, v->achievement_count == 1u ? "y" : "ies");
+  draw_setting_row(
+    ui->pixels, pal, ROW_EXPORT, ui->focus == ROW_EXPORT,
+    "Export profile", stats_sub,
+    "Export .dpprofile", 1
+  );
+
+  /* Row 6: Import profile */
+  draw_setting_row(
+    ui->pixels, pal, ROW_IMPORT, ui->focus == ROW_IMPORT,
+    "Import profile", "Choose or drop a .dpprofile file (backs up displaced saves)",
+    "Import .dpprofile", 0
+  );
+
+  if (ui->note[0]) {
+    draw_text_clipped(ui->pixels, 20, 356, ui->note, 1, ui->note_is_error ? pal->err : pal->ok, 98);
+  }
+  draw_text_clipped(
+    ui->pixels, 20, 378,
+    "Up/Down: Move   Left/Right: Change   Enter/A: Select   Drop .dpprofile   B/Esc: Back",
+    1, pal->dim, 98
+  );
+
+  if (out_frame) {
+    out_frame->pixels = ui->pixels;
+    out_frame->width = DP_SETTINGS_UI_WIDTH;
+    out_frame->height = DP_SETTINGS_UI_HEIGHT;
+    out_frame->stride_pixels = DP_SETTINGS_UI_WIDTH;
+  }
+}
+
+static int action_for_row(int row, int delta) {
+  switch (row) {
+    case ROW_THEME: return DP_SETTINGS_ACT_THEME;
+    case ROW_VOLUME: return delta < 0 ? DP_SETTINGS_ACT_VOLUME_DOWN : DP_SETTINGS_ACT_VOLUME_UP;
+    case ROW_MUTE: return DP_SETTINGS_ACT_MUTE_TOGGLE;
+    case ROW_SCALE: return DP_SETTINGS_ACT_SCALE_TOGGLE;
+    case ROW_CONTROLS: return DP_SETTINGS_ACT_CONTROLS;
+    case ROW_EXPORT: return DP_SETTINGS_ACT_EXPORT;
+    case ROW_IMPORT: return DP_SETTINGS_ACT_IMPORT;
+    case ROW_BACK: return DP_SETTINGS_ACT_BACK;
+    default: return DP_SETTINGS_ACT_NONE;
+  }
+}
+
+int dp_settings_ui_step_input(
+  dp_settings_ui *ui,
+  uint32_t ui_keys,
+  int mouse_x,
+  int mouse_y,
+  int mouse_clicked
+) {
+  if (!ui) return DP_SETTINGS_ACT_NONE;
+
+  if (ui_keys & DP_UI_BACK) return DP_SETTINGS_ACT_BACK;
+  if (ui_keys & DP_UI_THEME) return DP_SETTINGS_ACT_THEME;
+
+  int mouse_moved = (mouse_x != ui->prev_mouse_x || mouse_y != ui->prev_mouse_y);
+  ui->prev_mouse_x = mouse_x;
+  ui->prev_mouse_y = mouse_y;
+
+  if (mouse_moved || mouse_clicked) {
+    if (point_in_box(mouse_x, mouse_y, 524, 14, 98, 26)) {
+      ui->focus = ROW_BACK;
+      if (mouse_clicked) return DP_SETTINGS_ACT_BACK;
+    } else {
+      for (int row = 0; row < 7; row++) {
+        int ry = 66 + row * 40;
+        if (point_in_box(mouse_x, mouse_y, 20, ry, 600, 34)) {
+          ui->focus = row;
+          if (mouse_clicked) {
+            if (row == ROW_VOLUME) {
+              if (point_in_box(mouse_x, mouse_y, 466, ry + 5, 32, 24)) return DP_SETTINGS_ACT_VOLUME_DOWN;
+              return DP_SETTINGS_ACT_VOLUME_UP;
+            }
+            return action_for_row(row, 1);
+          }
+          break;
+        }
+      }
+    }
+  }
+
+  if (ui_keys & DP_UI_UP) {
+    ui->focus = (ui->focus + SETTINGS_FOCUS_COUNT - 1) % SETTINGS_FOCUS_COUNT;
+    return DP_SETTINGS_ACT_NONE;
+  }
+  if (ui_keys & DP_UI_DOWN) {
+    ui->focus = (ui->focus + 1) % SETTINGS_FOCUS_COUNT;
+    return DP_SETTINGS_ACT_NONE;
+  }
+  if (ui_keys & DP_UI_LEFT) {
+    if (ui->focus == ROW_VOLUME) return DP_SETTINGS_ACT_VOLUME_DOWN;
+    if (ui->focus == ROW_THEME || ui->focus == ROW_MUTE || ui->focus == ROW_SCALE) {
+      return action_for_row(ui->focus, -1);
+    }
+    return DP_SETTINGS_ACT_NONE;
+  }
+  if (ui_keys & DP_UI_RIGHT) {
+    if (ui->focus == ROW_VOLUME) return DP_SETTINGS_ACT_VOLUME_UP;
+    if (ui->focus == ROW_THEME || ui->focus == ROW_MUTE || ui->focus == ROW_SCALE) {
+      return action_for_row(ui->focus, 1);
+    }
+    return DP_SETTINGS_ACT_NONE;
+  }
+  if (ui_keys & DP_UI_ACTIVATE) {
+    return action_for_row(ui->focus, 1);
+  }
+
+  return DP_SETTINGS_ACT_NONE;
+}

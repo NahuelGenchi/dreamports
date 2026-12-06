@@ -1518,3 +1518,137 @@ void game_sound(float *left, float *right, int count) {
     rmSync(work, { recursive: true, force: true });
   }
 });
+
+test('portable profile export and import exclude copy paths, back up differing saves, merge trophies, and drive Settings UI', async () => {
+  const work = join(LOCAL, 'tmp', `launcher-profile-archive-${process.pid}`);
+  rmSync(work, { recursive: true, force: true });
+  mkdirSync(work, { recursive: true });
+  try {
+    const testBin = join(work, process.platform === 'win32' ? 'test_profile_archive.exe' : 'test_profile_archive');
+    const libs = ['-lm', ...(process.platform === 'win32' ? ['-lbcrypt'] : [])];
+    runCompile([
+      '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
+      '-I', LAUNCHER_DIR,
+      '-o', testBin,
+      join(LAUNCHER_DIR, 'test_profile_archive.c'),
+      join(LAUNCHER_DIR, 'profile_archive.c'),
+      join(LAUNCHER_DIR, 'settings_ui.c'),
+      join(LAUNCHER_DIR, 'profile.c'),
+      join(LAUNCHER_DIR, 'copies.c'),
+      join(LAUNCHER_DIR, 'controls.c'),
+      join(LAUNCHER_DIR, 'achievements.c'),
+      join(LAUNCHER_DIR, 'disc_hash.c'),
+      join(LAUNCHER_DIR, 'theme.c'),
+      ...libs,
+    ]);
+    const selfDir = join(work, 'self');
+    mkdirSync(selfDir, { recursive: true });
+    const unitRes = spawnSync(testBin, ['--self-test', selfDir], { encoding: 'utf8' });
+    assert.equal(unitRes.status, 0, unitRes.stderr || unitRes.stdout);
+    assert.ok(unitRes.stdout.includes('profile archive tests passed'), unitRes.stdout);
+
+    if (!sdl3Flags()) return;
+
+    const launcher = buildLauncher(join(work, process.platform === 'win32' ? 'dreamports-launcher.exe' : 'dreamports-launcher'));
+    const envDummy = { ...process.env, SDL_VIDEODRIVER: 'dummy', SDL_AUDIODRIVER: 'dummy' };
+    const srcProf = join(work, 'src-profile');
+    const dstProf = join(work, 'dst-profile');
+    const archPath = join(work, 'player.dpprofile');
+    mkdirSync(join(srcProf, 'saves'), { recursive: true });
+
+    writeFileSync(join(srcProf, 'settings.tsv'), [
+      'dp-settings-v1',
+      'name\tPlayer',
+      'volume\t0.700000',
+      'muted\t1',
+      'window_scale\t0',
+      'integer_scale\t1',
+      'theme\tdark',
+      'extra.sonic-advance.widescreen\t1',
+    ].join('\n') + '\n');
+    writeFileSync(join(srcProf, 'controls.tsv'), '# dreamports controls v1\ngba\tA\tkey\tK\n');
+    writeFileSync(join(srcProf, 'achievements.jsonl'), '{"game":"ach-demo","id":"first-step","timestamp":1200}\n');
+    writeFileSync(join(srcProf, 'saves', 'ach-demo.sav'), Buffer.from([0xAA, 0xBB, 0xCC, 0xDD]));
+    writeFileSync(join(srcProf, 'copies.tsv'), '/secret/path/local-rom.gba\tsonic\tdeadbeef\n');
+
+    // 1. CLI --export-profile creates valid .dpprofile without leaking copies.tsv
+    const expRes = spawnSync(launcher, [
+      '--headless', '--profile', srcProf, '--export-profile', archPath,
+    ], { encoding: 'utf8', env: envDummy });
+    assert.equal(expRes.status, 0, expRes.stderr);
+    assert.ok(expRes.stdout.includes('1 saves, 1 trophies'), expRes.stdout);
+    const archBuf = readFileSync(archPath);
+    assert.equal(archBuf.subarray(0, 8).toString('ascii'), 'DPPROF01');
+    assert.equal(archBuf.includes('/secret/path/local-rom.gba'), false);
+    assert.equal(archBuf.includes('copies.tsv'), false);
+
+    // 2. CLI --import-profile into fresh profile restores everything except copies.tsv
+    const impFresh = spawnSync(launcher, [
+      '--headless', '--profile', dstProf, '--import-profile', archPath,
+    ], { encoding: 'utf8', env: envDummy });
+    assert.equal(impFresh.status, 0, impFresh.stderr);
+    assert.equal(existsSync(join(dstProf, 'copies.tsv')), false);
+    assert.ok(readFileSync(join(dstProf, 'settings.tsv'), 'utf8').includes('theme\tdark'));
+    assert.ok(readFileSync(join(dstProf, 'controls.tsv'), 'utf8').includes('gba\tA\tkey\tK'));
+    assert.deepEqual(readFileSync(join(dstProf, 'saves', 'ach-demo.sav')), Buffer.from([0xAA, 0xBB, 0xCC, 0xDD]));
+
+    // 3. Non-destructive merge: differing local save becomes .sav.bak, copies.tsv stays, achievements union-merge
+    writeFileSync(join(dstProf, 'copies.tsv'), '/home/dst/own-copy.gba\tsonic\t1234\n');
+    writeFileSync(join(dstProf, 'saves', 'ach-demo.sav'), Buffer.from([0x11, 0x22, 0x33]));
+    writeFileSync(join(dstProf, 'achievements.jsonl'), '{"game":"ach-demo","id":"second-step","timestamp":3000}\n');
+    const impMerge = spawnSync(launcher, [
+      '--headless', '--profile', dstProf, '--import-profile', archPath,
+    ], { encoding: 'utf8', env: envDummy });
+    assert.equal(impMerge.status, 0, impMerge.stderr);
+    assert.ok(impMerge.stdout.includes('1 backups'), impMerge.stdout);
+    assert.deepEqual(readFileSync(join(dstProf, 'saves', 'ach-demo.sav.bak')), Buffer.from([0x11, 0x22, 0x33]));
+    assert.deepEqual(readFileSync(join(dstProf, 'saves', 'ach-demo.sav')), Buffer.from([0xAA, 0xBB, 0xCC, 0xDD]));
+    assert.equal(readFileSync(join(dstProf, 'copies.tsv'), 'utf8'), '/home/dst/own-copy.gba\tsonic\t1234\n');
+    const mergedJsonl = readFileSync(join(dstProf, 'achievements.jsonl'), 'utf8');
+    assert.ok(mergedJsonl.includes('first-step') && mergedJsonl.includes('second-step'));
+
+    // 4. Tampered archive is refused cleanly and leaves target untouched
+    const badPath = join(work, 'tampered.dpprofile');
+    const badBytes = Buffer.from(archBuf);
+    badBytes[24] ^= 0xFF;
+    writeFileSync(badPath, badBytes);
+    const impBad = spawnSync(launcher, [
+      '--headless', '--profile', dstProf, '--import-profile', badPath,
+    ], { encoding: 'utf8', env: envDummy });
+    assert.notEqual(impBad.status, 0);
+
+    // 5. Headless --settings screen applies dropped .dpprofile live (flipping to dark) and honors Light/Dark theme
+    const dropProf = join(work, 'drop-profile');
+    const setLight = join(work, 'settings-light.bin');
+    const setDark = join(work, 'settings-dark.bin');
+    const rDrop = spawnSync(launcher, [
+      '--headless', '--settings', '--profile', dropProf, '--drop', archPath,
+      '--theme', 'light', '--dump-settings', setDark, '--ui-keys', 'B',
+    ], { encoding: 'utf8', env: envDummy });
+    assert.equal(rDrop.status, 0, rDrop.stderr);
+    assert.equal(readFileSync(setDark).readUInt32LE(8), 0xFF240A05);
+    assert.ok(readFileSync(join(dropProf, 'settings.tsv'), 'utf8').includes('theme\tdark'));
+
+    const rLight = spawnSync(launcher, [
+      '--headless', '--settings', '--profile', dropProf, '--theme', 'light',
+      '--dump-settings', setLight, '--ui-keys', 'B',
+    ], { encoding: 'utf8', env: envDummy });
+    assert.equal(rLight.status, 0, rLight.stderr);
+    assert.equal(readFileSync(setLight).readUInt32LE(8), 0xFFFFFFFF);
+
+    // 6. Game Catalog opens Settings via 'G' shortcut and returns cleanly with 'B'
+    const catDump = join(work, 'cat-set.bin');
+    const setCatDump = join(work, 'settings-cat.bin');
+    const modDir = join(work, 'empty-modules');
+    mkdirSync(modDir, { recursive: true });
+    const rCat = spawnSync(launcher, [
+      '--headless', '--modules-dir', modDir, '--profile', dropProf,
+      '--dump-catalog', catDump, '--dump-settings', setCatDump, '--ui-keys', 'GBB',
+    ], { encoding: 'utf8', env: envDummy });
+    assert.equal(rCat.status, 0, rCat.stderr);
+    assert.ok(statSync(catDump).size >= 8 + 640 * 400 * 4);
+    assert.ok(statSync(setCatDump).size >= 8 + 640 * 400 * 4);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
