@@ -17,7 +17,8 @@ enum {
   ITEM_TOGGLE_EXTRA = 3,
   ITEM_TOGGLE_REMEMBER = 4,
   ITEM_FORGET = 5,
-  ITEM_PLAY = 6
+  ITEM_CONTROLS = 6,
+  ITEM_PLAY = 7
 };
 
 /* Dreamports RGBA8888 (R in lowest byte -> little-endian ABGR uint32) palette */
@@ -136,11 +137,12 @@ static void build_layout(dp_setup_ui *ui, const dp_copies_state *copies) {
     }
   }
 
-  add_item(ui, 24, 344, 210, 22, ITEM_TOGGLE_REMEMBER, 0);
+  add_item(ui, 24, 344, 178, 22, ITEM_TOGGLE_REMEMBER, 0);
   if (dp_copies_any_saved(copies)) {
-    add_item(ui, 246, 344, 190, 22, ITEM_FORGET, 0);
+    add_item(ui, 210, 344, 148, 22, ITEM_FORGET, 0);
   }
-  add_item(ui, 504, 342, 112, 26, ITEM_PLAY, 0);
+  add_item(ui, 366, 343, 104, 24, ITEM_CONTROLS, 0);
+  add_item(ui, 480, 342, 136, 26, ITEM_PLAY, 0);
 
   if (ui->focus >= ui->item_count) ui->focus = ui->item_count > 0 ? ui->item_count - 1 : 0;
   if (ui->focus < 0) ui->focus = 0;
@@ -269,17 +271,21 @@ void dp_setup_ui_render(dp_setup_ui *ui, const dp_copies_state *copies, int drag
       fill_rect(ui->pixels, r->x, r->y, r->w, r->h, COL_CARD);
       stroke_rect(ui->pixels, r->x, r->y, r->w, r->h, foc ? 2 : 1, foc ? COL_FOCUS : COL_BORDER);
       char rlbl[48];
-      snprintf(rlbl, sizeof rlbl, "[%c] Remember on device", (copies && copies->remember) ? 'x' : ' ');
-      draw_text_clipped(ui->pixels, r->x + 10, r->y + 7, rlbl, 1, COL_TEXT, 32);
+      snprintf(rlbl, sizeof rlbl, "[%c] Remember", (copies && copies->remember) ? 'x' : ' ');
+      draw_text_clipped(ui->pixels, r->x + 10, r->y + 7, rlbl, 1, COL_TEXT, 24);
     } else if (r->kind == ITEM_FORGET) {
       fill_rect(ui->pixels, r->x, r->y, r->w, r->h, COL_BTN);
       stroke_rect(ui->pixels, r->x, r->y, r->w, r->h, foc ? 2 : 1, foc ? COL_FOCUS : COL_BORDER);
-      draw_text_clipped(ui->pixels, r->x + 12, r->y + 7, "Forget saved copies", 1, COL_TEXT, 28);
+      draw_text_clipped(ui->pixels, r->x + 12, r->y + 7, "Forget saved", 1, COL_TEXT, 20);
+    } else if (r->kind == ITEM_CONTROLS) {
+      fill_rect(ui->pixels, r->x, r->y, r->w, r->h, COL_BTN);
+      stroke_rect(ui->pixels, r->x, r->y, r->w, r->h, foc ? 2 : 1, foc ? COL_FOCUS : COL_BORDER);
+      draw_text_clipped(ui->pixels, r->x + 22, r->y + 8, "Controls", 1, COL_TEXT, 14);
     } else if (r->kind == ITEM_PLAY) {
       int can_play = copies && dp_copies_ready(copies);
       fill_rect(ui->pixels, r->x, r->y, r->w, r->h, can_play ? COL_PLAY : COL_CARD_DIM);
       stroke_rect(ui->pixels, r->x, r->y, r->w, r->h, foc ? 2 : 1, foc ? COL_FOCUS : (can_play ? COL_OK : COL_BORDER));
-      draw_text_clipped(ui->pixels, r->x + 36, r->y + 9, "Play", 1, can_play ? COL_TEXT : COL_MUTED, 10);
+      draw_text_clipped(ui->pixels, r->x + 48, r->y + 9, "Play", 1, can_play ? COL_TEXT : COL_MUTED, 10);
     }
   }
 
@@ -402,6 +408,9 @@ int dp_setup_ui_step_input(
       dp_setup_ui_set_note(ui, err, 1);
     }
     return DP_SETUP_ACT_NONE;
+  }
+  if (sel->kind == ITEM_CONTROLS) {
+    return DP_SETUP_ACT_CONTROLS;
   }
   if (sel->kind == ITEM_PLAY) {
     if (dp_copies_ready(copies)) return DP_SETUP_ACT_PLAY;

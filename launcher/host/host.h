@@ -11,6 +11,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "audio.h"
+#include "controls.h"
 #include "module.h"
 #include "setup_ui.h"
 
@@ -36,6 +37,7 @@ typedef struct dp_host_config {
   int touch_h;
   const char *const *buttons;
   uint32_t button_count;
+  const dp_console_controls *controls;
 } dp_host_config;
 
 /** Input and window state produced once per frame by dp_host_poll(). */
@@ -44,6 +46,8 @@ typedef struct dp_host_events {
   int escape_pressed;
   dp_input input;
   uint32_t ui_keys;
+  dp_key_code captured_key;
+  dp_pad_code captured_pad;
   int mouse_x;
   int mouse_y;
   int mouse_clicked;
@@ -71,6 +75,12 @@ void dp_host_clear_audio(dp_host *host);
 
 /** Drains window/input events and samples current keyboard, gamepad, and mouse state. */
 void dp_host_poll(dp_host *host, dp_host_events *out);
+
+/** Injects a synthetic key press/release state (for `--headless` testing). */
+void dp_host_inject_key(dp_host *host, dp_key_code key, int down);
+
+/** Injects a synthetic controller input press/release state (for `--headless` testing). */
+void dp_host_inject_pad(dp_host *host, dp_pad_code pad, int down);
 
 /** Uploads and presents one RGBA framebuffer (pixel-art nearest scaling). */
 int dp_host_present(dp_host *host, const dp_frame *frame);

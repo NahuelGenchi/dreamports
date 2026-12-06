@@ -30,7 +30,8 @@ typedef enum dp_setup_action {
   DP_SETUP_ACT_NONE = 0,
   DP_SETUP_ACT_PLAY = 1,
   DP_SETUP_ACT_QUIT = 2,
-  DP_SETUP_ACT_PICK_FILE = 3
+  DP_SETUP_ACT_PICK_FILE = 3,
+  DP_SETUP_ACT_CONTROLS = 4
 } dp_setup_action;
 
 typedef struct dp_setup_ui {
