@@ -19,6 +19,7 @@ extern "C" {
 typedef struct dp_loaded_module {
   void *handle;
   const dp_module_api *api;
+  dp_module_assets_fn assets_fn;
   uint32_t module_abi_version;
 } dp_loaded_module;
 

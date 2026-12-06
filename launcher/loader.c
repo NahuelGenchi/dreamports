@@ -111,6 +111,17 @@ int dp_loader_open(const char *path, dp_loaded_module *out, char *error_buf, siz
   out->handle = handle;
   out->api = api;
   out->module_abi_version = module_abi;
+  {
+    dp_module_assets_fn assets_fn = NULL;
+#if defined(_WIN32)
+    FARPROC asym = GetProcAddress((HMODULE)handle, DP_MODULE_ASSETS_SYMBOL);
+    if (asym) memcpy(&assets_fn, &asym, sizeof assets_fn);
+#else
+    void *asym = dlsym(handle, DP_MODULE_ASSETS_SYMBOL);
+    if (asym) memcpy(&assets_fn, &asym, sizeof assets_fn);
+#endif
+    out->assets_fn = assets_fn;
+  }
   return 1;
 }
 

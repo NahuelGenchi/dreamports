@@ -40,6 +40,17 @@ typedef struct dp_hash_result {
   char detail[128];
 } dp_hash_result;
 
+/** Bounded metadata returned by dp_copy_read_window(). */
+typedef struct dp_disc_window_info {
+  uint64_t image_size;
+  uint32_t bytes_read;
+  int is_disc;
+  char format[16];
+  int track_count;
+  int has_audio_track;
+  uint32_t data_sector_size;
+} dp_disc_window_info;
+
 /**
  * Computes the SHA-1 and byte size of `path`. When `is_disc` is non-zero,
  * inspects .cue, CSO/ZSO, and CHD formats so compressed or multi-file discs
@@ -68,6 +79,38 @@ int dp_cue_list_tracks(
   char paths_out[][4096],
   int max_tracks,
   int *out_count,
+  char *error_buf,
+  size_t error_size
+);
+
+/**
+ * Reads up to `want_len` bytes (capped at 16 MiB) starting at logical image
+ * `offset` from `path` strictly in memory, handling raw cartridges, ISOs,
+ * .cue/.bin tracks, CSO/ZSO blocks, and CHD v3-v5 hunks.
+ *
+ * Returns 1 on success (with `out_info` populated when non-NULL), 0 on error.
+ */
+int dp_copy_read_window(
+  const char *path,
+  int is_disc,
+  uint64_t offset,
+  uint8_t *dst,
+  size_t want_len,
+  dp_disc_window_info *out_info,
+  char *error_buf,
+  size_t error_size
+);
+
+/**
+ * Reads up to `max_frames` stereo 16-bit PCM frames (44100 Hz) from the first
+ * CD-DA audio track of a .cue or CHD disc image into `*out_pcm_stereo`
+ * (caller frees). Returns 1 if an audio track was decoded, 0 otherwise.
+ */
+int dp_disc_read_audio_preview(
+  const char *path,
+  uint32_t max_frames,
+  int16_t **out_pcm_stereo,
+  uint32_t *out_frames,
   char *error_buf,
   size_t error_size
 );

@@ -21,6 +21,9 @@ extern "C" {
 /** Entrypoint symbol exported by every Dreamports game module library. */
 #define DP_MODULE_SYMBOL "dp_module_describe"
 
+/** Optional entrypoint symbol for game-decoded asset viewer bundles. */
+#define DP_MODULE_ASSETS_SYMBOL "dp_module_assets"
+
 #if defined(_WIN32)
 #ifdef DP_MODULE_BUILDING
 #define DP_MODULE_API __declspec(dllexport)
@@ -184,6 +187,49 @@ typedef int (*dp_module_describe_fn)(
   uint32_t *out_module_abi_version,
   const dp_module_api **out_api
 );
+
+/** Optional key-value metadata row returned by dp_module_assets. */
+typedef struct dp_asset_fact {
+  const char *label;
+  const char *value;
+} dp_asset_fact;
+
+/** Optional RGBA picture sheet returned by dp_module_assets (R in lowest byte). */
+typedef struct dp_asset_picture {
+  const char *title;
+  const uint32_t *pixels;
+  int width;
+  int height;
+} dp_asset_picture;
+
+/** Optional decoded sound clip returned by dp_module_assets. */
+typedef struct dp_asset_sound {
+  const char *title;
+  const float *left;
+  const float *right;
+  uint32_t sample_count;
+  uint32_t sample_rate;
+} dp_asset_sound;
+
+/** Optional asset bundle returned by a module's dp_module_assets entrypoint. */
+typedef struct dp_asset_bundle {
+  uint32_t struct_size;
+  const dp_asset_fact *facts;
+  uint32_t fact_count;
+  const dp_asset_picture *pictures;
+  uint32_t picture_count;
+  const dp_asset_sound *sounds;
+  uint32_t sound_count;
+  void (*release)(const struct dp_asset_bundle *self);
+} dp_asset_bundle;
+
+typedef const dp_asset_bundle *(*dp_module_assets_fn)(const char *main_copy_path);
+
+/**
+ * Optional asset-bundle entrypoint exported by modules that supply custom
+ * decoded pictures, facts, or sounds from the player's attached copy.
+ */
+DP_MODULE_API const dp_asset_bundle *dp_module_assets(const char *main_copy_path);
 
 #ifdef __cplusplus
 }

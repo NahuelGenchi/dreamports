@@ -33,7 +33,8 @@ typedef enum dp_setup_action {
   DP_SETUP_ACT_QUIT = 2,
   DP_SETUP_ACT_PICK_FILE = 3,
   DP_SETUP_ACT_CONTROLS = 4,
-  DP_SETUP_ACT_THEME = 5
+  DP_SETUP_ACT_THEME = 5,
+  DP_SETUP_ACT_VIEWER = 6
 } dp_setup_action;
 
 typedef struct dp_setup_ui {
@@ -88,7 +89,13 @@ enum {
   DP_UI_THEME = 1u << 9,
   DP_UI_TROPHIES = 1u << 10,
   DP_UI_SETTINGS = 1u << 11,
-  DP_UI_REPORT = 1u << 12
+  DP_UI_REPORT = 1u << 12,
+  DP_UI_VIEWER = 1u << 13,
+  DP_UI_PREV_PART = 1u << 14,
+  DP_UI_NEXT_PART = 1u << 15,
+  DP_UI_ZOOM = 1u << 16,
+  DP_UI_PAGE_PREV = 1u << 17,
+  DP_UI_PAGE_NEXT = 1u << 18
 };
 
 #ifdef __cplusplus

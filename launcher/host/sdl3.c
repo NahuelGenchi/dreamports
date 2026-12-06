@@ -519,6 +519,12 @@ static uint32_t ui_key_from_scancode(SDL_Scancode sc) {
     case SDL_SCANCODE_T: return DP_UI_TROPHIES;
     case SDL_SCANCODE_S: return DP_UI_SETTINGS;
     case SDL_SCANCODE_R: return DP_UI_REPORT;
+    case SDL_SCANCODE_V: return DP_UI_VIEWER;
+    case SDL_SCANCODE_Q: return DP_UI_PREV_PART;
+    case SDL_SCANCODE_E: return DP_UI_NEXT_PART;
+    case SDL_SCANCODE_Z: return DP_UI_ZOOM;
+    case SDL_SCANCODE_LEFTBRACKET: return DP_UI_PAGE_PREV;
+    case SDL_SCANCODE_RIGHTBRACKET: return DP_UI_PAGE_NEXT;
     default: return 0u;
   }
 }
@@ -553,6 +559,8 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
         out->escape_pressed = 1;
       } else if (ev.key.key == SDLK_F9) {
         out->report_pressed = 1;
+      } else if (ev.key.key == SDLK_F10) {
+        out->viewer_pressed = 1;
       } else if (ev.key.key == SDLK_F11) {
         host->integer_scale = !host->integer_scale;
         SDL_RendererLogicalPresentation mode = host->integer_scale
@@ -560,6 +568,9 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
           : SDL_LOGICAL_PRESENTATION_LETTERBOX;
         SDL_SetRenderLogicalPresentation(host->renderer, host->tex_width, host->tex_height, mode);
       }
+    } else if (ev.type == SDL_EVENT_MOUSE_WHEEL) {
+      if (ev.wheel.y > 0.0f) out->mouse_wheel_y += 1;
+      else if (ev.wheel.y < 0.0f) out->mouse_wheel_y -= 1;
     } else if (ev.type == SDL_EVENT_DROP_BEGIN) {
       free_string_list(host->drop_paths, &host->drop_count);
       host->drag_hover = 1;
@@ -615,6 +626,12 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
     if (SDL_SCANCODE_T < numkeys && keys[SDL_SCANCODE_T]) held_ui |= DP_UI_TROPHIES;
     if (SDL_SCANCODE_S < numkeys && keys[SDL_SCANCODE_S]) held_ui |= DP_UI_SETTINGS;
     if (SDL_SCANCODE_R < numkeys && keys[SDL_SCANCODE_R]) held_ui |= DP_UI_REPORT;
+    if (SDL_SCANCODE_V < numkeys && keys[SDL_SCANCODE_V]) held_ui |= DP_UI_VIEWER;
+    if (SDL_SCANCODE_Q < numkeys && keys[SDL_SCANCODE_Q]) held_ui |= DP_UI_PREV_PART;
+    if (SDL_SCANCODE_E < numkeys && keys[SDL_SCANCODE_E]) held_ui |= DP_UI_NEXT_PART;
+    if (SDL_SCANCODE_Z < numkeys && keys[SDL_SCANCODE_Z]) held_ui |= DP_UI_ZOOM;
+    if (SDL_SCANCODE_LEFTBRACKET < numkeys && keys[SDL_SCANCODE_LEFTBRACKET]) held_ui |= DP_UI_PAGE_PREV;
+    if (SDL_SCANCODE_RIGHTBRACKET < numkeys && keys[SDL_SCANCODE_RIGHTBRACKET]) held_ui |= DP_UI_PAGE_NEXT;
   }
 
   if (host->gamepad) {
@@ -641,8 +658,8 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
     if (SDL_GetGamepadButton(host->gamepad, SDL_GAMEPAD_BUTTON_EAST)) held_ui |= DP_UI_BACK;
     if (SDL_GetGamepadButton(host->gamepad, SDL_GAMEPAD_BUTTON_BACK)) held_ui |= DP_UI_THEME;
     if (SDL_GetGamepadButton(host->gamepad, SDL_GAMEPAD_BUTTON_NORTH)) held_ui |= DP_UI_TROPHIES;
-    if (SDL_GetGamepadButton(host->gamepad, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER) ||
-        SDL_GetGamepadButton(host->gamepad, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER)) held_ui |= DP_UI_NEXT_PANE;
+    if (SDL_GetGamepadButton(host->gamepad, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER)) held_ui |= (DP_UI_NEXT_PANE | DP_UI_PREV_PART);
+    if (SDL_GetGamepadButton(host->gamepad, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER)) held_ui |= (DP_UI_NEXT_PANE | DP_UI_NEXT_PART);
     int guide_down = SDL_GetGamepadButton(host->gamepad, SDL_GAMEPAD_BUTTON_GUIDE) ? 1 : 0;
     if (guide_down && !host->prev_guide_down) out->escape_pressed = 1;
     host->prev_guide_down = guide_down;

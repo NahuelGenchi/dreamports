@@ -2335,3 +2335,199 @@ test('problem reports record pre-session saves, pack RFC 1951 deflate-raw cleanl
     rmSync(work, { recursive: true, force: true });
   }
 });
+
+test('in-memory asset viewer decodes ROM and ISO facts, pictures, and sounds without writing to disk', async () => {
+  const work = join(LOCAL, 'tmp', `launcher-viewer-${process.pid}`);
+  rmSync(work, { recursive: true, force: true });
+  mkdirSync(work, { recursive: true });
+  try {
+    const testBin = join(work, process.platform === 'win32' ? 'test_viewer.exe' : 'test_viewer');
+    const stackFlag = (process.platform !== 'darwin' && (/gcc/i.test(cc) || (process.platform === 'linux' && cc === 'cc')))
+      ? ['-Wstack-usage=32768']
+      : [];
+    const libs = ['-lm', ...(process.platform === 'win32' ? ['-lbcrypt'] : [])];
+    runCompile([
+      '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
+      ...stackFlag,
+      '-I', LAUNCHER_DIR,
+      '-o', testBin,
+      join(LAUNCHER_DIR, 'test_viewer.c'),
+      join(LAUNCHER_DIR, 'viewer.c'),
+      join(LAUNCHER_DIR, 'viewer_ui.c'),
+      join(LAUNCHER_DIR, 'disc_hash.c'),
+      join(LAUNCHER_DIR, 'theme.c'),
+      ...libs,
+    ]);
+    const unitDir = join(work, 'unit');
+    mkdirSync(unitDir, { recursive: true });
+    const unitRes = spawnSync(testBin, [unitDir], { encoding: 'utf8' });
+    assert.equal(unitRes.status, 0, unitRes.stderr || unitRes.stdout);
+    assert.ok(unitRes.stdout.includes('viewer tests passed'), unitRes.stdout);
+
+    if (!sdl3Flags()) return;
+
+    const launcher = buildLauncher(join(work, process.platform === 'win32' ? 'dreamports-launcher.exe' : 'dreamports-launcher'));
+    const shared = process.platform === 'win32'
+      ? ['-shared']
+      : process.platform === 'darwin'
+        ? ['-dynamiclib', '-fPIC', '-fvisibility=hidden']
+        : ['-shared', '-fPIC', '-fvisibility=hidden'];
+
+    // Create synthetic 64 KiB GBA ROM with valid header and hash.
+    const romBytes = Buffer.alloc(0x10000);
+    Buffer.from([0x2E, 0x00, 0x00, 0xEA]).copy(romBytes, 0);
+    Buffer.from('VIEWERGBA\0\0\0', 'ascii').copy(romBytes, 0xA0);
+    Buffer.from('AVWE', 'ascii').copy(romBytes, 0xAC);
+    Buffer.from('01', 'ascii').copy(romBytes, 0xB0);
+    romBytes[0xB2] = 0x96;
+    let sum = 0;
+    for (let i = 0xA0; i <= 0xBC; i++) sum -= romBytes[i];
+    romBytes[0xBD] = (sum - 0x19) & 0xFF;
+    for (let i = 0; i < 16; i++) {
+      const col = ((i * 2) & 31) | (((31 - i) & 31) << 5) | (((i + 4) & 31) << 10);
+      romBytes.writeUInt16LE(col, 0x2000 + i * 2);
+    }
+    for (let i = 0x400; i < 0x1400; i++) romBytes[i] = (i * 29) ^ 0x3C;
+
+    const romPath = join(work, 'viewer-sample.gba');
+    writeFileSync(romPath, romBytes);
+    const romSha1 = createHash('sha1').update(romBytes).digest('hex');
+
+    const modDir = join(work, 'modules');
+    mkdirSync(modDir, { recursive: true });
+    const modSrc = join(work, 'viewer_mod.c');
+    const modPath = join(modDir, `viewer-test${ext}`);
+    writeFileSync(modSrc, `
+#include "module.h"
+#include <stddef.h>
+#include <string.h>
+static uint32_t frame_buf[240 * 160];
+static dp_frame cur_frame = { frame_buf, 240, 160, 240 };
+static const char *BUTTONS[] = { "A", "B" };
+static const dp_copy_version VERSIONS[] = { { "USA", "${romSha1}", "Viewer Sample (USA)", "AVWE", 65536u } };
+static const dp_copy_slot COPIES[] = {
+  { "main", "Viewer Sample (.gba)", DP_COPY_CARTRIDGE, 1, ".gba", 1024u * 1024u, VERSIONS, 1u }
+};
+static const dp_module_info INFO = {
+  "viewer-test", "Viewer Test Dreamport", "gba", "Game Boy Advance", "direct",
+  240, 160, 1, 60, 48000.0, 0, 0, BUTTONS, 2u, COPIES, 1u, NULL, 0u, NULL, 0u
+};
+static const dp_asset_fact AFACTS[] = { { "Viewer Hook", "Loaded from module" } };
+static uint32_t APX[16 * 16];
+static dp_asset_picture APICS[] = { { "Module Sprite", APX, 16, 16 } };
+static float ASND[256];
+static dp_asset_sound ASNDS[] = { { "Module Beep", ASND, ASND, 256u, 22050u } };
+static dp_asset_bundle ABUNDLE;
+static const dp_module_info *m_info(void) { return &INFO; }
+static int m_set_save_path(const char *p) { (void)p; return 1; }
+static void m_set_save_notify(dp_save_notify_fn fn, void *ud) { (void)fn; (void)ud; }
+static void m_set_unlock_notify(dp_unlock_notify_fn fn, void *ud) { (void)fn; (void)ud; }
+static uint32_t m_saves_written(void) { return 0u; }
+static uint32_t m_saves_failed(void) { return 0u; }
+static void m_set_start_point(const char *w) { (void)w; }
+static int m_attach_copy(const char *id, const char *p) { (void)id; (void)p; return 1; }
+static int m_copy_attached(const char *id) { (void)id; return 1; }
+static int m_extra_available(const char *id) { (void)id; return 0; }
+static int m_extra_get(const char *id) { (void)id; return 0; }
+static int m_extra_set(const char *id, int en) { (void)id; (void)en; return 0; }
+static void m_sound_set_rate(int r, int raw) { (void)r; (void)raw; }
+static int m_start(void) { return 1; }
+static int m_step(const dp_input *in) { (void)in; return 1; }
+static int m_draw(dp_frame *out) { *out = cur_frame; return 1; }
+static int m_sound_render(float *l, float *r, int n) {
+  memset(l, 0, (size_t)n * sizeof(float));
+  memset(r, 0, (size_t)n * sizeof(float));
+  return 1;
+}
+static int m_stopped(void) { return 0; }
+static const char *m_last_error(void) { return NULL; }
+static void m_clear_error(void) {}
+static void m_shutdown(void) {}
+static const dp_module_api API = {
+  DP_MODULE_ABI_VERSION, sizeof(dp_module_api), m_info,
+  m_set_save_path, m_set_save_notify, m_set_unlock_notify, m_saves_written, m_saves_failed,
+  m_set_start_point, m_attach_copy, m_copy_attached, m_extra_available, m_extra_get, m_extra_set,
+  m_sound_set_rate, m_start, m_step, m_draw, m_sound_render, m_stopped, m_last_error, m_clear_error, m_shutdown
+};
+DP_MODULE_API int dp_module_describe(uint32_t host, uint32_t *mod, const dp_module_api **api) {
+  if (mod) *mod = DP_MODULE_ABI_VERSION;
+  if (api) *api = &API;
+  return host == DP_MODULE_ABI_VERSION ? 1 : 0;
+}
+DP_MODULE_API const dp_asset_bundle *dp_module_assets(const char *copy_path) {
+  (void)copy_path;
+  for (int i = 0; i < 16 * 16; i++) APX[i] = 0xFF4488CCu;
+  for (int i = 0; i < 256; i++) ASND[i] = (i & 8) ? 0.25f : -0.25f;
+  ABUNDLE.struct_size = sizeof(ABUNDLE);
+  ABUNDLE.facts = AFACTS;
+  ABUNDLE.fact_count = 1u;
+  ABUNDLE.pictures = APICS;
+  ABUNDLE.picture_count = 1u;
+  ABUNDLE.sounds = ASNDS;
+  ABUNDLE.sound_count = 1u;
+  return &ABUNDLE;
+}
+`);
+    runCompile(['-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter', '-DDP_MODULE_BUILDING', ...shared, '-I', LAUNCHER_DIR, '-o', modPath, modSrc]);
+
+    const prof = join(work, 'profile');
+    mkdirSync(prof, { recursive: true });
+    const envDummy = { ...process.env, SDL_VIDEODRIVER: 'dummy', SDL_AUDIODRIVER: 'dummy' };
+
+    // 1. Headless --viewer-info works without a window and merges ROM facts + optional dp_module_assets.
+    const infoRes = spawnSync(launcher, [
+      modPath, romPath, '--profile', prof, '--no-remember', '--viewer-info',
+    ], { encoding: 'utf8', env: envDummy });
+    assert.equal(infoRes.status, 0, infoRes.stderr || infoRes.stdout);
+    assert.match(infoRes.stdout, /Copy ready: yes/);
+    assert.match(infoRes.stdout, /Format: rom/);
+    assert.match(infoRes.stdout, /Internal title: VIEWERGBA/);
+    assert.match(infoRes.stdout, /Viewer Hook: Loaded from module/);
+    assert.match(infoRes.stdout, /Module Sprite \(16x16\)/);
+    assert.match(infoRes.stdout, /Tiles & pixels \(128x128\)/);
+    assert.match(infoRes.stdout, /Module Beep \(22050 Hz, 256 samples\)/);
+
+    // 2. Headless --viewer renders distinct frames across parts, zoom, page, theme, and sound toggle, writing zero extracted assets.
+    const beforeFiles = readdirSync(work).sort();
+    const vDump = join(work, 'viewer-ui.bin');
+    const vRes = spawnSync(launcher, [
+      modPath, romPath, '--headless', '--profile', prof, '--no-remember',
+      '--viewer', '--dump-viewer', vDump, '--ui-keys', 'EEZ]EMPB',
+    ], { encoding: 'utf8', env: envDummy });
+    assert.equal(vRes.status, 0, vRes.stderr || vRes.stdout);
+    assert.ok(existsSync(vDump));
+    const buf = readFileSync(vDump);
+    const frameBytes = 8 + 640 * 400 * 4;
+    const frameCount = Math.floor(buf.length / frameBytes);
+    assert.ok(frameCount >= 5, `expected multiple rendered viewer frames, got ${frameCount}`);
+    const frame0 = buf.subarray(0, frameBytes);
+    const frameLast = buf.subarray((frameCount - 1) * frameBytes, frameCount * frameBytes);
+    assert.equal(frame0.readUInt32LE(0), 640);
+    assert.equal(frame0.readUInt32LE(4), 400);
+    assert.notDeepEqual(frame0, frameLast, 'viewer frames updated across navigation and theme switch');
+
+    // Only the explicit --dump-viewer binary may be added inside work.
+    const afterFiles = readdirSync(work).filter((f) => f !== 'viewer-ui.bin').sort();
+    assert.deepEqual(afterFiles, beforeFiles, 'viewer did not write any extracted images or audio to disk');
+
+    // 3. Missing-copy state renders cleanly in viewer mode too.
+    const missingDump = join(work, 'viewer-missing.bin');
+    const mRes = spawnSync(launcher, [
+      modPath, '--headless', '--profile', prof, '--no-remember',
+      '--viewer', '--dump-viewer', missingDump, '--ui-keys', 'B',
+    ], { encoding: 'utf8', env: envDummy });
+    assert.equal(mRes.status, 0, mRes.stderr || mRes.stdout);
+    assert.ok(existsSync(missingDump) && statSync(missingDump).size >= frameBytes, 'missing-copy viewer rendered');
+
+    // 4. Catalog -> V opens Asset Viewer -> E switches part -> B returns cleanly.
+    const catViewerDump = join(work, 'catalog-viewer.bin');
+    const catRes = spawnSync(launcher, [
+      '--headless', '--profile', prof, '--modules-dir', modDir,
+      '--dump-viewer', catViewerDump, '--ui-keys', 'VEBBB',
+    ], { encoding: 'utf8', env: envDummy });
+    assert.equal(catRes.status, 0, catRes.stderr || catRes.stdout);
+    assert.ok(existsSync(catViewerDump) && statSync(catViewerDump).size >= frameBytes, 'catalog opened Asset Viewer via V');
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
