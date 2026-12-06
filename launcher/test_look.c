@@ -18,6 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 static void fail_msg(const char *msg) {
   fprintf(stderr, "FAIL: %s\n", msg);
@@ -458,6 +459,41 @@ static void test_real_media_and_catalog_ui(const char *share_png, const char *cl
   CHECK(ui->selected == 1, "live search selected Zelda Preview");
   dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, &gidx);
   CHECK(ui->search_active == 0 && ui->pane == DP_CATALOG_VIEW_INSPECT, "Enter in search focuses result and opens Inspect");
+
+  /* Return to row view and clear search to test wheel scrolling, click-drag, and cached card render speed */
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_BACK, -1, -1, 0, &gidx);
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_SEARCH, -1, -1, 0, &gidx);
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_SEARCH, -1, -1, 0, &gidx);
+  CHECK(ui->pane == DP_CATALOG_VIEW_ROW && !ui->search_active, "back to row view");
+
+  dp_catalog_ui_set_look(ui, DP_MOTION_FULL, 1, DP_LOGO_POSE_LEAP, DP_LOGO_COLOUR_DEEP);
+  ui->selected = 0;
+  CHECK(dp_catalog_ui_scroll_wheel(ui, cat, -1) == 1 && ui->selected == 1, "wheel down advances selection");
+  CHECK(dp_catalog_ui_scroll_wheel(ui, cat, 1) == 1 && ui->selected == 0, "wheel up steps selection back");
+
+  /* Drag across row band moves camera/selection and suppresses stray click on release */
+  int suppress_click = 0;
+  dp_catalog_ui_drag(ui, cat, 320, 130, 1, &suppress_click);
+  dp_catalog_ui_drag(ui, cat, 120, 130, 1, &suppress_click);
+  CHECK(ui->selected == 1 && ui->cam_x > 100.0f, "horizontal drag scrolls row to next game");
+  dp_catalog_ui_drag(ui, cat, 120, 130, 0, &suppress_click);
+  CHECK(suppress_click == 1, "drag release suppresses accidental click");
+
+  /* Cached thumbnail + halo render parity across repeated renders */
+  ui->selected = 0;
+  ui->anim_ms = 0u;
+  dp_catalog_ui_set_look(ui, DP_MOTION_CALM, 0, DP_LOGO_POSE_LEAP, DP_LOGO_COLOUR_DEEP);
+  dp_catalog_ui_render(ui, cat, &f0);
+  uint64_t cached_h0 = hash_pixels(f0.pixels, DP_CATALOG_WIDTH * DP_CATALOG_HEIGHT);
+  clock_t t0 = clock();
+  for (int rep = 0; rep < 60; rep++) {
+    dp_catalog_ui_render(ui, cat, &f1);
+  }
+  clock_t t1 = clock();
+  uint64_t cached_h1 = hash_pixels(f1.pixels, DP_CATALOG_WIDTH * DP_CATALOG_HEIGHT);
+  CHECK(cached_h0 == cached_h1, "cached catalog renders stay bit-identical");
+  double ms_per_frame = ((double)(t1 - t0) * 1000.0 / (double)CLOCKS_PER_SEC) / 60.0;
+  (void)ms_per_frame;
 
   dp_catalog_free(cat);
   free(cat);

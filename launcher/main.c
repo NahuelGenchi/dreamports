@@ -362,6 +362,7 @@ static int run_setup_screen(
   }
 
   size_t script_len = ui_keys_script ? strlen(ui_keys_script) : 0u;
+  uint64_t last_frame_ns = 0ULL;
   int result = 0;
 
   for (;;) {
@@ -459,7 +460,7 @@ static int run_setup_screen(
       dp_host_open_file_dialog(host, copies->slots[pick_slot].label, ext, allow_many, pick_slot);
     }
 
-    if (!ui_keys_script) dp_host_delay_ns(16000000ULL);
+    if (!ui_keys_script) dp_host_pace_ui_frame(host, &last_frame_ns, NULL);
   }
 
   if (out_extras_dirty) *out_extras_dirty = ui->extras_dirty;
@@ -509,7 +510,7 @@ static void menu_host_config(
   out->title = (title && title[0]) ? title : "Dreamports";
   out->screen_width = DP_CONTROLS_WIDTH;
   out->screen_height = DP_CONTROLS_HEIGHT;
-  out->window_scale = 1;
+  out->window_scale = opts->window_scale;
   out->integer_scale = opts->integer_scale;
   out->sound_rate = 48000.0;
   out->headless = opts->headless;
@@ -558,6 +559,7 @@ static int run_controls_screen(
   if (theme) dp_controls_ui_set_theme(ui, theme->pref, theme->mode);
 
   size_t script_len = opts->ui_keys_script ? strlen(opts->ui_keys_script) : 0u;
+  uint64_t last_frame_ns = 0ULL;
   int result = 0;
 
   for (;;) {
@@ -621,7 +623,7 @@ static int run_controls_screen(
       break;
     }
 
-    if (!opts->ui_keys_script) dp_host_delay_ns(16000000ULL);
+    if (!opts->ui_keys_script) dp_host_pace_ui_frame(host, &last_frame_ns, NULL);
   }
 
   free(ui);
@@ -641,7 +643,7 @@ static void fill_game_host_config(
   out->title = info->title && info->title[0] ? info->title : "Dreamports";
   out->screen_width = setup_mode ? DP_SETUP_WIDTH : (info->screen_width > 0 ? info->screen_width : 240);
   out->screen_height = setup_mode ? DP_SETUP_HEIGHT : (info->screen_height > 0 ? info->screen_height : 160);
-  out->window_scale = setup_mode ? 1 : opts->window_scale;
+  out->window_scale = opts->window_scale;
   out->integer_scale = opts->integer_scale;
   out->sound_rate = effective_sound_rate > 0.0 ? effective_sound_rate : 48000.0;
   out->headless = opts->headless;
@@ -692,6 +694,7 @@ static int run_achievements_screen(
   if (theme) dp_achievements_ui_set_theme(ui, theme->pref, theme->mode);
 
   size_t script_len = opts->ui_keys_script ? strlen(opts->ui_keys_script) : 0u;
+  uint64_t last_frame_ns = 0ULL;
   int result = 0;
 
   for (;;) {
@@ -733,7 +736,7 @@ static int run_achievements_screen(
       result = 0;
       break;
     }
-    if (!opts->ui_keys_script) dp_host_delay_ns(16000000ULL);
+    if (!opts->ui_keys_script) dp_host_pace_ui_frame(host, &last_frame_ns, NULL);
   }
 
   free(ui);
@@ -829,6 +832,7 @@ static int run_viewer_screen(
   if (verr[0]) dp_viewer_ui_set_note(ui, verr, 1);
 
   size_t script_len = opts && opts->ui_keys_script ? strlen(opts->ui_keys_script) : 0u;
+  uint64_t last_frame_ns = 0ULL;
   int result = 0;
   int playing_sound = -1;
   double play_phase = 0.0;
@@ -980,7 +984,7 @@ static int run_viewer_screen(
       result = 0;
       break;
     }
-    if (!opts || !opts->ui_keys_script) dp_host_delay_ns(16000000ULL);
+    if (!opts || !opts->ui_keys_script) dp_host_pace_ui_frame(host, &last_frame_ns, NULL);
   }
 
   dp_host_clear_audio(host);
@@ -1030,6 +1034,7 @@ static int run_report_screen(
   if (theme) dp_report_ui_set_theme(ui, theme->pref, theme->mode);
 
   size_t script_len = opts->ui_keys_script ? strlen(opts->ui_keys_script) : 0u;
+  uint64_t last_frame_ns = 0ULL;
   int result = 0;
 
   for (;;) {
@@ -1090,7 +1095,7 @@ static int run_report_screen(
       result = 0;
       break;
     }
-    if (!opts->ui_keys_script) dp_host_delay_ns(16000000ULL);
+    if (!opts->ui_keys_script) dp_host_pace_ui_frame(host, &last_frame_ns, NULL);
   }
 
   free(ui);
@@ -1227,6 +1232,7 @@ static void play_catalog_transition(
   const dp_media_frame *preview = (game && game->preview.frame_count > 0u) ? &game->preview.frames[0] : NULL;
   dp_fx_phase phase = entering ? DP_FX_COVER : DP_FX_UNCOVER;
   const int steps = 8;
+  uint64_t last_frame_ns = 0ULL;
   for (int i = 0; i < steps; i++) {
     float t = (float)(i + 1) / (float)steps;
     dp_transition_render(
@@ -1249,7 +1255,7 @@ static void play_catalog_transition(
     f.width = DP_CATALOG_WIDTH;
     f.height = DP_CATALOG_HEIGHT;
     if (!dp_host_present(host, &f)) break;
-    dp_host_delay_ns(14000000ULL);
+    dp_host_pace_ui_frame(host, &last_frame_ns, NULL);
   }
   free(tmp);
 }
@@ -1374,6 +1380,7 @@ static int run_settings_screen(
   }
 
   size_t script_len = opts->ui_keys_script ? strlen(opts->ui_keys_script) : 0u;
+  uint64_t last_frame_ns = 0ULL;
   int result = 0;
 
   for (;;) {
@@ -1761,7 +1768,7 @@ static int run_settings_screen(
       result = 0;
       break;
     }
-    if (!opts->ui_keys_script) dp_host_delay_ns(16000000ULL);
+    if (!opts->ui_keys_script) dp_host_pace_ui_frame(host, &last_frame_ns, NULL);
   }
 
   dp_sync_flow_cancel(flow);
@@ -2268,6 +2275,7 @@ static int run_game_module(
   int sample_room = 0;
   long long frame_no = 0;
   exit_code = 0;
+  if (!opts->headless) dp_host_set_vsync(host, 0);
   uint64_t next_frame_at = dp_host_now_ns();
 
   for (int hk = 0; hk < opts->hold_key_count; hk++) dp_host_inject_key(host, opts->hold_keys[hk], 1);
@@ -2528,6 +2536,7 @@ cleanup:
   }
   if (api && api->set_unlock_notify) api->set_unlock_notify(NULL, NULL);
   if (host) {
+    if (!owns_host && !opts->headless) dp_host_set_vsync(host, 1);
     dp_host_set_lifecycle_hook(host, NULL, NULL);
     (void)dp_host_set_overlay(host, NULL, 0, 0);
   }
@@ -2556,7 +2565,7 @@ static void catalog_host_config(const launcher_opts *opts, const launcher_theme_
   out->title = "Dreamports";
   out->screen_width = DP_CATALOG_WIDTH;
   out->screen_height = DP_CATALOG_HEIGHT;
-  out->window_scale = 1;
+  out->window_scale = opts->window_scale;
   out->integer_scale = opts->integer_scale;
   out->sound_rate = 48000.0;
   out->headless = opts->headless;
@@ -2821,6 +2830,7 @@ static int run_downloads_screen(
   }
 
   size_t script_len = opts->ui_keys_script ? strlen(opts->ui_keys_script) : 0u;
+  uint64_t last_frame_ns = 0ULL;
   int result = 0;
 
   for (;;) {
@@ -2887,7 +2897,7 @@ static int run_downloads_screen(
       result = 0;
       break;
     }
-    if (!opts->ui_keys_script) dp_host_delay_ns(16000000ULL);
+    if (!opts->ui_keys_script) dp_host_pace_ui_frame(host, &last_frame_ns, NULL);
   }
 
   free(list);
@@ -3062,6 +3072,8 @@ static int run_catalog_mode(
   int cap_pos = 0;
   dp_report_session *last_session = NULL;
   int prev_search_active = 0;
+  uint64_t last_frame_ns = 0ULL;
+  uint32_t dt_ms = 16u;
   int exit_code = 0;
 
   for (;;) {
@@ -3101,10 +3113,15 @@ static int run_catalog_mode(
       else break;
     }
 
+    int suppress_click = 0;
+    (void)dp_catalog_ui_drag(ui, &cat, ev.mouse_x, ev.mouse_y, ev.mouse_down, &suppress_click);
+    if (ev.mouse_wheel_y != 0) (void)dp_catalog_ui_scroll_wheel(ui, &cat, ev.mouse_wheel_y);
+    int eff_clicked = suppress_click ? 0 : ev.mouse_clicked;
+
     int game_idx = -1;
     int act = dp_catalog_ui_step_input(
       ui, &cat, use_profile ? profile : NULL, keys,
-      ev.mouse_x, ev.mouse_y, ev.mouse_clicked, &game_idx
+      ev.mouse_x, ev.mouse_y, eff_clicked, &game_idx
     );
     if (ui->search_active && (ev.text_input[0] || ev.text_backspace)) {
       dp_catalog_ui_handle_text(ui, &cat, ev.text_input, ev.text_backspace);
@@ -3113,7 +3130,7 @@ static int run_catalog_mode(
       dp_host_set_text_input(host, ui->search_active);
       prev_search_active = ui->search_active;
     }
-    dp_catalog_ui_tick(ui, &cat, 16u);
+    dp_catalog_ui_tick(ui, &cat, (opts->headless || opts->ui_keys_script) ? 16u : dt_ms);
     if (ui->last_sound >= 0) {
       int menu_sounds = use_profile ? profile->settings.menu_sounds : 0;
       play_ui_sound(host, menu_sounds, opts, ui->last_sound);
@@ -3343,10 +3360,12 @@ static int run_catalog_mode(
       }
       dp_catalog_ui_render(ui, &cat, &frame);
       play_catalog_transition(host, ui->pixels, &cat.games[game_idx], ui, tkind, tmot, opts, 0);
+      last_frame_ns = 0ULL;
+      dt_ms = 16u;
       continue;
     }
 
-    if (!opts->ui_keys_script) dp_host_delay_ns(16000000ULL);
+    if (!opts->ui_keys_script) dp_host_pace_ui_frame(host, &last_frame_ns, &dt_ms);
   }
 
   if (cat_dump) fclose(cat_dump);
