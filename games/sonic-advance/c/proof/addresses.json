@@ -455,6 +455,10 @@
     "Task_AnimalFlying": "0805450D",
     "Task_AnimalJumping": "08054859",
     "Task_801E034": "0801E005",
-    "sa2__Task_8053A38": "0801D651"
+    "sa2__Task_8053A38": "0801D651",
+    "UnusedTransform": "08003A2C",
+    "CreatePreBossCameraPan": "08017490",
+    "Task_802611C": "080260ED",
+    "Task_EHTHammer": "0802747D"
   }
 }
