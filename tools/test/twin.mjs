@@ -42,7 +42,7 @@ import { typesOfFile } from '../gba/twin-shapes.mjs';
 import { IMAGE, inImage } from '../gba/twin-memory.mjs';
 import { callsFolder, keepCall, readCall } from '../lib/twin-calls.mjs';
 import { memoriesKey, openMemories, takeMemories } from '../gba/twin-memories.mjs';
-import { AIMED, BIOS, cartridge, compiler, DIVIDES, FUNCTIONS, GIVES, INSIDE, KEPT, LINKED, LINKED_LENGTH, NAMED, PEEK, PEEK_LENGTH, PLAYED, REGISTER, SETTLED, SPILL_LENGTH, TABLE, THROUGH, TURN, TURN_LENGTH, TWICE, TWICE_PIECES, VIA, VIDEO, withAimed, withDivision, withGives, withInside, withKept, withLinked, withPeek, withPlay, withRegister, withSettled, withTable, withThrough, withTurn, withTwice, withVideo, withWrapped, WRAPPED, withStamped, STAMPED, withAnswered, ANSWERED, withShown, SHOWN } from './twin/cartridge.mjs';
+import { AIMED, BIOS, cartridge, CHAIN, compiler, DIVIDES, FUNCTIONS, GIVES, INSIDE, KEPT, LINKED, LINKED_LENGTH, NAMED, PEEK, PEEK_LENGTH, PLAYED, REGISTER, SETTLED, SPILL_LENGTH, STACK_ARGS, TABLE, THROUGH, TURN, TURN_LENGTH, TWICE, TWICE_PIECES, VIA, VIDEO, withAimed, withChain, withDivision, withGives, withInside, withKept, withLinked, withPeek, withPlay, withRegister, withSettled, withStackArgs, withTable, withThrough, withTurn, withTwice, withVideo, withWrapped, WRAPPED, withStamped, STAMPED, withAnswered, ANSWERED, withShown, SHOWN } from './twin/cartridge.mjs';
 
 const HERE = fileURLToPath(new URL('./twin/', import.meta.url));
 const work = join(LOCAL, 'tmp', 'twin-test');
@@ -124,6 +124,12 @@ const showing = await matchFile({
   sizeOf: () => null, original: (address, bytes) => ({ bytes: Buffer.alloc(bytes) }),
 });
 check(!showing.error && showing.functions.find(f => f.name === 'Peer')?.length <= 0x80, `the function that reads a register through a pointer builds with ${compiler.name} and fits its place${showing.error ? `: ${showing.error}` : ''}`);
+// and a function that takes seven arguments, one pointing into its own stack arguments, from a file of its own
+const stackArgs = await matchFile({
+  file: join(HERE, 'stacked.c'), compiler, work: join(work, 'built', 'stacked'), addressOf: name => addressOf(name) ?? null,
+  sizeOf: () => null, original: (address, bytes) => ({ bytes: Buffer.alloc(bytes) }),
+});
+check(!stackArgs.error && stackArgs.functions.find(f => f.name === 'StackArgs')?.length <= 0x80, `the function that takes seven arguments builds with ${compiler.name} and fits its place${stackArgs.error ? `: ${stackArgs.error}` : ''}`);
 // and a function that tests a word with bits set, turned round and cleared, from a file of its own
 const stamping = await matchFile({
   file: join(HERE, 'stamped.c'), compiler, work: join(work, 'built', 'stamped'), addressOf: name => addressOf(name) ?? null,
@@ -154,8 +160,13 @@ const spilled = await matchFile({
   sizeOf: () => null, original: (address, bytes) => ({ bytes: Buffer.alloc(bytes) }),
 });
 check(!spilled.error && spilled.functions.find(f => f.name === 'Pour')?.length <= 0x1000 - (INSIDE.Pour - 0x08000000), `the function that writes through a pointer in its struct builds with ${compiler.name} and fits the cartridge${spilled.error ? `: ${spilled.error}` : ''}`);
+const chained = await matchFile({
+  file: join(HERE, 'chain.c'), compiler, work: join(work, 'built', 'chain'), addressOf: name => addressOf(name) ?? null,
+  sizeOf: () => null, original: (address, bytes) => ({ bytes: Buffer.alloc(bytes) }),
+});
+check(!chained.error && ['Span', 'Walk'].every(name => chained.functions.find(f => f.name === name)?.length <= 0x80), `the functions that check cancelled sums and four-element pointer chains build with ${compiler.name} and fit their places${chained.error ? `: ${chained.error}` : ''}`);
 const copy = join(work, 'cartridge.gba');
-writeFileSync(copy, withShown(withAnswered(withStamped(withWrapped(withSettled(withKept(withLinked(withInside(withTable(withThrough(withPeek(withTwice(withTurn(withAimed(withRegister(withVideo(withGives(withDivision(cartridge(assembly), readFileSync(join(work, 'built', 'bios.s'), 'utf8')), readFileSync(join(work, 'built', 'gives.s'), 'utf8')), readFileSync(join(work, 'built', 'video.s'), 'utf8')), readFileSync(join(work, 'built', 'register.s'), 'utf8')), readFileSync(join(work, 'built', 'aim.s'), 'utf8'))))), readFileSync(join(work, 'built', 'through.s'), 'utf8')), readFileSync(join(work, 'built', 'table.s'), 'utf8')), readFileSync(join(work, 'built', 'inside.s'), 'utf8'))), readFileSync(join(work, 'built', 'kept.s'), 'utf8')), readFileSync(join(work, 'built', 'settled.s'), 'utf8')), readFileSync(join(work, 'built', 'wrapped.s'), 'utf8')), readFileSync(join(work, 'built', 'stamped.s'), 'utf8')), readFileSync(join(work, 'built', 'answered.s'), 'utf8')), readFileSync(join(work, 'built', 'shown.s'), 'utf8')));
+writeFileSync(copy, withChain(withStackArgs(withShown(withAnswered(withStamped(withWrapped(withSettled(withKept(withLinked(withInside(withTable(withThrough(withPeek(withTwice(withTurn(withAimed(withRegister(withVideo(withGives(withDivision(cartridge(assembly), readFileSync(join(work, 'built', 'bios.s'), 'utf8')), readFileSync(join(work, 'built', 'gives.s'), 'utf8')), readFileSync(join(work, 'built', 'video.s'), 'utf8')), readFileSync(join(work, 'built', 'register.s'), 'utf8')), readFileSync(join(work, 'built', 'aim.s'), 'utf8'))))), readFileSync(join(work, 'built', 'through.s'), 'utf8')), readFileSync(join(work, 'built', 'table.s'), 'utf8')), readFileSync(join(work, 'built', 'inside.s'), 'utf8'))), readFileSync(join(work, 'built', 'kept.s'), 'utf8')), readFileSync(join(work, 'built', 'settled.s'), 'utf8')), readFileSync(join(work, 'built', 'wrapped.s'), 'utf8')), readFileSync(join(work, 'built', 'stamped.s'), 'utf8')), readFileSync(join(work, 'built', 'answered.s'), 'utf8')), readFileSync(join(work, 'built', 'shown.s'), 'utf8')), readFileSync(join(work, 'built', 'stacked.s'), 'utf8')), readFileSync(join(work, 'built', 'chain.s'), 'utf8')));
 
 // what git says has changed in the repository, to see that nothing the check keeps is among it
 const changed = () => execFileSync('git', ['status', '--porcelain', '--untracked-files=all'], { cwd: REPO, encoding: 'utf8' });
@@ -178,7 +189,7 @@ const program = (...replaced) => {
   return join(folder, 'program.c');
 };
 // how long the cartridge's functions are, as a game's code map says it
-const lengths = new Map([...showing.functions.filter(f => SHOWN[f.name]).map(f => [SHOWN[f.name], f.length]), ...answering.functions.filter(f => ANSWERED[f.name]).map(f => [ANSWERED[f.name], f.length]), ...stamping.functions.filter(f => STAMPED[f.name]).map(f => [STAMPED[f.name], f.length]), ...wrapping.functions.filter(f => WRAPPED[f.name]).map(f => [WRAPPED[f.name], f.length]), ...settling.functions.filter(f => SETTLED[f.name]).map(f => [SETTLED[f.name], f.length]), ...stashing.functions.filter(f => KEPT[f.name]).map(f => [KEPT[f.name], f.length]), ...spilled.functions.filter(f => INSIDE[f.name]).map(f => [INSIDE[f.name], f.length]), ...listed.functions.filter(f => THROUGH[f.name]).map(f => [THROUGH[f.name], f.length]), ...tabled.functions.filter(f => TABLE[f.name]).map(f => [TABLE[f.name], f.length]), ...rare.functions.filter(f => AIMED[f.name]).map(f => [AIMED[f.name], f.length]), ...first.functions.map(f => [FUNCTIONS[f.name], f.length]), ...divides.functions.filter(f => DIVIDES[f.name]).map(f => [DIVIDES[f.name], f.length]), ...gives.functions.filter(f => GIVES[f.name]).map(f => [GIVES[f.name], f.length]), ...looks.functions.filter(f => VIDEO[f.name]).map(f => [VIDEO[f.name], f.length]), ...shifts.functions.filter(f => REGISTER[f.name]).map(f => [REGISTER[f.name], f.length])]);
+const lengths = new Map([...chained.functions.filter(f => CHAIN[f.name]).map(f => [CHAIN[f.name], f.length]), ...stackArgs.functions.filter(f => STACK_ARGS[f.name]).map(f => [STACK_ARGS[f.name], f.length]), ...showing.functions.filter(f => SHOWN[f.name]).map(f => [SHOWN[f.name], f.length]), ...answering.functions.filter(f => ANSWERED[f.name]).map(f => [ANSWERED[f.name], f.length]), ...stamping.functions.filter(f => STAMPED[f.name]).map(f => [STAMPED[f.name], f.length]), ...wrapping.functions.filter(f => WRAPPED[f.name]).map(f => [WRAPPED[f.name], f.length]), ...settling.functions.filter(f => SETTLED[f.name]).map(f => [SETTLED[f.name], f.length]), ...stashing.functions.filter(f => KEPT[f.name]).map(f => [KEPT[f.name], f.length]), ...spilled.functions.filter(f => INSIDE[f.name]).map(f => [INSIDE[f.name], f.length]), ...listed.functions.filter(f => THROUGH[f.name]).map(f => [THROUGH[f.name], f.length]), ...tabled.functions.filter(f => TABLE[f.name]).map(f => [TABLE[f.name], f.length]), ...rare.functions.filter(f => AIMED[f.name]).map(f => [AIMED[f.name], f.length]), ...first.functions.map(f => [FUNCTIONS[f.name], f.length]), ...divides.functions.filter(f => DIVIDES[f.name]).map(f => [DIVIDES[f.name], f.length]), ...gives.functions.filter(f => GIVES[f.name]).map(f => [GIVES[f.name], f.length]), ...looks.functions.filter(f => VIDEO[f.name]).map(f => [VIDEO[f.name], f.length]), ...shifts.functions.filter(f => REGISTER[f.name]).map(f => [REGISTER[f.name], f.length])]);
 const sizeOf = address => lengths.get(address) ?? null;
 const checking = async (file, options = {}, more = {}) => {
   const result = await checkFile({
@@ -289,15 +300,17 @@ try {
   check(shifted.by.Picture?.kind === 'same' && shifted.by.Picture.whole === true, `and one that adds 228 to a line of the picture takes that way too, as a call outside the V-blank starts on one: ${shifted.by.Picture?.line ?? shifted.error}`);
   check(shifted.by.Mode?.kind === 'same' && shifted.by.Mode.compared === CALLS, `a twin that reads the display's control through the kit's display registers starts each call from the original's, as the console set it at power-on${shifted.by.Mode?.kind === 'same' ? '' : `: ${shifted.by.Mode?.line ?? shifted.error}`}`);
 
-  console.log('What the link port received, in ARM code:');
-  const link = { isArm: address => address === LINKED.Linked, sizeOf: address => (address === LINKED.Linked ? LINKED_LENGTH : sizeOf(address)) };
+  console.log('What the link port received and SIOCNT, in ARM code:');
+  const link = { isArm: address => address === LINKED.Linked || address === LINKED.Slot, sizeOf: address => (address === LINKED.Linked || address === LINKED.Slot ? LINKED_LENGTH : sizeOf(address)) };
   const linked = await checking(join(HERE, 'link.c'), {}, link);
   check(linked.by.Linked?.kind === 'same' && linked.by.Linked.compared === CALLS && linked.by.Linked.whole === true, `a function that reads what the first console sent is given other values there, the mark its ARM code compares with among them, so every path is taken, and its twin leaves the same memory: ${linked.by.Linked?.line ?? linked.error}`);
+  check(linked.by.Slot?.kind === 'same' && linked.by.Slot.compared === CALLS && linked.by.Slot.whole === true, `and a function that reads SIOCNT (0x04000128) is given other slot values there too, so every path is taken, and its twin leaves the same memory: ${linked.by.Slot?.line ?? linked.error}`);
   const otherMark = join(work, `changed-${++variants}`);
   cpSync(HERE, otherMark, { recursive: true });
-  writeFileSync(join(otherMark, 'link.c'), readFileSync(join(HERE, 'link.c'), 'utf8').replace('== 0xFEFE', '== 0xFEFF'));
+  writeFileSync(join(otherMark, 'link.c'), readFileSync(join(HERE, 'link.c'), 'utf8').replace('== 0xFEFE', '== 0xFEFF').replace('== 2)', '== 3)'));
   const mismarked = await checking(join(otherMark, 'link.c'), {}, link);
   check(mismarked.by.Linked?.kind === 'differs', `and a twin that waits for another mark differs: ${mismarked.by.Linked?.line ?? mismarked.error}`);
+  check(mismarked.by.Slot?.kind === 'differs', `and a twin that checks another SIOCNT slot differs: ${mismarked.by.Slot?.line ?? mismarked.error}`);
 
   console.log('A word read where none starts, in ARM code:');
   const arm = { isArm: address => address === TURN.Turn, sizeOf: address => (address === TURN.Turn ? TURN_LENGTH : sizeOf(address)) };
@@ -441,6 +454,14 @@ try {
   // Peer reads a register through a pointer, which a version that keeps them where the console does reads as it (#2188)
   const peered = await checking(join(HERE, 'shown.c'));
   check(peered.by.Peer?.kind === 'same' && peered.by.Peer.compared === CALLS, `a register read through a pointer is the original's for a version that keeps them where the console does: ${peered.by.Peer?.line ?? peered.error}`);
+  // StackArgs takes seven arguments, the fourth pointing into the words of its own stack arguments (#2253)
+  const stackedArgs = await checking(join(HERE, 'stacked.c'));
+  check(stackedArgs.by.StackArgs?.kind === 'same' && stackedArgs.by.StackArgs.compared === CALLS, `a function that takes seven arguments leaves the same memory: ${stackedArgs.by.StackArgs?.line ?? stackedArgs.error}`);
+  const pointedArg = await checking(join(HERE, 'stacked.c'), {}, {
+    only: STACK_ARGS.StackArgs,
+    replay: { number: 1, args: [0, 0, 0, stack + 8, 10, 20, 0x00070005], changed: [], start, top: 0, spare: [], sp: 0, stackTop: stack, begins: null },
+  });
+  check(pointedArg.by.StackArgs?.kind === 'same', `a call whose fourth argument points into its own stack arguments leaves the same memory as the original: ${pointedArg.by.StackArgs?.line ?? pointedArg.error}`);
   const shownLine = '#ifndef MATCHING\nconst u32 console_registers_at = 0x04000000;\n#endif\n';
   for (const [what, instead] of [['nowhere', ''], ['in a console_io of its own', '#ifndef MATCHING\nu16 console_io[0x210];\n#endif\n']]) {
     const unshown = join(work, `changed-${++variants}`);
@@ -643,6 +664,17 @@ try {
   held.writeUInt16LE(9, inImage(0x03000206));
   const heldTyped = await checking(join(HERE, 'inside.c'), {}, { typesOf, start: held });
   check(heldTyped.by.Pour?.kind === 'same' && heldTyped.by.Pour.whole === true && /after them made again from calls that read .*a pointer in a struct, with it pointed into that struct/.test(heldTyped.by.Pour.line), `and with a strip the memory holds, calls that read its pointer are made again after the function's own with it pointed into the strip, and take every path: ${heldTyped.by.Pour?.line ?? heldTyped.error}`);
+
+  console.log('Cancelled offsets in a sum and a four-element null pointer array:');
+  const spanStart = Buffer.from(start);
+  spanStart.writeInt32LE(20 << 8, inImage(NAMED.get('gCarrier')));
+  spanStart.writeUInt32LE(0x03000300, inImage(NAMED.get('gCarrier') + 4));
+  spanStart.writeInt32LE(10, inImage(NAMED.get('gEdge')));
+  spanStart.writeInt8(-15, inImage(0x03000300));
+  spanStart.writeInt8(-5, inImage(0x03000302));
+  const chainTyped = await checking(join(HERE, 'chain.c'), {}, { typesOf, start: spanStart });
+  check(chainTyped.by.Span?.kind === 'same' && chainTyped.by.Span.whole === true, `Span takes every path when c is traced through (x + a) + (c - a): ${chainTyped.by.Span?.line ?? chainTyped.error}`);
+  check(chainTyped.by.Walk?.kind === 'same' && chainTyped.by.Walk.whole === true, `Walk reaches i == 4 across four null-initialized pointers with MADE_UP = 5: ${chainTyped.by.Walk?.line ?? chainTyped.error}`);
 
   console.log('A function called through a pointer:');
   const stepped = await checking(program(['gFrame += 3;', 'gFrame += 4;']));

@@ -87,8 +87,9 @@ const KIT_NAMES = ['kit_copy', 'kit_copy_size', '__global_base', '__data_end', '
 const REGISTERS = 0x400;
 // the display's status, and its bit that says the display is in the V-blank, and the line count
 const DISPSTAT = 0x04000004, DISPSTAT_VBLANK = 1, VCOUNT = 0x04000006;
-// what the link port received from each of the four consoles, a halfword each, which the hardware alone writes
-const LINK = 0x04000120, LINKED = 4;
+// what the link port received from each of the four consoles and SIOCNT at 0x04000128, a halfword each, which the
+// hardware alone writes
+const LINK = 0x04000120, LINKED = 5;
 // whether some code keeps a word beside it, where words start
 const holdsWord = (bytes, word) => {
   for (let at = 0; at + 4 <= bytes.length; at += 4) if (bytes.readUInt32LE(at) === word) return true;
@@ -129,7 +130,7 @@ const DETOURS = 16, DETOUR_DEPTH = 6;
 const BENEATH_DEPTH = 24, BENEATH_LOOKS = 12;
 // how many structs, one through another, a call is made again with, each time it leaves through a pointer to one, and
 // how many times it's made again with another for each
-const MADE_UP = 3, MADE_AGAIN = 8;
+const MADE_UP = 5, MADE_AGAIN = 8;
 // After a function's calls, as many as a quarter of them more, each a call that came back after reading a pointer to
 // one of the game's own structs in the cartridge, made again with it made up in the work memory (#1759), or after
 // reading a pointer to a number or a pointer in a struct in the work memory, made again with it pointing into a struct
@@ -428,8 +429,8 @@ class Twins {
 
   /** One call of a twin: { gave, image }, { stopped, unbuilt } or { never: true }, after which the thread has gone
    *  and `start` makes another. */
-  async call(name, args, changes, sp = 0, begins = null) {
-    const answer = await this.said({ call: name, args, changes, sp, begins }, this.seconds);
+  async call(name, args, changes, sp = 0, begins = null, stackTop = 0, stackArgs = null) {
+    const answer = await this.said({ call: name, args, changes, sp, begins, stackTop, stackArgs }, this.seconds);
     if (answer.never) this.stop();
     return answer;
   }
@@ -1093,15 +1094,25 @@ function movedAlong(witness, store, by, changed, kept, alongside) {
 // Branches to aim at the other way first, on the way to a comparison that no change to one value takes the way it's
 // aimed at (DETOURS): each of `compares` a call made, with the branch it goes by, at most four instructions on, gone
 // one way in that call, as `ran` says. Each is aimed at from that call, with the comparison's way still the aim.
-function detours(f, { target, targetCompare, compares, ran, call, madeAt, depth, onto = false, root = null }, bytesOf) {
+const originIn = compare => compare.from.some(origin => origin.kind) || (compare.also ?? []).some(origin => origin.kind);
+
+function aroundTarget(f, compares, when, branchWhere, bytesOf) {
+  const eligible = compare => originIn(compare) && (!bytesOf || ![undefined, branchWhere].includes(branchAfter(f, compare.pc, bytesOf)?.where));
+  const earlier = compares.filter(compare => compare.when < when && eligible(compare)).reverse().slice(0, 2);
+  const later = compares.filter(compare => compare.when > when && eligible(compare)).slice(0, 2);
+  return [...later, ...earlier];
+}
+
+function detours(f, { target, targetCompare, compares, ran, call, madeAt, depth, onto = false, root = null, anyWay = false }, bytesOf) {
   if (depth >= DETOUR_DEPTH) return;
   const ways = new Map(ran);
   for (const compare of compares.toReversed()) {
     const after = branchAfter(f, compare.pc, bytesOf);
     const way = after ? ways.get(after.where) ?? 0 : 0;
-    if ((way === 2 || way === 4) && after.where !== target.where) {
+    const went = way === 2 ? true : way === 4 ? false : anyWay && way === 6 ? holds(after.cond, compare.a, compare.b, compare.test) : null;
+    if (typeof went === 'boolean' && after.where !== target.where) {
       f.aim.detours.push({
-        witness: { ...call, madeAt, compare }, branch: { where: after.where, cond: after.cond, taken: way === 4 },
+        witness: { ...call, madeAt, compare }, branch: { where: after.where, cond: after.cond, taken: !went },
         target, targetCompare, madeAt, depth: depth + 1, onto, root,
       });
       if (f.aim.detours.length > DETOURS) f.aim.detours.shift();
@@ -1210,7 +1221,9 @@ export function detoursOf(f, aim, theirs, call, bytesOf) {
     return;
   }
   if ((ways.get(aim.branch.where) ?? 0) & (aim.branch.taken ? 2 : 4)) return;
-  const reached = theirs.compares.find(compare => compare.pc === aim.compare.pc);
+  const reached = originIn(aim.compare)
+    ? theirs.compares.find(compare => compare.pc === aim.compare.pc)
+    : theirs.compares.findLast(compare => compare.pc === aim.compare.pc);
   if (aim.back) {
     // a call with what an earlier test compared the place with at the end of its range (atTheEnd): aimed at again from
     // where it is, when it makes the comparison, and brought back to it when it doesn't, at the first test on its way
@@ -1228,6 +1241,11 @@ export function detoursOf(f, aim, theirs, call, bytesOf) {
   }
   if (!reached) return;
   const before = new Set(aim.madeAt ?? []), made = theirs.compares.map(compare => compare.pc);
+  if (!originIn(aim.compare)) {
+    const compares = aroundTarget(f, theirs.compares, reached.when, aim.branch.where, bytesOf);
+    detours(f, { target: aim.branch, targetCompare: aim.compare, compares, ran: theirs.ran, call: call_, madeAt: made, depth: aim.depth ?? 0, onto: aim.onto, root: aim.root ?? aim.witness, anyWay: true }, bytesOf);
+    return;
+  }
   const compares = theirs.compares.filter(compare => compare.when < reached.when && !before.has(compare.pc));
   detours(f, { target: aim.branch, targetCompare: aim.compare, compares, ran: theirs.ran, call: call_, madeAt: made, depth: aim.depth ?? 0, onto: aim.onto, root: aim.root ?? aim.witness }, bytesOf);
 }
@@ -1239,11 +1257,12 @@ export function detoursFrom(f, branch, witness, bytesOf) {
   if (witness.detoured || !witness.compares) return;
   witness.detoured = true;
   const { compare } = witness, places = compare.from.filter(origin => origin.kind === 1).map(origin => origin.where);
+  const anyWay = !originIn(compare);
   // the tests made for a branch of their own, before it: not those made for this one, as an `and` before its `cmp`
   const earlier = witness.compares.filter(other => other.when < compare.when && ![undefined, branch.where].includes(branchAfter(f, other.pc, bytesOf)?.where));
   const same = earlier.filter(other => other.from.some(origin => origin.kind === 1 && places.includes(origin.where))).at(-1);
-  const between = earlier.filter(other => !same || other.when > same.when).reverse();
-  detours(f, { target: branch, targetCompare: compare, compares: between, ran: witness.ran, call: witness, madeAt: witness.madeAt, depth: 0 }, bytesOf);
+  const compares = anyWay ? aroundTarget(f, witness.compares, compare.when, branch.where, bytesOf) : earlier.filter(other => !same || other.when > same.when).reverse();
+  detours(f, { target: branch, targetCompare: compare, compares, ran: witness.ran, call: witness, madeAt: witness.madeAt, depth: 0, anyWay }, bytesOf);
 }
 
 // A call aimed at one of a function's branches its calls haven't taken both ways: a call that made the comparison
@@ -1404,14 +1423,17 @@ export async function compareCalls({ original, twins, start, functions, options,
   // have been, nor change any of them (#1759)
   let later = false;
   const tables = Math.ceil(calls / TABLES), tablesOn = Boolean(shapes && changing && bytesOf);
-  // where the original's calls start on the stack, for twins built with the console's stack, which start there too
-  // and what the original's call starts with in the registers a function saves for its caller, and where it goes back
-  // to, so a twin's first function pushes what the original's pushes (#1896)
-  const about = stacked ? await original.about() : null;
-  let sp = about?.stack ?? 0;
+  // where the original's calls start on the stack, for twins built with the console's stack, which start there too,
+  // and where the original's call puts its stack arguments (#2253), plus what the original's call starts with in the
+  // registers a function saves for its caller, and where it goes back to, so a twin's first function pushes what the
+  // original's pushes (#1896)
+  const about = await original.about();
+  let stackTop = about.stack;
+  let sp = stacked ? stackTop : 0;
   const onTop = async address => {
     await original.top(top = address);
-    if (stacked) sp = (await original.about()).stack;
+    stackTop = (await original.about()).stack;
+    if (stacked) sp = stackTop;
   };
   for (;;) {
     let open = later ? [] : functions.filter(f => !f.result && f.compared < calls && f.tried < calls * TRIES && !(f.tried >= HOPELESS && !f.compared));
@@ -1473,7 +1495,7 @@ export async function compareCalls({ original, twins, start, functions, options,
     since++;
     // now and then a call aimed at a branch way no call took yet, from the memory a call that reached it started from
     // or the call before it again, with a struct made up for it
-    const aim = retry ? { args: retry.args, changed: [...retry.base, ...made], witness: retry }
+    const aim = retry ? { args: retry.args, changed: [...retry.base, ...made], witness: retry, forAim: retry.forAim ?? null }
       : changing && options.aim !== false && f.aim.branches.length && !choose.below(3) ? aimed(f, choose, address => memories?.heldAt?.(address) ?? [], bytesOf) : null;
     if (aim) {
       mirror = Buffer.from(aim.witness.start);
@@ -1558,6 +1580,15 @@ export async function compareCalls({ original, twins, start, functions, options,
     // keeps each of them a fair sample of all such calls, by a chooser of its own, so the calls made are the same
     if (theirs.ended === 0 && options.aim !== false) noteAlongside(f.aim.alongside, theirs);
     if (aim?.branch && !aim.beneath && (theirs.ended === 0 || theirs.ended === 2) && bytesOf && f.span) detoursOf(f, aim, theirs, { start: Buffer.from(startedFrom), changed: changed.map(change => [...change]), args: [...args], top, spare, based }, bytesOf);
+    if (aim?.forAim && !aim.branch && theirs.ended === 0 && bytesOf && f.span) {
+      const ways = new Map(theirs.ran), { target, targetCompare, onto, root } = aim.forAim;
+      const reached = !((ways.get(target.where) ?? 0) & (target.taken ? 2 : 4)) && theirs.compares.findLast(compare => compare.pc === targetCompare.pc);
+      if (reached) {
+        const call_ = { start: Buffer.from(startedFrom), changed: changed.map(change => [...change]), args: [...args], top, spare, based, stores: theirs.stores, ran: theirs.ran, compares: theirs.compares, loads: theirs.loads, reads: theirs.reads };
+        const compares = aroundTarget(f, theirs.compares, reached.when, target.where, bytesOf);
+        detours(f, { target, targetCompare, compares, ran: theirs.ran, call: call_, madeAt: theirs.compares.map(compare => compare.pc), depth: aim.forAim.depth ?? 0, onto, root: root ?? aim.witness, anyWay: true }, bytesOf);
+      }
+    }
     if (aim?.beneath && theirs.ended === 0 && bytesOf && f.span) belowOf(f, aim, theirs, { start: Buffer.from(startedFrom), changed: changed.map(change => [...change]), args: [...args], top, spare, based }, choose, bytesOf);
     if (theirs.ended === 0 && changing && options.aim !== false && bytesOf && f.span) {
       let call = null;
@@ -1638,6 +1669,7 @@ export async function compareCalls({ original, twins, start, functions, options,
           again = {
             f, start: startedFrom, args, base: changed.filter(([address]) => address !== slot.address), slot, top, spare, based,
             avoid: new Set(theirs.reads.map(([address]) => address & ~3)), depth: (retry?.depth ?? 0) + 1, tries: 0,
+            forAim: retry?.forAim ?? (aim?.branch && !aim.beneath ? { target: aim.branch, targetCompare: aim.compare, madeAt: aim.madeAt, depth: aim.depth ?? 0, onto: aim.onto, root: aim.root ?? aim.witness } : null),
           };
           // what was changed for it led it to where a struct is made up for it now, so it isn't held against those values
           lost++;
@@ -1662,11 +1694,12 @@ export async function compareCalls({ original, twins, start, functions, options,
     const through = tablesOn && (retry?.depth ?? 0) < MADE_UP ? [...shapes.readThrough({ reads: theirs.reads, image: expected }), ...shapes.pointsInto({ reads: theirs.reads, image: expected })] : [];
     for (const run of theirs.runs) run.bytes.copy(expected, run.at);
     // a hand-written routine that takes r4 and up starts with those in them (#1728)
-    const begins = about && { kept: about.kept.map((value, i) => (f.registers && 4 + i < f.params.length ? args[4 + i] ?? 0 : value)), back: about.back };
-    const ours = await twins.call(f.call, args, changed, sp, begins);
+    const begins = stacked && about && { kept: about.kept.map((value, i) => (f.registers && 4 + i < f.params.length ? args[4 + i] ?? 0 : value)), back: about.back };
+    const stackArgs = (f.registers?.takes ?? 4) > 4 ? [] : args.slice(4, 20);
+    const ours = await twins.call(f.call, args, changed, sp, begins, stackTop, stackArgs);
     const call = { number: f.compared + f.tables.compared + 1, args, changed, hardware: theirs.hardware, ...(based ? { from: { recording: based.recording, frame: based.frame, calls: since - 1 } } : {}) };
     // what this call started from, kept when it's the one the function's calls end at, to be made again by itself (#2069)
-    const began = () => ({ start: startedFrom, top, spare, sp, begins: begins || null });
+    const began = () => ({ start: startedFrom, top, spare, sp, stackTop, begins: begins || null });
     if (ours.never) {
       f.result = { kind: 'never', ...call };
       f.began = began();
@@ -1759,12 +1792,14 @@ export async function replayCall({ original, twins, f, kept, limit = DEFAULTS.li
   await original.top(top);
   try {
     // the stack the original's call starts on now, which is the one the twin's was started on then
-    if ((stacked ? (await original.about()).stack : 0) !== (kept.sp ?? 0)) return { kind: 'stale', line: 'the original\'s call doesn\'t start on the stack it started on in the run' };
+    const nowStack = (await original.about()).stack;
+    if ((stacked ? nowStack : 0) !== (kept.sp ?? 0)) return { kind: 'stale', line: 'the original\'s call doesn\'t start on the stack it started on in the run' };
     const theirs = await original.call({ address: f.address, span: f.span ?? 0, args, changes: changed, limit, spare, unaligned: f.unaligned, gives: f.registers?.gives ?? 0, takes: f.registers?.takes ?? 4 });
     if (theirs.ended !== 0) return { kind: 'stale', line: 'the original\'s call doesn\'t come back as it did in the run' };
     const expected = withChanges(kept.start, changed);
     for (const run of theirs.runs) run.bytes.copy(expected, run.at);
-    const ours = await twins.call(f.call, args, changed, kept.sp ?? 0, kept.begins ?? null);
+    const stackArgs = (f.registers?.takes ?? 4) > 4 ? [] : args.slice(4, 20);
+    const ours = await twins.call(f.call, args, changed, kept.sp ?? 0, kept.begins ?? null, kept.stackTop ?? nowStack, stackArgs);
     if (ours.never) return said({ kind: 'never', hardware: theirs.hardware });
     if (ours.stopped === 'unbuilt' || ours.stopped === 'mismatch') {
       return { kind: 'unchecked', line: `${callText(f.name, call)}: ${ours.stopped === 'unbuilt' ? `the twin calls ${ours.unbuilt}, which nothing built is the twin of` : 'a call through a pointer met a function that takes or gives something else, which WebAssembly stops'}.` };

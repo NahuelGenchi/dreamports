@@ -67,26 +67,47 @@ u16 WriteSaveGame(void) {
   s8 sectorID;
   u16 result;
 
-  if (gFlags & FLAGS_NO_FLASH_MEMORY) return 0;
+  TIME(0x08012D4C, 0x08012D5A, (gFlags & FLAGS_NO_FLASH_MEMORY) ? 0x08012DC3 : 0x08012D5D, IW);
+  if (gFlags & FLAGS_NO_FLASH_MEMORY) {
+    TIME(0x08012DC2, 0x08012DC4, 0x08012E3F);
+    TIME(0x08012E3E, 0x08012E42, BACK);
+    return 0;
+  }
 
+  TIME(0x08012D5C, 0x08012D68, gUsedSaveSectorID == -1 ? 0x08012DD1 : 0x08012D6B, IW);
   if (gUsedSaveSectorID != -1) {
-    u8 *sectorBuffer = EwramMalloc(sizeof(struct SaveGame));
+    u8 *sectorBuffer;
     bool32 sectorIsUpToDate;
 
+    TIME(0x08012D6A, 0x08012D72, 0x08006A89);
+    sectorBuffer = EwramMalloc(sizeof(struct SaveGame));
+    TIME(0x08012D74, 0x08012D86, 0x08098FB5, IW);
     ReadFlash(gUsedSaveSectorID, 0, sectorBuffer, sizeof(struct SaveGame));
     sectorIsUpToDate = TRUE;
+    TIME(0x08012D88, 0x08012D90, 0x08012DB1, EW);
     for (i = 0; i < sizeof(struct SaveGame); i++) {
       bool32 neq = sectorBuffer[i] != ((u8 *)&gLoadedSaveGame)[i];
+#ifndef MATCHING
+      TIME(0x08012DB0, 0x08012DB4, neq ? 0x08012DB7 : 0x08012DA1, IW);
+#endif
       if (neq) {
         sectorIsUpToDate = FALSE;
+        TIME(0x08012DB6, 0x08012DB6, 0x08012DB9);
         break;
       }
+#ifndef MATCHING
+      TIME(0x08012DA0, 0x08012DA6, (u32)(i + 1) >= sizeof(struct SaveGame) ? 0x08012DB9 : 0x08012DA9);
+      if ((u32)(i + 1) < sizeof(struct SaveGame)) TIME(0x08012DA8, 0x08012DAE, 0x08012DB1, EW);
+#endif
     }
+    TIME(0x08012DB8, 0x08012DBC, 0x08006AE9);
     EwramFree(sectorBuffer);
-    if (sectorIsUpToDate) return 0;
-  } else {
-    // (timed from here where no save was read, and the sector after next isn't the list's last)
-    TIME(0x08012D4C, 0x08012D68, 0x08012DD1, IW, IW);
+    TIME(0x08012DBE, 0x08012DC0, sectorIsUpToDate ? 0x08012DC3 : 0x08012DD1);
+    if (sectorIsUpToDate) {
+      TIME(0x08012DC2, 0x08012DC4, 0x08012E3F);
+      TIME(0x08012E3E, 0x08012E42, BACK);
+      return 0;
+    }
   }
 
   sectorID = gUsedSaveSectorID + 1;

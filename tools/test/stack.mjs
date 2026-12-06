@@ -47,7 +47,7 @@ const HERE = fileURLToPath(new URL('./stack/', import.meta.url));
 const WORK = join(LOCAL, 'tmp', 'stack-test');
 const PROGRAM = join(HERE, 'leftovers.c'), ROUTINES = join(HERE, 'routines.s');
 const compiler = { name: 'agbcc', flags: ['-mthumb-interwork', '-O2', '-fprologue-bugfix'] };
-const FUNCTIONS = { Keep: 0x08000200, Push: 0x08000240, Inner: 0x08000280, Read: 0x080002C0, Copy: 0x08000300, Main: 0x08000740, Deep: 0x08000380, Through: 0x080003C0, Far: 0x08000400, Local: 0x08000440, Pass: 0x08000480, Wrap: 0x080004C0, Take: 0x08000600, Look: 0x08000640, Hand: 0x08000700, Again: 0x08000800, Top: 0x08000880, Hold: 0x08000A00, Field: 0x08000A40, Params: 0x08000C80, Pick: 0x08000AC0, Spare: 0x08000B00, Four: 0x08000B40, Wide: 0x08000B80, Wider: 0x08000C00, Twice: 0x08000D00, Data: 0x08000D40, Slots: 0x08000D80, Probe: 0x08000E00, Sense: 0x08000E40, Low: 0x08001080, Senses: 0x080010C0, Within: 0x08001140, Heavy: 0x08001180, Beside: 0x08001200 };
+const FUNCTIONS = { Keep: 0x08000200, Push: 0x08000240, Inner: 0x08000280, Read: 0x080002C0, Copy: 0x08000300, Main: 0x08000740, Deep: 0x08000380, Through: 0x080003C0, Far: 0x08000400, Local: 0x08000440, Pass: 0x08000480, Wrap: 0x080004C0, Take: 0x08000600, Look: 0x08000640, Hand: 0x08000700, Again: 0x08000800, Top: 0x08000880, Hold: 0x08000A00, Field: 0x08000A40, Params: 0x08000C80, Pick: 0x08000AC0, Spare: 0x08000B00, Four: 0x08000B40, Wide: 0x08000B80, Wider: 0x08000C00, Twice: 0x08000D00, Data: 0x08000D40, Slots: 0x08000D80, Probe: 0x08000E00, Sense: 0x08000E40, Low: 0x08001080, Senses: 0x080010C0, Within: 0x08001140, Heavy: 0x08001180, Beside: 0x08001200, Shift: 0x080012C0, Spill: 0x08001340, More: 0x08001400 };
 // those the cartridge has as the console's compiler builds the C, all but the routine in assembly
 const COMPILED = new Set(Object.keys(FUNCTIONS).filter(name => name !== 'Hand'));
 const NAMED = new Map([['gKept', 0x03000100], ['gOther', 0x03000104], ['gInner', 0x03000108], ['gDone', 0x0300010C], ['gOut', 0x03000110],
@@ -71,6 +71,9 @@ for (const [name, address] of [['gSlotOwn', 0x03000320], ['gSlot', 0x03000328], 
 for (const [name, address] of [['gProbe', 0x03000348], ['gSenseLeft', 0x0300034C]]) NAMED.set(name, address);
 // what Within saw of the field its test read and what it left (#2241)
 for (const [name, address] of [['gWithinSeen', 0x03000364], ['gWithinLeft', 0x03000368], ['gHeavy', 0x03000380], ['gBesideLeft', 0x03000398]]) NAMED.set(name, address);
+// what Shift and Spill keep and left (#2316), and where the cartridge has the const ShiftInfo struct
+for (const [name, address] of [['gShifted', 0x030003B0], ['gShiftLeft', 0x030003B4], ['gSpilled', 0x030003CC], ['gSpill', 0x030003D0], ['gSpillLeft', 0x030003D4]]) NAMED.set(name, address);
+const SHIFT_INFO = 0x08001500;
 // what the compiler calls to call through a pointer in r4 to r7, as Sense does, beside the four the made-up cartridge
 // has: bx r4 to bx r7
 const VIA_HIGH = { _call_via_r4: 0x08000520, _call_via_r5: 0x08000524, _call_via_r6: 0x08000528, _call_via_r7: 0x0800052C };
@@ -86,7 +89,7 @@ const FAR_HERE = 0x03000400, FAR_BYTES = 0x100;
 const START = [0xE59F0008, 0xE1A0E00F, 0xE12FFF10, 0xEAFFFFFE, FUNCTIONS.Main + 1], BACK = 0x080000CC;
 // what's compared: the program's values, and the stack under Main's own frame, whose first push is the start's r4,
 // which no C gives
-const VALUES = { address: 0x03000100, bytes: 0x2B0 }, STACK = { address: 0x03007E00, bytes: 0xF4 };
+const VALUES = { address: 0x03000100, bytes: 0x2EC }, STACK = { address: 0x03007E00, bytes: 0xF4 };
 
 let failed = 0;
 const check = (ok, what) => {
@@ -107,7 +110,8 @@ const built = await compileFile({ file: PROGRAM, compiler, work: join(WORK, 'lef
 if (built.error) throw new Error(built.error);
 const { rom } = madeUpGame({ size: 0x80000 });
 START.forEach((word, i) => rom.writeUInt32LE(word, 0xC0 + 4 * i));
-place(rom, built.assembly, FUNCTIONS, new Map([...NAMED, ...Object.entries(STUBS), ...Object.entries(VIA_HIGH)]));
+rom.writeUInt8(12, SHIFT_INFO - CARTRIDGE + 28);
+place(rom, built.assembly, FUNCTIONS, new Map([...NAMED, ['gShiftInfo', SHIFT_INFO], ...Object.entries(STUBS), ...Object.entries(VIA_HIGH)]));
 // no function runs into the next one's place
 {
   const made = [...built.made.symbols].filter(([name, symbol]) => symbol.function && FUNCTIONS[name]).map(([name, symbol]) => ({ name, at: symbol.at })).sort((a, b) => a.at - b.at);
@@ -192,7 +196,7 @@ writeFileSync(stacked, `${made.header}\n${made.text}`);
 writeFileSync(plain, text);
 // the start as the cartridge's: the stack where mGBA's start leaves it, and Main called from the ARM start
 // with the module's memory reaching the fast work memory, where the console keeps both
-writeFileSync(run, `#include "stack.h"\nvoid Main(void);\nstatic uint32_t far(uint32_t pointer) { return pointer - ${hex(FAR_HERE)}u < ${hex(FAR_BYTES)}u ? ${hex(NAMED.get('gFar'))}u + (pointer - ${hex(FAR_HERE)}u) : pointer; }\n__attribute__((export_name("run"))) void run(void) {\n  unsigned have = __builtin_wasm_memory_size(0), need = (0x03008000u + 65535) / 65536;\n  if (have < need) __builtin_wasm_memory_grow(0, need - have);\n  gba_stack_addresses(far);\n  gba_stack_start(0x03007F00u);\n  gba_stack_call(${hex(BACK)}u);\n  Main();\n}\n`);
+writeFileSync(run, `#include "stack.h"\nconst unsigned char gShiftInfo[32] = { [28] = 12 };\nvoid Main(void);\nstatic uint32_t far(uint32_t pointer) { return pointer - ${hex(FAR_HERE)}u < ${hex(FAR_BYTES)}u ? ${hex(NAMED.get('gFar'))}u + (pointer - ${hex(FAR_HERE)}u) : pointer; }\n__attribute__((export_name("run"))) void run(void) {\n  unsigned have = __builtin_wasm_memory_size(0), need = (0x03008000u + 65535) / 65536;\n  if (have < need) __builtin_wasm_memory_grow(0, need - have);\n  gba_stack_addresses(far);\n  gba_stack_start(0x03007F00u);\n  gba_stack_call(${hex(BACK)}u);\n  Main();\n}\n`);
 const dreamport = async (program, name, bios = biosStacked) => {
   const out = join(WORK, `${name}.wasm`);
   await buildWasm([program, bios, biosWork, run, join(REPO, 'kit', 'gba', 'c', 'stack.c'), join(REPO, 'kit', 'c', 'libc.c')], out, { folders: kit, flags: ['-funsigned-char', '-Wl,--export-table'], addressOf: n => (n === 'gFar' ? FAR_HERE : NAMED.get(n) ?? null) });
@@ -362,6 +366,16 @@ check(through.length >= 1 && differs(mine.stack).length === 0, `and the Dreampor
 const noCallers = await built_('no-callers', { without: new Set(['callers']) });
 check(differs(noCallers.stack).length > 0 && noCallers.gaps.some(gap => gap.startsWith('Wide ')), `without it, the stack differs in ${differs(noCallers.stack).length} bytes, and that's listed: ${noCallers.gaps.filter(gap => gap.startsWith('Wide ')).join('; ')}`);
 
+// A register shifted by a byte from a const global, and an entry-block compiler spill outside DWARF locals (#2316):
+// Shift keeps count << gShiftInfo.shift in r4 across Deep, and Spill stores out into its frame at entry.
+check(theirLeft('gShiftLeft').includes(3 << 12) && sameLeft(mine, 'gShiftLeft'), `mGBA's stack has the shifted count Shift kept across Deep, and so has the Dreamport's: ${show(theirLeft('gShiftLeft'))}`);
+const noReads = await built_('no-reads', { without: new Set(['reads']) });
+check(!sameLeft(noReads, 'gShiftLeft') && noReads.gaps.some(gap => gap.startsWith('Shift ')) && sameLeft(noReads, 'gSpillLeft'),
+  `without const-global reads, Shift's register is missing, and listed: ${show(noReads.left('gShiftLeft'))}; ${noReads.gaps.filter(gap => gap.startsWith('Shift ')).join('; ')}`);
+check(theirLeft('gSpillLeft').includes(NAMED.get('gSpill')) && sameLeft(mine, 'gSpillLeft'), `mGBA's stack has the pointer Spill stored in its frame at entry, and so has the Dreamport's: ${show(theirLeft('gSpillLeft'))}`);
+const noSpills = await built_('no-spills', { without: new Set(['spills']) });
+check(!sameLeft(noSpills, 'gSpillLeft') && sameLeft(noSpills, 'gShiftLeft'), `without entry spill stores, Spill's stored pointer is missing: ${show(noSpills.left('gSpillLeft'))}`);
+
 // A file's copy is kept from one run to the next, and made again only when something it's made from changes (#2070):
 // the program in a folder of its own, with a header it includes and one it doesn't
 console.log('A copy kept from one run to the next:');
@@ -437,7 +451,7 @@ const opened = await openOriginal(cartridge, 3);
 const checked = async (copies, name = 'Again') => {
   const result = await checkFile({
     original: opened.original, start: opened.start, copy: cartridge, file: PROGRAM, build: openBuild({ root: HERE, files: [PROGRAM], stacked: copies }),
-    only: FUNCTIONS[name], addressOf: name => NAMED.get(name) ?? null, options: { calls: 50, seconds: 2 },
+    only: FUNCTIONS[name], addressOf: name => (name === 'gShiftInfo' ? SHIFT_INFO : NAMED.get(name) ?? null), options: { calls: 50, seconds: 2 },
   });
   return result.functions?.find(f => f.name === name) ?? { line: result.error ?? `no address for ${result.missing}` };
 };
@@ -456,7 +470,7 @@ try {
     const result = await checkFile({
       original: opened.original, start: opened.start, copy: cartridge, file: PROGRAM,
       build: openBuild({ root: HERE, files: [PROGRAM, BIOS_FILE, biosWork], stacked: new Map([[PROGRAM, stacked], [BIOS_FILE, copy]]) }),
-      only: FUNCTIONS.Under, addressOf: name => NAMED.get(name) ?? null, options: { calls: 50, seconds: 2 }, replay,
+      only: FUNCTIONS.Under, addressOf: name => (name === 'gShiftInfo' ? SHIFT_INFO : NAMED.get(name) ?? null), options: { calls: 50, seconds: 2 }, replay,
     });
     return result.functions?.find(f => f.name === 'Under') ?? { line: result.error ?? `no address for ${result.missing}` };
   };

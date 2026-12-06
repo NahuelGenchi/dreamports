@@ -138,3 +138,16 @@ test('a word into a function\'s middle is set aside only when nothing in the car
   made.word(0x180, BASE + 0x100);
   assert.equal(wordsSetAside(made.rom, functions).size, 0);
 });
+
+test('a branch entered only when a byte is 3 or 5 decides a later test against 1', () => {
+  // ldrb r2, [r0]   cmp r2, #3   beq join   cmp r2, #5   beq join   bx lr
+  // join: cmp r2, #1   bls out   mov r0, #1   bx lr; out: mov r0, #0   bx lr
+  const made = cartridge([0x7802, 0x2A03, 0xD002, 0x2A05, 0xD000, 0x4770, 0x2A01, 0xD901, 0x2001, 0x4770, 0x2000, 0x4770]);
+  assert.deepEqual(decided(made, 0x18), [[0x0E, 'taken']]);
+  // when 0 is one of the two values, the test against 1 can go either way
+  const withZero = cartridge([0x7802, 0x2A00, 0xD002, 0x2A05, 0xD000, 0x4770, 0x2A01, 0xD901, 0x2001, 0x4770, 0x2000, 0x4770]);
+  assert.deepEqual(decided(withZero, 0x18), []);
+  // and the same when the value was unknown before the two comparisons
+  const unknown = cartridge([0x1C02, 0x2A03, 0xD002, 0x2A05, 0xD000, 0x4770, 0x2A01, 0xD901, 0x2001, 0x4770, 0x2000, 0x4770]);
+  assert.deepEqual(decided(unknown, 0x18), [[0x0E, 'taken']]);
+});

@@ -28,7 +28,7 @@
 //                       first). Answers 0.
 //   'c' address span r0 r1 r2 r3 limit onStack [words] changes [address bytes value]
 //                       changes those values, the display's status at 0x04000004 and its line at 0x04000006 among them,
-//                       and what the link port received, 0x04000120 to 0x04000126, for this call only, then calls the
+//                       and the link port registers, 0x04000120 to 0x04000128, for this call only, then calls the
 //                       function at the address, odd for Thumb code, `span`
 //                       bytes long, with its first four arguments in the registers and the rest on the stack, and
 //                       lets it run up to `limit` instructions. Answers:
@@ -149,10 +149,11 @@ static uint8_t undo[IMAGE], before[IMAGE], after[IMAGE];
 // what a call did
 static int watching;
 static uint32_t hardware, leftFor, stackLow, stackHigh;
-// What the link port received from each console, four halfwords the hardware alone writes, so no function can be
-// given them through memory: whether the call read them, which the check then gives other values in later calls
+// What the link port received from each console and its serial control register (SIOCNT at 0x04000128), five
+// halfwords the hardware alone writes, so no function can be given them through memory: whether the call read them,
+// which the check then gives other values in later calls
 #define LINK_AT 0x04000120u
-#define LINK_BYTES 8
+#define LINK_BYTES 10
 static uint32_t linkRead;
 // whether a swi has the call in the BIOS, and the stack of the BIOS's own mode, from where it starts down to the
 // lowest the swi took it
@@ -398,11 +399,13 @@ static void carry(uint32_t op, const uint32_t* was, uint32_t pc, int mine) {
 		if (from[rs].kind) {
 			o = from[rs];
 			stepped(&o, STEP_ADD, byRn);
-			if (also[rs].kind) { o2 = also[rs]; stepped(&o2, STEP_ADD, byRn); }
-			else if (from[rn].kind) {
+			if (from[rn].kind) {
 				o2 = from[rn];
 				if (sub) stepped(&o2, STEP_NEG, 0);
 				stepped(&o2, STEP_ADD, was[rs]);
+			} else if (also[rs].kind) {
+				o2 = also[rs];
+				stepped(&o2, STEP_ADD, byRn);
 			}
 		} else if (from[rn].kind) {
 			o = from[rn];
@@ -423,8 +426,8 @@ static void carry(uint32_t op, const uint32_t* was, uint32_t pc, int mine) {
 		struct origin o = { 0 }, o2 = { 0 };
 		if (from[rd].kind) {
 			o = from[rd]; stepped(&o, STEP_ADD, was[rs]);
-			if (also[rd].kind) { o2 = also[rd]; stepped(&o2, STEP_ADD, was[rs]); }
-			else if (from[rs].kind) { o2 = from[rs]; stepped(&o2, STEP_ADD, was[rd]); }
+			if (from[rs].kind) { o2 = from[rs]; stepped(&o2, STEP_ADD, was[rd]); }
+			else if (also[rd].kind) { o2 = also[rd]; stepped(&o2, STEP_ADD, was[rs]); }
 		} else if (from[rs].kind) {
 			o = from[rs]; stepped(&o, STEP_ADD, was[rd]);
 			if (also[rs].kind) { o2 = also[rs]; stepped(&o2, STEP_ADD, was[rd]); }
@@ -547,7 +550,10 @@ static void compared(uint32_t pc, uint32_t op, const uint32_t* r) {
 	if (!comparison(op, r, &kind, &a, &b, &bValue)) return;
 	struct origin none = { 0 }, oa = from[a], ob = b >= 0 ? from[b] : none;
 	for (size_t i = 0; i < aimCount; i++) {
-		if (aims[i][0] == pc && aims[i][5] == oa.where && aims[i][5 + 2 + 2 * STEPS] == ob.where && aims[i][4] == (oa.kind | oa.bytes << 8 | oa.steps << 16)) return;
+		if (aims[i][0] == pc && aims[i][5] == oa.where && aims[i][5 + 2 + 2 * STEPS] == ob.where && aims[i][4] == (oa.kind | oa.bytes << 8 | oa.steps << 16)) {
+			if (!oa.kind && !ob.kind) compareWords(aims[i], pc, kind, a, b, bValue, r);
+			return;
+		}
 	}
 	if (aimCount >= AIMS) return;
 	compareWords(aims[aimCount++], pc, kind, a, b, bValue, r);
@@ -849,10 +855,12 @@ static void call(void* state) {
 	giveImage(before);
 	core->saveState(core, state);
 	// after the state is kept, so the hardware is the console's own again once the call is over
+	uint16_t sioCntWas = gba->sio.siocnt;
 	for (int i = 0; i < LINK_BYTES / 2; i++) {
 		linkWas[i] = gba->memory.io[((LINK_AT - 0x04000000u) >> 1) + i];
 		if (linkSet[i]) gba->memory.io[((LINK_AT - 0x04000000u) >> 1) + i] = linkGiven[i];
 	}
+	if (linkSet[4]) gba->sio.siocnt = linkGiven[4];
 
 	int thumb = address & 1;
 	ARMSetPrivilegeMode(cpu, MODE_SYSTEM);
@@ -990,6 +998,7 @@ static void call(void* state) {
 	takeImage(after);
 	core->loadState(core, state);
 	for (int i = 0; i < LINK_BYTES / 2; i++) gba->memory.io[((LINK_AT - 0x04000000u) >> 1) + i] = linkWas[i];
+	gba->sio.siocnt = sioCntWas;
 	// the stack is the original's own business
 	for (uint32_t a = stackLow & ~3u; a < stackHigh; a++) {
 		long at = inImage(a);
@@ -1203,7 +1212,10 @@ int main(int argc, char** argv) {
 		} else if (command == 'r') {
 			// the hardware's registers as the console has them now, as the calls start from them: each halfword at its
 			// distance from 0x04000000, as a version that keeps them itself has them (#1527)
-			out(gba->memory.io, sizeof gba->memory.io);
+			uint16_t io[sizeof gba->memory.io / 2];
+			memcpy(io, gba->memory.io, sizeof io);
+			io[0x128 >> 1] = gba->sio.siocnt;
+			out(io, sizeof io);
 			answer();
 		} else if (command == 'm') {
 			takeImage(after);

@@ -1,5 +1,6 @@
 // The entities manager: what the act places on its map, made as the camera comes near it, in C.
 #include "stage_init.h"
+#include "time.h"
 
 // A place on the map, as the act's lists keep it, 7 bytes each with nothing between: within its region, in steps of 8
 // pixels, then which kind it is and what it needs.
@@ -168,6 +169,13 @@ void SpawnMapEntities(void) {
 /** Task_EntitiesManager, 0x08008CEC to 0x080095B4: each frame, makes what the act places in the strips the camera has
  *  just come to, across and down, or everything around the screen again when the camera jumped or the manager asks. */
 void Task_EntitiesManager(void) {
+#ifndef MATCHING
+  if (gStageFlags & 2) {
+    TIME(0x08008CEC, 0x08008D06, 0x080095B5, IW);
+    TIME(0x080095B4, 0x080095C2, BACK);
+    return;
+  }
+#endif
   if (!(gStageFlags & 2)) {
     u32 i;
     u16 regionX, regionY;

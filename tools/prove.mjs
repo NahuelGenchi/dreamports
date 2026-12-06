@@ -51,7 +51,7 @@ import { versionOf } from '../src/lib/languages.mjs';
 import { kindsOf, shownOf, showsProblems } from '../src/lib/shows.mjs';
 import { reachedAt, whyUnreached } from '../src/lib/reaches.mjs';
 import { goalsNamed, heldOver, readRoute } from './lib/route.mjs';
-import { recordingHash, mainProof, firstChanged, clipWindow, newFramesIn, clipProblems, changedText } from './lib/clips.mjs';
+import { CLIP_FRAMES, recordingHash, mainProof, firstChanged, clipWindow, newFramesIn, clipProblems, changedText } from './lib/clips.mjs';
 import { keepRecord, recordOf } from './lib/same-proof.mjs';
 import { DIFFERS_AS_BEFORE, provenBefore, worseThan } from './lib/as-before.mjs';
 import { asksForProofs } from './lib/proofs.mjs';
@@ -582,6 +582,10 @@ async function prove({ page, computer = false, program = null, reference, game, 
     const wanted = new Set();
     const planned = clipAt ?? (guessed ? clipWindow({ frames, changed: guessed, firstDifference: -1 }) : null);
     if (planned) for (let f = planned[0]; f <= planned[1]; f++) wanted.add(f);
+    if (clipAt && !quick && guessed) {
+      const fallback = clipWindow({ frames, changed: guessed, firstDifference: -1 });
+      for (let f = fallback[0]; f <= fallback[1]; f++) wanted.add(f);
+    }
     for (const f of stills) wanted.add(f);
     // --quick goes on no further than the first difference and what's asked for
     const lastAsked = Math.max(-1, ...asked, ...askedState);
@@ -621,8 +625,8 @@ async function prove({ page, computer = false, program = null, reference, game, 
         if (firstDifference < 0) {
           firstDifference = f;
           wanted.add(f);
-          // without a clip in the recording, the clip shows the four seconds before it and one after
-          if (!clipAt && !quick) for (let g = Math.max(0, f - 240); g < Math.min(frames, f + 60); g++) wanted.add(g);
+          // without a clip in the recording, or when a difference comes before a named clip, keep the fallback clip's frames
+          if ((!clipAt || f < clipAt[0]) && !quick) for (let g = Math.max(0, f - 240); g < Math.min(frames, f + 60); g++) wanted.add(g);
         }
         if (firstNew < 0 && wasDifferent && !wasDifferent.has(f)) {
           firstNew = f;
@@ -642,10 +646,10 @@ async function prove({ page, computer = false, program = null, reference, game, 
       if (firstPicture < 0) firstPicture = stopped.frame;
       if (firstDifference < 0) {
         firstDifference = stopped.frame;
-        // the clip shows the four seconds before it, as the game drew nothing more
+        // the clip shows the five seconds before it, as the game drew nothing more
         if (!clipNamed && !quick) {
           const before = [];
-          for (let f = Math.max(0, reached - 240); f < reached; f++) before.push(f);
+          for (let f = Math.max(0, reached - CLIP_FRAMES); f < reached; f++) before.push(f);
           for (const f of await runner.keep(before)) keptFrames.add(f);
         }
       }

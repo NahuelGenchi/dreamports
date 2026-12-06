@@ -139,26 +139,37 @@ void StartFlashTimer(u8 phase) {
   sTimerCount = *maxTime++;
   *timer = *maxTime++;
   TIMER_WROTE(timer);
+  TIME(0x08098DDC, 0x08098E36, 0x08098E39, IW, 0x04000208, IW, 0x04000208, IW, 0x04000106, IW, 0x04000200, 0x04000200, IW, ROM, IW, ROM,
+       0x04000104);
   gTimerReg = timer + 1;
   timer[1] = *maxTime++;
   TIMER_WROTE(timer + 1);
+  TIME(0x08098E38, 0x08098E3C, 0x08098E3F, IW, ROM, 0x04000106);
   gTimerReg = timer;
   REG_WRITE16(REG_IF, INTR_FLAG_TIMER0 << sTimerNum);
   REG_WRITE16(REG_IME, 1);
-  TIME(0x08098DDC, 0x08098E5C, BACK, IW, 0x04000208, IW, 0x04000208, IW, 0x04000106, IW, 0x04000200, 0x04000200, IW, ROM, IW, ROM,
-       0x04000104, IW, ROM, 0x04000106, IW, IW, 0x04000202, 0x04000208);
+  TIME(0x08098E3E, 0x08098E5C, BACK, IW, IW, 0x04000202, 0x04000208);
 }
 
 /** StopFlashTimer, 0x08098E84: the library's timer stopped, and its interrupt off. */
 void StopFlashTimer(void) {
   REG_WRITE16(REG_IME, 0);
+#ifdef MATCHING
   *gTimerReg++ = 0;
-  TIMER_WROTE(gTimerReg - 1);
   *gTimerReg-- = 0;
-  TIMER_WROTE(gTimerReg + 1);
+#else
+  *gTimerReg = 0;
+  TIMER_WROTE(gTimerReg);
+  TIME(0x08098E84, 0x08098E90, 0x08098E93, 0x04000208, IW, 0x04000104);
+  gTimerReg++;
+  *gTimerReg = 0;
+  TIMER_WROTE(gTimerReg);
+  TIME(0x08098E92, 0x08098E96, 0x08098E99, IW, 0x04000106);
+  gTimerReg--;
+#endif
   REG_WRITE16(REG_IE, REG_READ16(REG_IE) & ~(INTR_FLAG_TIMER0 << sTimerNum));
   REG_WRITE16(REG_IME, gSavedIme);
-  TIME(0x08098E84, 0x08098EB0, BACK, 0x04000208, IW, 0x04000104, IW, 0x04000106, IW, IW, 0x04000200, 0x04000200, IW, 0x04000208);
+  TIME(0x08098E98, 0x08098EB0, BACK, IW, IW, 0x04000200, 0x04000200, IW, 0x04000208);
 }
 
 /** 0x08098EC8, ReadFlash1: a byte of the flash, from code copied to RAM. */
@@ -232,9 +243,24 @@ u16 WaitForFlashWrite512K_Common(u8 phase, u8 *addr, u8 lastData) {
   return result;
 }
 
+#ifndef MATCHING
+static u32 read_core_at;
+#endif
+
 /** ReadFlash_Core, 0x08098F90: `size` bytes copied, run from RAM. */
 void ReadFlash_Core(u8 *src, u8 *dest, u32 size) {
+#ifdef MATCHING
   while (size-- != 0) *dest++ = *src++;
+#else
+  u32 at = read_core_at, destAt = (u32)dest;
+  TIME(at, at + 0x08, size != 0 ? at + 0x0B : at + 0x1D);
+  if (size != 0) TIME(at + 0x0A, at + 0x0C, at + 0x0F);
+  while (size-- != 0) {
+    *dest++ = *src++;
+    TIME(at + 0x0E, at + 0x1A, size != 0 ? at + 0x0F : at + 0x1D, FLASH, destAt);
+  }
+  TIME(at + 0x1C, at + 0x20, BACK);
+#endif
 }
 
 /** ReadFlash, 0x08098FB4: `size` bytes of a sector of the flash from `offset`, read by ReadFlash_Core run from the
@@ -252,13 +278,24 @@ void ReadFlash(u16 sectorNum, u32 offset, void *dest, u32 size) {
   funcSrc = (u16 *)((s32)funcSrc ^ 1);
   funcDest = readFlash_Core_Buffer;
   i = ((s32)CODE(ReadFlash) - (s32)CODE(ReadFlash_Core)) >> 1;
+  TIME(0x08098FB4, 0x08098FE0, 0x08099001, 0x04000204, 0x04000204);
+  TIME(0x08099000, 0x08099004, 0x08098FF5);
   while (i != 0) {
     *funcDest++ = *funcSrc++;
     i--;
+#ifndef MATCHING
+    if (i != 0) TIME(0x08098FF4, 0x08099004, 0x08098FF5, ROM, IW);
+#endif
   }
   readFlash_Core = (void (*)(u8 *, u8 *, u32))((s32)readFlash_Core_Buffer + 1);
   src = FLASH_BASE + (sectorNum << DefaultFlash512K.type.sector.shift) + offset;
+#ifndef MATCHING
+  TIME(0x08098FF4, 0x08099020, 0x08099851, ROM, IW, ROM);
+  TIME(0x08099850, 0x08099850, (u32)readFlash_Core);
+  read_core_at = (u32)readFlash_Core & ~1u;
+#endif
   CALL(readFlash_Core)(src, dest, size);
+  TIME(0x08099022, 0x08099028, BACK);
 }
 
 #ifndef MATCHING

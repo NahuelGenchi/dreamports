@@ -15,7 +15,7 @@
 
 import { readFileSync } from 'node:fs';
 import { parentPort, workerData } from 'node:worker_threads';
-import { CARTRIDGE, IMAGE, REGIONS } from './twin-memory.mjs';
+import { CARTRIDGE, IMAGE, REGIONS, inImage } from './twin-memory.mjs';
 
 // what a twin calls and nothing built defines: the call ends there, and the check is told which it was
 class Unbuilt extends Error {}
@@ -118,12 +118,28 @@ parentPort.on('message', message => {
     message.begins.kept.forEach((value, i) => exports.gba_stack_reg(4 + i, value >>> 0));
     exports.gba_stack_call(message.begins.back >>> 0);
   }
+  // stack arguments above the first four, written at the original call's stack top and put back after the call
+  // (call.c, #2253), so a pointer into them reads the same words on both sides
+  const stackTop = message.stackTop ? message.stackTop >>> 0 : 0;
+  const stackArgs = stackTop && message.stackArgs?.length ? message.stackArgs : null;
+  const savedArgs = stackArgs && inImage(stackTop) >= 0 && inImage(stackTop + 4 * stackArgs.length - 1) === inImage(stackTop) + 4 * stackArgs.length - 1
+    ? memory.slice(stackTop, stackTop + 4 * stackArgs.length)
+    : null;
+  if (savedArgs) {
+    for (let i = 0; i < stackArgs.length; i++) view.setUint32(stackTop + 4 * i, stackArgs[i] >>> 0, true);
+  }
+  const restoreArgs = () => {
+    if (!savedArgs) return;
+    fresh();
+    memory.set(savedArgs, stackTop);
+  };
   let gave;
   try {
     gave = exports[message.call](...message.args) >>> 0;
   } catch (error) {
     if (stack !== undefined) exports.__stack_pointer.value = stack;
     if (sp) stackPutBack(sp, saved);
+    restoreArgs();
     // WebAssembly stops a call through a pointer to a function that takes or gives something else, where the console
     // just runs it: that says nothing of the twin, only that the check gave it such a pointer
     if (error instanceof Unbuilt) parentPort.postMessage({ stopped: 'unbuilt', unbuilt: error.message });
@@ -132,6 +148,7 @@ parentPort.on('message', message => {
     return;
   }
   if (sp) stackPutBack(sp, saved);
+  restoreArgs();
   fresh();
   const image = new Uint8Array(IMAGE);
   for (const { at, address, bytes } of REGIONS) image.set(memory.subarray(address, address + bytes), at);

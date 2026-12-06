@@ -34,6 +34,9 @@ struct IwramNode {
 
 /** A task's own memory. */
 #define TASK_DATA(task) ((void *)(IWRAM_START + (task)->data))
+/** A number of a task's memory, at its place in a struct of the task's, read from the task again at each use. */
+#define TASK_MEMBER(type, t, memberType, member) \
+  (*(memberType *)(IWRAM_START + (t)->data + (u32)&((struct type *)0)->member))
 #define TASK_AT(offset) ((struct Task *)(IWRAM_START + (offset)))
 #define NODE_AT(offset) ((struct IwramNode *)(IWRAM_START + (offset)))
 

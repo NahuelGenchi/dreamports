@@ -74,10 +74,42 @@ void sub_80528AC(struct Strc_80528AC *param0) {
  *  the blend's brightness. Waits `unk0` frames first. Gives back TRUE once the fade is done. */
 u8 sub_805423C(struct StrcUi_805423C *param0) {
   u16 r2;
+#ifndef MATCHING
+  u16 preBldY, preUnk0;
+#endif
 
+#ifndef MATCHING
+  if (param0->unk2 != 0) TIME(0x08054208, 0x0805421E, 0x0805422F, IW, IW);
+  else {
+    TIME(0x08054208, 0x08054212, 0x08054225, IW);
+    TIME(0x08054224, 0x0805422C, 0x0805422F, IW);
+  }
+#endif
   if (param0->unk2 != 0) gDispCnt |= DISPCNT_WIN1_ON;
   else gDispCnt |= DISPCNT_WIN0_ON;
 
+#ifndef MATCHING
+  if (param0->unkA & 0x1) TIME(0x0805422E, 0x08054248, 0x08054297, IW, IW, IW, IW);
+  else if (param0->unkA & 0x10) {
+    TIME(0x0805422E, 0x0805423A, 0x08054259, IW, IW);
+    TIME(0x08054258, 0x08054264, 0x0805427D);
+    TIME(0x0805427C, 0x08054282, 0x08054297, IW, IW);
+  } else if ((u8)param0->unkA == 0) {
+    TIME(0x0805422E, 0x0805423A, 0x08054259, IW, IW);
+    TIME(0x08054258, 0x0805425E, 0x08054271);
+    TIME(0x08054270, 0x08054282, 0x08054297, IW, IW);
+  } else if (param0->unkA & 0x8) {
+    TIME(0x0805422E, 0x0805423A, 0x08054259, IW, IW);
+    TIME(0x08054258, 0x0805425E, 0x08054271);
+    TIME(0x08054270, 0x08054276, 0x08054289);
+    TIME(0x08054288, 0x08054294, 0x08054297, IW);
+  } else {
+    TIME(0x0805422E, 0x0805423A, 0x08054259, IW, IW);
+    TIME(0x08054258, 0x0805425E, 0x08054271);
+    TIME(0x08054270, 0x08054276, 0x08054289);
+    TIME(0x08054288, 0x08054290, 0x08054297);
+  }
+#endif
   if (param0->unkA & 0x1) {
     gBldRegs.bldCnt = 0x3F3F;
     gBldRegs.bldAlpha = 16;
@@ -91,6 +123,13 @@ u8 sub_805423C(struct StrcUi_805423C *param0) {
     gBldRegs.bldCnt = 0x3F3F;
   }
 
+#ifndef MATCHING
+  if (param0->unk2 != 0) TIME(0x08054296, 0x080542B0, 0x080542CF, IW, IW, IW, IW);
+  else {
+    TIME(0x08054296, 0x0805429C, 0x080542C1, IW);
+    TIME(0x080542C0, 0x080542CC, 0x080542CF, IW, IW, IW);
+  }
+#endif
   if (param0->unk2 != 0) {
     gWinRegs[WINREG_WIN1H] = 240;
     gWinRegs[WINREG_WIN1V] = 160;
@@ -103,40 +142,63 @@ u8 sub_805423C(struct StrcUi_805423C *param0) {
     gWinRegs[WINREG_WINOUT] |= 0x1F;
   }
 
+#ifndef MATCHING
+  if (param0->unk4 & 0xC) TIME(0x080542CE, 0x080542EA, 0x080542F5, IW, IW, IW, IW, IW);
+  else {
+    TIME(0x080542CE, 0x080542E4, 0x080542F1, IW, IW, IW, IW);
+    TIME(0x080542F0, 0x080542F2, 0x080542F5, IW);
+  }
+#endif
   if (param0->unk4 & 0xC) gBldRegs.bldCnt |= 0x80;
   else gBldRegs.bldCnt |= 0xC0;
 
+#ifndef MATCHING
+  if (param0->unk4 & 5) TIME(0x080542F4, 0x08054306, 0x08054313, IW, IW);
+  else {
+    TIME(0x080542F4, 0x080542FE, 0x08054309, IW);
+    TIME(0x08054308, 0x08054310, 0x08054313, IW);
+  }
+#endif
   if (param0->unk4 & 5) gBldRegs.bldY = param0->unk6 >> 8;
   else gBldRegs.bldY = 32 - (param0->unk6 >> 8);
 
   r2 = param0->unk6;
+#ifndef MATCHING
+  preBldY = gBldRegs.bldY;
+  if (preBldY >= 32) TIME(0x08054312, 0x08054320, 0x08054323, IW, IW, IW, IW);
+  else TIME(0x08054312, 0x0805431C, 0x08054323, IW, IW, IW);
+#endif
   if (gBldRegs.bldY >= 32) gBldRegs.bldY = 32;
   gBldRegs.bldY >>= 1;
 
+#ifndef MATCHING
+  preUnk0 = param0->unk0;
+#endif
   if (param0->unk0 != 0) {
     r2 = param0->unk8;
     if (param0->unk0 >= param0->unk8) param0->unk0 -= r2;
     else param0->unk0 = 0;
+#ifndef MATCHING
+    TIME(0x08054322, 0x0805433A, preUnk0 >= param0->unk8 ? 0x0805433D : 0x08054341, IW, IW, IW, IW, IW, IW);
+    if (preUnk0 >= param0->unk8) TIME(0x0805433C, 0x0805433E, 0x08054343);
+    else TIME(0x08054340, 0x08054340, 0x08054343);
+    TIME(0x08054342, 0x08054346, 0x08054369, IW);
+    TIME(0x08054368, 0x0805436C, BACK);
+#endif
     return FALSE;
   } else {
     param0->unk6 = r2 + param0->unk8;
+#ifndef MATCHING
+    TIME(0x08054322, 0x08054330, 0x08054349, IW, IW, IW, IW);
+#endif
     if (param0->unk6 >= 0x2000) {
       param0->unk6 = 0x2000;
-      // (timed along the one way the language screen's fade ends: the second window, no blend flags, brightness
-      // from unk6, at its most)
-      TIME(0x08054208, 0x0805421E, 0x0805422F, IW, IW);
-      TIME(0x0805422E, 0x0805423A, 0x08054259, IW, IW);
-      TIME(0x08054258, 0x08054264, 0x0805427D);
-      TIME(0x0805427C, 0x08054282, 0x08054297, IW, IW);
-      TIME(0x08054296, 0x080542B0, 0x080542CF, IW, IW, IW, IW);
-      TIME(0x080542CE, 0x080542E4, 0x080542F1, IW, IW, IW, IW);
-      TIME(0x080542F0, 0x08054306, 0x08054313, IW, IW, IW);
-      TIME(0x08054312, 0x0805431C, 0x08054323, IW, IW, IW);
-      TIME(0x08054322, 0x08054330, 0x08054349, IW, IW, IW, IW);
       TIME(0x08054348, 0x08054354, 0x08054361, IW, IW);
       TIME(0x08054360, 0x0805436C, BACK, IW);
       return TRUE;
     }
+    TIME(0x08054348, 0x08054358, 0x08054369, IW, IW);
+    TIME(0x08054368, 0x0805436C, BACK);
     return FALSE;
   }
 }

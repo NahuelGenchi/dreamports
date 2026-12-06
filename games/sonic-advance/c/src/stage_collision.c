@@ -86,70 +86,71 @@ void PlayerLand(struct StagePlayer *p);
 bool32 sub_800C934(struct Sprite *s, s32 x, s32 y, struct Box *player, u32 stoodOn, struct StagePlayer *p,
                    u32 *result) {
   u16 inverted = gStageFlags & 0x80;
+#ifdef MATCHING
+  register s32 middleY asm("r10") = y + ((s->hitboxes[0].top + s->hitboxes[0].bottom) >> 1);
+#else
   s32 middleY = y + ((s->hitboxes[0].top + s->hitboxes[0].bottom) >> 1);
-  bool32 above;
+#endif
+  s32 wholePixels = 0xFFFFFF00;
 
   if (!BOXES_MEET(x, y, s->hitboxes[0], p->x >> 8, p->y >> 8, *player)) {
     return FALSE;
   }
 
   if (!inverted) {
-    above = (p->y >> 8) <= middleY;
-    if (!above) p->y = (p->y & 0xFF) + ((s->hitboxes[0].bottom + y - player->top) << 8);
+    if ((p->y >> 8) > middleY) {
+      s32 posY = (s->hitboxes[0].bottom + y - player->top) << 8;
+#ifdef MATCHING
+      p->y = *(u8 *)&p->y + posY;
+#else
+      p->y = (p->y & 0xFF) + posY;
+#endif
+      goto under;
+    }
   } else {
-    above = (p->y >> 8) >= middleY;
-    if (!above) p->y = (p->y & 0xFF) + ((s->hitboxes[0].top + y + player->top) << 8);
+    if ((p->y >> 8) < middleY) {
+      goto under_inverted;
+    }
   }
 
-  if (above) {
+  {
+#ifdef MATCHING
+    register s32 posY asm("r0");
+#else
+    s32 posY;
+#endif
     if (!inverted) {
-      p->y = (p->y & 0xFF) + ((s->hitboxes[0].top + y - player->bottom) << 8);
+      posY = s->hitboxes[0].top + y - player->bottom;
     } else {
-      p->y = (p->y & 0xFF) + ((s->hitboxes[0].bottom + y + player->bottom) << 8);
+      posY = s->hitboxes[0].bottom + y + player->bottom;
     }
-
-    if (p->y < gStageCamera.minY << 8) {
-      p->y = gStageCamera.minY << 8;
-      return FALSE;
-    }
-    if (p->y >= gStageCamera.maxY << 8) {
-      p->y = gStageCamera.maxY << 8;
-      return FALSE;
-    }
-
-    if (p->speedAirY < 0) {
-      return FALSE;
-    }
-
-    player->top = -p->unkF;
-    player->bottom = p->unkF;
-    p->speedAirY = 0;
-
-    if (!(p->moveState & 2) && ((p->unk14 + 0x20) & 0x40)) {
-      p->speedGroundX = 0;
-    }
-
-    p->moveState |= SOLID_ON_TOP;
-    *result |= SOLID_ON_TOP;
-
-    // Knuckles gliding or climbing, and Amy in her hammer jump, stay in the air
-    if (p->character == 2 && ((s8)p->unk3D == 1 || (s8)p->unk3D == 3)) {
-    } else if (p->character != 3 || !(p->moveState & 0x04000000) || (s8)p->unk3E == 0) {
-      p->moveState &= ~2;
-    }
-
-    p->unk28 = (u32)s;
-
-    if (stoodOn == 0) {
-      if (p->character != 2 || ((s8)p->unk3D != 1 && (s8)p->unk3D != 3)) {
-        PlayerLand(p);
-        p->speedGroundX = p->speedAirX;
-      }
-      p->unk14 = 0;
-    }
-    return TRUE;
+    posY <<= 8;
+#ifdef MATCHING
+    p->y = *(u8 *)&p->y + posY;
+#else
+    p->y = (p->y & 0xFF) + posY;
+#endif
   }
 
+#ifdef MATCHING
+  asm("" : "+m"(p->y));
+  {
+    register struct StageCamera *cam asm("r3") = &gStageCamera;
+    s32 limit = cam->minY << 8;
+    if (p->y < limit) {
+      p->y = limit;
+      return FALSE;
+    }
+  }
+  {
+    register struct StageCamera *cam asm("r2") = &gStageCamera;
+    s32 limit = cam->maxY << 8;
+    if (p->y >= limit) {
+      p->y = limit;
+      return FALSE;
+    }
+  }
+#else
   if (p->y < gStageCamera.minY << 8) {
     p->y = gStageCamera.minY << 8;
     return FALSE;
@@ -158,6 +159,80 @@ bool32 sub_800C934(struct Sprite *s, s32 x, s32 y, struct Box *player, u32 stood
     p->y = gStageCamera.maxY << 8;
     return FALSE;
   }
+#endif
+
+  if (p->speedAirY < 0) {
+    return FALSE;
+  }
+
+  player->top = -p->unkF;
+  player->bottom = p->unkF;
+#ifdef MATCHING
+  {
+    register s32 zero asm("r0") = 0;
+    p->speedAirY = zero;
+  }
+#else
+  p->speedAirY = 0;
+#endif
+
+  if (!(p->moveState & 2) && ((p->unk14 + 0x20) & 0x40)) {
+    p->speedGroundX = 0;
+  }
+
+  p->moveState |= SOLID_ON_TOP;
+  *result |= SOLID_ON_TOP;
+
+  // Knuckles gliding or climbing, and Amy in her hammer jump, stay in the air
+  if (p->character == 2 && ((s8)p->unk3D == 1 || (s8)p->unk3D == 3)) {
+  } else if (p->character != 3 || !(p->moveState & 0x04000000) || (s8)p->unk3E == 0) {
+    p->moveState &= ~2;
+  }
+
+  p->unk28 = (u32)s;
+
+  if (stoodOn == 0) {
+    if (p->character != 2 || ((s8)p->unk3D != 1 && (s8)p->unk3D != 3)) {
+      PlayerLand(p);
+      p->speedGroundX = p->speedAirX;
+    }
+    p->unk14 = 0;
+  }
+  return TRUE;
+
+under_inverted : {
+  s32 posY = (s->hitboxes[0].top + y + player->top) << 8;
+  p->y = (p->y & ~wholePixels) + posY;
+}
+
+under:
+#ifdef MATCHING
+  {
+    register struct StageCamera *cam asm("r1") = &gStageCamera;
+    s32 limit = cam->minY << 8;
+    if (p->y < limit) {
+      p->y = limit;
+      return FALSE;
+    }
+  }
+  {
+    register struct StageCamera *cam asm("r3") = &gStageCamera;
+    s32 limit = cam->maxY << 8;
+    if (p->y >= limit) {
+      p->y = limit;
+      return FALSE;
+    }
+  }
+#else
+  if (p->y < gStageCamera.minY << 8) {
+    p->y = gStageCamera.minY << 8;
+    return FALSE;
+  }
+  if (p->y >= gStageCamera.maxY << 8) {
+    p->y = gStageCamera.maxY << 8;
+    return FALSE;
+  }
+#endif
 
   *result |= SOLID_UNDER;
 
@@ -187,7 +262,11 @@ bool32 sub_800CBBC(struct Sprite *s, s32 x, s32 y, struct Box *player, u32 unuse
     return FALSE;
   }
 
-  if (!BOXES_MEET(x, y, s->hitboxes[0], p->x >> 8, p->y >> 8, *player)) {
+  if (!BOXES_MEET_X(x, s->hitboxes[0], p->x >> 8, *player)) {
+    return FALSE;
+  }
+
+  if (!BOXES_MEET_Y(y, s->hitboxes[0], p->y >> 8, *player)) {
     return FALSE;
   }
 
@@ -205,23 +284,26 @@ bool32 sub_800CBBC(struct Sprite *s, s32 x, s32 y, struct Box *player, u32 unuse
 
     *result |= SOLID_AT_LEFT;
 
-    if (!(p->moveState & 2) && (s8)p->unk3E == 0) {
-      if (p->speedAirX > 0) {
-        p->moveState |= SOLID_PUSHED;
-        *result |= SOLID_PUSHED;
-        p->moveState &= ~4;
-        *result &= ~4;
-        p->moveState &= ~1;
-        *result &= ~1;
-        p->speedGroundX = 0;
-        p->speedAirX = 0;
-        PlayerSetHeight(p, 14);
-        p->unkE = 6;
-        p->unkF = 14;
-      }
-    } else {
+    // in the air, or on something, they only stop
+    if ((p->moveState & 2) || (s8)p->unk3E != 0) {
       p->speedAirX = 0;
+      return TRUE;
     }
+
+    if (p->speedAirX > 0) {
+      p->moveState |= SOLID_PUSHED;
+      *result |= SOLID_PUSHED;
+      p->moveState &= ~4;
+      *result &= ~4;
+      p->moveState &= ~1;
+      *result &= ~1;
+      p->speedGroundX = 0;
+      p->speedAirX = 0;
+      PlayerSetHeight(p, 14);
+      p->unkE = 6;
+      p->unkF = 14;
+    }
+    return TRUE;
   } else {
     at = x + s->hitboxes[0].right - player->left + 1;
     if (PlayerSensorCast(at, p->y >> 8, p->unk27, 8, NULL, CODE(GetTileWidthAndRotation)) >= 0) {
@@ -230,13 +312,14 @@ bool32 sub_800CBBC(struct Sprite *s, s32 x, s32 y, struct Box *player, u32 unuse
       p->x = (x + s->hitboxes[0].left - player->right) << 8;
     }
 
-    if (p->speedAirX > 0) {
-      return FALSE;
-    }
+    if (p->speedAirX <= 0) {
+      *result |= SOLID_AT_RIGHT;
 
-    *result |= SOLID_AT_RIGHT;
+      if ((p->moveState & 2) || (s8)p->unk3E != 0) {
+        p->speedAirX = 0;
+        return TRUE;
+      }
 
-    if (!(p->moveState & 2) && (s8)p->unk3E == 0) {
       if (p->speedAirX < 0) {
         p->moveState |= SOLID_PUSHED;
         *result |= SOLID_PUSHED;
@@ -250,12 +333,11 @@ bool32 sub_800CBBC(struct Sprite *s, s32 x, s32 y, struct Box *player, u32 unuse
         p->unkE = 6;
         p->unkF = 14;
       }
-    } else {
-      p->speedAirX = 0;
+      return TRUE;
     }
   }
 
-  return TRUE;
+  return FALSE;
 }
 
 /** sub_80096B0, 0x080096B0: a solid object's sprite at a place against a player who is alive: stood on, when they
@@ -567,6 +649,30 @@ u32 Coll_Player_PlatformCrumbling(struct Sprite *s, s16 x, s16 y, struct StagePl
   }
 
   return result;
+}
+
+/** sub_800C394, 0x0800C394: whether a player who is alive breaks a rock's sprite at a place: coming down on it rolled
+ *  up in the air, with a box a little wider than their body, or touching it with their attack box when not in the
+ *  air. A player coming down bounces back up. */
+u32 sub_800C394(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p) {
+  s8 body[4] = { -(p->unkE + 5), -(p->unkF + 1), p->unkE + 5, p->unkF + 1 };
+
+  if (s->hitboxes[0].index == -1 || (p->moveState & 0x80)) {
+    return FALSE;
+  }
+
+  if (((p->moveState & 6) == 6 && p->speedAirY > 0
+       && BOXES_MEET(x, y, s->hitboxes[0], p->x >> 8, p->y >> 8, *(struct Box *)&body[0]))
+      || (p->bodySprite->s.hitboxes[1].index != -1
+          && BOXES_MEET(x, y, s->hitboxes[0], p->x >> 8, p->y >> 8, p->bodySprite->s.hitboxes[1])
+          && !(p->moveState & 6))) {
+    if (p->speedAirY > 0) {
+      p->speedAirY = -p->speedAirY;
+    }
+    return TRUE;
+  }
+
+  return FALSE;
 }
 
 /** A box around a point: how far each side is from it. */

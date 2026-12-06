@@ -34,6 +34,9 @@ struct SpriteBase {
     s16 asByte = taken;                \
     (me)->x = asByte;                  \
   }
+/** The same, as some objects' code writes it: the -2 as the byte it is. */
+#define SET_MAP_ENTITY_INITIALIZED_SIMPLE(me) \
+  { (me)->x = (u8)-2; }
 #define SET_MAP_ENTITY_NOT_INITIALIZED(me, initialX) \
   { (me)->x = (initialX); }
 

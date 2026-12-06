@@ -1,4 +1,5 @@
-// Stage intro title card creation, graphics loading, animation tasks, and transition into gameplay in C.
+// Stage intro title card creation, graphics loading, animation tasks, and transition into gameplay in C, with the check
+// of Knuckles on a wall that comes before them in the original.
 #include "stage_init.h"
 #include "ui.h"
 #include "ui_draw.h"
@@ -68,6 +69,24 @@ struct StageMultiPlayerData {
   /* 0x00 */ u8 filler0[0x5C];
   /* 0x5C */ u32 flags;
 };
+
+// the character chosen, and the looks Knuckles has holding on to a wall and climbing it
+#define CHARACTER_KNUCKLES 2
+#define CHARSTATE_KNUCKLES_WALL_FIRST 70
+#define CHARSTATE_KNUCKLES_WALL_LAST 75
+
+/** sub_80549FC, 0x080549C8: whether the player is Knuckles, holding on to a wall or climbing it. */
+bool32 sub_80549FC(void) {
+  bool32 result = FALSE;
+
+  if (gSelectedCharacter == CHARACTER_KNUCKLES) {
+    if (gStagePlayer.unk40 >= CHARSTATE_KNUCKLES_WALL_FIRST && gStagePlayer.unk40 <= CHARSTATE_KNUCKLES_WALL_LAST) {
+      result = TRUE;
+    }
+  }
+
+  return result;
+}
 
 /** LoadStageIntroGfx, 0x08054A4C: loads title-card sprite tiles and palettes into the UI graphics stack. */
 void LoadStageIntroGfx(void **vramPtrs) {
