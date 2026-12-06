@@ -4,6 +4,7 @@
  *
  * Backends:
  *   Linux   - OpenSSL + POSIX sockets
+ *   Android - Java HttpURLConnection/HttpsURLConnection bridge + POSIX sockets
  *   Windows - WinHTTP + Winsock2 + BCrypt
  *   macOS   - Apple SDK libcurl + POSIX sockets
  *
@@ -115,6 +116,28 @@ int dp_loopback_poll(
 
 /** Closes and frees `srv` cleanly (safe with NULL). */
 void dp_loopback_close(dp_loopback_server *srv);
+
+/**
+ * Platform HTTPS transport callback (used on Android via JNI HttpsURLConnection
+ * so `net.c` keeps zero SDL3/JNI header dependencies and remains unit-testable).
+ * Receives the full target URL (for example `"https://host:port/path"`), request
+ * details, response limits, and buffers for redirect `Location` and errors.
+ * Returns 1 on HTTP response received (`res->status_code` + heap-allocated `res->body`),
+ * or 0 on transport/TLS/size error.
+ */
+typedef int (*dp_net_android_http_fn)(
+  const dp_http_req *req,
+  const char *full_url,
+  size_t max_resp,
+  dp_http_res *res,
+  char *out_location,
+  size_t loc_size,
+  char *err,
+  size_t err_size
+);
+
+/** Registers (or clears with NULL) the Android HTTPS transport callback cleanly. */
+void dp_net_set_android_http_fn(dp_net_android_http_fn fn);
 
 #ifdef __cplusplus
 }

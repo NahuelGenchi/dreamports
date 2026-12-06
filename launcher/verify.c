@@ -41,6 +41,12 @@ const char *dp_verify_target_triple(void) {
 #  else
   return "macos-x64";
 #  endif
+#elif defined(__ANDROID__)
+#  if defined(__aarch64__) || defined(__arm64__)
+  return "android-arm64";
+#  else
+  return "android-x64";
+#  endif
 #elif defined(__linux__)
 #  if defined(__aarch64__) || defined(__arm64__)
   return "linux-arm64";

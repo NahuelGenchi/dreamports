@@ -16,6 +16,7 @@
 #include "module.h"
 #include "setup_ui.h"
 #include "theme.h"
+#include "touch_ui.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -42,12 +43,19 @@ typedef struct dp_host_config {
   const dp_console_controls *controls;
   uint32_t clear_rgba;
   dp_gpu_mode gpu_mode;
+  dp_touch_mode touch_mode;
+  int touch_opacity;
+  int touch_controls_active;
+  int headless_win_w;
+  int headless_win_h;
 } dp_host_config;
 
 /** Input and window state produced once per frame by dp_host_poll(). */
 typedef struct dp_host_events {
   int quit;
   int escape_pressed;
+  int menu_pressed;
+  int background_requested;
   int report_pressed;
   int viewer_pressed;
   dp_input input;
@@ -67,6 +75,8 @@ typedef struct dp_host_events {
   dp_system_theme system_theme;
   char text_input[16];
   int text_backspace;
+  int touch_controls_visible;
+  dp_touch_layout touch_layout;
 } dp_host_events;
 
 /**
@@ -188,6 +198,35 @@ void dp_host_delay_ns(uint64_t ns);
 
 /** Releases audio, renderer, window, gamepad, and backend resources cleanly. */
 void dp_host_close(dp_host *host);
+
+/** Initializes platform-specific bridges (such as Android JNI HTTPS) before opening a window. */
+void dp_host_init_platform(void);
+
+/** Updates live on-screen touch button opacity cleanly (clamped 20..100). */
+void dp_host_set_touch_opacity(dp_host *host, int opacity_pct);
+
+/** Copies the current computed touch overlay layout into `out`. Returns 1 when valid. */
+int dp_host_touch_layout(const dp_host *host, dp_touch_layout *out);
+
+/** Injects a normalized synthetic touch pointer event (`0.0f..1.0f` window coordinates) for `--headless` testing. */
+void dp_host_inject_touch(
+  dp_host *host,
+  int64_t finger_id,
+  dp_touch_event_kind kind,
+  float norm_x,
+  float norm_y
+);
+
+/** Returns the platform default profile directory (`<app-files>/profile` on Android, NULL elsewhere). */
+const char *dp_host_default_profile_dir(void);
+
+/** Returns Android's extracted `nativeLibraryDir` when running on Android, or NULL elsewhere. */
+const char *dp_host_android_native_lib_dir(void);
+
+typedef void (*dp_host_lifecycle_fn)(void *userdata);
+
+/** Registers an optional callback invoked when the OS requests backgrounding or termination cleanly. */
+void dp_host_set_lifecycle_hook(dp_host *host, dp_host_lifecycle_fn fn, void *userdata);
 
 #ifdef __cplusplus
 }

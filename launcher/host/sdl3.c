@@ -10,12 +10,18 @@
 #endif
 #include "host.h"
 #include "gles2.h"
+#include "net.h"
 #include "sdl3_gpu.h"
 
 #include <SDL3/SDL.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#if defined(__ANDROID__)
+#include <jni.h>
+#include <sys/stat.h>
+#endif
 
 #define MAX_MAPPED_BUTTONS 32u
 #define STICK_DEADZONE 16384
@@ -109,6 +115,39 @@ struct dp_host {
   int overlay_margin_x;
   int overlay_margin_y;
   int overlay_active;
+
+  dp_touch_mode touch_mode;
+  int touch_controls_active;
+  int touch_seen;
+  int prev_touch_controls_visible;
+  int touch_controls_visible;
+  dp_touch_ui touch_ui;
+  dp_touch_layout touch_layout;
+  const dp_console_controls *controls_ref;
+  dp_console_controls controls_copy;
+  int has_controls_copy;
+
+  int headless_win_w;
+  int headless_win_h;
+
+  int touch_menu_down;
+  int touch_menu_clicked;
+  float touch_menu_wx;
+  float touch_menu_wy;
+  int64_t touch_menu_finger;
+
+  SDL_Texture *touch_texture;
+  int touch_tex_w;
+  int touch_tex_h;
+  uint64_t touch_tex_sig;
+  uint32_t *touch_rgba_buf;
+  size_t touch_rgba_cap;
+  int touch_present_mode;
+
+  int background_requested;
+  dp_host_lifecycle_fn lifecycle_fn;
+  void *lifecycle_userdata;
+  SDL_EventFilter watch_fn;
 };
 
 static void SDLCALL sdl3_audio_callback(void *userdata, SDL_AudioStream *stream, int additional_amount, int total_amount) {
@@ -227,6 +266,9 @@ static void init_button_map(dp_host *host, const dp_host_config *config) {
     dp_controls_resolve(NULL, NULL, NULL, config->buttons, config->button_count, &resolved);
     cc = &resolved;
   }
+  host->controls_copy = *cc;
+  host->has_controls_copy = 1;
+  host->controls_ref = &host->controls_copy;
 
   uint32_t n = cc->button_count > MAX_MAPPED_BUTTONS ? MAX_MAPPED_BUTTONS : cc->button_count;
   host->button_count = n;
@@ -328,6 +370,302 @@ static int open_audio_stream(dp_host *host, double sound_rate, float volume, int
   return 1;
 }
 
+static int is_android_platform(void) {
+#if defined(__ANDROID__)
+  return 1;
+#else
+  return 0;
+#endif
+}
+
+static void get_host_window_size(const dp_host *host, int *out_w, int *out_h) {
+  int w = 0, h = 0;
+  if (host && host->window) SDL_GetWindowSize(host->window, &w, &h);
+  if (w <= 0) w = (host && host->headless && host->headless_win_w > 0) ? host->headless_win_w : (host ? host->tex_width : 640);
+  if (h <= 0) h = (host && host->headless && host->headless_win_h > 0) ? host->headless_win_h : (host ? host->tex_height : 400);
+  if (w <= 0) w = 640;
+  if (h <= 0) h = 400;
+  *out_w = w;
+  *out_h = h;
+}
+
+static int touch_overlay_active(const dp_host *host) {
+  if (!host || !host->touch_controls_active) return 0;
+  if (host->touch_mode == DP_TOUCH_MODE_OFF) return 0;
+  return host->touch_controls_visible || is_android_platform() || host->touch_seen || host->touch_mode == DP_TOUCH_MODE_ON;
+}
+
+static void refresh_touch_layout(dp_host *host) {
+  if (!host) return;
+  int win_w = 0, win_h = 0;
+  get_host_window_size(host, &win_w, &win_h);
+
+  int vis = host->touch_controls_active
+    ? dp_touch_ui_should_show(host->touch_mode, is_android_platform(), host->touch_seen, host->gamepad != NULL)
+    : 0;
+  if (!vis && host->prev_touch_controls_visible) {
+    dp_touch_ui_release_all(&host->touch_ui);
+  }
+  host->prev_touch_controls_visible = vis;
+  host->touch_controls_visible = vis;
+
+  dp_touch_safe_area sa;
+  memset(&sa, 0, sizeof sa);
+  SDL_Rect srect;
+  if (host->window && SDL_GetWindowSafeArea(host->window, &srect)) {
+    sa.left = srect.x > 0 ? srect.x : 0;
+    sa.top = srect.y > 0 ? srect.y : 0;
+    int r = win_w - (srect.x + srect.w);
+    int b = win_h - (srect.y + srect.h);
+    sa.right = r > 0 ? r : 0;
+    sa.bottom = b > 0 ? b : 0;
+  }
+
+  int gw = host->touch_ui.game_w > 0 ? host->touch_ui.game_w : (host->tex_width > 0 ? host->tex_width : 240);
+  int gh = host->touch_ui.game_h > 0 ? host->touch_ui.game_h : (host->tex_height > 0 ? host->tex_height : 160);
+  dp_touch_ui_compute_layout(win_w, win_h, &sa, gw, gh, vis, &host->touch_layout);
+}
+
+static void handle_touch_pointer(dp_host *host, uint64_t fid, dp_touch_event_kind kind, float norm_x, float norm_y) {
+  if (!host) return;
+  int win_w = 0, win_h = 0;
+  get_host_window_size(host, &win_w, &win_h);
+  float px = norm_x * (float)win_w;
+  float py = norm_y * (float)win_h;
+
+  if (!host->touch_controls_active) {
+    if (kind == DP_TOUCH_DOWN) {
+      host->touch_menu_finger = (int64_t)fid;
+      host->touch_menu_wx = px;
+      host->touch_menu_wy = py;
+      if (!host->touch_menu_down) host->touch_menu_clicked = 1;
+      host->touch_menu_down = 1;
+    } else if (kind == DP_TOUCH_MOVE && host->touch_menu_down && host->touch_menu_finger == (int64_t)fid) {
+      host->touch_menu_wx = px;
+      host->touch_menu_wy = py;
+    } else if ((kind == DP_TOUCH_UP || kind == DP_TOUCH_CANCEL) && host->touch_menu_finger == (int64_t)fid) {
+      host->touch_menu_wx = px;
+      host->touch_menu_wy = py;
+      host->touch_menu_down = 0;
+      host->touch_menu_finger = -1;
+    }
+    return;
+  }
+
+  if (kind == DP_TOUCH_DOWN) host->touch_seen = 1;
+  refresh_touch_layout(host);
+  if (touch_overlay_active(host)) {
+    dp_touch_ui_handle_pointer(&host->touch_ui, &host->touch_layout, fid, px, py, kind);
+  }
+}
+
+static bool SDLCALL sdl_lifecycle_watch(void *userdata, SDL_Event *event) {
+  dp_host *host = (dp_host *)userdata;
+  if (!host || !event) return true;
+  if (event->type == SDL_EVENT_WILL_ENTER_BACKGROUND) {
+    host->background_requested = 1;
+    if (host->audio) SDL_PauseAudioStreamDevice(host->audio);
+    if (host->lifecycle_fn) host->lifecycle_fn(host->lifecycle_userdata);
+  } else if (event->type == SDL_EVENT_TERMINATING) {
+    host->background_requested = 1;
+    if (host->lifecycle_fn) host->lifecycle_fn(host->lifecycle_userdata);
+  } else if (event->type == SDL_EVENT_DID_ENTER_FOREGROUND) {
+    if (host->audio) SDL_ResumeAudioStreamDevice(host->audio);
+  }
+  return true;
+}
+
+#if defined(__ANDROID__)
+static char g_android_profile_dir[1024];
+
+static int read_be_i32(const uint8_t *p) {
+  uint32_t u = ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | (uint32_t)p[3];
+  return (int32_t)u;
+}
+
+static int dp_android_https_request(
+  const dp_http_req *req,
+  const char *full_url,
+  size_t max_resp,
+  dp_http_res *res,
+  char *out_location,
+  size_t loc_size,
+  char *err,
+  size_t err_size
+) {
+  if (!req || !full_url || !res) {
+    set_err(err, err_size, "Invalid Android HTTP request", NULL);
+    return 0;
+  }
+  JNIEnv *env = (JNIEnv *)SDL_GetAndroidJNIEnv();
+  jobject activity = (jobject)SDL_GetAndroidActivity();
+  if (!env || !activity) {
+    if (activity && env) (*env)->DeleteLocalRef(env, activity);
+    set_err(err, err_size, "Android JNI environment unavailable", NULL);
+    return 0;
+  }
+  if ((*env)->PushLocalFrame(env, 16) != 0) {
+    (*env)->DeleteLocalRef(env, activity);
+    set_err(err, err_size, "JNI local frame allocation failed", NULL);
+    return 0;
+  }
+
+  int result = 0;
+  jclass cls = (*env)->GetObjectClass(env, activity);
+  jmethodID mid = cls
+    ? (*env)->GetMethodID(env, cls, "httpRequest",
+                          "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;[BII)[B")
+    : NULL;
+  if (!mid) {
+    set_err(err, err_size, "DreamportsActivity.httpRequest method not found", NULL);
+    goto done;
+  }
+
+  jstring jmethod = (*env)->NewStringUTF(env, req->method ? req->method : "GET");
+  jstring jurl = (*env)->NewStringUTF(env, full_url);
+  jstring jbearer = (req->bearer_token && req->bearer_token[0]) ? (*env)->NewStringUTF(env, req->bearer_token) : NULL;
+  jstring jaccept = (*env)->NewStringUTF(env, (req->accept && req->accept[0]) ? req->accept : "application/json");
+  jbyteArray jbody = NULL;
+  if (req->json_body && req->body_len > 0u) {
+    jbody = (*env)->NewByteArray(env, (jsize)req->body_len);
+    if (jbody) (*env)->SetByteArrayRegion(env, jbody, 0, (jsize)req->body_len, (const jbyte *)req->json_body);
+  }
+  int tout = req->timeout_ms > 0 ? req->timeout_ms : DP_NET_DEFAULT_TIMEOUT_MS;
+  jint max_i = max_resp > 0x7fffffffu ? (jint)0x7fffffff : (jint)max_resp;
+  jbyteArray jout = (jbyteArray)(*env)->CallObjectMethod(
+    env, activity, mid, jmethod, jurl, jbearer, jaccept, jbody, (jint)tout, max_i
+  );
+  if ((*env)->ExceptionCheck(env)) {
+    (*env)->ExceptionClear(env);
+    set_err(err, err_size, "Android HTTPS request raised a Java exception", NULL);
+    goto done;
+  }
+  if (!jout) {
+    set_err(err, err_size, "Android HTTPS request returned null", NULL);
+    goto done;
+  }
+
+  jsize total = (*env)->GetArrayLength(env, jout);
+  if (total < 12) {
+    set_err(err, err_size, "Truncated Android HTTPS response", NULL);
+    goto done;
+  }
+  jbyte *bytes = (*env)->GetByteArrayElements(env, jout, NULL);
+  if (!bytes) {
+    set_err(err, err_size, "Out of memory reading Android HTTPS response", NULL);
+    goto done;
+  }
+  const uint8_t *u = (const uint8_t *)bytes;
+  int status = read_be_i32(u + 0);
+  int loc_len = read_be_i32(u + 4);
+  if (loc_len < 0 || 8 + loc_len + 4 > (int)total) {
+    (*env)->ReleaseByteArrayElements(env, jout, bytes, JNI_ABORT);
+    set_err(err, err_size, "Malformed Android HTTPS response location", NULL);
+    goto done;
+  }
+  if (out_location && loc_size > 0u) {
+    size_t cp = (size_t)loc_len < loc_size - 1u ? (size_t)loc_len : loc_size - 1u;
+    if (cp > 0u) memcpy(out_location, u + 8, cp);
+    out_location[cp] = '\0';
+  }
+  int body_len = read_be_i32(u + 8 + loc_len);
+  if (body_len < 0 || 12 + loc_len + body_len > (int)total) {
+    (*env)->ReleaseByteArrayElements(env, jout, bytes, JNI_ABORT);
+    set_err(err, err_size, "Malformed Android HTTPS response body", NULL);
+    goto done;
+  }
+  if (status <= 0) {
+    if (err && err_size > 0u) {
+      size_t cp = (size_t)body_len < err_size - 1u ? (size_t)body_len : err_size - 1u;
+      if (cp > 0u) memcpy(err, u + 12 + loc_len, cp);
+      else snprintf(err, err_size, "Android HTTPS request failed.");
+      if (cp > 0u) err[cp] = '\0';
+    }
+    (*env)->ReleaseByteArrayElements(env, jout, bytes, JNI_ABORT);
+    goto done;
+  }
+  if ((size_t)body_len > max_resp) {
+    (*env)->ReleaseByteArrayElements(env, jout, bytes, JNI_ABORT);
+    set_err(err, err_size, "HTTP response exceeded maximum size.", NULL);
+    goto done;
+  }
+
+  res->body = (char *)malloc((size_t)body_len + 1u);
+  if (!res->body) {
+    (*env)->ReleaseByteArrayElements(env, jout, bytes, JNI_ABORT);
+    set_err(err, err_size, "Out of memory allocating response body.", NULL);
+    goto done;
+  }
+  if (body_len > 0) memcpy(res->body, u + 12 + loc_len, (size_t)body_len);
+  res->body[body_len] = '\0';
+  res->body_len = (size_t)body_len;
+  res->status_code = status;
+  (*env)->ReleaseByteArrayElements(env, jout, bytes, JNI_ABORT);
+  result = 1;
+
+done:
+  (*env)->PopLocalFrame(env, NULL);
+  (*env)->DeleteLocalRef(env, activity);
+  return result;
+}
+#endif
+
+void dp_host_init_platform(void) {
+#if defined(__ANDROID__)
+  dp_net_set_android_http_fn(dp_android_https_request);
+#endif
+}
+
+const char *dp_host_default_profile_dir(void) {
+#if defined(__ANDROID__)
+  if (g_android_profile_dir[0]) return g_android_profile_dir;
+  const char *base = SDL_GetAndroidInternalStoragePath();
+  if (!base || !base[0]) base = SDL_GetAndroidExternalStoragePath();
+  if (!base || !base[0]) return NULL;
+  snprintf(g_android_profile_dir, sizeof g_android_profile_dir, "%s/profile", base);
+  mkdir(g_android_profile_dir, 0700);
+  return g_android_profile_dir;
+#else
+  return NULL;
+#endif
+}
+
+const char *dp_host_android_native_lib_dir(void) {
+#if defined(__ANDROID__)
+  static char g_native_lib_dir[1024];
+  if (g_native_lib_dir[0]) return g_native_lib_dir;
+  JNIEnv *env = (JNIEnv *)SDL_GetAndroidJNIEnv();
+  jobject activity = (jobject)SDL_GetAndroidActivity();
+  if (!env || !activity) {
+    if (activity && env) (*env)->DeleteLocalRef(env, activity);
+    return NULL;
+  }
+  if ((*env)->PushLocalFrame(env, 8) != 0) {
+    (*env)->DeleteLocalRef(env, activity);
+    return NULL;
+  }
+  jclass cls = (*env)->GetObjectClass(env, activity);
+  jmethodID mid = cls ? (*env)->GetMethodID(env, cls, "getNativeLibDir", "()Ljava/lang/String;") : NULL;
+  if (mid) {
+    jstring jdir = (jstring)(*env)->CallObjectMethod(env, activity, mid);
+    if ((*env)->ExceptionCheck(env)) {
+      (*env)->ExceptionClear(env);
+    } else if (jdir) {
+      const char *utf = (*env)->GetStringUTFChars(env, jdir, NULL);
+      if (utf) {
+        snprintf(g_native_lib_dir, sizeof g_native_lib_dir, "%s", utf);
+        (*env)->ReleaseStringUTFChars(env, jdir, utf);
+      }
+    }
+  }
+  (*env)->PopLocalFrame(env, NULL);
+  (*env)->DeleteLocalRef(env, activity);
+  return g_native_lib_dir[0] ? g_native_lib_dir : NULL;
+#else
+  return NULL;
+#endif
+}
+
 dp_host *dp_host_open(const dp_host_config *config, char *error_buf, size_t error_size) {
   if (!config || config->screen_width <= 0 || config->screen_height <= 0) {
     set_err(error_buf, error_size, "invalid screen dimensions", NULL);
@@ -337,6 +675,7 @@ dp_host *dp_host_open(const dp_host_config *config, char *error_buf, size_t erro
     set_err(error_buf, error_size, "SDL_Init failed", SDL_GetError());
     return NULL;
   }
+  dp_host_init_platform();
 
   dp_host *host = (dp_host *)calloc(1, sizeof *host);
   if (!host) {
@@ -353,17 +692,27 @@ dp_host *dp_host_open(const dp_host_config *config, char *error_buf, size_t erro
   host->touch_y = config->touch_y;
   host->touch_w = config->touch_w > 0 ? config->touch_w : config->screen_width;
   host->touch_h = config->touch_h > 0 ? config->touch_h : config->screen_height;
+  host->touch_mode = config->touch_mode;
+  host->touch_controls_active = config->touch_controls_active ? 1 : 0;
+  host->headless_win_w = config->headless_win_w;
+  host->headless_win_h = config->headless_win_h;
+  host->touch_menu_finger = -1;
+  dp_touch_ui_init(&host->touch_ui, config->touch_opacity);
+  dp_touch_ui_set_game(&host->touch_ui, config->screen_width, config->screen_height,
+                       host->has_touch, host->touch_x, host->touch_y, host->touch_w, host->touch_h);
   host->system_theme = dp_sys_theme_from_sdl(SDL_GetSystemTheme());
   host->clear_rgba = config->clear_rgba ? config->clear_rgba : 0xFF000000u;
   init_button_map(host, config);
 
   int scale = choose_scale(config->screen_width, config->screen_height, config->window_scale);
+  int win_w = (host->headless && config->headless_win_w > 0) ? config->headless_win_w : config->screen_width * scale;
+  int win_h = (host->headless && config->headless_win_h > 0) ? config->headless_win_h : config->screen_height * scale;
   SDL_WindowFlags win_flags = host->headless ? SDL_WINDOW_HIDDEN : SDL_WINDOW_RESIZABLE;
   const char *title = config->title && config->title[0] ? config->title : "Dreamports";
   if (!SDL_CreateWindowAndRenderer(
     title,
-    config->screen_width * scale,
-    config->screen_height * scale,
+    win_w,
+    win_h,
     win_flags,
     &host->window,
     &host->renderer
@@ -372,6 +721,9 @@ dp_host *dp_host_open(const dp_host_config *config, char *error_buf, size_t erro
     dp_host_close(host);
     return NULL;
   }
+
+  host->watch_fn = sdl_lifecycle_watch;
+  SDL_AddEventWatch(host->watch_fn, host);
 
   if (!host->headless) SDL_SetRenderVSync(host->renderer, 1);
 
@@ -429,12 +781,28 @@ int dp_host_reconfigure(dp_host *host, const dp_host_config *config, char *error
   host->touch_y = config->touch_y;
   host->touch_w = config->touch_w > 0 ? config->touch_w : config->screen_width;
   host->touch_h = config->touch_h > 0 ? config->touch_h : config->screen_height;
+  host->touch_mode = config->touch_mode;
+  host->touch_controls_active = config->touch_controls_active ? 1 : 0;
+  host->touch_ui.opacity = dp_touch_clamp_opacity(config->touch_opacity);
+  dp_touch_ui_set_game(&host->touch_ui, config->screen_width, config->screen_height,
+                       host->has_touch, host->touch_x, host->touch_y, host->touch_w, host->touch_h);
+  if (!host->touch_controls_active) dp_touch_ui_release_all(&host->touch_ui);
+  host->touch_menu_down = 0;
+  host->touch_menu_clicked = 0;
+  host->touch_menu_finger = -1;
+  host->touch_tex_sig = 0u;
+  if (config->headless_win_w > 0) host->headless_win_w = config->headless_win_w;
+  if (config->headless_win_h > 0) host->headless_win_h = config->headless_win_h;
   host->system_theme = dp_sys_theme_from_sdl(SDL_GetSystemTheme());
   host->clear_rgba = config->clear_rgba ? config->clear_rgba : 0xFF000000u;
   init_button_map(host, config);
   host->prev_ui_keys = 0u;
   host->prev_mouse_down = 0;
   host->prev_guide_down = 0;
+
+  if (host->headless && host->headless_win_w > 0 && host->headless_win_h > 0 && host->window) {
+    SDL_SetWindowSize(host->window, host->headless_win_w, host->headless_win_h);
+  }
 
   int dims_changed = (config->screen_width != host->tex_width || config->screen_height != host->tex_height);
   if (dims_changed) {
@@ -455,6 +823,7 @@ int dp_host_reconfigure(dp_host *host, const dp_host_config *config, char *error
       : SDL_LOGICAL_PRESENTATION_LETTERBOX;
     SDL_SetRenderLogicalPresentation(host->renderer, host->tex_width, host->tex_height, mode);
   }
+  refresh_touch_layout(host);
 
   double target_rate = config->sound_rate > 0.0 ? config->sound_rate : 48000.0;
   if (target_rate != host->sound_rate) {
@@ -621,6 +990,14 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
         host->gamepad = SDL_OpenGamepad(ev.gdevice.which);
         if (host->gamepad) host->gamepad_id = ev.gdevice.which;
       }
+    } else if (ev.type == SDL_EVENT_FINGER_DOWN) {
+      handle_touch_pointer(host, (uint64_t)ev.tfinger.fingerID, DP_TOUCH_DOWN, ev.tfinger.x, ev.tfinger.y);
+    } else if (ev.type == SDL_EVENT_FINGER_MOTION) {
+      handle_touch_pointer(host, (uint64_t)ev.tfinger.fingerID, DP_TOUCH_MOVE, ev.tfinger.x, ev.tfinger.y);
+    } else if (ev.type == SDL_EVENT_FINGER_UP) {
+      handle_touch_pointer(host, (uint64_t)ev.tfinger.fingerID, DP_TOUCH_UP, ev.tfinger.x, ev.tfinger.y);
+    } else if (ev.type == SDL_EVENT_FINGER_CANCELED) {
+      handle_touch_pointer(host, (uint64_t)ev.tfinger.fingerID, DP_TOUCH_CANCEL, ev.tfinger.x, ev.tfinger.y);
     } else if (ev.type == SDL_EVENT_GAMEPAD_REMOVED) {
       if (host->gamepad && ev.gdevice.which == host->gamepad_id) {
         SDL_CloseGamepad(host->gamepad);
@@ -733,23 +1110,72 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
   }
   out->input.buttons = mask;
 
+  refresh_touch_layout(host);
+  out->touch_controls_visible = host->touch_controls_visible;
+  out->touch_layout = host->touch_layout;
+  if (host->touch_controls_active && touch_overlay_active(host)) {
+    if (dp_touch_ui_step_input(&host->touch_ui, host->controls_ref, &out->input)) {
+      out->menu_pressed = 1;
+    }
+  }
+  if (host->background_requested) {
+    out->background_requested = 1;
+    host->background_requested = 0;
+  }
+
   if (host->renderer) {
     float wx = 0.0f, wy = 0.0f;
     SDL_MouseButtonFlags mb = SDL_GetMouseState(&wx, &wy);
     int down = (mb & SDL_BUTTON_LMASK) ? 1 : 0;
-    float gx = 0.0f, gy = 0.0f;
-    if (SDL_RenderCoordinatesFromWindow(host->renderer, wx, wy, &gx, &gy)) {
-      int ix = (int)gx;
-      int iy = (int)gy;
-      out->mouse_x = ix;
-      out->mouse_y = iy;
-      out->mouse_clicked = (down && !host->prev_mouse_down) ? 1 : 0;
-      if (down && host->has_touch) {
-        if (ix >= host->touch_x && ix < host->touch_x + host->touch_w &&
-            iy >= host->touch_y && iy < host->touch_y + host->touch_h) {
-          out->input.touch_x = ix - host->touch_x;
-          out->input.touch_y = iy - host->touch_y;
-          out->input.touch_down = 1;
+    if (!host->touch_controls_active) {
+      if (host->touch_menu_clicked || host->touch_menu_down) {
+        float gx = 0.0f, gy = 0.0f;
+        if (SDL_RenderCoordinatesFromWindow(host->renderer, host->touch_menu_wx, host->touch_menu_wy, &gx, &gy)) {
+          out->mouse_x = (int)gx;
+          out->mouse_y = (int)gy;
+          out->mouse_clicked = host->touch_menu_clicked ? 1 : 0;
+        }
+        host->touch_menu_clicked = 0;
+      } else {
+        float gx = 0.0f, gy = 0.0f;
+        if (SDL_RenderCoordinatesFromWindow(host->renderer, wx, wy, &gx, &gy)) {
+          out->mouse_x = (int)gx;
+          out->mouse_y = (int)gy;
+          out->mouse_clicked = (down && !host->prev_mouse_down) ? 1 : 0;
+        }
+      }
+    } else if (touch_overlay_active(host)) {
+      const dp_touch_rect *gr = &host->touch_layout.game_rect;
+      if (gr->w > 0 && gr->h > 0 && host->tex_width > 0 && host->tex_height > 0) {
+        int ix = (int)(((wx - (float)gr->x) * (float)host->tex_width) / (float)gr->w);
+        int iy = (int)(((wy - (float)gr->y) * (float)host->tex_height) / (float)gr->h);
+        out->mouse_x = ix;
+        out->mouse_y = iy;
+        out->mouse_clicked = (down && !host->prev_mouse_down) ? 1 : 0;
+        if (down && !out->input.touch_down && host->has_touch) {
+          if (ix >= host->touch_x && ix < host->touch_x + host->touch_w &&
+              iy >= host->touch_y && iy < host->touch_y + host->touch_h) {
+            out->input.touch_x = ix - host->touch_x;
+            out->input.touch_y = iy - host->touch_y;
+            out->input.touch_down = 1;
+          }
+        }
+      }
+    } else {
+      float gx = 0.0f, gy = 0.0f;
+      if (SDL_RenderCoordinatesFromWindow(host->renderer, wx, wy, &gx, &gy)) {
+        int ix = (int)gx;
+        int iy = (int)gy;
+        out->mouse_x = ix;
+        out->mouse_y = iy;
+        out->mouse_clicked = (down && !host->prev_mouse_down) ? 1 : 0;
+        if (down && !out->input.touch_down && host->has_touch) {
+          if (ix >= host->touch_x && ix < host->touch_x + host->touch_w &&
+              iy >= host->touch_y && iy < host->touch_y + host->touch_h) {
+            out->input.touch_x = ix - host->touch_x;
+            out->input.touch_y = iy - host->touch_y;
+            out->input.touch_down = 1;
+          }
         }
       }
     }
@@ -815,6 +1241,35 @@ int dp_host_set_overlay(dp_host *host, const dp_frame *overlay, int margin_x, in
   return SDL_UpdateTexture(host->overlay_texture, NULL, overlay->pixels, stride * (int)sizeof(uint32_t)) ? 1 : 0;
 }
 
+static uint64_t touch_sig_mix(uint64_t h, uint64_t v) {
+  h ^= v;
+  h *= 1099511628211ull;
+  return h;
+}
+
+static uint64_t compute_touch_sig(const dp_host *host, int win_w, int win_h) {
+  uint64_t h = 14695981039346656037ull;
+  h = touch_sig_mix(h, (uint64_t)win_w);
+  h = touch_sig_mix(h, (uint64_t)win_h);
+  h = touch_sig_mix(h, (uint64_t)host->touch_ui.opacity);
+  h = touch_sig_mix(h, (uint64_t)host->touch_ui.held_pad_mask);
+  h = touch_sig_mix(h, (uint64_t)host->touch_ui.menu_held);
+  h = touch_sig_mix(h, (uint64_t)host->touch_layout.controls_visible);
+  h = touch_sig_mix(h, (uint64_t)host->touch_layout.game_rect.x);
+  h = touch_sig_mix(h, (uint64_t)host->touch_layout.game_rect.y);
+  h = touch_sig_mix(h, (uint64_t)host->touch_layout.game_rect.w);
+  h = touch_sig_mix(h, (uint64_t)host->touch_layout.game_rect.h);
+  h = touch_sig_mix(h, (uint64_t)host->touch_layout.menu_btn.x);
+  h = touch_sig_mix(h, (uint64_t)host->touch_layout.menu_btn.y);
+  h = touch_sig_mix(h, (uint64_t)host->touch_layout.dpad_covers |
+                       ((uint64_t)host->touch_layout.left_shoulders_covers << 1) |
+                       ((uint64_t)host->touch_layout.right_shoulders_covers << 2) |
+                       ((uint64_t)host->touch_layout.select_covers << 3) |
+                       ((uint64_t)host->touch_layout.start_covers << 4) |
+                       ((uint64_t)host->touch_layout.face_covers << 5));
+  return h;
+}
+
 int dp_host_present(dp_host *host, const dp_frame *frame) {
   if (!host || !frame || !frame->pixels || frame->width <= 0 || frame->height <= 0) return 0;
   if (frame->width != host->tex_width || frame->height != host->tex_height) {
@@ -822,6 +1277,87 @@ int dp_host_present(dp_host *host, const dp_frame *frame) {
   }
   int stride = frame->stride_pixels > 0 ? frame->stride_pixels : frame->width;
   if (!SDL_UpdateTexture(host->texture, NULL, frame->pixels, stride * (int)sizeof(uint32_t))) return 0;
+
+  if (touch_overlay_active(host)) {
+    refresh_touch_layout(host);
+    int win_w = 0, win_h = 0;
+    get_host_window_size(host, &win_w, &win_h);
+    SDL_SetRenderLogicalPresentation(host->renderer, win_w, win_h, SDL_LOGICAL_PRESENTATION_STRETCH);
+    host->touch_present_mode = 1;
+
+    uint8_t cr = 0, cg = 0, cb = 0;
+    dp_theme_rgba_to_rgb(host->clear_rgba, &cr, &cg, &cb);
+    SDL_SetRenderDrawColor(host->renderer, cr, cg, cb, 255);
+    SDL_RenderClear(host->renderer);
+
+    const dp_touch_rect *gr = &host->touch_layout.game_rect;
+    SDL_FRect game_dst = { (float)gr->x, (float)gr->y, (float)gr->w, (float)gr->h };
+    SDL_RenderTexture(host->renderer, host->texture, NULL, &game_dst);
+
+    if (host->overlay_active && host->overlay_texture && host->overlay_width > 0 && host->overlay_height > 0 && gr->w > 0) {
+      int max_w = gr->w > 24 ? gr->w - 16 : gr->w;
+      float draw_w = (float)host->overlay_width;
+      float draw_h = (float)host->overlay_height;
+      if (draw_w > (float)max_w && max_w > 0) {
+        float scale = (float)max_w / draw_w;
+        draw_w = (float)max_w;
+        draw_h *= scale;
+      }
+      float ox = (float)(gr->x + gr->w) - draw_w - (float)host->overlay_margin_x;
+      if (ox < (float)gr->x + 4.0f) ox = (float)gr->x + 4.0f;
+      float oy = (float)gr->y + (float)host->overlay_margin_y;
+      SDL_FRect od = { ox, oy, draw_w, draw_h };
+      SDL_RenderTexture(host->renderer, host->overlay_texture, NULL, &od);
+    }
+
+    uint64_t sig = compute_touch_sig(host, win_w, win_h);
+    if (!host->touch_texture || host->touch_tex_w != win_w || host->touch_tex_h != win_h || host->touch_tex_sig != sig) {
+      size_t npx = (size_t)win_w * (size_t)win_h;
+      if (npx > host->touch_rgba_cap) {
+        uint32_t *nbuf = (uint32_t *)realloc(host->touch_rgba_buf, npx * sizeof(uint32_t));
+        if (nbuf) {
+          host->touch_rgba_buf = nbuf;
+          host->touch_rgba_cap = npx;
+        }
+      }
+      if (!host->touch_texture || host->touch_tex_w != win_w || host->touch_tex_h != win_h) {
+        if (host->touch_texture) {
+          SDL_DestroyTexture(host->touch_texture);
+          host->touch_texture = NULL;
+        }
+        host->touch_texture = SDL_CreateTexture(host->renderer, SDL_PIXELFORMAT_RGBA32,
+                                                SDL_TEXTUREACCESS_STREAMING, win_w, win_h);
+        if (host->touch_texture) {
+          SDL_SetTextureScaleMode(host->touch_texture, SDL_SCALEMODE_NEAREST);
+          SDL_SetTextureBlendMode(host->touch_texture, SDL_BLENDMODE_BLEND);
+          host->touch_tex_w = win_w;
+          host->touch_tex_h = win_h;
+        }
+      }
+      if (host->touch_texture && host->touch_rgba_buf && host->touch_rgba_cap >= npx) {
+        memset(host->touch_rgba_buf, 0, npx * sizeof(uint32_t));
+        dp_touch_ui_render_rgba(&host->touch_ui, &host->touch_layout, host->touch_rgba_buf, win_w, win_h);
+        SDL_UpdateTexture(host->touch_texture, NULL, host->touch_rgba_buf, win_w * (int)sizeof(uint32_t));
+        host->touch_tex_sig = sig;
+      }
+    }
+    if (host->touch_texture) {
+      SDL_FRect full = { 0.0f, 0.0f, (float)win_w, (float)win_h };
+      SDL_RenderTexture(host->renderer, host->touch_texture, NULL, &full);
+    }
+
+    SDL_RenderPresent(host->renderer);
+    return 1;
+  }
+
+  if (host->touch_present_mode) {
+    SDL_RendererLogicalPresentation mode = host->integer_scale
+      ? SDL_LOGICAL_PRESENTATION_INTEGER_SCALE
+      : SDL_LOGICAL_PRESENTATION_LETTERBOX;
+    SDL_SetRenderLogicalPresentation(host->renderer, host->tex_width, host->tex_height, mode);
+    host->touch_present_mode = 0;
+  }
+
   uint8_t cr = 0, cg = 0, cb = 0;
   dp_theme_rgba_to_rgb(host->clear_rgba, &cr, &cg, &cb);
   SDL_SetRenderDrawColor(host->renderer, cr, cg, cb, 255);
@@ -1078,8 +1614,41 @@ void dp_host_set_text_input(dp_host *host, int enabled) {
 uint64_t dp_host_now_ns(void) { return SDL_GetTicksNS(); }
 void dp_host_delay_ns(uint64_t ns) { SDL_DelayPrecise(ns); }
 
+void dp_host_set_touch_opacity(dp_host *host, int opacity_pct) {
+  if (!host) return;
+  host->touch_ui.opacity = dp_touch_clamp_opacity(opacity_pct);
+  host->touch_tex_sig = 0u;
+}
+
+int dp_host_touch_layout(const dp_host *host, dp_touch_layout *out) {
+  if (!host || !out) return 0;
+  *out = host->touch_layout;
+  return host->touch_layout.win_w > 0 && host->touch_layout.win_h > 0;
+}
+
+void dp_host_inject_touch(
+  dp_host *host,
+  int64_t finger_id,
+  dp_touch_event_kind kind,
+  float norm_x,
+  float norm_y
+) {
+  if (!host) return;
+  handle_touch_pointer(host, (uint64_t)finger_id, kind, norm_x, norm_y);
+}
+
+void dp_host_set_lifecycle_hook(dp_host *host, dp_host_lifecycle_fn fn, void *userdata) {
+  if (!host) return;
+  host->lifecycle_fn = fn;
+  host->lifecycle_userdata = userdata;
+}
+
 void dp_host_close(dp_host *host) {
   if (host) {
+    if (host->watch_fn) {
+      SDL_RemoveEventWatch(host->watch_fn, host);
+      host->watch_fn = NULL;
+    }
     free_string_list(host->drop_paths, &host->drop_count);
     free_string_list(host->dialog_paths, &host->dialog_count);
     if (host->dialog_handoff) {
@@ -1103,6 +1672,8 @@ void dp_host_close(dp_host *host) {
     host->gpu = NULL;
     if (host->audio) SDL_DestroyAudioStream(host->audio);
     if (host->audio_ready) dp_audio_free(&host->audio_ring);
+    if (host->touch_texture) SDL_DestroyTexture(host->touch_texture);
+    free(host->touch_rgba_buf);
     if (host->overlay_texture) SDL_DestroyTexture(host->overlay_texture);
     if (host->texture) SDL_DestroyTexture(host->texture);
     if (host->renderer) SDL_DestroyRenderer(host->renderer);

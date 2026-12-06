@@ -1036,6 +1036,7 @@ static void scan_one_dir(
   do {
     if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) continue;
     if (!has_native_lib_ext(fd.cFileName)) continue;
+    if (strncmp(fd.cFileName, "libSDL", 6) == 0 || strcmp(fd.cFileName, "libmain.so") == 0) continue;
     if (cnt == cap) {
       size_t ncap = cap * 2u;
       char **grown = (char **)realloc(names, ncap * sizeof(char *));
@@ -1060,6 +1061,7 @@ static void scan_one_dir(
   struct dirent *ent = NULL;
   while ((ent = readdir(d)) != NULL) {
     if (!has_native_lib_ext(ent->d_name)) continue;
+    if (strncmp(ent->d_name, "libSDL", 6) == 0 || strcmp(ent->d_name, "libmain.so") == 0) continue;
     char full[DP_CATALOG_PATH_MAX];
     if (snprintf(full, sizeof full, "%s/%s", dir, ent->d_name) >= (int)sizeof full) continue;
     if (!is_regular_file(full)) continue;

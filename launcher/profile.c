@@ -40,6 +40,15 @@ static void set_err(char *buf, size_t sz, const char *msg) {
   snprintf(buf, sz, "%s", msg ? msg : "");
 }
 
+static int clamp_touch_opacity(int pct) {
+  if (pct < 20) return 20;
+  if (pct > 100) return 100;
+  int snapped = ((pct + 2) / 5) * 5;
+  if (snapped < 20) snapped = 20;
+  if (snapped > 100) snapped = 100;
+  return snapped;
+}
+
 static void defaults_of(dp_profile_settings *s) {
   memset(s, 0, sizeof *s);
   snprintf(s->name, sizeof s->name, "Player");
@@ -54,6 +63,7 @@ static void defaults_of(dp_profile_settings *s) {
   snprintf(s->transition, sizeof s->transition, "pixels");
   snprintf(s->logo_pose, sizeof s->logo_pose, "leap");
   snprintf(s->logo_colour, sizeof s->logo_colour, "deep");
+  s->touch_opacity = 60;
   s->sync_enabled = 0;
   snprintf(s->server_url, sizeof s->server_url, "%s", DP_PROFILE_DEFAULT_SERVER);
   snprintf(s->releases_url, sizeof s->releases_url, "%s", DP_PROFILE_DEFAULT_RELEASES);
@@ -68,6 +78,7 @@ void dp_profile_forget_choices(dp_profile_settings *s) {
   snprintf(s->transition, sizeof s->transition, "pixels");
   snprintf(s->logo_pose, sizeof s->logo_pose, "leap");
   snprintf(s->logo_colour, sizeof s->logo_colour, "deep");
+  s->touch_opacity = 60;
 }
 
 static char path_sep_of(dp_profile_os os_kind) {
@@ -574,6 +585,8 @@ static int parse_settings_line(dp_profile_settings *s, char *line) {
     if (strcmp(val, "deep") == 0 || strcmp(val, "soft") == 0 || strcmp(val, "lagoon") == 0) {
       snprintf(s->logo_colour, sizeof s->logo_colour, "%.15s", val);
     }
+  } else if (strcmp(key, "touch_opacity") == 0) {
+    s->touch_opacity = clamp_touch_opacity(atoi(val));
   } else if (strcmp(key, "sync_enabled") == 0) {
     s->sync_enabled = atoi(val) ? 1 : 0;
   } else if (strcmp(key, "server_url") == 0) {
@@ -690,6 +703,7 @@ int dp_profile_save_settings(const dp_profile *profile, char *err, size_t err_si
   fputs("logo_colour\t", f);
   write_escaped(f, s->logo_colour[0] ? s->logo_colour : "deep");
   fputc('\n', f);
+  fprintf(f, "touch_opacity\t%d\n", clamp_touch_opacity(s->touch_opacity ? s->touch_opacity : 60));
   fprintf(f, "sync_enabled\t%d\n", s->sync_enabled ? 1 : 0);
   fputs("server_url\t", f);
   write_escaped(f, s->server_url[0] ? s->server_url : DP_PROFILE_DEFAULT_SERVER);

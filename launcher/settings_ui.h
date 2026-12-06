@@ -49,7 +49,9 @@ typedef enum dp_settings_action {
   DP_SETTINGS_ACT_POSE_PREV = 23,
   DP_SETTINGS_ACT_COLOUR_NEXT = 24,
   DP_SETTINGS_ACT_COLOUR_PREV = 25,
-  DP_SETTINGS_ACT_FORGET_CHOICES = 26
+  DP_SETTINGS_ACT_FORGET_CHOICES = 26,
+  DP_SETTINGS_ACT_TOUCH_OPACITY_DOWN = 27,
+  DP_SETTINGS_ACT_TOUCH_OPACITY_UP = 28
 } dp_settings_action;
 
 typedef struct dp_settings_view {
@@ -62,6 +64,7 @@ typedef struct dp_settings_view {
   dp_transition_kind transition;
   dp_logo_pose logo_pose;
   dp_logo_colour logo_colour;
+  int touch_opacity;
   uint32_t save_count;
   uint32_t achievement_count;
   int drag_hover;

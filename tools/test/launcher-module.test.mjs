@@ -3362,3 +3362,159 @@ DP_MODULE_API int dp_module_draw_list(dp_draw_list_view *out) {
   }
 });
 
+test('touch controls, button opacity, headless portrait overlay, and android sign targets work cleanly', () => {
+  const work = join(LOCAL, 'tmp', `launcher-touch-${process.pid}`);
+  rmSync(work, { recursive: true, force: true });
+  mkdirSync(work, { recursive: true });
+  try {
+    const testBin = join(work, process.platform === 'win32' ? 'test_touch.exe' : 'test_touch');
+    const stackFlag = (process.platform !== 'darwin' && (/gcc/i.test(cc) || (process.platform === 'linux' && cc === 'cc')))
+      ? ['-Wstack-usage=32768']
+      : [];
+    const dlLibs = process.platform === 'linux' ? ['-ldl'] : [];
+    const netLibs = launcherNetLibs();
+    const libs = [...dlLibs, ...netLibs, '-lm', ...(process.platform === 'win32' ? ['-lbcrypt'] : [])];
+    runCompile([
+      '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
+      ...stackFlag,
+      '-I', LAUNCHER_DIR,
+      '-o', testBin,
+      join(LAUNCHER_DIR, 'test_touch.c'),
+      join(LAUNCHER_DIR, 'touch_ui.c'),
+      join(LAUNCHER_DIR, 'controls.c'),
+      join(LAUNCHER_DIR, 'settings_ui.c'),
+      join(LAUNCHER_DIR, 'media.c'),
+      join(LAUNCHER_DIR, 'mark.c'),
+      join(LAUNCHER_DIR, 'theme.c'),
+      join(LAUNCHER_DIR, 'profile.c'),
+      join(LAUNCHER_DIR, 'copies.c'),
+      join(LAUNCHER_DIR, 'disc_hash.c'),
+      join(LAUNCHER_DIR, 'achievements.c'),
+      join(LAUNCHER_DIR, 'net.c'),
+      ...libs,
+    ]);
+    const unitRes = spawnSync(testBin, [], { encoding: 'utf8' });
+    assert.equal(unitRes.status, 0, unitRes.stderr || unitRes.stdout);
+    assert.ok(unitRes.stdout.includes('touch tests passed'), unitRes.stdout);
+
+    // Sign tool accepts android-arm64 and android-x64 targets cleanly
+    const signTool = join(LAUNCHER_DIR, 'sign.mjs');
+    const keyDir = join(work, 'android-keys');
+    const keyRes = spawnSync(process.execPath, [signTool, '--keygen', keyDir], { encoding: 'utf8' });
+    assert.equal(keyRes.status, 0, keyRes.stderr || keyRes.stdout);
+    const privKeyPath = join(keyDir, 'dreamports-release.key');
+    const dummyMod = join(work, `dummy-android${ext}`);
+    writeFileSync(dummyMod, Buffer.from('ELF-android-test-module'));
+    for (const target of ['android-arm64', 'android-x64']) {
+      const sres = spawnSync(process.execPath, [
+        signTool, '--module', dummyMod, '--target', target, '--key', privKeyPath,
+      ], { encoding: 'utf8' });
+      assert.equal(sres.status, 0, sres.stderr || sres.stdout);
+      assert.match(readFileSync(`${dummyMod}.sig`, 'utf8'), /^[0-9a-f]{128}\r?\n$/);
+    }
+
+    if (!sdl3Flags()) return;
+
+    const launcher = buildLauncher(join(work, process.platform === 'win32' ? 'dreamports-launcher.exe' : 'dreamports-launcher'));
+    const envDummy = { ...process.env, SDL_VIDEODRIVER: 'dummy', SDL_AUDIODRIVER: 'dummy' };
+    const shared = process.platform === 'win32'
+      ? ['-shared']
+      : process.platform === 'darwin'
+        ? ['-dynamiclib', '-fPIC', '-fvisibility=hidden']
+        : ['-shared', '-fPIC', '-fvisibility=hidden'];
+    const rom = Buffer.from([0x12, 0x34, 0x56, 0x78]);
+    const sha = createHash('sha1').update(rom).digest('hex');
+    const romPath = join(work, 'game.gba');
+    writeFileSync(romPath, rom);
+
+    const modSrc = join(work, 'touch_mod.c');
+    const modOut = join(work, `touch_mod${ext}`);
+    writeFileSync(modSrc, `
+      #include "module.h"
+      #include <string.h>
+      static uint32_t g_fb[120 * 80];
+      static dp_frame g_cur = { g_fb, 120, 80, 120 };
+      static const char *BTNS[] = { "A", "B" };
+      static const dp_copy_version VERS[] = {{ "usa", "${sha}", "Touch Game", "TGME", 4u }};
+      static const dp_copy_slot SLOTS[] = {{ "main", "Game (.gba)", DP_COPY_CARTRIDGE, 1, ".gba", 64u, VERS, 1u }};
+      static const dp_module_info INFO = {
+        "touch-test", "Touch Test", "gba", "Game Boy Advance", "direct",
+        120, 80, 1, 60, 44100.0, 0, 0, BTNS, 2u, SLOTS, 1u, NULL, 0u, NULL, 0u
+      };
+      static const dp_module_info *fn_info(void) { return &INFO; }
+      static int fn_save_path(const char *p) { (void)p; return 1; }
+      static void fn_save_notify(dp_save_notify_fn f, void *u) { (void)f; (void)u; }
+      static void fn_unlock_notify(dp_unlock_notify_fn f, void *u) { (void)f; (void)u; }
+      static uint32_t fn_saves_w(void) { return 0u; }
+      static uint32_t fn_saves_f(void) { return 0u; }
+      static void fn_sp(const char *w) { (void)w; }
+      static int fn_attach(const char *s, const char *p) { (void)s; (void)p; return 1; }
+      static int fn_attached(const char *s) { (void)s; return 1; }
+      static int fn_ex_avail(const char *s) { (void)s; return 0; }
+      static int fn_ex_get(const char *s) { (void)s; return 0; }
+      static int fn_ex_set(const char *s, int e) { (void)s; (void)e; return 0; }
+      static void fn_rate(int r, int raw) { (void)r; (void)raw; }
+      static int fn_start(void) { return 1; }
+      static int fn_step(const dp_input *in) {
+        for (int i = 0; i < 120 * 80; i++) g_fb[i] = 0xFF203040u;
+        if (in && (in->buttons & 1u)) g_fb[0] = 0xFF00FF00u;
+        return 1;
+      }
+      static int fn_draw(dp_frame *out) { *out = g_cur; return 1; }
+      static int fn_snd(float *l, float *r, int n) { memset(l, 0, (size_t)n * 4u); memset(r, 0, (size_t)n * 4u); return 1; }
+      static int fn_stop(void) { return 0; }
+      static const char *fn_err(void) { return NULL; }
+      static void fn_clr(void) {}
+      static void fn_shut(void) {}
+      static const dp_module_api API = {
+        DP_MODULE_ABI_VERSION, sizeof(dp_module_api), fn_info,
+        fn_save_path, fn_save_notify, fn_unlock_notify, fn_saves_w, fn_saves_f,
+        fn_sp, fn_attach, fn_attached, fn_ex_avail, fn_ex_get, fn_ex_set,
+        fn_rate, fn_start, fn_step, fn_draw, fn_snd, fn_stop, fn_err, fn_clr, fn_shut
+      };
+      DP_MODULE_API int dp_module_describe(uint32_t host, uint32_t *mod, const dp_module_api **api) {
+        if (mod) *mod = DP_MODULE_ABI_VERSION;
+        if (api) *api = &API;
+        return host == DP_MODULE_ABI_VERSION ? 1 : 0;
+      }
+    `);
+    runCompile(['-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter', '-DDP_MODULE_BUILDING', ...shared, '-I', LAUNCHER_DIR, '-o', modOut, modSrc]);
+
+    const plainDump = join(work, 'plain.bin');
+    const touchDump = join(work, 'touch.bin');
+    const plainRes = spawnSync(launcher, [
+      modOut, romPath, '--allow-unsigned', '--headless', '--touch-controls', 'off',
+      '--frames', '3', '--dump', plainDump, '--save', join(work, 't1.sav'),
+    ], { encoding: 'utf8', env: envDummy });
+    assert.equal(plainRes.status, 0, plainRes.stderr || plainRes.stdout);
+
+    const portraitRes = spawnSync(launcher, [
+      modOut, romPath, '--allow-unsigned', '--headless', '--window-size', '400x800',
+      '--touch-controls', 'on', '--touch-opacity', '75',
+      '--frames', '3', '--dump', touchDump, '--save', join(work, 't2.sav'),
+    ], { encoding: 'utf8', env: envDummy });
+    assert.equal(portraitRes.status, 0, portraitRes.stderr || portraitRes.stdout);
+    // Game frame dump bytes must remain completely untouched by the window-space touch overlay
+    assert.deepEqual(readFileSync(touchDump), readFileSync(plainDump));
+
+    // Settings UI persists Button opacity to profile and Forget resets back to 60
+    const profDir = join(work, 'profile');
+    const setRes = spawnSync(launcher, [
+      '--headless', '--profile', profDir, '--settings',
+      '--ui-keys', `${'D'.repeat(20)}RRRB`,
+    ], { encoding: 'utf8', env: envDummy });
+    assert.equal(setRes.status, 0, setRes.stderr || setRes.stdout);
+    assert.match(readFileSync(join(profDir, 'settings.tsv'), 'utf8'), /^touch_opacity\t75$/m);
+
+    const fgtRes = spawnSync(launcher, [
+      '--headless', '--profile', profDir, '--settings',
+      '--ui-keys', `${'D'.repeat(7)}AB`,
+    ], { encoding: 'utf8', env: envDummy });
+    assert.equal(fgtRes.status, 0, fgtRes.stderr || fgtRes.stdout);
+    assert.match(readFileSync(join(profDir, 'settings.tsv'), 'utf8'), /^touch_opacity\t60$/m);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+

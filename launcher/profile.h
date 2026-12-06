@@ -61,6 +61,7 @@ typedef struct dp_profile_settings {
   char transition[16];
   char logo_pose[16];
   char logo_colour[16];
+  int touch_opacity;
   int sync_enabled;
   char server_url[256];
   char releases_url[256];

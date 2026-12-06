@@ -1,0 +1,230 @@
+/*
+ * On-screen Xbox touch controls drawn as dreamports.net draws them
+ * (kit/gba/ui/touch.js, kit/gba/input.js, kit/gba/styles/kit.css).
+ * Pure C11, MIT licensed, zero SDL3 headers.
+ *
+ * SPDX-License-Identifier: MIT
+ */
+
+#ifndef DREAMPORTS_LAUNCHER_TOUCH_UI_H
+#define DREAMPORTS_LAUNCHER_TOUCH_UI_H
+
+#include <stddef.h>
+#include <stdint.h>
+#include "controls.h"
+#include "module.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define DP_TOUCH_OPACITY_MIN 20
+#define DP_TOUCH_OPACITY_MAX 100
+#define DP_TOUCH_OPACITY_STEP 5
+#define DP_TOUCH_OPACITY_DEFAULT 60
+#define DP_TOUCH_MAX_FINGERS 16u
+
+/* Palette matching kit/gba/styles/kit.css (ABGR8888: R in low byte). */
+#define DP_TOUCH_COL_FRAME    0xFF945D4Au /* #4a5d94 */
+#define DP_TOUCH_COL_FILL     0xFF40120Bu /* #0b1240 */
+#define DP_TOUCH_COL_INK      0xFFFFF4EEu /* #eef4ff */
+#define DP_TOUCH_COL_HELD     0xFFFFD18Fu /* #8fd1ff */
+#define DP_TOUCH_COL_HELD_INK 0xFF38170Au /* #0a1738 */
+#define DP_TOUCH_COL_Y        0xFF5AD6FFu /* #ffd65a */
+#define DP_TOUCH_COL_X        0xFFFFA974u /* #74a9ff */
+#define DP_TOUCH_COL_B        0xFF6B7AFFu /* #ff7a6b */
+#define DP_TOUCH_COL_A        0xFF6ADC7Fu /* #7fdc6a */
+
+typedef enum dp_touch_mode {
+  DP_TOUCH_MODE_AUTO = 0,
+  DP_TOUCH_MODE_ON = 1,
+  DP_TOUCH_MODE_OFF = 2
+} dp_touch_mode;
+
+typedef enum dp_touch_event_kind {
+  DP_TOUCH_DOWN = 0,
+  DP_TOUCH_MOVE = 1,
+  DP_TOUCH_UP = 2,
+  DP_TOUCH_CANCEL = 3
+} dp_touch_event_kind;
+
+typedef struct dp_touch_rect {
+  int x;
+  int y;
+  int w;
+  int h;
+} dp_touch_rect;
+
+typedef struct dp_touch_safe_area {
+  int top;
+  int bottom;
+  int left;
+  int right;
+} dp_touch_safe_area;
+
+typedef struct dp_touch_layout {
+  int win_w;
+  int win_h;
+  int portrait;
+  int controls_visible;
+  int pad_size;
+
+  dp_touch_rect menu_btn;
+  dp_touch_rect dpad;
+  dp_touch_rect face;
+  dp_touch_rect y_btn;
+  dp_touch_rect x_btn;
+  dp_touch_rect b_btn;
+  dp_touch_rect a_btn;
+  dp_touch_rect shoulders_left;
+  dp_touch_rect shoulders_right;
+  dp_touch_rect lt_btn;
+  dp_touch_rect lb_btn;
+  dp_touch_rect rb_btn;
+  dp_touch_rect rt_btn;
+  dp_touch_rect select_btn;
+  dp_touch_rect start_btn;
+
+  dp_touch_rect game_rect;
+
+  int dpad_covers;
+  int left_shoulders_covers;
+  int right_shoulders_covers;
+  int select_covers;
+  int start_covers;
+  int face_covers;
+} dp_touch_layout;
+
+typedef enum dp_touch_target {
+  DP_TOUCH_TGT_NONE = 0,
+  DP_TOUCH_TGT_MENU = 1,
+  DP_TOUCH_TGT_DPAD = 2,
+  DP_TOUCH_TGT_A = 3,
+  DP_TOUCH_TGT_B = 4,
+  DP_TOUCH_TGT_X = 5,
+  DP_TOUCH_TGT_Y = 6,
+  DP_TOUCH_TGT_LB = 7,
+  DP_TOUCH_TGT_RB = 8,
+  DP_TOUCH_TGT_LT = 9,
+  DP_TOUCH_TGT_RT = 10,
+  DP_TOUCH_TGT_SELECT = 11,
+  DP_TOUCH_TGT_START = 12,
+  DP_TOUCH_TGT_GAME_SCREEN = 13
+} dp_touch_target;
+
+typedef struct dp_touch_finger {
+  int active;
+  uint64_t finger_id;
+  dp_touch_target target;
+  uint32_t dpad_mask;
+  float last_x;
+  float last_y;
+} dp_touch_finger;
+
+typedef struct dp_touch_ui {
+  int opacity;
+  dp_touch_finger fingers[DP_TOUCH_MAX_FINGERS];
+  uint32_t held_pad_mask; /* bitmask shifted by dp_pad_code */
+  int menu_held;
+  int menu_pressed;
+  int combo_triggered;
+  int select_wait;
+  int start_wait;
+  int select_spent;
+  int start_spent;
+  int has_game_touch;
+  int game_w;
+  int game_h;
+  int game_touch_x;
+  int game_touch_y;
+  int game_touch_w;
+  int game_touch_h;
+  int screen_touch_down;
+  int32_t screen_touch_x;
+  int32_t screen_touch_y;
+} dp_touch_ui;
+
+/** Parses `--touch-controls` mode (`auto`, `on`, `off`). Returns 1 on valid string. */
+int dp_touch_parse_mode(const char *text, dp_touch_mode *out_mode);
+
+/** Canonical lowercase name of `mode`. */
+const char *dp_touch_mode_name(dp_touch_mode mode);
+
+/** Clamps and snaps `opacity` into `[20, 100]` at steps of 5 (default 60 if <= 0). */
+int dp_touch_clamp_opacity(int opacity);
+
+/** Returns 1 if the on-screen controller should currently be shown. */
+int dp_touch_ui_should_show(
+  dp_touch_mode mode,
+  int is_android,
+  int touch_seen,
+  int gamepad_connected
+);
+
+/** Initializes `ui` cleanly with default 60% opacity and cleared finger slots. */
+void dp_touch_ui_init(dp_touch_ui *ui, int opacity);
+
+/** Configures game screen size and optional touch sub-rectangle (e.g. NDS lower screen). */
+void dp_touch_ui_set_game(
+  dp_touch_ui *ui,
+  int game_w,
+  int game_h,
+  int has_touch,
+  int touch_x,
+  int touch_y,
+  int touch_w,
+  int touch_h
+);
+
+/** Clears all held fingers and edges (for example when a physical gamepad connects). */
+void dp_touch_ui_release_all(dp_touch_ui *ui);
+
+/** Computes widget bounds, portrait room(), integer game_rect fit, and .covers overlap flags. */
+void dp_touch_ui_compute_layout(
+  int win_w,
+  int win_h,
+  const dp_touch_safe_area *safe,
+  int game_w,
+  int game_h,
+  int controls_visible,
+  dp_touch_layout *out
+);
+
+/** Evaluates kit/gba/input.js D-pad direction bitmask (`DP_PAD_DPAD_*`) from normalized offset. */
+uint32_t dp_touch_eval_dpad(float dx, float dy, float pad_size);
+
+/** Processes one multi-touch pointer event (`down`, `move`, `up`, `cancel`) against `layout`. */
+void dp_touch_ui_handle_pointer(
+  dp_touch_ui *ui,
+  const dp_touch_layout *layout,
+  uint64_t finger_id,
+  float x,
+  float y,
+  dp_touch_event_kind kind
+);
+
+/** Steps combo timing once per frame, populates `out_input`, and returns 1 if Menu triggered. */
+int dp_touch_ui_step_input(
+  dp_touch_ui *ui,
+  const dp_console_controls *controls,
+  dp_input *out_input
+);
+
+/**
+ * Composites the Menu button (`opacity * 0.70`) and visible Xbox touch controls
+ * (normal `opacity`, overlapping `.covers` `opacity * 0.65`) onto top-down `rgba`
+ * without mutating game frame pixels. Frame borders never bleed through fills.
+ */
+void dp_touch_ui_render_rgba(
+  const dp_touch_ui *ui,
+  const dp_touch_layout *layout,
+  uint32_t *rgba,
+  int width,
+  int height
+);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

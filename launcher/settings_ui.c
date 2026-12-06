@@ -34,9 +34,10 @@ enum {
   ROW_SIGN_IN_CODE = 17,
   ROW_SYNC_NOW = 18,
   ROW_SIGN_OUT = 19,
-  ROW_COUNT = 20,
-  ROW_BACK = 20,
-  SETTINGS_FOCUS_COUNT = 21,
+  ROW_TOUCH_OPACITY = 20,
+  ROW_COUNT = 21,
+  ROW_BACK = 21,
+  SETTINGS_FOCUS_COUNT = 22,
   VISIBLE_ROWS = 7
 };
 
@@ -162,27 +163,25 @@ static void draw_setting_row(
   draw_text_clipped(px, 476, ry + 13, chip_text, 1, fg, 20);
 }
 
-static void draw_volume_row(
+static void draw_step_row(
   uint32_t *px,
   const dp_theme_palette *pal,
   int vis_slot,
   int focused,
-  float volume
+  const char *title,
+  const char *subtitle,
+  int pct
 ) {
   int ry = 66 + vis_slot * 40;
   fill_rect(px, 20, ry, 600, 34, pal->card);
   stroke_rect(px, 20, ry, 600, 34, focused ? 2 : 1, focused ? pal->focus : pal->line);
-  draw_text_clipped(px, 32, ry + 7, "Sound volume", 1, pal->ink, 48);
-  draw_text_clipped(px, 32, ry + 20, "Use Left/Right or - / + to adjust playback volume", 1, pal->dim, 68);
+  draw_text_clipped(px, 32, ry + 7, title, 1, pal->ink, 48);
+  draw_text_clipped(px, 32, ry + 20, subtitle, 1, pal->dim, 68);
 
   fill_rect(px, 466, ry + 5, 32, 24, pal->chip);
   stroke_rect(px, 466, ry + 5, 32, 24, 1, focused ? pal->focus : pal->line);
   draw_text_clipped(px, 479, ry + 13, "-", 1, pal->on_chip, 2);
 
-  float clamped = isfinite(volume) ? volume : 1.0f;
-  if (clamped < 0.0f) clamped = 0.0f;
-  if (clamped > 2.0f) clamped = 2.0f;
-  int pct = (int)(clamped * 100.0f + 0.5f);
   char vbuf[24];
   snprintf(vbuf, sizeof vbuf, "%d%%", pct);
   fill_rect(px, 502, ry + 5, 70, 24, pal->card_dim);
@@ -192,6 +191,23 @@ static void draw_volume_row(
   fill_rect(px, 576, ry + 5, 32, 24, pal->chip);
   stroke_rect(px, 576, ry + 5, 32, 24, 1, focused ? pal->focus : pal->line);
   draw_text_clipped(px, 589, ry + 13, "+", 1, pal->on_chip, 2);
+}
+
+static void draw_volume_row(
+  uint32_t *px,
+  const dp_theme_palette *pal,
+  int vis_slot,
+  int focused,
+  float volume
+) {
+  float clamped = isfinite(volume) ? volume : 1.0f;
+  if (clamped < 0.0f) clamped = 0.0f;
+  if (clamped > 2.0f) clamped = 2.0f;
+  draw_step_row(
+    px, pal, vis_slot, focused,
+    "Sound volume", "Use Left/Right or - / + to adjust playback volume",
+    (int)(clamped * 100.0f + 0.5f)
+  );
 }
 
 static void render_flow_card(uint32_t *px, const dp_theme_palette *pal, const dp_settings_view *v) {
@@ -241,6 +257,7 @@ void dp_settings_ui_render(
   dp_settings_view def_view;
   memset(&def_view, 0, sizeof def_view);
   def_view.volume = 1.0f;
+  def_view.touch_opacity = 60;
   const dp_settings_view *v = view ? view : &def_view;
   ui->flow_active = (v->flow_kind != 0) ? 1 : 0;
 
@@ -358,6 +375,15 @@ void dp_settings_ui_render(
         draw_setting_row(ui->pixels, pal, slot, foc,
                          "Sign out", "Takes away this app's token while keeping local achievements",
                          v->signed_in ? "Sign out" : "Signed out", 0);
+      } else if (row == ROW_TOUCH_OPACITY) {
+        int pct = v->touch_opacity;
+        if (pct < 20) pct = 60;
+        if (pct > 100) pct = 100;
+        draw_step_row(
+          ui->pixels, pal, slot, foc,
+          "Button opacity", "Opacity of on-screen touch controls (20% to 100%)",
+          pct
+        );
       }
     }
 
@@ -406,6 +432,7 @@ static int action_for_row(int row, int delta) {
     case ROW_SIGN_IN_CODE: return DP_SETTINGS_ACT_SIGN_IN_CODE;
     case ROW_SYNC_NOW: return DP_SETTINGS_ACT_SYNC_NOW;
     case ROW_SIGN_OUT: return DP_SETTINGS_ACT_SIGN_OUT;
+    case ROW_TOUCH_OPACITY: return delta < 0 ? DP_SETTINGS_ACT_TOUCH_OPACITY_DOWN : DP_SETTINGS_ACT_TOUCH_OPACITY_UP;
     case ROW_BACK: return DP_SETTINGS_ACT_BACK;
     default: return DP_SETTINGS_ACT_NONE;
   }
@@ -414,7 +441,8 @@ static int action_for_row(int row, int delta) {
 static int row_accepts_lr(int row) {
   return row == ROW_MENU_SOUNDS || row == ROW_THEME || row == ROW_MOTION || row == ROW_EARLY ||
          row == ROW_TRANSITION || row == ROW_LOGO_POSE || row == ROW_LOGO_COLOUR ||
-         row == ROW_VOLUME || row == ROW_MUTE || row == ROW_SCALE || row == ROW_SYNC_TOGGLE;
+         row == ROW_VOLUME || row == ROW_MUTE || row == ROW_SCALE || row == ROW_SYNC_TOGGLE ||
+         row == ROW_TOUCH_OPACITY;
 }
 
 int dp_settings_ui_step_input(
@@ -456,6 +484,10 @@ int dp_settings_ui_step_input(
             if (row == ROW_VOLUME) {
               if (point_in_box(mouse_x, mouse_y, 466, ry + 5, 32, 24)) return DP_SETTINGS_ACT_VOLUME_DOWN;
               return DP_SETTINGS_ACT_VOLUME_UP;
+            }
+            if (row == ROW_TOUCH_OPACITY) {
+              if (point_in_box(mouse_x, mouse_y, 466, ry + 5, 32, 24)) return DP_SETTINGS_ACT_TOUCH_OPACITY_DOWN;
+              return DP_SETTINGS_ACT_TOUCH_OPACITY_UP;
             }
             return action_for_row(row, 1);
           }
