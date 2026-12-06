@@ -428,8 +428,8 @@ class Twins {
 
   /** One call of a twin: { gave, image }, { stopped, unbuilt } or { never: true }, after which the thread has gone
    *  and `start` makes another. */
-  async call(name, args, changes, sp = 0, begins = null) {
-    const answer = await this.said({ call: name, args, changes, sp, begins }, this.seconds);
+  async call(name, args, changes, sp = 0, begins = null, stackTop = 0, stackArgs = null) {
+    const answer = await this.said({ call: name, args, changes, sp, begins, stackTop, stackArgs }, this.seconds);
     if (answer.never) this.stop();
     return answer;
   }
@@ -1404,14 +1404,17 @@ export async function compareCalls({ original, twins, start, functions, options,
   // have been, nor change any of them (#1759)
   let later = false;
   const tables = Math.ceil(calls / TABLES), tablesOn = Boolean(shapes && changing && bytesOf);
-  // where the original's calls start on the stack, for twins built with the console's stack, which start there too
-  // and what the original's call starts with in the registers a function saves for its caller, and where it goes back
-  // to, so a twin's first function pushes what the original's pushes (#1896)
-  const about = stacked ? await original.about() : null;
-  let sp = about?.stack ?? 0;
+  // where the original's calls start on the stack, for twins built with the console's stack, which start there too,
+  // and where the original's call puts its stack arguments (#2253), plus what the original's call starts with in the
+  // registers a function saves for its caller, and where it goes back to, so a twin's first function pushes what the
+  // original's pushes (#1896)
+  const about = await original.about();
+  let stackTop = about.stack;
+  let sp = stacked ? stackTop : 0;
   const onTop = async address => {
     await original.top(top = address);
-    if (stacked) sp = (await original.about()).stack;
+    stackTop = (await original.about()).stack;
+    if (stacked) sp = stackTop;
   };
   for (;;) {
     let open = later ? [] : functions.filter(f => !f.result && f.compared < calls && f.tried < calls * TRIES && !(f.tried >= HOPELESS && !f.compared));
@@ -1662,11 +1665,12 @@ export async function compareCalls({ original, twins, start, functions, options,
     const through = tablesOn && (retry?.depth ?? 0) < MADE_UP ? [...shapes.readThrough({ reads: theirs.reads, image: expected }), ...shapes.pointsInto({ reads: theirs.reads, image: expected })] : [];
     for (const run of theirs.runs) run.bytes.copy(expected, run.at);
     // a hand-written routine that takes r4 and up starts with those in them (#1728)
-    const begins = about && { kept: about.kept.map((value, i) => (f.registers && 4 + i < f.params.length ? args[4 + i] ?? 0 : value)), back: about.back };
-    const ours = await twins.call(f.call, args, changed, sp, begins);
+    const begins = stacked && about && { kept: about.kept.map((value, i) => (f.registers && 4 + i < f.params.length ? args[4 + i] ?? 0 : value)), back: about.back };
+    const stackArgs = (f.registers?.takes ?? 4) > 4 ? [] : args.slice(4, 20);
+    const ours = await twins.call(f.call, args, changed, sp, begins, stackTop, stackArgs);
     const call = { number: f.compared + f.tables.compared + 1, args, changed, hardware: theirs.hardware, ...(based ? { from: { recording: based.recording, frame: based.frame, calls: since - 1 } } : {}) };
     // what this call started from, kept when it's the one the function's calls end at, to be made again by itself (#2069)
-    const began = () => ({ start: startedFrom, top, spare, sp, begins: begins || null });
+    const began = () => ({ start: startedFrom, top, spare, sp, stackTop, begins: begins || null });
     if (ours.never) {
       f.result = { kind: 'never', ...call };
       f.began = began();
@@ -1759,12 +1763,14 @@ export async function replayCall({ original, twins, f, kept, limit = DEFAULTS.li
   await original.top(top);
   try {
     // the stack the original's call starts on now, which is the one the twin's was started on then
-    if ((stacked ? (await original.about()).stack : 0) !== (kept.sp ?? 0)) return { kind: 'stale', line: 'the original\'s call doesn\'t start on the stack it started on in the run' };
+    const nowStack = (await original.about()).stack;
+    if ((stacked ? nowStack : 0) !== (kept.sp ?? 0)) return { kind: 'stale', line: 'the original\'s call doesn\'t start on the stack it started on in the run' };
     const theirs = await original.call({ address: f.address, span: f.span ?? 0, args, changes: changed, limit, spare, unaligned: f.unaligned, gives: f.registers?.gives ?? 0, takes: f.registers?.takes ?? 4 });
     if (theirs.ended !== 0) return { kind: 'stale', line: 'the original\'s call doesn\'t come back as it did in the run' };
     const expected = withChanges(kept.start, changed);
     for (const run of theirs.runs) run.bytes.copy(expected, run.at);
-    const ours = await twins.call(f.call, args, changed, kept.sp ?? 0, kept.begins ?? null);
+    const stackArgs = (f.registers?.takes ?? 4) > 4 ? [] : args.slice(4, 20);
+    const ours = await twins.call(f.call, args, changed, kept.sp ?? 0, kept.begins ?? null, kept.stackTop ?? nowStack, stackArgs);
     if (ours.never) return said({ kind: 'never', hardware: theirs.hardware });
     if (ours.stopped === 'unbuilt' || ours.stopped === 'mismatch') {
       return { kind: 'unchecked', line: `${callText(f.name, call)}: ${ours.stopped === 'unbuilt' ? `the twin calls ${ours.unbuilt}, which nothing built is the twin of` : 'a call through a pointer met a function that takes or gives something else, which WebAssembly stops'}.` };
