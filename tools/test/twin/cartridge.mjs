@@ -81,6 +81,9 @@ export const STAMPED = { Stamp: 0x08001200 };
 // a function that acts on what another gives back, which needs two values that fit each other, and that one, in a file
 // of their own (answered.c)
 export const ANSWERED = { Ask: 0x08001280, Judge: 0x08001300 };
+// a function comparing a shifted sum where an inner term cancels, and one walking a four-pointer array (chain.c)
+export const CHAIN = { Span: 0x08001400, Walk: 0x08001480 };
+NAMED.set('gCarrier', 0x03000120).set('gEdge', 0x03000128).set('gChain', 0x03000130);
 
 // The made-up cartridge, from the assembly the compiler wrote: a header and a loop that does nothing, each function's
 // bytes where FUNCTIONS says, with each place the assembler left filled in, and the few bytes the program doesn't define.
@@ -195,6 +198,13 @@ export function withWrapped(rom, assembly) {
   const wrapped = Buffer.from(rom);
   place(wrapped, assembly, WRAPPED);
   return wrapped;
+}
+
+// The same cartridge with the functions of twin/chain.c, past the rest in the 0x2000 cartridge.
+export function withChain(rom, assembly) {
+  const chained = Buffer.from(rom);
+  place(chained, assembly, CHAIN);
+  return chained;
 }
 
 // The same cartridge with the function of twin/shown.c, which reads a register through a pointer.
