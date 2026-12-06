@@ -550,7 +550,10 @@ static void compared(uint32_t pc, uint32_t op, const uint32_t* r) {
 	if (!comparison(op, r, &kind, &a, &b, &bValue)) return;
 	struct origin none = { 0 }, oa = from[a], ob = b >= 0 ? from[b] : none;
 	for (size_t i = 0; i < aimCount; i++) {
-		if (aims[i][0] == pc && aims[i][5] == oa.where && aims[i][5 + 2 + 2 * STEPS] == ob.where && aims[i][4] == (oa.kind | oa.bytes << 8 | oa.steps << 16)) return;
+		if (aims[i][0] == pc && aims[i][5] == oa.where && aims[i][5 + 2 + 2 * STEPS] == ob.where && aims[i][4] == (oa.kind | oa.bytes << 8 | oa.steps << 16)) {
+			if (!oa.kind && !ob.kind) compareWords(aims[i], pc, kind, a, b, bValue, r);
+			return;
+		}
 	}
 	if (aimCount >= AIMS) return;
 	compareWords(aims[aimCount++], pc, kind, a, b, bValue, r);

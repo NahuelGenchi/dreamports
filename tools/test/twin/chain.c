@@ -34,9 +34,11 @@ void Span(void) {
 
 /** Walk, 0x08001480: counts set flags along four node pointers and marks gFrame = 99 when all four exist. */
 void Walk(void) {
-  u8 i;
-  for (i = 0; i < 4 && gChain[i] != 0; i++) {
-    if (gChain[i]->flag) gBall.hits++;
+  u8 i = 0;
+  if (gChain[0] != 0) {
+    for (i = 0; i < 4 && gChain[i] != 0; i++) {
+      if (gChain[i]->flag) gBall.hits++;
+    }
   }
   if (i == 4) gFrame = 99;
 }
