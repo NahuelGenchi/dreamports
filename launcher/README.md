@@ -16,12 +16,13 @@ Code in `launcher/` is under the [MIT License](LICENSE), matching the Dreamports
 | [`copies.h`](copies.h), [`copies.c`](copies.c) | Copy slot verification, multi-file auto-matching, disabled-extras reporting when an optional copy is missing, and atomic remembered-path storage |
 | [`profile.h`](profile.h), [`profile.c`](profile.c) | Self-contained profile folder (`saves/`, `copies.tsv`, `controls.tsv`, atomic `settings.tsv`), OS path resolution (`--profile`, `DREAMPORTS_PROFILE`, OS defaults), legacy copy-store migration, and external save `.sav.bak` guard |
 | [`controls.h`](controls.h), [`controls.c`](controls.c) | Remappable per-console keyboard and Xbox-layout gamepad bindings matching `kit/consoles.js` defaults, conflict swapping, reset to defaults, and atomic `<profile>/controls.tsv` persistence |
+| [`theme.h`](theme.h), [`theme.c`](theme.c) | Dreamports Light and Dark RGBA palettes matching `src/styles/global.css` and `System`/`Light`/`Dark` resolution against the OS preference |
 | [`controls_ui.h`](controls_ui.h), [`controls_ui.c`](controls_ui.c) | Pixel-font interactive Controls screen with per-button Keyboard and Controller columns, live input capture, Reset defaults, and Back |
 | [`catalog.h`](catalog.h), [`catalog.c`](catalog.c) | Shared-library directory discovery, safe `entry.md` YAML frontmatter parser, ABI-mismatch warning isolation, and strict C-module extras filtering (no JavaScript-only extras) |
 | [`catalog_ui.h`](catalog_ui.h), [`catalog_ui.c`](catalog_ui.c) | Pixel-font interactive Game Catalog screen with game details, copy status badges, C-module extra switches, and Copies/Controls/Play actions |
 | [`setup_ui.h`](setup_ui.h), [`setup_ui.c`](setup_ui.c) | Pixel-font interactive copy setup screen supporting keyboard, gamepad, mouse, drag-and-drop, file picker, Remember, Forget saved, Controls, and extras switches |
 | [`main.c`](main.c), [`build.mjs`](build.mjs) | CLI and catalog launcher executable plus build helper (`buildLauncher`, `--module <game>`, `--all-modules`) |
-| [`test_loader.c`](test_loader.c), [`test_audio.c`](test_audio.c), [`test_copies.c`](test_copies.c), [`test_profile.c`](test_profile.c), [`test_controls.c`](test_controls.c), [`test_catalog.c`](test_catalog.c) | Headless tests for ABI handshake/execution/saves, pull-based audio resampling/soaks, copy/disc verification and setup UI, profile persistence, remappable controls, and catalog discovery/frontmatter parsing |
+| [`test_loader.c`](test_loader.c), [`test_audio.c`](test_audio.c), [`test_copies.c`](test_copies.c), [`test_profile.c`](test_profile.c), [`test_theme.c`](test_theme.c), [`test_controls.c`](test_controls.c), [`test_catalog.c`](test_catalog.c) | Headless tests for ABI handshake/execution/saves, pull-based audio resampling/soaks, copy/disc verification and setup UI, profile persistence, light/dark themes, remappable controls, and catalog discovery/frontmatter parsing |
 
 ## Building and running
 
@@ -30,8 +31,8 @@ Install SDL3 (`libsdl3-dev` on Ubuntu/Debian) and build the launcher binary into
 ```bash
 node launcher/build.mjs
 node launcher/build.mjs --module <game>
-.dreamports/launcher/dreamports-launcher [--modules-dir <dir>] [--entries-dir <dir>] [--profile <dir>]
-.dreamports/launcher/dreamports-launcher <module.so> [<copy>...] [--profile <dir>] [--save <path>] [--copies-store <path>] [--setup] [--controls] [--remember | --no-remember] [--forget-copies] [--start-point <words>] [--optional <slot>=<path>] [--extra <id>=0|1] [--integer-scale] [--volume <0..2>] [--mute]
+.dreamports/launcher/dreamports-launcher [--modules-dir <dir>] [--entries-dir <dir>] [--profile <dir>] [--theme system|light|dark]
+.dreamports/launcher/dreamports-launcher <module.so> [<copy>...] [--profile <dir>] [--save <path>] [--copies-store <path>] [--setup] [--controls] [--theme system|light|dark] [--remember | --no-remember] [--forget-copies] [--start-point <words>] [--optional <slot>=<path>] [--extra <id>=0|1] [--integer-scale] [--volume <0..2>] [--mute]
 ```
 
 Running with no positional module path opens the Game Catalog screen from `<profile>/modules`, `<exe_dir>/modules`, or `--modules-dir`. Pressing `Esc` during gameplay launched from the catalog shuts down that module, flushes saves, and returns to the catalog; closing the window exits the launcher. Controls can be customized per console from the Game Catalog, from Copy Setup, or with `--controls` and are saved inside `<profile>/controls.tsv`. When remembered copies are already saved for a game, `<copy>` may be omitted in direct mode to launch immediately. Pass `--setup` (or omit required copies interactively) to open the pixel-font copy setup screen where files can be dropped onto the window or chosen per slot.

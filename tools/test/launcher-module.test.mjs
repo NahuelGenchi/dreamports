@@ -294,6 +294,7 @@ test('copy verification, streaming SHA-1 across cartridges and discs, and store 
       join(LAUNCHER_DIR, 'copies.c'),
       join(LAUNCHER_DIR, 'disc_hash.c'),
       join(LAUNCHER_DIR, 'setup_ui.c'),
+      join(LAUNCHER_DIR, 'theme.c'),
     ]);
 
     const selfDir = join(work, 'self');
@@ -722,6 +723,7 @@ test('game catalog, entry.md frontmatter, C-only extras filtering, and multi-gam
       join(LAUNCHER_DIR, 'profile.c'),
       join(LAUNCHER_DIR, 'copies.c'),
       join(LAUNCHER_DIR, 'disc_hash.c'),
+      join(LAUNCHER_DIR, 'theme.c'),
       ...libs,
     ]);
 
@@ -989,6 +991,7 @@ test('remappable keyboard and controller bindings persist in profile and drive i
       join(LAUNCHER_DIR, 'profile.c'),
       join(LAUNCHER_DIR, 'copies.c'),
       join(LAUNCHER_DIR, 'disc_hash.c'),
+      join(LAUNCHER_DIR, 'theme.c'),
       ...libs,
     ]);
 
@@ -1106,6 +1109,197 @@ test('remappable keyboard and controller bindings persist in profile and drive i
     const runY = spawnSync(launcher, [modPath, '--headless', '--profile', profDir, '--hold-pad', 'Y', '--frames', '2', '--dump', dumpY], { encoding: 'utf8', env: envDummy });
     assert.equal(runY.status, 0, runY.stderr);
     assert.equal(readFileSync(dumpY).readUInt32LE(8), 0xFF00FF00);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test('light and dark theme resolves system preference, updates UI screens, persists in profile, and leaves game pixels untouched', async () => {
+  const work = join(LOCAL, 'tmp', 'launcher-theme-test');
+  rmSync(work, { recursive: true, force: true });
+  mkdirSync(work, { recursive: true });
+  try {
+    const testTheme = join(work, process.platform === 'win32' ? 'test_theme.exe' : 'test_theme');
+    const dlLibs = process.platform === 'linux' ? ['-ldl', '-lm'] : (process.platform === 'darwin' ? ['-lm'] : []);
+    const libs = [...dlLibs, ...(process.platform === 'win32' ? ['-lbcrypt'] : [])];
+    runCompile([
+      '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
+      '-I', LAUNCHER_DIR,
+      '-o', testTheme,
+      join(LAUNCHER_DIR, 'test_theme.c'),
+      join(LAUNCHER_DIR, 'theme.c'),
+      join(LAUNCHER_DIR, 'catalog.c'),
+      join(LAUNCHER_DIR, 'catalog_ui.c'),
+      join(LAUNCHER_DIR, 'setup_ui.c'),
+      join(LAUNCHER_DIR, 'controls.c'),
+      join(LAUNCHER_DIR, 'controls_ui.c'),
+      join(LAUNCHER_DIR, 'loader.c'),
+      join(LAUNCHER_DIR, 'profile.c'),
+      join(LAUNCHER_DIR, 'copies.c'),
+      join(LAUNCHER_DIR, 'disc_hash.c'),
+      ...libs,
+    ]);
+
+    const unitRes = spawnSync(testTheme, [], { encoding: 'utf8' });
+    assert.equal(unitRes.status, 0, unitRes.stderr);
+    assert.ok(unitRes.stdout.includes('theme tests passed'), unitRes.stdout);
+
+    if (!sdl3Flags()) return;
+
+    const launcher = buildLauncher(join(work, process.platform === 'win32' ? 'dreamports-launcher.exe' : 'dreamports-launcher'));
+    const modDir = join(work, 'modules');
+    const profDir = join(work, 'profile');
+    mkdirSync(modDir, { recursive: true });
+
+    const romBytes = Buffer.from([0x7A, 0x11, 0x22, 0x33]);
+    const romSha = createHash('sha1').update(romBytes).digest('hex');
+    const romPath = join(work, 'theme.gba');
+    writeFileSync(romPath, romBytes);
+
+    const src = join(work, 'theme_game.c');
+    writeFileSync(src, `
+      #include <stdint.h>
+      #include "module.h"
+      static const char *BTNS[] = { "A", "B" };
+      static const dp_copy_version VER_MAIN[] = { { "v1", "${romSha}", "ThemeGame", "TG", 4 } };
+      static const dp_copy_slot COPIES[] = {
+        { "main", "Theme ROM", DP_COPY_CARTRIDGE, 1, ".gba", 1024, VER_MAIN, 1 },
+      };
+      static const dp_module_info INFO = {
+        "theme-gba", "Theme Test Game", "gba", "Game Boy Advance", "direct",
+        64, 48, 1, 60, 44100.0, 0, 0, BTNS, 2, COPIES, 1, NULL, 0
+      };
+      static uint32_t fb[64 * 48];
+      static const dp_module_info *m_info(void) { return &INFO; }
+      static int m_save_path(const char *p) { (void)p; return 1; }
+      static void m_save_notify(dp_save_notify_fn fn, void *u) { (void)fn; (void)u; }
+      static uint32_t m_sw(void) { return 0u; }
+      static uint32_t m_sf(void) { return 0u; }
+      static void m_sp(const char *w) { (void)w; }
+      static int m_attach(const char *id, const char *p) { (void)id; (void)p; return 1; }
+      static int m_attached(const char *id) { return id && strcmp(id, "main") == 0; }
+      static int m_eavail(const char *id) { (void)id; return 0; }
+      static int m_eget(const char *id) { (void)id; return 0; }
+      static int m_eset(const char *id, int on) { (void)id; (void)on; return 0; }
+      static void m_srate(int r, int raw) { (void)r; (void)raw; }
+      static int m_start(void) { return 1; }
+      static int m_step(const dp_input *in) { (void)in; return 1; }
+      static int m_draw(dp_frame *out) {
+        for (int i = 0; i < 64 * 48; i++) fb[i] = 0xFF123456u;
+        out->pixels = fb; out->width = 64; out->height = 48; out->stride_pixels = 64;
+        return 1;
+      }
+      static int m_sound(float *l, float *r, int n) { for (int i = 0; i < n; i++) l[i] = r[i] = 0.0f; return 1; }
+      static int m_stop(void) { return 0; }
+      static const char *m_err(void) { return NULL; }
+      static void m_clr(void) {}
+      static void m_shut(void) {}
+      static const dp_module_api API = {
+        DP_MODULE_ABI_VERSION, sizeof(dp_module_api),
+        m_info, m_save_path, m_save_notify, m_sw, m_sf, m_sp, m_attach, m_attached,
+        m_eavail, m_eget, m_eset, m_srate, m_start, m_step, m_draw, m_sound, m_stop, m_err, m_clr, m_shut
+      };
+      DP_MODULE_API int dp_module_describe(uint32_t hv, uint32_t *mv, const dp_module_api **oa) {
+        if (mv) *mv = DP_MODULE_ABI_VERSION;
+        if (hv != DP_MODULE_ABI_VERSION) { if (oa) *oa = NULL; return 0; }
+        if (oa) *oa = &API;
+        return 1;
+      }
+    `);
+    const sharedFlags = process.platform === 'win32'
+      ? ['-shared']
+      : process.platform === 'darwin'
+        ? ['-dynamiclib', '-fPIC', '-fvisibility=hidden']
+        : ['-shared', '-fPIC', '-fvisibility=hidden'];
+    const modPath = join(modDir, `theme_gba${ext}`);
+    runCompile(['-std=c11', '-O2', ...sharedFlags, '-I', LAUNCHER_DIR, '-DDP_MODULE_BUILDING', '-include', 'string.h', src, '-o', modPath]);
+
+    const envDummy = { ...process.env, SDL_VIDEODRIVER: 'dummy', SDL_AUDIODRIVER: 'dummy' };
+    const PAGE_LIGHT = 0xFFFFFFFF; // #ffffff
+    const PAGE_DARK = 0xFF240A05;  // #050a24
+
+    // 1. Default System follows OS light vs dark cleanly
+    const dumpSysLight = join(work, 'sys-light.bin');
+    const rSysL = spawnSync(launcher, [
+      '--headless', '--modules-dir', modDir, '--profile', profDir,
+      '--system-theme', 'light', '--dump-catalog', dumpSysLight, '--ui-keys', 'B',
+    ], { encoding: 'utf8', env: envDummy });
+    assert.equal(rSysL.status, 0, rSysL.stderr);
+    assert.equal(readFileSync(dumpSysLight).readUInt32LE(8), PAGE_LIGHT);
+
+    const dumpSysDark = join(work, 'sys-dark.bin');
+    const rSysD = spawnSync(launcher, [
+      '--headless', '--modules-dir', modDir, '--profile', profDir,
+      '--system-theme', 'dark', '--dump-catalog', dumpSysDark, '--ui-keys', 'B',
+    ], { encoding: 'utf8', env: envDummy });
+    assert.equal(rSysD.status, 0, rSysD.stderr);
+    assert.equal(readFileSync(dumpSysDark).readUInt32LE(8), PAGE_DARK);
+
+    // 2. Toggle theme in Catalog via 'M' (System -> Light -> Dark -> persists theme=dark in settings.tsv!)
+    const dumpCycle = join(work, 'cycle.bin');
+    const rCycle = spawnSync(launcher, [
+      '--headless', '--modules-dir', modDir, '--profile', profDir,
+      '--system-theme', 'light', '--dump-catalog', dumpCycle, '--ui-keys', 'MMB',
+    ], { encoding: 'utf8', env: envDummy });
+    assert.equal(rCycle.status, 0, rCycle.stderr);
+    const frameSize = 8 + 640 * 400 * 4;
+    const cycleBuf = readFileSync(dumpCycle);
+    assert.equal(cycleBuf.readUInt32LE(8), PAGE_LIGHT);
+    assert.equal(cycleBuf.readUInt32LE(frameSize + 8), PAGE_DARK);
+    const settingsTsv = readFileSync(join(profDir, 'settings.tsv'), 'utf8');
+    assert.ok(settingsTsv.includes('theme\tdark'), settingsTsv);
+
+    // 3. Relaunch with --system-theme light: saved 'dark' choice stays Dark
+    const dumpSavedDark = join(work, 'saved-dark.bin');
+    const rSaved = spawnSync(launcher, [
+      '--headless', '--modules-dir', modDir, '--profile', profDir,
+      '--system-theme', 'light', '--dump-catalog', dumpSavedDark, '--ui-keys', 'B',
+    ], { encoding: 'utf8', env: envDummy });
+    assert.equal(rSaved.status, 0, rSaved.stderr);
+    assert.equal(readFileSync(dumpSavedDark).readUInt32LE(8), PAGE_DARK);
+
+    // 4. --theme light CLI override renders Light without overwriting saved theme\tdark
+    const dumpCliLight = join(work, 'cli-light.bin');
+    const rCliL = spawnSync(launcher, [
+      '--headless', '--modules-dir', modDir, '--profile', profDir,
+      '--theme', 'light', '--dump-catalog', dumpCliLight, '--ui-keys', 'B',
+    ], { encoding: 'utf8', env: envDummy });
+    assert.equal(rCliL.status, 0, rCliL.stderr);
+    assert.equal(readFileSync(dumpCliLight).readUInt32LE(8), PAGE_LIGHT);
+    assert.ok(readFileSync(join(profDir, 'settings.tsv'), 'utf8').includes('theme\tdark'));
+
+    // 5. Copy Setup & Controls screens respect Dark vs Light themes
+    const setupDark = join(work, 'setup-dark.bin');
+    const rSetupD = spawnSync(launcher, [
+      modPath, '--headless', '--profile', profDir, '--setup', '--dump-setup', setupDark, '--ui-keys', 'B',
+    ], { encoding: 'utf8', env: envDummy });
+    assert.equal(rSetupD.status, 0, rSetupD.stderr);
+    assert.equal(readFileSync(setupDark).readUInt32LE(8), PAGE_DARK);
+
+    const ctrlLight = join(work, 'ctrl-light.bin');
+    const rCtrlL = spawnSync(launcher, [
+      '--headless', '--profile', profDir, '--controls', '--theme', 'light', '--dump-controls', ctrlLight, '--ui-keys', 'B',
+    ], { encoding: 'utf8', env: envDummy });
+    assert.equal(rCtrlL.status, 0, rCtrlL.stderr);
+    assert.equal(readFileSync(ctrlLight).readUInt32LE(8), PAGE_LIGHT);
+
+    // 6. Invalid CLI theme flags fail cleanly with exit code 2
+    const badTheme = spawnSync(launcher, ['--headless', '--theme', 'neon'], { encoding: 'utf8', env: envDummy });
+    assert.equal(badTheme.status, 2);
+
+    // 7. Game framebuffer pixels remain bit-identical under Light and Dark themes
+    const gameDark = join(work, 'game-dark.bin');
+    const gameLight = join(work, 'game-light.bin');
+    const rGameD = spawnSync(launcher, [
+      modPath, romPath, '--headless', '--profile', profDir, '--theme', 'dark', '--frames', '2', '--dump', gameDark,
+    ], { encoding: 'utf8', env: envDummy });
+    const rGameL = spawnSync(launcher, [
+      modPath, romPath, '--headless', '--profile', profDir, '--theme', 'light', '--frames', '2', '--dump', gameLight,
+    ], { encoding: 'utf8', env: envDummy });
+    assert.equal(rGameD.status, 0, rGameD.stderr);
+    assert.equal(rGameL.status, 0, rGameL.stderr);
+    assert.deepEqual(readFileSync(gameDark), readFileSync(gameLight));
+    assert.equal(readFileSync(gameLight).readUInt32LE(8), 0xFF123456);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

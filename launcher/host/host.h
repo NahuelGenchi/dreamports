@@ -14,6 +14,7 @@
 #include "controls.h"
 #include "module.h"
 #include "setup_ui.h"
+#include "theme.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -38,6 +39,7 @@ typedef struct dp_host_config {
   const char *const *buttons;
   uint32_t button_count;
   const dp_console_controls *controls;
+  uint32_t clear_rgba;
 } dp_host_config;
 
 /** Input and window state produced once per frame by dp_host_poll(). */
@@ -56,6 +58,8 @@ typedef struct dp_host_events {
   int dialog_done;
   int dialog_tag;
   int dialog_canceled;
+  int system_theme_changed;
+  dp_system_theme system_theme;
 } dp_host_events;
 
 /**
@@ -84,6 +88,12 @@ void dp_host_inject_pad(dp_host *host, dp_pad_code pad, int down);
 
 /** Uploads and presents one RGBA framebuffer (pixel-art nearest scaling). */
 int dp_host_present(dp_host *host, const dp_frame *frame);
+
+/** Returns the latest OS system theme reported by the host backend. */
+dp_system_theme dp_host_system_theme(const dp_host *host);
+
+/** Updates the background/letterbox clear color used by dp_host_present(). */
+void dp_host_set_clear_color(dp_host *host, uint32_t rgba);
 
 /** Queues `count` frames of planar float PCM stereo audio for the pull-based audio thread. */
 int dp_host_push_audio(dp_host *host, const float *left, const float *right, int count);

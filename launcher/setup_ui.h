@@ -9,6 +9,7 @@
 #define DREAMPORTS_LAUNCHER_SETUP_UI_H
 
 #include "copies.h"
+#include "theme.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -31,7 +32,8 @@ typedef enum dp_setup_action {
   DP_SETUP_ACT_PLAY = 1,
   DP_SETUP_ACT_QUIT = 2,
   DP_SETUP_ACT_PICK_FILE = 3,
-  DP_SETUP_ACT_CONTROLS = 4
+  DP_SETUP_ACT_CONTROLS = 4,
+  DP_SETUP_ACT_THEME = 5
 } dp_setup_action;
 
 typedef struct dp_setup_ui {
@@ -42,10 +44,15 @@ typedef struct dp_setup_ui {
   char note[256];
   int note_is_error;
   int extras_dirty;
+  dp_theme_pref theme_pref;
+  dp_theme_mode theme_mode;
 } dp_setup_ui;
 
 /** Initializes copy setup screen state and sets initial focus cleanly. */
 void dp_setup_ui_init(dp_setup_ui *ui, const dp_copies_state *copies);
+
+/** Updates the active theme preference and resolved mode rendered on screen. */
+void dp_setup_ui_set_theme(dp_setup_ui *ui, dp_theme_pref pref, dp_theme_mode mode);
 
 /** Updates the footer status line shown above/beside the Play button. */
 void dp_setup_ui_set_note(dp_setup_ui *ui, const char *note, int is_error);
@@ -77,7 +84,8 @@ enum {
   DP_UI_SECONDARY = 1u << 5,
   DP_UI_PLAY = 1u << 6,
   DP_UI_BACK = 1u << 7,
-  DP_UI_NEXT_PANE = 1u << 8
+  DP_UI_NEXT_PANE = 1u << 8,
+  DP_UI_THEME = 1u << 9
 };
 
 #ifdef __cplusplus

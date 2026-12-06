@@ -11,6 +11,7 @@
 #include "controls.h"
 #include "module.h"
 #include "setup_ui.h"
+#include "theme.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -21,7 +22,8 @@ extern "C" {
 
 typedef enum dp_controls_action {
   DP_CONTROLS_ACT_NONE = 0,
-  DP_CONTROLS_ACT_BACK = 1
+  DP_CONTROLS_ACT_BACK = 1,
+  DP_CONTROLS_ACT_THEME = 2
 } dp_controls_action;
 
 typedef struct dp_controls_ui {
@@ -35,10 +37,15 @@ typedef struct dp_controls_ui {
   int prev_mouse_y;
   char note[256];
   int note_is_error;
+  dp_theme_pref theme_pref;
+  dp_theme_mode theme_mode;
 } dp_controls_ui;
 
 /** Initializes controls remapping UI state for `cc`. */
 void dp_controls_ui_init(dp_controls_ui *ui, const dp_console_controls *cc);
+
+/** Updates the active theme preference and resolved mode rendered on screen. */
+void dp_controls_ui_set_theme(dp_controls_ui *ui, dp_theme_pref pref, dp_theme_mode mode);
 
 /** Sets the footer status message shown on the controls screen. */
 void dp_controls_ui_set_note(dp_controls_ui *ui, const char *note, int is_error);
