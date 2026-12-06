@@ -3650,4 +3650,139 @@ test('PR 1: dp_host_reconfigure suppresses held keys/mouse across transitions, c
   }
 });
 
+test('launcher UI primitives, Monocraft font, baked icons, VP8L WebP stills, and native_ui host size pass cleanly', async () => {
+  const work = join(LOCAL, 'tmp', `launcher-ui-prims-${process.pid}`);
+  rmSync(work, { recursive: true, force: true });
+  mkdirSync(work, { recursive: true });
+  try {
+    const out = join(work, process.platform === 'win32' ? 'test_ui_primitives.exe' : 'test_ui_primitives');
+    const cc = process.env.CC || (process.platform === 'win32' ? 'gcc' : 'cc');
+    const stackFlag = (process.platform !== 'darwin' && (/gcc/i.test(cc) || (process.platform === 'linux' && cc === 'cc')))
+      ? ['-Wstack-usage=32768']
+      : [];
+    runCompile([
+      '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
+      ...stackFlag,
+      '-I', LAUNCHER_DIR,
+      '-o', out,
+      join(LAUNCHER_DIR, 'test_ui_primitives.c'),
+      join(LAUNCHER_DIR, 'font.c'),
+      join(LAUNCHER_DIR, 'media.c'),
+      join(LAUNCHER_DIR, 'theme.c'),
+      join(LAUNCHER_DIR, 'ui_draw.c'),
+      '-lm',
+    ]);
+    const mediaDir = join(REPO, 'public', 'media');
+    const res = spawnSync(out, [mediaDir], { encoding: 'utf8' });
+    assert.equal(res.status, 0, `${out} failed:\n${res.stdout}\n${res.stderr}`);
+    assert.ok(res.stdout.includes('ui primitives tests passed'), res.stdout);
+
+    /* Bit-for-bit verification of decoded VP8L stills against sharp/libwebp when available */
+    let sharpMod = null;
+    try {
+      sharpMod = (await import('sharp')).default;
+    } catch {
+      sharpMod = null;
+    }
+    if (sharpMod) {
+      const seen = new Map();
+      for (const line of res.stdout.split(/\r?\n/)) {
+        const m = /^WEBP (\S+) (\d+) (\d+) ([0-9a-f]{16})$/.exec(line);
+        if (m) seen.set(m[1], { w: Number(m[2]), h: Number(m[3]), hash: m[4] });
+      }
+      assert.ok(seen.size >= 11, `expected >= 11 decoded WebP stills, got ${seen.size}`);
+      for (const [name, got] of seen.entries()) {
+        const { data, info } = await sharpMod(join(mediaDir, name))
+          .ensureAlpha()
+          .raw()
+          .toBuffer({ resolveWithObject: true });
+        let h = 14695981039346656037n;
+        for (let i = 0; i < data.length; i++) {
+          h ^= BigInt(data[i]);
+          h = (h * 1099511628211n) & 0xFFFFFFFFFFFFFFFFn;
+        }
+        assert.equal(got.w, info.width, `${name} width`);
+        assert.equal(got.h, info.height, `${name} height`);
+        assert.equal(got.hash, h.toString(16).padStart(16, '0'), `${name} pixel hash matches libwebp`);
+      }
+    }
+
+    /* Headless SDL3 host native_ui and dp_host_window_size verification */
+    const sdl = sdl3Flags();
+    if (!sdl) return;
+    const hostSrc = join(work, 'host_native_ui.c');
+    const hostOut = join(work, process.platform === 'win32' ? 'host_native_ui.exe' : 'host_native_ui');
+    writeFileSync(hostSrc, `
+      #include "host/host.h"
+      #include <assert.h>
+      #include <stdio.h>
+      #include <stdlib.h>
+      #include <string.h>
+      int main(void) {
+        dp_host_config cfg;
+        memset(&cfg, 0, sizeof cfg);
+        cfg.title = "Native UI Host Test";
+        cfg.screen_width = 1280;
+        cfg.screen_height = 760;
+        cfg.window_scale = 1;
+        cfg.sound_rate = 48000.0;
+        cfg.headless = 1;
+        cfg.headless_win_w = 1280;
+        cfg.headless_win_h = 760;
+        cfg.native_ui = 1;
+        char err[256] = {0};
+        dp_host *host = dp_host_open(&cfg, err, sizeof err);
+        assert(host != NULL);
+        int ww = 0, wh = 0;
+        dp_host_window_size(host, &ww, &wh);
+        assert(ww == 1280 && wh == 760);
+
+        uint32_t *px = (uint32_t *)calloc((size_t)ww * (size_t)wh, sizeof(uint32_t));
+        assert(px != NULL);
+        dp_frame f = { px, ww, wh, ww };
+        assert(dp_host_present(host, &f) == 1);
+
+        dp_host_set_native_ui(host, 0);
+        assert(dp_host_present(host, &f) == 1);
+        dp_host_set_native_ui(host, 1);
+        assert(dp_host_present(host, &f) == 1);
+
+        free(px);
+        dp_host_close(host);
+        printf("host native ui tests passed\\n");
+        return 0;
+      }
+    `);
+    runCompile([
+      '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
+      ...stackFlag,
+      '-I', LAUNCHER_DIR,
+      ...sdl.cflags,
+      '-o', hostOut,
+      hostSrc,
+      join(LAUNCHER_DIR, 'host', 'sdl3.c'),
+      join(LAUNCHER_DIR, 'host', 'sdl3_gpu.c'),
+      join(LAUNCHER_DIR, 'host', 'gles2.c'),
+      join(LAUNCHER_DIR, 'gpu.c'),
+      join(LAUNCHER_DIR, 'audio.c'),
+      join(LAUNCHER_DIR, 'controls.c'),
+      join(LAUNCHER_DIR, 'theme.c'),
+      join(LAUNCHER_DIR, 'touch_ui.c'),
+      ...sdl.libs,
+      '-lm',
+    ]);
+    if (process.platform === 'win32' && sdl.dllPath && existsSync(sdl.dllPath)) {
+      copyFileSync(sdl.dllPath, join(work, 'SDL3.dll'));
+    }
+    const hres = spawnSync(hostOut, [], {
+      encoding: 'utf8',
+      env: { ...process.env, SDL_VIDEODRIVER: 'dummy', SDL_AUDIODRIVER: 'dummy' },
+    });
+    assert.equal(hres.status, 0, `${hostOut} failed:\n${hres.stdout}\n${hres.stderr}`);
+    assert.ok(hres.stdout.includes('host native ui tests passed'), hres.stdout);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
 

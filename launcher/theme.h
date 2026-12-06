@@ -53,6 +53,14 @@ typedef struct dp_theme_palette {
   uint32_t err;
   uint32_t listen_bg;
   uint32_t listen_fg;
+  uint32_t faint;
+  uint32_t tint;
+  uint32_t hollow;
+  uint32_t page_glow;
+  uint32_t mk_b1;
+  uint32_t mk_b2;
+  uint32_t mk_b3;
+  float glow_o;
 } dp_theme_palette;
 
 /** Parses `"system"`, `"light"`, or `"dark"` (case-insensitive). Unknown values default to System (`*out_ok = 0`). */

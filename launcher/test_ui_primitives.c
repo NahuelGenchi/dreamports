@@ -1,0 +1,267 @@
+/*
+ * Standalone unit tests for Monocraft font rendering, pure-C11 VP8L WebP
+ * decoding, web theme tokens, baked system icons, and UI primitives.
+ * Zero SDL3 headers; MIT licensed.
+ *
+ * SPDX-License-Identifier: MIT
+ */
+
+#include "font.h"
+#include "media.h"
+#include "theme.h"
+#include "ui_draw.h"
+
+#include <inttypes.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static void fail_msg(const char *msg) {
+  fprintf(stderr, "FAIL: %s\n", msg);
+  exit(1);
+}
+
+#define CHECK(cond, msg) do { if (!(cond)) fail_msg(msg); } while (0)
+
+static uint64_t fnv1a64_rgba(const uint32_t *px, size_t count) {
+  uint64_t h = 14695981039346656037ULL;
+  for (size_t i = 0u; i < count; i++) {
+    uint32_t c = px[i];
+    for (int b = 0; b < 4; b++) {
+      h ^= (uint64_t)((c >> (b * 8)) & 0xFFu);
+      h *= 1099511628211ULL;
+    }
+  }
+  return h;
+}
+
+static size_t count_diff(const uint32_t *fb, size_t n, uint32_t bg) {
+  size_t c = 0u;
+  for (size_t i = 0u; i < n; i++) {
+    if (fb[i] != bg) c++;
+  }
+  return c;
+}
+
+static void fill_bg(uint32_t *fb, size_t n, uint32_t bg) {
+  for (size_t i = 0u; i < n; i++) fb[i] = bg;
+}
+
+static void test_font_styles_and_layout(void) {
+  const int W = 320, H = 160;
+  size_t n = (size_t)W * (size_t)H;
+  uint32_t *fb = (uint32_t *)malloc(n * sizeof(uint32_t));
+  CHECK(fb != NULL, "alloc font fb");
+  const uint32_t bg = 0xFFFFFFFFu;
+  const uint32_t ink = 0xFF38170Au;
+
+  for (int s = 0; s < (int)DP_FONT_STYLE_COUNT; s++) {
+    dp_font_style st = (dp_font_style)s;
+    int lh = dp_font_line_height(st);
+    CHECK(lh >= 12 && lh <= 32, "font line height sane");
+    int w = dp_font_measure(st, "Sonic · 2× → ← …");
+    CHECK(w > 40, "font measure positive");
+
+    fill_bg(fb, n, bg);
+    dp_font_draw(fb, W, H, 10, 10, st, ink, "Sonic · 2× → ← …");
+    CHECK(count_diff(fb, n, bg) > 30u, "font draws visible glyph pixels");
+  }
+
+  /* Verify clipped drawing never overflows max_w horizontally. */
+  fill_bg(fb, n, bg);
+  dp_font_draw_clipped(fb, W, H, 10, 10, 80, DP_FONT_MD, ink,
+                       "Super Long Dreamport Game Title That Must Truncate");
+  int max_x = 0;
+  for (int y = 0; y < H; y++) {
+    for (int x = 0; x < W; x++) {
+      if (fb[y * W + x] != bg && x > max_x) max_x = x;
+    }
+  }
+  CHECK(max_x >= 30 && max_x <= 92, "clipped text stays within max_w");
+
+  /* Verify word wrapping across multiple lines + max_lines truncation. */
+  fill_bg(fb, n, bg);
+  int used_h = dp_font_draw_wrapped(
+    fb, W, H, 10, 10, 110, 2, 4, DP_FONT_MD, ink,
+    "Enhanced port of the original game with extras\nand clean save support"
+  );
+  int expected_two = dp_font_line_height(DP_FONT_MD) * 2 + 4;
+  CHECK(used_h == expected_two, "wrapped height matches 2 lines");
+  CHECK(count_diff(fb, n, bg) > 40u, "wrapped text drew pixels");
+
+  free(fb);
+}
+
+static void test_theme_and_ui_primitives(void) {
+  const dp_theme_palette *light = dp_theme_palette_for(DP_THEME_MODE_LIGHT);
+  const dp_theme_palette *dark = dp_theme_palette_for(DP_THEME_MODE_DARK);
+
+  CHECK(light->hollow == 0xFFFFF7EEu, "light hollow #eef7ff");
+  CHECK(light->page_glow == 0xFFFFEFDDu, "light page_glow #ddefff");
+  CHECK(light->mk_b1 == 0xFFFFCB7Cu, "light mk_b1 #7ccbff");
+  CHECK(dark->page_glow == 0xFFB83C1Au, "dark page_glow #1a3cb8");
+  CHECK(dark->mk_b2 == 0xFFF08D4Fu, "dark mk_b2 #4f8df0");
+  CHECK(light->glow_o > 0.6f && dark->glow_o < 0.4f, "glow_o tokens match CSS");
+
+  const int W = 400, H = 260;
+  size_t n = (size_t)W * (size_t)H;
+  uint32_t *fb = (uint32_t *)malloc(n * sizeof(uint32_t));
+  CHECK(fb != NULL, "alloc ui fb");
+
+  /* Page radial glow cache build + hit + invalidation on theme change. */
+  dp_ui_bg_cache cache;
+  memset(&cache, 0, sizeof cache);
+  dp_ui_draw_page_bg(fb, W, H, light, DP_THEME_MODE_LIGHT, &cache);
+  CHECK(cache.valid == 1, "bg cache valid after first draw");
+  CHECK(fb[W / 2] == light->page_glow, "top-center matches page_glow");
+  CHECK(fb[(H - 1) * W + (W - 1)] != fb[W / 2], "light radial glow falls off");
+
+  uint64_t h_light = fnv1a64_rgba(fb, n);
+  memset(fb, 0, n * sizeof(uint32_t));
+  dp_ui_draw_page_bg(fb, W, H, light, DP_THEME_MODE_LIGHT, &cache);
+  CHECK(fnv1a64_rgba(fb, n) == h_light, "bg cache hit reproduces exact frame");
+
+  dp_ui_draw_page_bg(fb, W, H, dark, DP_THEME_MODE_DARK, &cache);
+  CHECK(fb[W / 2] != light->page_glow, "bg cache updates on theme change");
+  dp_ui_bg_cache_free(&cache);
+
+  /* Signature 2px notched box: corners MUST remain untouched! */
+  const uint32_t bg = 0xFF102030u;
+  const uint32_t fill = 0xFF405060u;
+  const uint32_t border = 0xFF708090u;
+  fill_bg(fb, n, bg);
+  dp_ui_draw_notched_box(fb, W, H, 50, 50, 40, 20, fill, border, 2);
+  CHECK(fb[50 * W + 50] == fill, "notched box fill center");
+  CHECK(fb[48 * W + 50] == border, "notched box top border");
+  CHECK(fb[71 * W + 50] == border, "notched box bottom border");
+  CHECK(fb[50 * W + 48] == border, "notched box left border");
+  CHECK(fb[50 * W + 91] == border, "notched box right border");
+  CHECK(fb[48 * W + 48] == bg, "notched box top-left corner left open");
+  CHECK(fb[48 * W + 91] == bg, "notched box top-right corner left open");
+  CHECK(fb[71 * W + 48] == bg, "notched box bottom-left corner left open");
+  CHECK(fb[71 * W + 91] == bg, "notched box bottom-right corner left open");
+
+  /* Keycap, switch (off vs on differs), and segmented control. */
+  fill_bg(fb, n, light->page);
+  int kw = dp_ui_draw_keycap(fb, W, H, 20, 20, "Enter", light, 0);
+  CHECK(kw >= 24 && count_diff(fb, n, light->page) > 40u, "keycap renders cleanly");
+
+  fill_bg(fb, n, light->page);
+  dp_ui_draw_switch(fb, W, H, 20, 20, 0, light);
+  uint64_t sw_off = fnv1a64_rgba(fb, n);
+  fill_bg(fb, n, light->page);
+  dp_ui_draw_switch(fb, W, H, 20, 20, 1, light);
+  uint64_t sw_on = fnv1a64_rgba(fb, n);
+  CHECK(sw_off != sw_on, "switch on/off visuals differ");
+
+  const char *opts[3] = { "System", "Light", "Dark" };
+  fill_bg(fb, n, dark->page);
+  dp_ui_draw_seg(fb, W, H, 20, 60, 210, 32, opts, 3, 2, dark);
+  CHECK(count_diff(fb, n, dark->page) > 200u, "segmented control renders");
+
+  /* All 10 crisp pixel icons render non-zero pixels. */
+  for (int id = 0; id < (int)DP_ICON_COUNT; id++) {
+    int iw = 0, ih = 0;
+    dp_ui_pixel_icon_size((dp_ui_icon_id)id, &iw, &ih);
+    CHECK(iw > 0 && ih > 0, "pixel icon size positive");
+    fill_bg(fb, n, bg);
+    dp_ui_draw_pixel_icon(fb, W, H, 10, 10, 2, (dp_ui_icon_id)id, 0xFFFFFFFFu);
+    CHECK(count_diff(fb, n, bg) > 0u, "pixel icon renders non-zero pixels");
+  }
+
+  /* All 12 baked console system icons render gradient ink at 22px and 96px. */
+  static const char *const CONSOLES[12] = {
+    "nes", "snes", "gb", "gbc", "gba", "nds",
+    "md", "n64", "gamecube", "ps1", "ps2", "psp"
+  };
+  CHECK(!dp_ui_has_system_icon("atari2600"), "unknown console has no icon");
+  CHECK(!dp_ui_draw_system_icon(fb, W, H, 0, 0, 22, "atari2600", light), "unknown draw returns 0");
+  for (int i = 0; i < 12; i++) {
+    CHECK(dp_ui_has_system_icon(CONSOLES[i]), "known console has baked icon");
+    fill_bg(fb, n, dark->page);
+    CHECK(dp_ui_draw_system_icon(fb, W, H, 16, 16, 22, CONSOLES[i], dark), "draw 22px system icon");
+    CHECK(count_diff(fb, n, dark->page) > 20u, "22px system icon non-empty");
+    fill_bg(fb, n, light->page);
+    CHECK(dp_ui_draw_system_icon(fb, W, H, 16, 16, 96, CONSOLES[i], light), "draw 96px system icon");
+    CHECK(count_diff(fb, n, light->page) > 200u, "96px system icon non-empty");
+  }
+
+  free(fb);
+}
+
+static void test_webp_rejections_and_preview(const char *media_dir) {
+  dp_media_frame f;
+  char err[128];
+
+  /* Empty, truncated, lossy VP8, bad version, oversized dimensions must all fail cleanly. */
+  CHECK(!dp_media_decode_webp_lossless(NULL, 0u, &f, err, sizeof err), "reject NULL webp");
+
+  const uint8_t not_webp[] = "NOTARIFFWEBP123456789012";
+  CHECK(!dp_media_decode_webp_lossless(not_webp, sizeof not_webp - 1u, &f, err, sizeof err), "reject non-RIFF");
+
+  const uint8_t lossy_hdr[24] = {
+    'R','I','F','F', 16,0,0,0, 'W','E','B','P',
+    'V','P','8',' ', 4,0,0,0, 0x10,0,0,0
+  };
+  CHECK(!dp_media_decode_webp_lossless(lossy_hdr, sizeof lossy_hdr, &f, err, sizeof err), "reject lossy VP8");
+
+  const uint8_t bad_sig[26] = {
+    'R','I','F','F', 18,0,0,0, 'W','E','B','P',
+    'V','P','8','L', 6,0,0,0, 0x00, 0,0,0,0, 0
+  };
+  CHECK(!dp_media_decode_webp_lossless(bad_sig, sizeof bad_sig, &f, err, sizeof err), "reject bad VP8L sig");
+
+  const uint8_t trunc_hdr[25] = {
+    'R','I','F','F', 17,0,0,0, 'W','E','B','P',
+    'V','P','8','L', 5,0,0,0, 0x2F, 0,0,0,0
+  };
+  CHECK(!dp_media_decode_webp_lossless(trunc_hdr, sizeof trunc_hdr, &f, err, sizeof err), "reject truncated VP8L");
+
+  const uint8_t bad_ver[28] = {
+    'R','I','F','F', 20,0,0,0, 'W','E','B','P',
+    'V','P','8','L', 8,0,0,0, 0x2F, 0,0,0,0x20, 0,0,0
+  };
+  CHECK(!dp_media_decode_webp_lossless(bad_ver, sizeof bad_ver, &f, err, sizeof err), "reject VP8L version != 0");
+
+  static const char *const STILLS[11] = {
+    "crash-bandicoot-purple-dreamport-still.webp",
+    "ghosts-n-goblins-dreamport-still.webp",
+    "sonic-advance-2-dreamport-still.webp",
+    "sonic-advance-3-dreamport-still.webp",
+    "sonic-advance-dreamport-still.webp",
+    "sonic-battle-dreamport-still.webp",
+    "sonic-boost-mode-still.webp",
+    "sonic-rush-boost-still.webp",
+    "sonic-tricks-still.webp",
+    "sonic-widescreen-still.webp",
+    "the-sims-dreamport-still.webp"
+  };
+
+  if (media_dir && media_dir[0]) {
+    char path[2048];
+    for (int i = 0; i < 11; i++) {
+      snprintf(path, sizeof path, "%s/%s", media_dir, STILLS[i]);
+      memset(&f, 0, sizeof f);
+      CHECK(dp_media_load_image_file(path, &f, err, sizeof err), err);
+      CHECK(f.width > 0 && f.height > 0 && f.pixels != NULL, "decoded still valid");
+      uint64_t h = fnv1a64_rgba(f.pixels, (size_t)f.width * (size_t)f.height);
+      printf("WEBP %s %d %d %016" PRIx64 "\n", STILLS[i], f.width, f.height, h);
+      dp_media_frame_free(&f);
+    }
+
+    /* dp_media_load_preview prioritizes WebP stills cleanly when pointed at media_dir. */
+    dp_media_clip clip;
+    CHECK(dp_media_load_preview("sonic-advance", NULL, NULL, media_dir, &clip), "load sonic-advance preview");
+    CHECK(clip.frame_count == 1u && clip.frames[0].width > 0, "preview still loaded");
+    dp_media_clip_free(&clip);
+  }
+}
+
+int main(int argc, char **argv) {
+  const char *media_dir = argc > 1 ? argv[1] : NULL;
+  test_font_styles_and_layout();
+  test_theme_and_ui_primitives();
+  test_webp_rejections_and_preview(media_dir);
+  printf("ui primitives tests passed\n");
+  return 0;
+}

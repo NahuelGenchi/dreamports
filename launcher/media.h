@@ -1,7 +1,8 @@
 /*
- * Pure-C11 in-memory PNG decoder and real capture clip loader for the
- * Dreamports native launcher. Zero SDL3 dependencies; loads ONLY real game
- * captures without generating fake artwork or writing assets to disk.
+ * Pure-C11 in-memory PNG / WebP Lossless (VP8L) decoder and real capture clip
+ * loader for the Dreamports native launcher. Zero SDL3 dependencies; loads
+ * ONLY real game captures without generating fake artwork or writing assets
+ * to disk.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -28,6 +29,8 @@ typedef struct dp_media_frame {
   int height;
 } dp_media_frame;
 
+typedef dp_media_frame dp_media_image;
+
 typedef struct dp_media_clip {
   dp_media_frame frames[DP_MEDIA_MAX_CLIP_FRAMES];
   uint32_t frame_count;
@@ -47,8 +50,29 @@ int dp_media_decode_png(
   size_t err_size
 );
 
+/**
+ * Decodes a Lossless WebP (RIFF WEBPVP8L, RFC 9649) buffer into `out->pixels`
+ * (`R | G<<8 | B<<16 | A<<24`). Rejects lossy VP8 and malformed streams cleanly.
+ * Returns 1 on success.
+ */
+int dp_media_decode_webp_lossless(
+  const uint8_t *data,
+  size_t size,
+  dp_media_frame *out,
+  char *err,
+  size_t err_size
+);
+
 /** Loads and decodes a PNG file from disk into `out` cleanly. */
 int dp_media_load_png_file(
+  const char *path,
+  dp_media_frame *out,
+  char *err,
+  size_t err_size
+);
+
+/** Loads and decodes either a PNG or Lossless WebP (VP8L) image file into `out`. */
+int dp_media_load_image_file(
   const char *path,
   dp_media_frame *out,
   char *err,
@@ -64,12 +88,22 @@ int dp_media_downscale_fit(
 );
 
 /**
- * Searches real capture locations for `game_id` (`<mod_dir>/<game_id>-clip/NNN.png`,
+ * Searches real capture locations for `game_id` (`<media_dir>/<game_id>-dreamport-still.webp`,
+ * `<media_dir>/<game_id>-still.webp`, `<mod_dir>/<game_id>-clip/NNN.png`,
  * `<mod_dir>/<game_id>-clip.png`, `<mod_dir>/<game_id>.png`,
- * `<media_dir>/<game_id>-dreamport-share.png`, and `public/media/<game_id>-dreamport-share.png`).
+ * `<media_dir>/<game_id>-dreamport-share.png`, and `public/media/...`).
  * Returns 1 if one or more real capture frames loaded, 0 when none are present.
  */
 int dp_media_load_clip(
+  const char *game_id,
+  const char *module_path,
+  const char *entries_dir,
+  const char *media_dir,
+  dp_media_clip *out
+);
+
+/** Convenience alias for `dp_media_load_clip` using full preview naming. */
+int dp_media_load_preview(
   const char *game_id,
   const char *module_path,
   const char *entries_dir,
@@ -90,7 +124,7 @@ void dp_media_blit_scaled(
   int corner_radius
 );
 
-/** Releases a decoded PNG frame cleanly. */
+/** Releases a decoded frame cleanly. */
 void dp_media_frame_free(dp_media_frame *frame);
 
 /** Releases all frames inside a capture clip cleanly. */

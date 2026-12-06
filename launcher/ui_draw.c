@@ -1,0 +1,517 @@
+/*
+ * Pure-C11 Dreamports web-matching UI drawing primitives for native-resolution
+ * framebuffers. Zero SDL3 headers.
+ *
+ * SPDX-License-Identifier: MIT
+ */
+
+#include "ui_draw.h"
+#include "font.h"
+#include "systems_icons.h"
+
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+static uint32_t blend_pixel(uint32_t dst, uint32_t fg_r, uint32_t fg_g, uint32_t fg_b, uint32_t fg_a) {
+  if (fg_a == 0u) return dst;
+  if (fg_a == 255u) return 0xFF000000u | (fg_b << 16) | (fg_g << 8) | fg_r;
+  uint32_t inv = 255u - fg_a;
+  uint32_t r = ((fg_r * fg_a) + ((dst & 0xFFu) * inv) + 127u) / 255u;
+  uint32_t g = ((fg_g * fg_a) + (((dst >> 8) & 0xFFu) * inv) + 127u) / 255u;
+  uint32_t b = ((fg_b * fg_a) + (((dst >> 16) & 0xFFu) * inv) + 127u) / 255u;
+  uint32_t a = fg_a + ((((dst >> 24) & 0xFFu) * inv + 127u) / 255u);
+  if (a > 255u) a = 255u;
+  return (a << 24) | (b << 16) | (g << 8) | r;
+}
+
+static void clip_rect(int fb_w, int fb_h, int *x0, int *y0, int *x1, int *y1) {
+  if (*x0 < 0) *x0 = 0;
+  if (*y0 < 0) *y0 = 0;
+  if (*x1 > fb_w) *x1 = fb_w;
+  if (*y1 > fb_h) *y1 = fb_h;
+}
+
+void dp_ui_blend_rect(uint32_t *fb, int fb_w, int fb_h, int x, int y, int w, int h, uint32_t rgba) {
+  if (!fb || fb_w <= 0 || fb_h <= 0 || w <= 0 || h <= 0) return;
+  uint32_t a = (rgba >> 24) & 0xFFu;
+  if (a == 0u) return;
+
+  int x0 = x, y0 = y, x1 = x + w, y1 = y + h;
+  clip_rect(fb_w, fb_h, &x0, &y0, &x1, &y1);
+  if (x0 >= x1 || y0 >= y1) return;
+
+  if (a == 255u) {
+    uint32_t px = rgba;
+    for (int row = y0; row < y1; row++) {
+      uint32_t *d = fb + (size_t)row * (size_t)fb_w;
+      for (int col = x0; col < x1; col++) d[col] = px;
+    }
+    return;
+  }
+
+  uint32_t r = rgba & 0xFFu;
+  uint32_t g = (rgba >> 8) & 0xFFu;
+  uint32_t b = (rgba >> 16) & 0xFFu;
+  for (int row = y0; row < y1; row++) {
+    uint32_t *d = fb + (size_t)row * (size_t)fb_w;
+    for (int col = x0; col < x1; col++) {
+      d[col] = blend_pixel(d[col], r, g, b, a);
+    }
+  }
+}
+
+void dp_ui_fill_rect(uint32_t *fb, int fb_w, int fb_h, int x, int y, int w, int h, uint32_t rgba) {
+  dp_ui_blend_rect(fb, fb_w, fb_h, x, y, w, h, rgba);
+}
+
+void dp_ui_draw_line_h(uint32_t *fb, int fb_w, int fb_h, int x, int y, int len, int thickness, uint32_t rgba) {
+  if (len <= 0 || thickness <= 0) return;
+  dp_ui_blend_rect(fb, fb_w, fb_h, x, y, len, thickness, rgba);
+}
+
+void dp_ui_draw_line_v(uint32_t *fb, int fb_w, int fb_h, int x, int y, int len, int thickness, uint32_t rgba) {
+  if (len <= 0 || thickness <= 0) return;
+  dp_ui_blend_rect(fb, fb_w, fb_h, x, y, thickness, len, rgba);
+}
+
+void dp_ui_draw_dashed_rect(uint32_t *fb, int fb_w, int fb_h, int x, int y, int w, int h, int thickness, int dash, uint32_t rgba) {
+  if (!fb || w <= 0 || h <= 0 || thickness <= 0) return;
+  if (dash <= 0) dash = 6;
+  int step = dash * 2;
+  for (int ox = 0; ox < w; ox += step) {
+    int seg = (ox + dash <= w) ? dash : (w - ox);
+    dp_ui_blend_rect(fb, fb_w, fb_h, x + ox, y, seg, thickness, rgba);
+    dp_ui_blend_rect(fb, fb_w, fb_h, x + ox, y + h - thickness, seg, thickness, rgba);
+  }
+  for (int oy = 0; oy < h; oy += step) {
+    int seg = (oy + dash <= h) ? dash : (h - oy);
+    dp_ui_blend_rect(fb, fb_w, fb_h, x, y + oy, thickness, seg, rgba);
+    dp_ui_blend_rect(fb, fb_w, fb_h, x + w - thickness, y + oy, thickness, seg, rgba);
+  }
+}
+
+void dp_ui_bg_cache_free(dp_ui_bg_cache *cache) {
+  if (!cache) return;
+  free(cache->pixels);
+  cache->pixels = NULL;
+  cache->width = 0;
+  cache->height = 0;
+  cache->valid = 0;
+}
+
+static void render_page_bg(uint32_t *dst, int w, int h, const dp_theme_palette *pal, dp_theme_mode mode) {
+  uint8_t br = 0u, bg = 0u, bb = 0u;
+  uint8_t gr = 0u, gg = 0u, gb = 0u;
+  dp_theme_rgba_to_rgb(pal->page, &br, &bg, &bb);
+  dp_theme_rgba_to_rgb(pal->page_glow, &gr, &gg, &gb);
+
+  /* Match global.css: light 900x560 at 50% 0 to 80%, dark 1200x600 at 50% -10% to 60%. */
+  float cx = (float)w * 0.5f;
+  float cy = (mode == DP_THEME_MODE_DARK) ? (-0.10f * (float)h) : 0.0f;
+  float rx = (mode == DP_THEME_MODE_DARK) ? 1200.0f : 900.0f;
+  float ry = (mode == DP_THEME_MODE_DARK) ? 600.0f : 560.0f;
+  float cutoff = (mode == DP_THEME_MODE_DARK) ? 0.60f : 0.80f;
+
+  float inv_rx2 = 1.0f / (rx * rx);
+  float inv_ry2 = 1.0f / (ry * ry);
+  float inv_cutoff = 1.0f / cutoff;
+  uint32_t base_px = 0xFF000000u | ((uint32_t)bb << 16) | ((uint32_t)bg << 8) | (uint32_t)br;
+
+  for (int y = 0; y < h; y++) {
+    float dy = (float)y - cy;
+    float dy2 = dy * dy * inv_ry2;
+    uint32_t *row = dst + (size_t)y * (size_t)w;
+    if (dy2 >= cutoff * cutoff) {
+      for (int x = 0; x < w; x++) row[x] = base_px;
+      continue;
+    }
+    for (int x = 0; x < w; x++) {
+      float dx = (float)x - cx;
+      float d2 = dx * dx * inv_rx2 + dy2;
+      if (d2 >= cutoff * cutoff) {
+        row[x] = base_px;
+      } else {
+        float t = 1.0f - sqrtf(d2) * inv_cutoff;
+        if (t < 0.0f) t = 0.0f;
+        uint32_t rr = (uint32_t)((float)br + ((float)gr - (float)br) * t + 0.5f);
+        uint32_t rg = (uint32_t)((float)bg + ((float)gg - (float)bg) * t + 0.5f);
+        uint32_t rb = (uint32_t)((float)bb + ((float)gb - (float)bb) * t + 0.5f);
+        row[x] = 0xFF000000u | (rb << 16) | (rg << 8) | rr;
+      }
+    }
+  }
+}
+
+void dp_ui_draw_page_bg(
+  uint32_t *fb,
+  int w,
+  int h,
+  const dp_theme_palette *pal,
+  dp_theme_mode mode,
+  dp_ui_bg_cache *cache
+) {
+  if (!fb || w <= 0 || h <= 0 || !pal) return;
+  size_t n = (size_t)w * (size_t)h;
+  if (cache) {
+    if (!cache->valid || !cache->pixels || cache->width != w || cache->height != h || cache->mode != mode) {
+      uint32_t *buf = (uint32_t *)realloc(cache->pixels, n * sizeof(uint32_t));
+      if (!buf) {
+        render_page_bg(fb, w, h, pal, mode);
+        return;
+      }
+      cache->pixels = buf;
+      cache->width = w;
+      cache->height = h;
+      cache->mode = mode;
+      cache->valid = 1;
+      render_page_bg(cache->pixels, w, h, pal, mode);
+    }
+    memcpy(fb, cache->pixels, n * sizeof(uint32_t));
+    return;
+  }
+  render_page_bg(fb, w, h, pal, mode);
+}
+
+void dp_ui_draw_notched_box(
+  uint32_t *fb,
+  int fb_w,
+  int fb_h,
+  int x,
+  int y,
+  int w,
+  int h,
+  uint32_t fill,
+  uint32_t border,
+  int border_px
+) {
+  if (!fb || w <= 0 || h <= 0) return;
+  dp_ui_blend_rect(fb, fb_w, fb_h, x, y, w, h, fill);
+  if (border_px > 0 && ((border >> 24) & 0xFFu) > 0u) {
+    dp_ui_blend_rect(fb, fb_w, fb_h, x, y - border_px, w, border_px, border);
+    dp_ui_blend_rect(fb, fb_w, fb_h, x, y + h, w, border_px, border);
+    dp_ui_blend_rect(fb, fb_w, fb_h, x - border_px, y, border_px, h, border);
+    dp_ui_blend_rect(fb, fb_w, fb_h, x + w, y, border_px, h, border);
+  }
+}
+
+int dp_ui_draw_keycap(
+  uint32_t *fb,
+  int fb_w,
+  int fb_h,
+  int x,
+  int y,
+  const char *label,
+  const dp_theme_palette *pal,
+  int active
+) {
+  if (!pal) return 0;
+  const char *text = label ? label : "";
+  int tw = dp_font_measure(DP_FONT_SM, text);
+  int w = tw + 8;
+  if (w < 20) w = 20;
+  int h = 18;
+  uint32_t bg = active ? pal->act : pal->chip;
+  uint32_t fg = active ? pal->on_act : pal->on_chip;
+
+  /* Outer border occupies [x-2, x+w+2), so place inner box at x+2, y+2. */
+  dp_ui_draw_notched_box(fb, fb_w, fb_h, x + 2, y + 2, w, h, bg, bg, 2);
+  int lh = dp_font_line_height(DP_FONT_SM);
+  int tx = x + 2 + (w - tw) / 2;
+  int ty = y + 2 + (h - lh) / 2;
+  dp_font_draw(fb, fb_w, fb_h, tx, ty, DP_FONT_SM, fg, text);
+  return w + 4;
+}
+
+void dp_ui_draw_switch(
+  uint32_t *fb,
+  int fb_w,
+  int fb_h,
+  int x,
+  int y,
+  int on,
+  const dp_theme_palette *pal
+) {
+  if (!fb || !pal) return;
+  uint32_t track = on ? pal->sky : pal->line;
+  uint32_t knob = on ? 0xFF38170Au : pal->faint;
+  dp_ui_draw_notched_box(fb, fb_w, fb_h, x + 2, y + 2, 32, 16, track, track, 2);
+  int kx = on ? (x + 2 + 18) : (x + 2 + 2);
+  int ky = y + 2 + 2;
+  dp_ui_blend_rect(fb, fb_w, fb_h, kx, ky, 12, 12, knob);
+}
+
+void dp_ui_draw_seg(
+  uint32_t *fb,
+  int fb_w,
+  int fb_h,
+  int x,
+  int y,
+  int w,
+  int h,
+  const char *const *labels,
+  int count,
+  int active_idx,
+  const dp_theme_palette *pal
+) {
+  if (!fb || !pal || count <= 0 || w <= 0 || h <= 0) return;
+  int ix = x + 2;
+  int iy = y + 2;
+  dp_ui_draw_notched_box(fb, fb_w, fb_h, ix, iy, w, h, pal->paper, pal->line, 2);
+
+  int lh = dp_font_line_height(DP_FONT_MD);
+  for (int i = 0; i < count; i++) {
+    int x0 = ix + (i * w) / count;
+    int x1 = ix + ((i + 1) * w) / count;
+    int sx = (i > 0) ? (x0 + 2) : x0;
+    int sw = x1 - sx;
+    if (i > 0) {
+      dp_ui_draw_line_v(fb, fb_w, fb_h, x0, iy, h, 2, pal->line);
+    }
+    int is_act = (i == active_idx);
+    if (is_act && sw > 0) {
+      dp_ui_blend_rect(fb, fb_w, fb_h, sx, iy, sw, h, pal->sky);
+    }
+    if (labels && labels[i]) {
+      const char *lbl = labels[i];
+      int tw = dp_font_measure(DP_FONT_MD, lbl);
+      int tx = sx + (sw - tw) / 2;
+      int ty = iy + (h - lh) / 2;
+      uint32_t fg = is_act ? 0xFF38170Au : pal->dim;
+      if (tw <= sw - 4) {
+        dp_font_draw(fb, fb_w, fb_h, tx, ty, DP_FONT_MD, fg, lbl);
+      } else {
+        dp_font_draw_clipped(fb, fb_w, fb_h, sx + 2, ty, sw - 4, DP_FONT_MD, fg, lbl);
+      }
+    }
+  }
+}
+
+typedef struct pixel_rect {
+  uint8_t x, y, w, h;
+} pixel_rect;
+
+typedef struct pixel_icon_def {
+  uint8_t w, h;
+  uint8_t count;
+  uint8_t neg_count;
+  const pixel_rect *rects;
+  const pixel_rect *neg;
+} pixel_icon_def;
+
+static const pixel_rect ICON_BACK_R[] = {
+  {3,1,1,1}, {2,2,2,1}, {1,3,8,1}, {0,4,9,1}, {1,5,8,1}, {2,6,2,1}, {3,7,1,1}
+};
+static const pixel_rect ICON_SETTINGS_R[] = {
+  {0,1,9,1}, {5,0,2,3}, {0,4,9,1}, {1,3,2,3}, {0,7,9,1}, {4,6,2,3}
+};
+static const pixel_rect ICON_INFO_R[] = {
+  {2,0,5,1}, {1,1,1,1}, {7,1,1,1}, {0,2,1,5}, {8,2,1,5},
+  {1,7,1,1}, {7,7,1,1}, {2,8,5,1}, {4,2,1,1}, {4,4,1,3}
+};
+static const pixel_rect ICON_PROFILE_R[] = {
+  {3,0,3,4}, {1,5,7,1}, {0,6,9,3}
+};
+static const pixel_rect ICON_SEARCH_R[] = {
+  {1,0,4,1}, {0,1,1,4}, {5,1,1,4}, {1,5,4,1}, {5,5,2,2}, {7,7,2,2}
+};
+static const pixel_rect ICON_CLOSE_R[] = {
+  {0,0,1,1}, {6,0,1,1}, {1,1,1,1}, {5,1,1,1}, {2,2,1,1}, {4,2,1,1},
+  {3,3,1,1},
+  {2,4,1,1}, {4,4,1,1}, {1,5,1,1}, {5,5,1,1}, {0,6,1,1}, {6,6,1,1}
+};
+static const pixel_rect ICON_SOUND_ON_R[] = {
+  {0,3,2,3}, {2,2,1,5}, {3,1,1,7}, {4,0,1,9}, {6,3,1,3}, {8,1,1,7}
+};
+static const pixel_rect ICON_SOUND_OFF_R[] = {
+  {0,3,2,3}, {2,2,1,5}, {3,1,1,7}, {4,0,1,9},
+  {6,2,1,1}, {10,2,1,1}, {7,3,1,1}, {9,3,1,1}, {8,4,1,1},
+  {7,5,1,1}, {9,5,1,1}, {6,6,1,1}, {10,6,1,1}
+};
+static const pixel_rect ICON_PAD_R[] = {
+  {2,0,9,1}, {1,1,11,1}, {0,2,13,4}, {0,6,4,1}, {9,6,4,1}, {0,7,3,1}, {10,7,3,1}
+};
+static const pixel_rect ICON_PAD_NEG[] = {
+  {3,2,1,1}, {2,3,3,1}, {3,4,1,1}, {9,2,1,1}, {10,4,1,1}
+};
+static const pixel_rect ICON_LOCK_R[] = {
+  {2,0,4,1}, {1,1,1,2}, {6,1,1,2}, {0,3,8,1}, {0,4,3,2}, {5,4,3,2}, {0,6,8,1}
+};
+
+static const pixel_icon_def PIXEL_ICONS[DP_ICON_COUNT] = {
+  /* BACK      */ {  9, 9, 7, 0, ICON_BACK_R, NULL },
+  /* SETTINGS  */ {  9, 9, 6, 0, ICON_SETTINGS_R, NULL },
+  /* INFO      */ {  9, 9, 10, 0, ICON_INFO_R, NULL },
+  /* PROFILE   */ {  9, 9, 3, 0, ICON_PROFILE_R, NULL },
+  /* SEARCH    */ {  9, 9, 6, 0, ICON_SEARCH_R, NULL },
+  /* CLOSE     */ {  7, 7, 13, 0, ICON_CLOSE_R, NULL },
+  /* SOUND_ON  */ { 11, 9, 6, 0, ICON_SOUND_ON_R, NULL },
+  /* SOUND_OFF */ { 11, 9, 13, 0, ICON_SOUND_OFF_R, NULL },
+  /* PAD       */ { 13, 8, 7, 5, ICON_PAD_R, ICON_PAD_NEG },
+  /* LOCK      */ {  8, 7, 7, 0, ICON_LOCK_R, NULL }
+};
+
+void dp_ui_pixel_icon_size(dp_ui_icon_id icon, int *out_w, int *out_h) {
+  int idx = (int)icon;
+  if (idx < 0 || idx >= (int)DP_ICON_COUNT) {
+    if (out_w) *out_w = 0;
+    if (out_h) *out_h = 0;
+    return;
+  }
+  if (out_w) *out_w = PIXEL_ICONS[idx].w;
+  if (out_h) *out_h = PIXEL_ICONS[idx].h;
+}
+
+void dp_ui_draw_pixel_icon(
+  uint32_t *fb,
+  int fb_w,
+  int fb_h,
+  int x,
+  int y,
+  int scale,
+  dp_ui_icon_id icon,
+  uint32_t rgba
+) {
+  int idx = (int)icon;
+  if (!fb || scale <= 0 || idx < 0 || idx >= (int)DP_ICON_COUNT) return;
+  const pixel_icon_def *def = &PIXEL_ICONS[idx];
+  uint32_t a = (rgba >> 24) & 0xFFu;
+  if (a == 0u) return;
+  uint32_t fg_r = rgba & 0xFFu;
+  uint32_t fg_g = (rgba >> 8) & 0xFFu;
+  uint32_t fg_b = (rgba >> 16) & 0xFFu;
+
+  /* Draw on tiny 16x16 bitmap mask so overlapping rects & holes blend exactly once. */
+  uint8_t mask[16][16];
+  memset(mask, 0, sizeof mask);
+  for (uint8_t i = 0u; i < def->count; i++) {
+    const pixel_rect *r = &def->rects[i];
+    for (int py = r->y; py < (int)r->y + (int)r->h && py < 16; py++) {
+      for (int px = r->x; px < (int)r->x + (int)r->w && px < 16; px++) {
+        mask[py][px] = 1u;
+      }
+    }
+  }
+  for (uint8_t i = 0u; i < def->neg_count; i++) {
+    const pixel_rect *r = &def->neg[i];
+    for (int py = r->y; py < (int)r->y + (int)r->h && py < 16; py++) {
+      for (int px = r->x; px < (int)r->x + (int)r->w && px < 16; px++) {
+        mask[py][px] = 0u;
+      }
+    }
+  }
+
+  for (int gy = 0; gy < (int)def->h; gy++) {
+    for (int gx = 0; gx < (int)def->w; gx++) {
+      if (!mask[gy][gx]) continue;
+      int rx0 = x + gx * scale;
+      int ry0 = y + gy * scale;
+      dp_ui_blend_rect(fb, fb_w, fb_h, rx0, ry0, scale, scale,
+                       (a << 24) | (fg_b << 16) | (fg_g << 8) | fg_r);
+    }
+  }
+}
+
+static const dp_system_icon_entry *find_system_icon(const char *console_id) {
+  if (!console_id || !console_id[0]) return NULL;
+  for (size_t i = 0u; i < DP_SYSTEM_ICON_COUNT; i++) {
+    if (strcmp(dp_system_icons[i].id, console_id) == 0) return &dp_system_icons[i];
+  }
+  return NULL;
+}
+
+int dp_ui_has_system_icon(const char *console_id) {
+  return find_system_icon(console_id) != NULL;
+}
+
+int dp_ui_draw_system_icon(
+  uint32_t *fb,
+  int fb_w,
+  int fb_h,
+  int x,
+  int y,
+  int size,
+  const char *console_id,
+  const dp_theme_palette *pal
+) {
+  const dp_system_icon_entry *entry = find_system_icon(console_id);
+  if (!entry) return 0;
+  if (!fb || !pal || size <= 0 || fb_w <= 0 || fb_h <= 0) return 1;
+
+  int sw = (int)entry->width;
+  int sh = (int)entry->height;
+  size_t total = (size_t)sw * (size_t)sh;
+  uint8_t *alpha = (uint8_t *)malloc(total);
+  if (!alpha) return 0;
+
+  /* Decode RLE alpha mask cleanly. */
+  const uint8_t *src = dp_system_icons_rle + entry->rle_off;
+  size_t rle_pos = 0u;
+  size_t dst_pos = 0u;
+  while (rle_pos + 1u < entry->rle_len && dst_pos < total) {
+    uint8_t cnt = src[rle_pos++];
+    uint8_t val = src[rle_pos++];
+    size_t n = (size_t)cnt;
+    if (dst_pos + n > total) n = total - dst_pos;
+    memset(alpha + dst_pos, val, n);
+    dst_pos += n;
+  }
+  if (dst_pos < total) memset(alpha + dst_pos, 0, total - dst_pos);
+
+  uint8_t r1, g1, b1, r2, g2, b2, r3, g3, b3;
+  dp_theme_rgba_to_rgb(pal->mk_b1, &r1, &g1, &b1);
+  dp_theme_rgba_to_rgb(pal->mk_b2, &r2, &g2, &b2);
+  dp_theme_rgba_to_rgb(pal->mk_b3, &r3, &g3, &b3);
+
+  int x0 = x < 0 ? 0 : x;
+  int y0 = y < 0 ? 0 : y;
+  int x1 = x + size > fb_w ? fb_w : x + size;
+  int y1 = y + size > fb_h ? fb_h : y + size;
+
+  for (int dy = y0; dy < y1; dy++) {
+    int ry = dy - y;
+    int sy0 = (int)(((int64_t)ry * sh) / size);
+    int sy1 = (int)(((int64_t)(ry + 1) * sh) / size);
+    if (sy1 <= sy0) sy1 = sy0 + 1;
+    if (sy1 > sh) sy1 = sh;
+    uint32_t *drow = fb + (size_t)dy * (size_t)fb_w;
+
+    for (int dx = x0; dx < x1; dx++) {
+      int rx = dx - x;
+      int sx0 = (int)(((int64_t)rx * sw) / size);
+      int sx1 = (int)(((int64_t)(rx + 1) * sw) / size);
+      if (sx1 <= sx0) sx1 = sx0 + 1;
+      if (sx1 > sw) sx1 = sw;
+
+      uint32_t sum_a = 0u, cnt = 0u;
+      for (int yy = sy0; yy < sy1; yy++) {
+        const uint8_t *arow = alpha + (size_t)yy * (size_t)sw;
+        for (int xx = sx0; xx < sx1; xx++) {
+          sum_a += (uint32_t)arow[xx];
+          cnt++;
+        }
+      }
+      uint32_t a = cnt > 0u ? (sum_a / cnt) : 0u;
+      if (a == 0u) continue;
+
+      /* CSS: linear-gradient(to bottom right, mk-b1 0%, mk-b2 55%, mk-b3 100%). */
+      float t = (float)(rx + ry) / (float)(2 * size > 0 ? 2 * size : 1);
+      uint32_t gr = 0u, gg = 0u, gb = 0u;
+      if (t <= 0.55f) {
+        float u = t / 0.55f;
+        gr = (uint32_t)((float)r1 + ((float)r2 - (float)r1) * u + 0.5f);
+        gg = (uint32_t)((float)g1 + ((float)g2 - (float)g1) * u + 0.5f);
+        gb = (uint32_t)((float)b1 + ((float)b2 - (float)b1) * u + 0.5f);
+      } else {
+        float u = (t - 0.55f) / 0.45f;
+        gr = (uint32_t)((float)r2 + ((float)r3 - (float)r2) * u + 0.5f);
+        gg = (uint32_t)((float)g2 + ((float)g3 - (float)g2) * u + 0.5f);
+        gb = (uint32_t)((float)b2 + ((float)b3 - (float)b2) * u + 0.5f);
+      }
+      drow[dx] = blend_pixel(drow[dx], gr, gg, gb, a);
+    }
+  }
+
+  free(alpha);
+  return 1;
+}

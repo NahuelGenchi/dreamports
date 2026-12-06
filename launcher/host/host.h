@@ -48,6 +48,7 @@ typedef struct dp_host_config {
   int touch_controls_active;
   int headless_win_w;
   int headless_win_h;
+  int native_ui;
 } dp_host_config;
 
 /** Input and window state produced once per frame by dp_host_poll(). */
@@ -126,6 +127,12 @@ int dp_host_set_overlay(dp_host *host, const dp_frame *overlay, int margin_x, in
 
 /** Returns the latest OS system theme reported by the host backend. */
 dp_system_theme dp_host_system_theme(const dp_host *host);
+
+/** Returns the current host window pixel dimensions (`out_w`, `out_h`). */
+void dp_host_window_size(const dp_host *host, int *out_w, int *out_h);
+
+/** Enables (`1`) or disables (`0`) native 1:1 window-resolution UI presentation. */
+void dp_host_set_native_ui(dp_host *host, int enabled);
 
 /** Updates the background/letterbox clear color used by dp_host_present(). */
 void dp_host_set_clear_color(dp_host *host, uint32_t rgba);
