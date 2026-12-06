@@ -396,7 +396,8 @@ function packageMacOS(outDir, { icons, workDir, log = console.log } = {}) {
     }
   }
   const otoolAfter = runTool('otool', ['-L', exePath], 'Verifying clean macOS dylib references');
-  if (otoolAfter.stdout.includes('.dreamports/sdl3') || otoolAfter.stdout.includes('/Users/')) {
+  const otoolDeps = otoolAfter.stdout.split(/\r?\n/).slice(1).join('\n');
+  if (otoolDeps.includes('.dreamports/sdl3') || otoolDeps.includes('/Users/') || otoolDeps.includes('/opt/homebrew')) {
     throw new Error(`macOS executable still references build-host SDL3 path:\n${otoolAfter.stdout}`);
   }
 
