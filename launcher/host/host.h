@@ -128,6 +128,9 @@ int dp_host_set_overlay(dp_host *host, const dp_frame *overlay, int margin_x, in
 /** Returns the latest OS system theme reported by the host backend. */
 dp_system_theme dp_host_system_theme(const dp_host *host);
 
+/** Returns 1 if a controller is currently connected to the host, 0 otherwise. */
+int dp_host_gamepad_connected(const dp_host *host);
+
 /** Returns the current host window pixel dimensions (`out_w`, `out_h`). */
 void dp_host_window_size(const dp_host *host, int *out_w, int *out_h);
 

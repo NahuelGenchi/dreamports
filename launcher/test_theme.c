@@ -135,21 +135,28 @@ static void test_ui_screens_render_and_toggle(void) {
   dp_catalog_ui_init(cat_ui, &cat);
 
   dp_frame f_light, f_dark;
+  uint8_t r = 0u, g = 0u, b = 0u;
   dp_catalog_ui_set_theme(cat_ui, DP_THEME_LIGHT, DP_THEME_MODE_LIGHT);
   dp_catalog_ui_render(cat_ui, &cat, &f_light);
-  CHECK(f_light.pixels[0] == light->page, "catalog light background");
-  uint32_t first_sum = f_light.pixels[470 + 20 * DP_CATALOG_WIDTH];
+  dp_theme_rgba_to_rgb(f_light.pixels[0], &r, &g, &b);
+  CHECK(r >= 220u && g >= 235u && b == 255u, "catalog light radial glow background");
+  uint32_t first_sum = f_light.pixels[595 + 23 * DP_CATALOG_WIDTH];
 
   dp_catalog_ui_set_theme(cat_ui, DP_THEME_DARK, DP_THEME_MODE_DARK);
   dp_catalog_ui_render(cat_ui, &cat, &f_dark);
-  CHECK(f_dark.pixels[0] == dark->page, "catalog dark background");
-  CHECK(f_dark.pixels[470 + 20 * DP_CATALOG_WIDTH] != first_sum, "catalog theme pill recolored");
+  dp_theme_rgba_to_rgb(f_dark.pixels[0], &r, &g, &b);
+  CHECK(r < 35u && g < 65u && b < 140u, "catalog dark radial glow background");
+  CHECK(f_dark.pixels[(DP_CATALOG_HEIGHT - 1) * DP_CATALOG_WIDTH] == dark->page, "catalog dark corner fades to page");
+  CHECK(f_dark.pixels[595 + 23 * DP_CATALOG_WIDTH] != first_sum, "catalog top-right sound pill recolored");
 
   int gidx = -1;
   CHECK(dp_catalog_ui_step_input(cat_ui, &cat, NULL, DP_UI_THEME, -1, -1, 0, &gidx) == DP_CATALOG_ACT_THEME,
         "catalog DP_UI_THEME returns theme action");
-  CHECK(dp_catalog_ui_step_input(cat_ui, &cat, NULL, 0u, 480, 24, 1, &gidx) == DP_CATALOG_ACT_THEME,
-        "catalog click on Theme pill triggers theme action");
+  CHECK(dp_catalog_ui_step_input(cat_ui, &cat, NULL, 0u, 595, 23, 1, &gidx) == DP_CATALOG_ACT_TOGGLE_SOUND,
+        "catalog click on top-right sound button toggles menu sounds");
+  CHECK(dp_catalog_ui_step_input(cat_ui, &cat, NULL, 0u, 44, 376, 1, &gidx) == DP_CATALOG_ACT_SETTINGS,
+        "catalog click on bottom-left settings button opens settings");
+  dp_catalog_ui_free(cat_ui);
   free(cat_ui);
   dp_catalog_free(&cat);
 

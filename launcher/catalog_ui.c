@@ -1,278 +1,61 @@
 /*
- * Interactive pixel-font Game Catalog screen for the Dreamports native launcher
- * (horizontal card row, glow halo, corner cursor, real capture stills/clips,
- * console filters, live search, nameplate, and Game Inspect Card).
- * Renders directly to 640x400 RGBA pixels with zero SDL3 dependencies.
+ * Native-resolution Game Catalog screen matching dreamports.net
+ * (drifting pixel-art labels background, 3-column 56px carousel top bar,
+ * two-level Systems -> Games stage row, radial game glow, 2px notched frames,
+ * Monocraft typography, WebP stills, corner cursor brackets, auto-width
+ * nameplate, and quiet bottom corner buttons). Zero SDL3 headers.
  *
  * SPDX-License-Identifier: MIT
  */
 
 #include "catalog_ui.h"
+#include "font.h"
 
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#define ROW_CARD_W 196
-#define ROW_CARD_H 130
-#define ROW_CARD_GAP 26
-#define ROW_CARD_STEP (ROW_CARD_W + ROW_CARD_GAP)
-#define VISIBLE_EXTRAS 3
+#define VISIBLE_EXTRAS 4
 #define MAX_FILTER_CONSOLES 16
+#define DP_NAVY_INK 0xFF38170Au /* #0a1738 in RGBA32 */
 
-/* Standard 5x7 column-encoded bitmap font for printable ASCII (32..126). */
-static const uint8_t FONT5X7[95][5] = {
-  {0x00,0x00,0x00,0x00,0x00}, {0x00,0x00,0x5F,0x00,0x00}, {0x00,0x07,0x00,0x07,0x00}, {0x14,0x7F,0x14,0x7F,0x14},
-  {0x24,0x2A,0x7F,0x2A,0x12}, {0x23,0x13,0x08,0x64,0x62}, {0x36,0x49,0x55,0x22,0x50}, {0x00,0x05,0x03,0x00,0x00},
-  {0x00,0x1C,0x22,0x41,0x00}, {0x00,0x41,0x22,0x1C,0x00}, {0x08,0x2A,0x1C,0x2A,0x08}, {0x08,0x08,0x3E,0x08,0x08},
-  {0x00,0x50,0x30,0x00,0x00}, {0x08,0x08,0x08,0x08,0x08}, {0x00,0x60,0x60,0x00,0x00}, {0x20,0x10,0x08,0x04,0x02},
-  {0x3E,0x51,0x49,0x45,0x3E}, {0x00,0x42,0x7F,0x40,0x00}, {0x42,0x61,0x51,0x49,0x46}, {0x21,0x41,0x45,0x4B,0x31},
-  {0x18,0x14,0x12,0x7F,0x10}, {0x27,0x45,0x45,0x45,0x39}, {0x3C,0x4A,0x49,0x49,0x30}, {0x01,0x71,0x09,0x05,0x03},
-  {0x36,0x49,0x49,0x49,0x36}, {0x06,0x49,0x49,0x29,0x1E}, {0x00,0x36,0x36,0x00,0x00}, {0x00,0x56,0x36,0x00,0x00},
-  {0x00,0x08,0x14,0x22,0x41}, {0x14,0x14,0x14,0x14,0x14}, {0x41,0x22,0x14,0x08,0x00}, {0x02,0x01,0x51,0x09,0x06},
-  {0x32,0x49,0x79,0x41,0x3E}, {0x7E,0x11,0x11,0x11,0x7E}, {0x7F,0x49,0x49,0x49,0x36}, {0x3E,0x41,0x41,0x41,0x22},
-  {0x7F,0x41,0x41,0x22,0x1C}, {0x7F,0x49,0x49,0x49,0x41}, {0x7F,0x09,0x09,0x01,0x01}, {0x3E,0x41,0x41,0x51,0x32},
-  {0x7F,0x08,0x08,0x08,0x7F}, {0x00,0x41,0x7F,0x41,0x00}, {0x20,0x40,0x41,0x3F,0x01}, {0x7F,0x08,0x14,0x22,0x41},
-  {0x7F,0x40,0x40,0x40,0x40}, {0x7F,0x02,0x04,0x02,0x7F}, {0x7F,0x04,0x08,0x10,0x7F}, {0x3E,0x41,0x41,0x41,0x3E},
-  {0x7F,0x09,0x09,0x09,0x06}, {0x3E,0x41,0x51,0x21,0x5E}, {0x7F,0x09,0x19,0x29,0x46}, {0x46,0x49,0x49,0x49,0x31},
-  {0x01,0x01,0x7F,0x01,0x01}, {0x3F,0x40,0x40,0x40,0x3F}, {0x1F,0x20,0x40,0x20,0x1F}, {0x7F,0x20,0x18,0x20,0x7F},
-  {0x63,0x14,0x08,0x14,0x63}, {0x03,0x04,0x78,0x04,0x03}, {0x61,0x51,0x49,0x45,0x43}, {0x00,0x00,0x7F,0x41,0x41},
-  {0x02,0x04,0x08,0x10,0x20}, {0x41,0x41,0x7F,0x00,0x00}, {0x04,0x02,0x01,0x02,0x04}, {0x40,0x40,0x40,0x40,0x40},
-  {0x00,0x01,0x02,0x04,0x00}, {0x20,0x54,0x54,0x54,0x78}, {0x7F,0x48,0x44,0x44,0x38}, {0x38,0x44,0x44,0x44,0x20},
-  {0x38,0x44,0x44,0x48,0x7F}, {0x38,0x54,0x54,0x54,0x18}, {0x08,0x7E,0x09,0x01,0x02}, {0x08,0x14,0x54,0x54,0x3C},
-  {0x7F,0x08,0x04,0x04,0x78}, {0x00,0x44,0x7D,0x40,0x00}, {0x20,0x40,0x44,0x3D,0x00}, {0x00,0x7F,0x10,0x28,0x44},
-  {0x00,0x41,0x7F,0x40,0x00}, {0x7C,0x04,0x18,0x04,0x78}, {0x7C,0x08,0x04,0x04,0x78}, {0x38,0x44,0x44,0x44,0x38},
-  {0x7C,0x14,0x14,0x14,0x08}, {0x08,0x14,0x14,0x18,0x7C}, {0x7C,0x08,0x04,0x04,0x08}, {0x48,0x54,0x54,0x54,0x20},
-  {0x04,0x3F,0x44,0x40,0x20}, {0x3C,0x40,0x40,0x20,0x7C}, {0x1C,0x20,0x40,0x20,0x1C}, {0x3C,0x40,0x30,0x40,0x3C},
-  {0x44,0x28,0x10,0x28,0x44}, {0x0C,0x50,0x50,0x50,0x3C}, {0x44,0x64,0x54,0x4C,0x44}, {0x00,0x08,0x36,0x41,0x00},
-  {0x00,0x00,0x7F,0x00,0x00}, {0x00,0x41,0x36,0x08,0x00}, {0x08,0x08,0x2A,0x1C,0x08}
-};
+typedef struct console_entry {
+  char id[24];
+  char name[64];
+  int count;
+  int first_game_idx;
+} console_entry;
 
-static uint32_t blend_rgba(uint32_t bg, uint32_t fg, uint8_t a) {
-  if (a == 0u) return bg;
-  if (a == 255u) return fg;
-  uint32_t inv = 255u - (uint32_t)a;
-  uint32_t r = (((fg & 0xFFu) * a) + ((bg & 0xFFu) * inv)) / 255u;
-  uint32_t g = ((((fg >> 8) & 0xFFu) * a) + (((bg >> 8) & 0xFFu) * inv)) / 255u;
-  uint32_t b = ((((fg >> 16) & 0xFFu) * a) + (((bg >> 16) & 0xFFu) * inv)) / 255u;
-  return 0xFF000000u | (b << 16) | (g << 8) | r;
-}
+typedef struct catalog_layout {
+  int w, h;
+  int top_h, bot_h;
+  int card_w, card_h, bz, rise, cg, ca, card_step;
+  int row_y, center_x;
 
-static void fill_rect(uint32_t *px, int x, int y, int w, int h, uint32_t col) {
-  int x0 = x < 0 ? 0 : x;
-  int y0 = y < 0 ? 0 : y;
-  int x1 = x + w > DP_CATALOG_WIDTH ? DP_CATALOG_WIDTH : x + w;
-  int y1 = y + h > DP_CATALOG_HEIGHT ? DP_CATALOG_HEIGHT : y + h;
-  for (int yy = y0; yy < y1; yy++) {
-    uint32_t *row = px + yy * DP_CATALOG_WIDTH;
-    for (int xx = x0; xx < x1; xx++) row[xx] = col;
-  }
-}
+  int btn_l_x, btn_l_y, btn_l_w, btn_l_h;
+  int btn_r_x, btn_r_y, btn_r_w, btn_r_h;
+  int tab0_x, tab0_y, tab0_w, tab0_h;
+  int tab1_x, tab1_y, tab1_w, tab1_h;
+  int tabs_x, tabs_y, tabs_w, tabs_h, tabs_step;
 
-static void stroke_rect(uint32_t *px, int x, int y, int w, int h, int thick, uint32_t col) {
-  fill_rect(px, x, y, w, thick, col);
-  fill_rect(px, x, y + h - thick, w, thick, col);
-  fill_rect(px, x, y, thick, h, col);
-  fill_rect(px, x + w - thick, y, thick, h, col);
-}
+  int search_x, search_y, search_w, search_h;
+  int search_end_x, search_end_y, search_end_w, search_end_h;
+  int btn_sound_x, btn_sound_y, btn_sound_w, btn_sound_h;
 
-static void draw_glow_halo(
-  dp_catalog_ui *ui,
-  uint32_t *px,
-  int cx,
-  int cy,
-  int rx,
-  int ry,
-  uint32_t glow_col,
-  int max_alpha
-) {
-  if (rx <= 0 || ry <= 0 || max_alpha <= 0) return;
-  int gw = rx * 2 + 1;
-  int gh = ry * 2 + 1;
-  int x0 = cx - rx; if (x0 < 0) x0 = 0;
-  int y0 = cy - ry; if (y0 < 0) y0 = 0;
-  int x1 = cx + rx; if (x1 >= DP_CATALOG_WIDTH) x1 = DP_CATALOG_WIDTH - 1;
-  int y1 = cy + ry; if (y1 >= DP_CATALOG_HEIGHT) y1 = DP_CATALOG_HEIGHT - 1;
+  int np_x, np_y, np_w, np_h;
+  int corner_y, corner_h;
+  int btn_back_x, btn_back_w, show_back;
+  int btn_set_x, btn_set_w;
+  int btn_get_x, btn_get_w;
+  int btn_troph_x, btn_troph_w, show_troph;
+  int btn_find_x, btn_find_w;
 
-  if (ui && gw <= DP_CATALOG_GLOW_MAX_W && gh <= DP_CATALOG_GLOW_MAX_H) {
-    dp_catalog_glow_slot *slot = NULL;
-    for (int i = 0; i < DP_CATALOG_GLOW_SLOTS; i++) {
-      if (ui->glow_cache[i].rx == rx &&
-          ui->glow_cache[i].ry == ry &&
-          ui->glow_cache[i].max_alpha == max_alpha) {
-        slot = &ui->glow_cache[i];
-        break;
-      }
-    }
-    if (!slot) {
-      static int next_slot = 0;
-      slot = &ui->glow_cache[next_slot % DP_CATALOG_GLOW_SLOTS];
-      next_slot = (next_slot + 1) % DP_CATALOG_GLOW_SLOTS;
-      slot->rx = rx;
-      slot->ry = ry;
-      slot->max_alpha = max_alpha;
-      for (int oy = -ry; oy <= ry; oy++) {
-        float dy = (float)oy / (float)ry;
-        uint8_t *arow = slot->alpha + (size_t)(oy + ry) * (size_t)gw;
-        for (int ox = -rx; ox <= rx; ox++) {
-          float dx = (float)ox / (float)rx;
-          float d2 = dx * dx + dy * dy;
-          if (d2 >= 1.0f) {
-            arow[ox + rx] = 0u;
-          } else {
-            float w = 1.0f - d2;
-            int a = (int)(w * w * (float)max_alpha);
-            arow[ox + rx] = a > 0 ? (uint8_t)a : 0u;
-          }
-        }
-      }
-    }
-    for (int y = y0; y <= y1; y++) {
-      const uint8_t *arow = slot->alpha + (size_t)(y - (cy - ry)) * (size_t)gw;
-      uint32_t *row = px + (size_t)y * DP_CATALOG_WIDTH;
-      for (int x = x0; x <= x1; x++) {
-        uint8_t a = arow[x - (cx - rx)];
-        if (a > 0u) row[x] = blend_rgba(row[x], glow_col, a);
-      }
-    }
-    return;
-  }
-
-  for (int y = y0; y <= y1; y++) {
-    float dy = (float)(y - cy) / (float)ry;
-    uint32_t *row = px + (size_t)y * DP_CATALOG_WIDTH;
-    for (int x = x0; x <= x1; x++) {
-      float dx = (float)(x - cx) / (float)rx;
-      float d2 = dx * dx + dy * dy;
-      if (d2 >= 1.0f) continue;
-      float w = 1.0f - d2;
-      int a = (int)(w * w * (float)max_alpha);
-      if (a > 0) row[x] = blend_rgba(row[x], glow_col, (uint8_t)a);
-    }
-  }
-}
-
-static void blit_cached_preview(
-  dp_catalog_ui *ui,
-  uint32_t *dst,
-  int dx,
-  int dy,
-  int dw,
-  int dh,
-  const dp_media_frame *src,
-  int corner_radius
-) {
-  if (!dst || !src || !src->pixels || src->width <= 0 || src->height <= 0 || dw <= 0 || dh <= 0) return;
-  if (!ui || dw > DP_CATALOG_THUMB_MAX_W || dh > DP_CATALOG_THUMB_MAX_H) {
-    dp_media_blit_scaled(dst, DP_CATALOG_WIDTH, DP_CATALOG_HEIGHT, dx, dy, dw, dh, src, corner_radius);
-    return;
-  }
-
-  ui->cache_tick++;
-  dp_catalog_thumb_slot *slot = NULL;
-  dp_catalog_thumb_slot *lru = &ui->thumb_cache[0];
-  for (int i = 0; i < DP_CATALOG_THUMB_SLOTS; i++) {
-    dp_catalog_thumb_slot *cand = &ui->thumb_cache[i];
-    if (cand->src_pixels == src->pixels &&
-        cand->src_w == src->width &&
-        cand->src_h == src->height &&
-        cand->dst_w == dw &&
-        cand->dst_h == dh &&
-        cand->corner_radius == corner_radius) {
-      slot = cand;
-      break;
-    }
-    if (cand->last_used < lru->last_used) lru = cand;
-  }
-
-  if (!slot) {
-    slot = lru;
-    slot->src_pixels = src->pixels;
-    slot->src_w = src->width;
-    slot->src_h = src->height;
-    slot->dst_w = dw;
-    slot->dst_h = dh;
-    slot->corner_radius = corner_radius;
-    for (int ry = 0; ry < dh; ry++) {
-      int sy = (ry * src->height) / dh;
-      if (sy >= src->height) sy = src->height - 1;
-      const uint32_t *srow = src->pixels + (size_t)sy * (size_t)src->width;
-      uint32_t *trow = slot->pixels + (size_t)ry * (size_t)dw;
-      int cy = (corner_radius > 0)
-        ? (ry < corner_radius ? (corner_radius - 1 - ry)
-           : (ry >= dh - corner_radius ? (ry - (dh - corner_radius)) : -1))
-        : -1;
-      for (int rx = 0; rx < dw; rx++) {
-        if (corner_radius > 0 && cy >= 0) {
-          int cx = rx < corner_radius ? (corner_radius - 1 - rx)
-            : (rx >= dw - corner_radius ? (rx - (dw - corner_radius)) : -1);
-          if (cx >= 0 && cx * cx + cy * cy > corner_radius * corner_radius) {
-            trow[rx] = 0u;
-            continue;
-          }
-        }
-        int sx = (rx * src->width) / dw;
-        if (sx >= src->width) sx = src->width - 1;
-        trow[rx] = srow[sx];
-      }
-    }
-  }
-  slot->last_used = ui->cache_tick;
-
-  int x0 = dx < 0 ? 0 : dx;
-  int y0 = dy < 0 ? 0 : dy;
-  int x1 = dx + dw > DP_CATALOG_WIDTH ? DP_CATALOG_WIDTH : dx + dw;
-  int y1 = dy + dh > DP_CATALOG_HEIGHT ? DP_CATALOG_HEIGHT : dy + dh;
-  for (int y = y0; y < y1; y++) {
-    const uint32_t *srow = slot->pixels + (size_t)(y - dy) * (size_t)dw;
-    uint32_t *drow = dst + (size_t)y * DP_CATALOG_WIDTH;
-    for (int x = x0; x < x1; x++) {
-      uint32_t sp = srow[x - dx];
-      uint32_t a = sp >> 24;
-      if (a == 0u) continue;
-      if (a == 255u) drow[x] = sp;
-      else drow[x] = blend_rgba(drow[x], sp, (uint8_t)a);
-    }
-  }
-}
-
-static void draw_text_clipped(uint32_t *px, int x, int y, const char *text, int scale, uint32_t col, int max_chars) {
-  if (!text) return;
-  int drawn = 0;
-  for (const unsigned char *p = (const unsigned char *)text; *p && drawn < max_chars; p++, drawn++) {
-    unsigned char ch = *p;
-    if (ch < 32 || ch > 126) ch = '?';
-    const uint8_t *glyph = FONT5X7[ch - 32];
-    int gx = x + drawn * (6 * scale);
-    for (int cx = 0; cx < 5; cx++) {
-      uint8_t bits = glyph[cx];
-      for (int cy = 0; cy < 7; cy++) {
-        if (bits & (1u << cy)) fill_rect(px, gx + cx * scale, y + cy * scale, scale, scale, col);
-      }
-    }
-  }
-}
-
-static void draw_wrapped_two_lines(uint32_t *px, int x, int y, const char *text, uint32_t col, int max_cols) {
-  if (!text || !text[0]) return;
-  size_t len = strlen(text);
-  if ((int)len <= max_cols) {
-    draw_text_clipped(px, x, y, text, 1, col, max_cols);
-    return;
-  }
-  int split = max_cols;
-  while (split > 8 && text[split] != ' ') split--;
-  if (split <= 8) split = max_cols;
-  char line1[128];
-  size_t c1 = (size_t)split < sizeof line1 - 1u ? (size_t)split : sizeof line1 - 1u;
-  memcpy(line1, text, c1);
-  line1[c1] = '\0';
-  draw_text_clipped(px, x, y, line1, 1, col, max_cols);
-  const char *rest = text + split;
-  while (*rest == ' ') rest++;
-  draw_text_clipped(px, x, y + 12, rest, 1, col, max_cols);
-}
+  /* Inspect card action row geometry */
+  int insp_x, insp_y, insp_w, insp_h;
+  int insp_bx[6], insp_bw[6], insp_by, insp_bh;
+  int insp_ex_x, insp_ex_y, insp_ex_w, insp_ex_step, insp_ex_h;
+} catalog_layout;
 
 static int point_in_box(int x, int y, int bx, int by, int bw, int bh) {
   return x >= bx && x < bx + bw && y >= by && y < by + bh;
@@ -287,6 +70,19 @@ static int ci_eq_s(const char *a, const char *b) {
     pb++;
   }
   return *pa == '\0' && *pb == '\0';
+}
+
+static int ci_cmp_s(const char *a, const char *b) {
+  const unsigned char *pa = (const unsigned char *)(a ? a : "");
+  const unsigned char *pb = (const unsigned char *)(b ? b : "");
+  while (*pa && *pb) {
+    int ca = tolower(*pa);
+    int cb = tolower(*pb);
+    if (ca != cb) return ca - cb;
+    pa++;
+    pb++;
+  }
+  return (int)*pa - (int)*pb;
 }
 
 static int ci_contains(const char *haystack, const char *needle) {
@@ -308,6 +104,69 @@ static int ci_contains(const char *haystack, const char *needle) {
   return 0;
 }
 
+static const char *canonical_console_name(const char *id, const char *fallback) {
+  if (id && id[0]) {
+    if (ci_eq_s(id, "nes")) return "NES";
+    if (ci_eq_s(id, "snes")) return "Super NES";
+    if (ci_eq_s(id, "gb")) return "Game Boy";
+    if (ci_eq_s(id, "gbc")) return "Game Boy Color";
+    if (ci_eq_s(id, "gba")) return "Game Boy Advance";
+    if (ci_eq_s(id, "nds")) return "Nintendo DS";
+    if (ci_eq_s(id, "md")) return "Mega Drive";
+    if (ci_eq_s(id, "n64")) return "Nintendo 64";
+    if (ci_eq_s(id, "gamecube")) return "GameCube";
+    if (ci_eq_s(id, "ps1")) return "PlayStation";
+    if (ci_eq_s(id, "ps2")) return "PlayStation 2";
+    if (ci_eq_s(id, "psp")) return "PSP";
+  }
+  if (fallback && fallback[0]) return fallback;
+  return (id && id[0]) ? id : "Console";
+}
+
+static int collect_systems(
+  const dp_catalog *cat,
+  int early_on,
+  console_entry out[MAX_FILTER_CONSOLES]
+) {
+  int n = 0;
+  if (!cat) return 0;
+  for (uint32_t i = 0u; i < cat->count; i++) {
+    const dp_catalog_game *g = &cat->games[i];
+    if (g->is_early && !early_on) continue;
+    const char *cid = g->console_id[0] ? g->console_id : g->platform;
+    if (!cid || !cid[0]) cid = "other";
+
+    int found = -1;
+    for (int j = 0; j < n; j++) {
+      if (ci_eq_s(out[j].id, cid)) {
+        found = j;
+        break;
+      }
+    }
+    if (found >= 0) {
+      out[found].count++;
+    } else if (n < MAX_FILTER_CONSOLES) {
+      memset(&out[n], 0, sizeof out[n]);
+      snprintf(out[n].id, sizeof out[n].id, "%.23s", cid);
+      const char *disp = canonical_console_name(cid, g->platform);
+      snprintf(out[n].name, sizeof out[n].name, "%.63s", disp);
+      out[n].count = 1;
+      out[n].first_game_idx = (int)i;
+      n++;
+    }
+  }
+  for (int i = 0; i < n; i++) {
+    for (int j = i + 1; j < n; j++) {
+      if (ci_cmp_s(out[j].name, out[i].name) < 0) {
+        console_entry tmp = out[i];
+        out[i] = out[j];
+        out[j] = tmp;
+      }
+    }
+  }
+  return n;
+}
+
 static int game_matches_search(const dp_catalog_game *g, const char *query) {
   if (!query || !query[0]) return 1;
   return ci_contains(g->title, query) ||
@@ -316,33 +175,6 @@ static int game_matches_search(const dp_catalog_game *g, const char *query) {
          ci_contains(g->year, query) ||
          ci_contains(g->game_id, query) ||
          ci_contains(g->console_id, query);
-}
-
-static int build_console_filters(
-  const dp_catalog *cat,
-  int early_on,
-  char out[MAX_FILTER_CONSOLES][24]
-) {
-  int count = 0;
-  snprintf(out[count++], 24, "All");
-  if (!cat) return count;
-  for (uint32_t i = 0u; i < cat->count && count < MAX_FILTER_CONSOLES; i++) {
-    const dp_catalog_game *g = &cat->games[i];
-    if (g->is_early && !early_on) continue;
-    const char *cid = g->console_id[0] ? g->console_id : g->platform;
-    if (!cid || !cid[0]) continue;
-    int seen = 0;
-    for (int j = 1; j < count; j++) {
-      if (ci_eq_s(out[j], cid)) {
-        seen = 1;
-        break;
-      }
-    }
-    if (!seen) {
-      snprintf(out[count++], 24, "%.23s", cid);
-    }
-  }
-  return count;
 }
 
 static int collect_visible_games(
@@ -356,7 +188,7 @@ static int collect_visible_games(
   for (uint32_t i = 0u; i < cat->count && n < max_indices; i++) {
     const dp_catalog_game *g = &cat->games[i];
     if (g->is_early && !ui->early_dreamports) continue;
-    if (!ui->search_query[0] && ui->filter_console[0] &&
+    if (ui->tab_idx == 0 && !ui->search_query[0] && ui->filter_console[0] &&
         !ci_eq_s(ui->filter_console, "All")) {
       const char *cid = g->console_id[0] ? g->console_id : g->platform;
       if (!ci_eq_s(cid, ui->filter_console)) continue;
@@ -374,14 +206,266 @@ static int find_visible_pos(const int *vis, int vis_count, int real_idx) {
   return vis_count > 0 ? 0 : -1;
 }
 
-static void upper_ascii(const char *src, char *dst, size_t dst_sz) {
-  size_t i = 0u;
-  if (!src || !dst || dst_sz == 0u) return;
-  for (; src[i] && i + 1u < dst_sz; i++) dst[i] = (char)toupper((unsigned char)src[i]);
-  dst[i] = '\0';
+static int is_at_systems_level(
+  const dp_catalog_ui *ui,
+  const dp_catalog *cat,
+  console_entry systems[MAX_FILTER_CONSOLES],
+  int *out_sys_count
+) {
+  int sc = collect_systems(cat, ui->early_dreamports, systems);
+  if (out_sys_count) *out_sys_count = sc;
+  return ui->pane == DP_CATALOG_VIEW_ROW &&
+         ui->tab_idx == 0 &&
+         !ui->in_system_view &&
+         sc >= 2 &&
+         !ui->search_active &&
+         !ui->search_query[0] &&
+         !ui->filter_console[0];
+}
+
+static void canvas_dims(const dp_catalog_ui *ui, uint32_t **out_fb, int *out_w, int *out_h) {
+  int use_dyn = (ui && ui->dyn_pixels && ui->canvas_w > 0 && ui->canvas_h > 0);
+  if (out_fb) *out_fb = use_dyn ? ui->dyn_pixels : ((dp_catalog_ui *)ui)->pixels;
+  if (out_w) *out_w = use_dyn ? ui->canvas_w : DP_CATALOG_WIDTH;
+  if (out_h) *out_h = use_dyn ? ui->canvas_h : DP_CATALOG_HEIGHT;
+}
+
+static void format_nameplate_text(
+  const dp_catalog_ui *ui,
+  const dp_catalog *cat,
+  const console_entry *systems,
+  int sys_count,
+  int at_sys,
+  const int *vis,
+  int vis_count,
+  char *l1, size_t l1_sz,
+  char *l2, size_t l2_sz,
+  char *l3, size_t l3_sz
+) {
+  l1[0] = '\0';
+  l2[0] = '\0';
+  l3[0] = '\0';
+
+  if (at_sys && sys_count > 0) {
+    int idx = ui->sys_sel;
+    if (idx < 0 || idx >= sys_count) idx = 0;
+    snprintf(l1, l1_sz, "%s", systems[idx].name);
+    snprintf(l2, l2_sz, "%d Dreamport%s", systems[idx].count, systems[idx].count == 1 ? "" : "s");
+    return;
+  }
+  if (vis_count <= 0 || !cat) {
+    snprintf(l1, l1_sz, "%s", (!cat || cat->count == 0u) ? "Get Dreamports" : "No matches");
+    return;
+  }
+  int vpos = find_visible_pos(vis, vis_count, ui->selected);
+  const dp_catalog_game *g = &cat->games[vis[vpos]];
+  snprintf(l1, l1_sz, "%.150s", g->title);
+  if (g->year[0]) {
+    snprintf(l2, l2_sz, "%.110s \xC2\xB7 %.31s", g->platform, g->year);
+  } else {
+    snprintf(l2, l2_sz, "%.150s", g->platform);
+  }
+  if (g->achievement_count > 0u) {
+    const char *st = (g->achievement_status == DP_GAME_STATUS_MASTERED)
+      ? " \xC2\xB7 Mastered"
+      : ((g->achievement_status == DP_GAME_STATUS_BEATEN) ? " \xC2\xB7 Beaten" : "");
+    snprintf(l3, l3_sz, "Trophies %u/%u%s",
+             (unsigned)g->achievements_earned, (unsigned)g->achievement_count, st);
+  }
+}
+
+static void compute_layout(
+  const dp_catalog_ui *ui,
+  const dp_catalog *cat,
+  catalog_layout *lay
+) {
+  memset(lay, 0, sizeof *lay);
+  int w = 0, h = 0;
+  canvas_dims(ui, NULL, &w, &h);
+  lay->w = w;
+  lay->h = h;
+  lay->top_h = (h >= 520) ? 56 : 46;
+  lay->bot_h = (h >= 520) ? 68 : 48;
+
+  int cw = (int)((float)w * 0.30f);
+  if (cw < 196) cw = 196;
+  if (cw > 360) cw = 360;
+  int bz = cw / 38;
+  if (bz < 6) bz = 6;
+  if (bz > 10) bz = 10;
+  int ch = (int)(((float)(cw - bz * 2)) * 0.625f + 0.5f) + bz * 2;
+  int gap = cw / 7;
+  if (gap < 24) gap = 24;
+  if (gap > 48) gap = 48;
+
+  lay->card_w = cw;
+  lay->card_h = ch;
+  lay->bz = bz;
+  lay->rise = 6;
+  lay->cg = (w >= 800) ? 9 : 6;
+  lay->ca = (w >= 800) ? 21 : 14;
+  lay->card_step = cw + gap;
+  lay->row_y = (h >= 520) ? (h / 2) : (lay->top_h + 18 + ch / 2 + lay->rise + lay->cg);
+  lay->center_x = (w - cw) / 2;
+
+  /* Top bar geometry */
+  int cx = w / 2;
+  lay->tabs_w = (w >= 800) ? 310 : 210;
+  lay->tabs_h = 44;
+  lay->tabs_step = (w >= 800) ? 142 : 98;
+  lay->tabs_x = cx - lay->tabs_w / 2;
+  lay->tabs_y = (lay->top_h - lay->tabs_h) / 2;
+
+  lay->btn_l_w = 32;
+  lay->btn_l_h = 26;
+  lay->btn_l_x = lay->tabs_x - 8 - lay->btn_l_w;
+  lay->btn_l_y = (lay->top_h - lay->btn_l_h) / 2;
+
+  lay->btn_r_w = 32;
+  lay->btn_r_h = 26;
+  lay->btn_r_x = lay->tabs_x + lay->tabs_w + 8;
+  lay->btn_r_y = lay->btn_l_y;
+
+  int t0_w = dp_font_measure(DP_FONT_MD_BOLD, "Dreamports") + 16;
+  int t1_w = dp_font_measure(DP_FONT_MD_BOLD, "All games") + 16;
+  float slide = ui->tab_anim_offset;
+  int shift = (int)(((float)(-ui->tab_idx) + slide) * (float)lay->tabs_step);
+  lay->tab0_w = t0_w;
+  lay->tab0_h = 34;
+  lay->tab0_x = cx + shift - t0_w / 2;
+  lay->tab0_y = (lay->top_h - 34) / 2;
+
+  lay->tab1_w = t1_w;
+  lay->tab1_h = 34;
+  lay->tab1_x = cx + shift + lay->tabs_step - t1_w / 2;
+  lay->tab1_y = (lay->top_h - 34) / 2;
+
+  lay->search_w = w - 260;
+  if (lay->search_w < 240) lay->search_w = 240;
+  if (lay->search_w > 420) lay->search_w = 420;
+  lay->search_h = 34;
+  lay->search_x = cx - lay->search_w / 2;
+  lay->search_y = (lay->top_h - lay->search_h) / 2;
+  lay->search_end_w = 58;
+  lay->search_end_h = 24;
+  lay->search_end_x = lay->search_x + lay->search_w - lay->search_end_w - 6;
+  lay->search_end_y = lay->search_y + (lay->search_h - lay->search_end_h) / 2;
+
+  lay->btn_sound_w = 54;
+  lay->btn_sound_h = 30;
+  lay->btn_sound_x = w - 18 - lay->btn_sound_w;
+  lay->btn_sound_y = (lay->top_h - lay->btn_sound_h) / 2;
+
+  /* Auto-width Nameplate */
+  console_entry systems[MAX_FILTER_CONSOLES];
+  int sys_count = 0;
+  int at_sys = is_at_systems_level(ui, cat, systems, &sys_count);
+  int vis[256];
+  int vis_count = collect_visible_games(ui, cat, vis, 256);
+
+  char l1[160], l2[160], l3[160];
+  format_nameplate_text(ui, cat, systems, sys_count, at_sys, vis, vis_count,
+                      l1, sizeof l1, l2, sizeof l2, l3, sizeof l3);
+
+  int tw1 = l1[0] ? dp_font_measure(DP_FONT_MD, l1) : 0;
+  int tw2 = l2[0] ? dp_font_measure(DP_FONT_SM, l2) : 0;
+  int tw3 = l3[0] ? dp_font_measure(DP_FONT_SM, l3) : 0;
+  int max_tw = tw1;
+  if (tw2 > max_tw) max_tw = tw2;
+  if (tw3 > max_tw) max_tw = tw3;
+
+  int lines = (l1[0] ? 1 : 0) + (l2[0] ? 1 : 0) + (l3[0] ? 1 : 0);
+  int key_w = (!at_sys && vis_count == 0) ? 0 : (dp_font_measure(DP_FONT_SM, "Enter") + 22);
+  int np_w = 10 + key_w + max_tw + 16;
+  int max_np_w = w - 40;
+  if (np_w > max_np_w) np_w = max_np_w;
+  if (np_w < 160) np_w = 160;
+  int np_h = 12 + (l1[0] ? dp_font_line_height(DP_FONT_MD) : 0)
+           + (l2[0] ? dp_font_line_height(DP_FONT_SM) + 2 : 0)
+           + (l3[0] ? dp_font_line_height(DP_FONT_SM) + 2 : 0);
+  if (np_h < 42) np_h = 42;
+  (void)lines;
+
+  lay->np_w = np_w;
+  lay->np_h = np_h;
+  lay->np_x = cx - np_w / 2;
+  lay->np_y = lay->row_y - lay->rise + ch / 2 + lay->cg + 16;
+
+  /* Bottom corner buttons */
+  lay->corner_h = (h >= 520) ? 38 : 30;
+  lay->corner_y = h - lay->bot_h + (lay->bot_h - lay->corner_h) / 2;
+  lay->show_back = (ui->pane == DP_CATALOG_VIEW_ROW && ui->tab_idx == 0 && sys_count >= 2 && ui->filter_console[0] != '\0' && !ui->search_active);
+  int lx = 18;
+  if (lay->show_back) {
+    lay->btn_back_x = lx;
+    lay->btn_back_w = 64;
+    lx += lay->btn_back_w + 10;
+  }
+  lay->btn_set_x = lx;
+  lay->btn_set_w = 52;
+  lx += lay->btn_set_w + 10;
+  lay->btn_get_x = lx;
+  lay->btn_get_w = 52;
+
+  int rx = w - 18;
+  if (!ui->search_active) {
+    lay->btn_find_w = 50;
+    lay->btn_find_x = rx - lay->btn_find_w;
+    rx -= lay->btn_find_w + 10;
+  }
+  lay->show_troph = (ui->pane == DP_CATALOG_VIEW_ROW && !at_sys && vis_count > 0);
+  if (lay->show_troph) {
+    lay->btn_troph_w = 52;
+    lay->btn_troph_x = rx - lay->btn_troph_w;
+  }
+
+  /* Inspect card responsive geometry */
+  int iw = (w >= 960) ? 840 : (w - 36);
+  int ih = (h >= 580) ? 460 : (h - lay->top_h - lay->bot_h - 16);
+  if (iw < 580) iw = w - 24;
+  if (ih < 280) ih = h - lay->top_h - lay->bot_h - 8;
+  lay->insp_w = iw;
+  lay->insp_h = ih;
+  lay->insp_x = (w - iw) / 2;
+  lay->insp_y = lay->top_h + (h - lay->top_h - lay->bot_h - ih) / 2;
+  int pad = 20;
+  int thumb_h = (w >= 900) ? 150 : 114;
+  lay->insp_by = lay->insp_y + pad + thumb_h + 16;
+  lay->insp_bh = (w >= 900) ? 32 : 26;
+  int b_gap = 8;
+  int avail_w = iw - pad * 2 - b_gap * 5;
+  int bw = avail_w / 6;
+  for (int i = 0; i < 6; i++) {
+    lay->insp_bx[i] = lay->insp_x + pad + i * (bw + b_gap);
+    lay->insp_bw[i] = bw;
+  }
+  lay->insp_ex_x = lay->insp_x + pad;
+  lay->insp_ex_w = iw - pad * 2;
+  lay->insp_ex_y = lay->insp_by + lay->insp_bh + 32;
+  lay->insp_ex_h = (w >= 900) ? 40 : 30;
+  lay->insp_ex_step = lay->insp_ex_h + 6;
 }
 
 static void clamp_state(dp_catalog_ui *ui, const dp_catalog *cat) {
+  console_entry systems[MAX_FILTER_CONSOLES];
+  int sys_count = collect_systems(cat, ui->early_dreamports, systems);
+  if (ui->sys_sel < 0) ui->sys_sel = 0;
+  if (sys_count > 0 && ui->sys_sel >= sys_count) ui->sys_sel = 0;
+
+  if (ui->in_system_view && ui->filter_console[0]) {
+    int still_exists = 0;
+    for (int i = 0; i < sys_count; i++) {
+      if (ci_eq_s(systems[i].id, ui->filter_console)) {
+        still_exists = 1;
+        break;
+      }
+    }
+    if (!still_exists) {
+      ui->in_system_view = 0;
+      ui->filter_console[0] = '\0';
+    }
+  }
+
   int vis[256];
   int vis_count = collect_visible_games(ui, cat, vis, 256);
   if (vis_count <= 0) {
@@ -392,23 +476,668 @@ static void clamp_state(dp_catalog_ui *ui, const dp_catalog *cat) {
     ui->pane = DP_CATALOG_VIEW_ROW;
     return;
   }
-  int pos = find_visible_pos(vis, vis_count, ui->selected);
-  if (pos < 0) pos = 0;
-  ui->selected = vis[pos];
+  int vpos = find_visible_pos(vis, vis_count, ui->selected);
+  ui->selected = vis[vpos];
+  ui->list_scroll = vpos;
 
-  const dp_catalog_game *g = &cat->games[ui->selected];
-  int max_detail = 6 + (int)g->extra_count - 1;
+  int max_detail = 5 + (int)cat->games[ui->selected].extra_count;
   if (ui->detail_item < 0) ui->detail_item = 0;
   if (ui->detail_item > max_detail) ui->detail_item = max_detail;
-  int max_ex_scroll = (int)g->extra_count - VISIBLE_EXTRAS;
+
+  int max_ex_scroll = (int)cat->games[ui->selected].extra_count - VISIBLE_EXTRAS;
   if (max_ex_scroll < 0) max_ex_scroll = 0;
-  if (ui->detail_item >= 6) {
-    int ex = ui->detail_item - 6;
-    if (ex < ui->extra_scroll) ui->extra_scroll = ex;
-    if (ex >= ui->extra_scroll + VISIBLE_EXTRAS) ui->extra_scroll = ex - VISIBLE_EXTRAS + 1;
-  }
   if (ui->extra_scroll < 0) ui->extra_scroll = 0;
   if (ui->extra_scroll > max_ex_scroll) ui->extra_scroll = max_ex_scroll;
+}
+
+static uint32_t blend_over(uint32_t bg, uint32_t fg, uint8_t a) {
+  if (a == 0u) return bg;
+  if (a == 255u) return fg;
+  uint32_t inv = 255u - (uint32_t)a;
+  uint32_t r = (((fg & 0xFFu) * a) + ((bg & 0xFFu) * inv)) / 255u;
+  uint32_t g = ((((fg >> 8) & 0xFFu) * a) + (((bg >> 8) & 0xFFu) * inv)) / 255u;
+  uint32_t b = ((((fg >> 16) & 0xFFu) * a) + (((bg >> 16) & 0xFFu) * inv)) / 255u;
+  return 0xFF000000u | (b << 16) | (g << 8) | r;
+}
+
+static uint32_t rgba_with_alpha(uint32_t rgba, uint8_t alpha) {
+  uint32_t a = ((rgba >> 24) & 0xFFu) * (uint32_t)alpha / 255u;
+  return (a << 24) | (rgba & 0x00FFFFFFu);
+}
+
+static int edge_opacity(int px, int w, int base_alpha) {
+  int fade = (w * 14) / 100;
+  if (fade <= 1 || w < 700) return base_alpha;
+  int dist = px < (w - 1 - px) ? px : (w - 1 - px);
+  if (dist >= fade) return base_alpha;
+  if (dist <= 0) return 0;
+  return (base_alpha * dist) / fade;
+}
+
+static void draw_glow_halo(
+  dp_catalog_ui *ui,
+  uint32_t *fb,
+  int w,
+  int h,
+  int cx,
+  int cy,
+  int rx,
+  int ry,
+  uint32_t glow_col,
+  int max_alpha
+) {
+  if (rx <= 0 || ry <= 0 || max_alpha <= 0) return;
+  if (rx * 2 + 1 > DP_CATALOG_GLOW_MAX_W) rx = (DP_CATALOG_GLOW_MAX_W - 1) / 2;
+  if (ry * 2 + 1 > DP_CATALOG_GLOW_MAX_H) ry = (DP_CATALOG_GLOW_MAX_H - 1) / 2;
+  int gw = rx * 2 + 1;
+  int x0 = cx - rx; if (x0 < 0) x0 = 0;
+  int y0 = cy - ry; if (y0 < 0) y0 = 0;
+  int x1 = cx + rx; if (x1 >= w) x1 = w - 1;
+  int y1 = cy + ry; if (y1 >= h) y1 = h - 1;
+
+  dp_catalog_glow_slot *slot = NULL;
+  for (int i = 0; i < DP_CATALOG_GLOW_SLOTS; i++) {
+    if (ui->glow_cache[i].rx == rx &&
+        ui->glow_cache[i].ry == ry &&
+        ui->glow_cache[i].max_alpha == max_alpha) {
+      slot = &ui->glow_cache[i];
+      break;
+    }
+  }
+  if (!slot) {
+    static int next_slot = 0;
+    slot = &ui->glow_cache[next_slot % DP_CATALOG_GLOW_SLOTS];
+    next_slot = (next_slot + 1) % DP_CATALOG_GLOW_SLOTS;
+    slot->rx = rx;
+    slot->ry = ry;
+    slot->max_alpha = max_alpha;
+    for (int oy = -ry; oy <= ry; oy++) {
+      float dy = (float)oy / (float)ry;
+      uint8_t *arow = slot->alpha + (size_t)(oy + ry) * (size_t)gw;
+      for (int ox = -rx; ox <= rx; ox++) {
+        float dx = (float)ox / (float)rx;
+        float d2 = dx * dx + dy * dy;
+        if (d2 >= 1.0f) {
+          arow[ox + rx] = 0u;
+        } else {
+          float fall = 1.0f - d2;
+          int a = (int)(fall * fall * (float)max_alpha);
+          arow[ox + rx] = a > 0 ? (uint8_t)a : 0u;
+        }
+      }
+    }
+  }
+  for (int y = y0; y <= y1; y++) {
+    const uint8_t *arow = slot->alpha + (size_t)(y - (cy - ry)) * (size_t)gw;
+    uint32_t *row = fb + (size_t)y * (size_t)w;
+    for (int x = x0; x <= x1; x++) {
+      uint8_t a = arow[x - (cx - rx)];
+      if (a > 0u) row[x] = blend_over(row[x], glow_col, a);
+    }
+  }
+}
+
+static const dp_catalog_thumb_slot *get_cached_thumb(
+  dp_catalog_ui *ui,
+  const dp_media_frame *src,
+  int dw,
+  int dh
+) {
+  if (!ui || !src || !src->pixels || dw <= 0 || dh <= 0 ||
+      dw > DP_CATALOG_THUMB_MAX_W || dh > DP_CATALOG_THUMB_MAX_H) {
+    return NULL;
+  }
+  ui->cache_tick++;
+  dp_catalog_thumb_slot *slot = NULL;
+  dp_catalog_thumb_slot *lru = &ui->thumb_cache[0];
+  for (int i = 0; i < DP_CATALOG_THUMB_SLOTS; i++) {
+    dp_catalog_thumb_slot *cand = &ui->thumb_cache[i];
+    if (cand->src_pixels == src->pixels &&
+        cand->src_w == src->width &&
+        cand->src_h == src->height &&
+        cand->dst_w == dw &&
+        cand->dst_h == dh &&
+        cand->corner_radius == 0) {
+      slot = cand;
+      break;
+    }
+    if (cand->last_used < lru->last_used) lru = cand;
+  }
+  if (!slot) {
+    slot = lru;
+    slot->src_pixels = src->pixels;
+    slot->src_w = src->width;
+    slot->src_h = src->height;
+    slot->dst_w = dw;
+    slot->dst_h = dh;
+    slot->corner_radius = 0;
+    for (int ry = 0; ry < dh; ry++) {
+      int sy = (ry * src->height) / dh;
+      if (sy >= src->height) sy = src->height - 1;
+      const uint32_t *srow = src->pixels + (size_t)sy * (size_t)src->width;
+      uint32_t *trow = slot->pixels + (size_t)ry * (size_t)dw;
+      for (int rx = 0; rx < dw; rx++) {
+        int sx = (rx * src->width) / dw;
+        if (sx >= src->width) sx = src->width - 1;
+        trow[rx] = srow[sx];
+      }
+    }
+  }
+  slot->last_used = ui->cache_tick;
+  return slot;
+}
+
+static void blit_thumb_opacity(
+  dp_catalog_ui *ui,
+  uint32_t *fb,
+  int fb_w,
+  int fb_h,
+  int dx,
+  int dy,
+  int dw,
+  int dh,
+  const dp_media_frame *src,
+  int opacity
+) {
+  const dp_catalog_thumb_slot *slot = get_cached_thumb(ui, src, dw, dh);
+  if (!slot) {
+    dp_media_blit_scaled(fb, fb_w, fb_h, dx, dy, dw, dh, src, 0);
+    return;
+  }
+  int x0 = dx < 0 ? 0 : dx;
+  int y0 = dy < 0 ? 0 : dy;
+  int x1 = dx + dw > fb_w ? fb_w : dx + dw;
+  int y1 = dy + dh > fb_h ? fb_h : dy + dh;
+  for (int y = y0; y < y1; y++) {
+    const uint32_t *srow = slot->pixels + (size_t)(y - dy) * (size_t)dw;
+    uint32_t *drow = fb + (size_t)y * (size_t)fb_w;
+    for (int x = x0; x < x1; x++) {
+      uint32_t sp = srow[x - dx];
+      int eff_a = ((int)(sp >> 24) * opacity) / 255;
+      if (eff_a <= 0) continue;
+      if (eff_a >= 255) drow[x] = sp | 0xFF000000u;
+      else drow[x] = blend_over(drow[x], sp, (uint8_t)eff_a);
+    }
+  }
+}
+
+static void draw_emblem_screen(
+  uint32_t *fb,
+  int fb_w,
+  int fb_h,
+  int sx,
+  int sy,
+  int sw,
+  int sh,
+  int opacity
+) {
+  /* Tile.astro .emblem gradient #bfe5ff -> #ecf7ff + centered pixel star. */
+  for (int row = 0; row < sh; row++) {
+    int ry = sy + row;
+    if (ry < 0 || ry >= fb_h) continue;
+    float t = (sh > 1) ? (float)row / (float)(sh - 1) : 0.0f;
+    uint8_t r = (uint8_t)(191.0f + (236.0f - 191.0f) * t + 0.5f);
+    uint8_t g = (uint8_t)(229.0f + (247.0f - 229.0f) * t + 0.5f);
+    uint8_t b = 255u;
+    uint32_t c = ((uint32_t)opacity << 24) | ((uint32_t)b << 16) | ((uint32_t)g << 8) | (uint32_t)r;
+    dp_ui_blend_rect(fb, fb_w, fb_h, sx, ry, sw, 1, c);
+  }
+  static const uint8_t STAR_W[9] = { 1, 1, 3, 9, 7, 5, 7, 3, 1 };
+  int scale = sw / 45;
+  if (scale < 2) scale = 2;
+  int cx = sx + sw / 2;
+  int cy = sy + sh / 2 - (9 * scale) / 2;
+  uint32_t sc = ((uint32_t)opacity << 24) | 0x00FFFFFFu;
+  for (int row = 0; row < 9; row++) {
+    int wpx = STAR_W[row] * scale;
+    dp_ui_blend_rect(fb, fb_w, fb_h, cx - wpx / 2, cy + row * scale, wpx, scale, sc);
+  }
+}
+
+static void draw_game_tile(
+  dp_catalog_ui *ui,
+  uint32_t *fb,
+  const catalog_layout *lay,
+  const dp_theme_palette *pal,
+  const dp_catalog_game *g,
+  int cx,
+  int cy,
+  int is_focused,
+  int opacity
+) {
+  if (is_focused) {
+    uint32_t accent = g->has_glow ? g->glow_rgba : pal->sky;
+    int max_a = (int)(pal->glow_o * 255.0f + 0.5f);
+    draw_glow_halo(ui, fb, lay->w, lay->h,
+                   cx + lay->card_w / 2, cy + lay->card_h / 2,
+                   (lay->card_w * 4) / 5, (lay->card_h * 4) / 5,
+                   accent, max_a);
+  } else {
+    dp_ui_fill_rect(fb, lay->w, lay->h, cx - 2, cy - 2, lay->card_w + 4, lay->card_h + 4, pal->page);
+  }
+
+  uint32_t border = rgba_with_alpha(pal->line, (uint8_t)opacity);
+  uint32_t fill = rgba_with_alpha(pal->paper, (uint8_t)opacity);
+  dp_ui_draw_notched_box(fb, lay->w, lay->h, cx, cy, lay->card_w, lay->card_h, fill, border, 2);
+
+  int sx = cx + lay->bz;
+  int sy = cy + lay->bz;
+  int sw = lay->card_w - lay->bz * 2;
+  int sh = lay->card_h - lay->bz * 2;
+
+  if (g->preview.frame_count > 0u) {
+    uint32_t fi = 0u;
+    if (is_focused && ui->motion == DP_MOTION_FULL && g->preview.frame_count > 1u) {
+      uint32_t d = g->preview.frame_delay_ms ? g->preview.frame_delay_ms : 110u;
+      fi = (uint32_t)((ui->anim_ms / (uint64_t)d) % (uint64_t)g->preview.frame_count);
+    }
+    blit_thumb_opacity(ui, fb, lay->w, lay->h, sx, sy, sw, sh, &g->preview.frames[fi], opacity);
+
+    if (is_focused && ui->motion == DP_MOTION_FULL && ui->wake_ms > 0u && ui->wake_ms < 420u) {
+      float p = (float)ui->wake_ms / 420.0f;
+      int band_h = sh / 5;
+      int band_y = sy - band_h + (int)((float)(sh + band_h) * p);
+      if (band_y + band_h > sy && band_y < sy + sh) {
+        int y0 = band_y < sy ? sy : band_y;
+        int y1 = band_y + band_h > sy + sh ? sy + sh : band_y + band_h;
+        dp_ui_blend_rect(fb, lay->w, lay->h, sx, y0, sw, y1 - y0, 0x3CFFFFFFu);
+      }
+    }
+  } else {
+    draw_emblem_screen(fb, lay->w, lay->h, sx, sy, sw, sh, opacity);
+  }
+}
+
+static void draw_system_tile(
+  uint32_t *fb,
+  const catalog_layout *lay,
+  const dp_theme_palette *pal,
+  const console_entry *sys,
+  int cx,
+  int cy,
+  int opacity
+) {
+  dp_ui_fill_rect(fb, lay->w, lay->h, cx - 2, cy - 2, lay->card_w + 4, lay->card_h + 4, pal->page);
+  uint32_t border = rgba_with_alpha(pal->line, (uint8_t)opacity);
+  uint32_t fill = rgba_with_alpha(pal->paper, (uint8_t)opacity);
+  dp_ui_draw_notched_box(fb, lay->w, lay->h, cx, cy, lay->card_w, lay->card_h, fill, border, 2);
+
+  int sx = cx + lay->bz;
+  int sy = cy + lay->bz;
+  int sw = lay->card_w - lay->bz * 2;
+  int sh = lay->card_h - lay->bz * 2;
+  dp_ui_blend_rect(fb, lay->w, lay->h, sx, sy, sw, sh, pal->hollow);
+
+  int icon_sz = (sh * 78) / 100;
+  int ix = sx + (sw - icon_sz) / 2;
+  int iy = sy + (sh - icon_sz) / 2;
+  if (!dp_ui_draw_system_icon(fb, lay->w, lay->h, ix, iy, icon_sz, sys->id, pal)) {
+    int tw = dp_font_measure(DP_FONT_LG_BOLD, sys->name);
+    dp_font_draw(fb, lay->w, lay->h, sx + (sw - tw) / 2, sy + (sh - dp_font_line_height(DP_FONT_LG_BOLD)) / 2,
+                 DP_FONT_LG_BOLD, rgba_with_alpha(pal->blue, (uint8_t)opacity), sys->name);
+  }
+}
+
+static void draw_corner_cursor(
+  uint32_t *fb,
+  int w,
+  int h,
+  const catalog_layout *lay,
+  const dp_theme_palette *pal,
+  dp_motion_pref motion,
+  uint64_t anim_ms
+) {
+  int gap = lay->cg;
+  if (motion == DP_MOTION_FULL && ((anim_ms / 1000u) & 1u)) gap += 2;
+  int cx0 = lay->center_x - gap;
+  int cy0 = (lay->row_y - lay->rise - lay->card_h / 2) - gap;
+  int cw = lay->card_w + gap * 2;
+  int ch = lay->card_h + gap * 2;
+  int arm = lay->ca;
+  int th = (w >= 800) ? 4 : 3;
+  uint32_t c = pal->blue;
+
+  dp_ui_fill_rect(fb, w, h, cx0, cy0, arm, th, c);
+  dp_ui_fill_rect(fb, w, h, cx0, cy0, th, arm, c);
+
+  dp_ui_fill_rect(fb, w, h, cx0 + cw - arm, cy0, arm, th, c);
+  dp_ui_fill_rect(fb, w, h, cx0 + cw - th, cy0, th, arm, c);
+
+  dp_ui_fill_rect(fb, w, h, cx0, cy0 + ch - th, arm, th, c);
+  dp_ui_fill_rect(fb, w, h, cx0, cy0 + ch - arm, th, arm, c);
+
+  dp_ui_fill_rect(fb, w, h, cx0 + cw - arm, cy0 + ch - th, arm, th, c);
+  dp_ui_fill_rect(fb, w, h, cx0 + cw - th, cy0 + ch - arm, th, arm, c);
+}
+
+static void draw_trophy_icon(uint32_t *fb, int fb_w, int fb_h, int x, int y, uint32_t col) {
+  static const uint16_t ROWS[9] = {
+    0x07E, 0x1FF, 0x1FF, 0x0FF, 0x07E, 0x018, 0x018, 0x03C, 0x07E
+  };
+  for (int ry = 0; ry < 9; ry++) {
+    uint16_t mask = ROWS[ry];
+    for (int rx = 0; rx < 9; rx++) {
+      if (mask & (1u << (8 - rx))) {
+        dp_ui_blend_rect(fb, fb_w, fb_h, x + rx, y + ry, 1, 1, col);
+      }
+    }
+  }
+}
+
+static void draw_down_arrow_icon(uint32_t *fb, int fb_w, int fb_h, int x, int y, uint32_t col) {
+  dp_ui_blend_rect(fb, fb_w, fb_h, x + 3, y + 0, 3, 5, col);
+  dp_ui_blend_rect(fb, fb_w, fb_h, x + 1, y + 4, 7, 1, col);
+  dp_ui_blend_rect(fb, fb_w, fb_h, x + 2, y + 5, 5, 1, col);
+  dp_ui_blend_rect(fb, fb_w, fb_h, x + 3, y + 6, 3, 1, col);
+  dp_ui_blend_rect(fb, fb_w, fb_h, x + 4, y + 7, 1, 1, col);
+  dp_ui_blend_rect(fb, fb_w, fb_h, x + 0, y + 8, 9, 1, col);
+}
+
+static void render_topbar(
+  const dp_catalog_ui *ui,
+  const catalog_layout *lay,
+  const dp_theme_palette *pal,
+  uint32_t *fb
+) {
+  int mark_sz = (lay->h >= 520) ? 26 : 24;
+  dp_mark_draw(fb, lay->w, lay->h, 20, (lay->top_h - mark_sz) / 2, mark_sz,
+               ui->logo_pose, ui->logo_colour, ui->theme_mode, 1);
+
+  if (ui->search_active) {
+    dp_ui_draw_notched_box(fb, lay->w, lay->h, lay->search_x, lay->search_y,
+                           lay->search_w, lay->search_h, pal->paper, pal->blue, 2);
+    dp_ui_draw_pixel_icon(fb, lay->w, lay->h, lay->search_x + 10,
+                          lay->search_y + (lay->search_h - 9) / 2, 1, DP_ICON_SEARCH, pal->dim);
+
+    char qbuf[96];
+    int has_q = ui->search_query[0] != '\0';
+    if (has_q) {
+      int blink = (ui->motion == DP_MOTION_CALM) || (((ui->anim_ms / 500u) & 1u) == 0u);
+      snprintf(qbuf, sizeof qbuf, "%s%s", ui->search_query, blink ? "|" : "");
+    } else {
+      snprintf(qbuf, sizeof qbuf, "Search %s", ui->tab_idx == 1 ? "All games" : "Dreamports");
+    }
+    int ty = lay->search_y + (lay->search_h - dp_font_line_height(DP_FONT_MD)) / 2;
+    int max_qw = lay->search_end_x - (lay->search_x + 28) - 6;
+    dp_font_draw_clipped(fb, lay->w, lay->h, lay->search_x + 28, ty, max_qw,
+                         DP_FONT_MD, has_q ? pal->ink : pal->dim, qbuf);
+
+    int end_hov = point_in_box(ui->hover_x, ui->hover_y, lay->search_end_x, lay->search_end_y,
+                               lay->search_end_w, lay->search_end_h);
+    if (end_hov) {
+      dp_ui_fill_rect(fb, lay->w, lay->h, lay->search_end_x, lay->search_end_y,
+                      lay->search_end_w, lay->search_end_h, pal->hover);
+    }
+    int kw = dp_ui_draw_keycap(fb, lay->w, lay->h, lay->search_end_x + 2,
+                               lay->search_end_y + (lay->search_end_h - 22) / 2, "Esc", pal, 0);
+    dp_ui_draw_pixel_icon(fb, lay->w, lay->h, lay->search_end_x + 2 + kw + 5,
+                          lay->search_end_y + (lay->search_end_h - 7) / 2, 1, DP_ICON_CLOSE,
+                          end_hov ? pal->ink : pal->dim);
+  } else {
+    int l_hov = point_in_box(ui->hover_x, ui->hover_y, lay->btn_l_x, lay->btn_l_y, lay->btn_l_w, lay->btn_l_h);
+    dp_ui_draw_notched_box(fb, lay->w, lay->h, lay->btn_l_x + 2, lay->btn_l_y + 2,
+                           lay->btn_l_w - 4, lay->btn_l_h - 4,
+                           l_hov ? pal->sky : pal->chip,
+                           l_hov ? pal->sky : pal->chip, 2);
+    int lw = dp_font_measure(DP_FONT_SM, "L");
+    dp_font_draw(fb, lay->w, lay->h, lay->btn_l_x + (lay->btn_l_w - lw) / 2,
+                 lay->btn_l_y + (lay->btn_l_h - dp_font_line_height(DP_FONT_SM)) / 2,
+                 DP_FONT_SM, l_hov ? DP_NAVY_INK : pal->on_chip, "L");
+
+    int r_hov = point_in_box(ui->hover_x, ui->hover_y, lay->btn_r_x, lay->btn_r_y, lay->btn_r_w, lay->btn_r_h);
+    dp_ui_draw_notched_box(fb, lay->w, lay->h, lay->btn_r_x + 2, lay->btn_r_y + 2,
+                           lay->btn_r_w - 4, lay->btn_r_h - 4,
+                           r_hov ? pal->sky : pal->chip,
+                           r_hov ? pal->sky : pal->chip, 2);
+    int rw = dp_font_measure(DP_FONT_SM, "R");
+    dp_font_draw(fb, lay->w, lay->h, lay->btn_r_x + (lay->btn_r_w - rw) / 2,
+                 lay->btn_r_y + (lay->btn_r_h - dp_font_line_height(DP_FONT_SM)) / 2,
+                 DP_FONT_SM, r_hov ? DP_NAVY_INK : pal->on_chip, "R");
+
+    static const char *const TAB_NAMES[2] = { "Dreamports", "All games" };
+    int tx[2] = { lay->tab0_x, lay->tab1_x };
+    int tw_arr[2] = { lay->tab0_w, lay->tab1_w };
+    int ty_arr[2] = { lay->tab0_y, lay->tab1_y };
+    int th_arr[2] = { lay->tab0_h, lay->tab1_h };
+
+    for (int t = 0; t < 2; t++) {
+      int sel = (ui->tab_idx == t);
+      dp_font_style fst = sel ? DP_FONT_MD_BOLD : DP_FONT_MD;
+      int lbl_w = dp_font_measure(fst, TAB_NAMES[t]);
+      int cx_t = tx[t] + tw_arr[t] / 2;
+      int dist = cx_t - (lay->w / 2);
+      if (dist < 0) dist = -dist;
+      if (dist > lay->tabs_w / 2) continue;
+      int alpha = 255;
+      int fade_start = lay->tabs_w / 4;
+      if (dist > fade_start) {
+        alpha = 255 - ((dist - fade_start) * 200) / (lay->tabs_w / 4 > 0 ? lay->tabs_w / 4 : 1);
+        if (alpha < 40) alpha = 40;
+      }
+      int hov = point_in_box(ui->hover_x, ui->hover_y, tx[t], ty_arr[t], tw_arr[t], th_arr[t]);
+      uint32_t col = rgba_with_alpha((sel || hov) ? pal->ink : pal->dim, (uint8_t)alpha);
+      dp_font_draw(fb, lay->w, lay->h, cx_t - lbl_w / 2,
+                   ty_arr[t] + (th_arr[t] - dp_font_line_height(fst)) / 2, fst, col, TAB_NAMES[t]);
+    }
+
+    int mark_w = dp_font_measure(DP_FONT_MD_BOLD, TAB_NAMES[ui->tab_idx]) + 14;
+    dp_ui_fill_rect(fb, lay->w, lay->h, lay->w / 2 - mark_w / 2, lay->tabs_y + lay->tabs_h - 11, mark_w, 4, pal->sky);
+  }
+
+  /* Right status: optional connected gamepad + [M speaker] menu sounds toggle */
+  int snd_hov = point_in_box(ui->hover_x, ui->hover_y, lay->btn_sound_x, lay->btn_sound_y,
+                             lay->btn_sound_w, lay->btn_sound_h);
+  if (snd_hov) {
+    dp_ui_fill_rect(fb, lay->w, lay->h, lay->btn_sound_x, lay->btn_sound_y,
+                    lay->btn_sound_w, lay->btn_sound_h, pal->hover);
+  }
+  int kw = dp_ui_draw_keycap(fb, lay->w, lay->h, lay->btn_sound_x + 4,
+                             lay->btn_sound_y + (lay->btn_sound_h - 22) / 2, "M", pal, ui->sound_on);
+  dp_ui_draw_pixel_icon(fb, lay->w, lay->h, lay->btn_sound_x + 4 + kw + 5,
+                        lay->btn_sound_y + (lay->btn_sound_h - 9) / 2, 1,
+                        ui->sound_on ? DP_ICON_SOUND_ON : DP_ICON_SOUND_OFF,
+                        ui->sound_on ? pal->ink : pal->dim);
+
+  if (ui->pad_connected) {
+    int pscale = (lay->h >= 520) ? 2 : 1;
+    int pw = 13 * pscale;
+    int ph = 8 * pscale;
+    dp_ui_draw_pixel_icon(fb, lay->w, lay->h, lay->btn_sound_x - 10 - pw,
+                          (lay->top_h - ph) / 2, pscale, DP_ICON_PAD, pal->ink);
+  }
+}
+
+static void render_corners(
+  const dp_catalog_ui *ui,
+  const catalog_layout *lay,
+  const dp_theme_palette *pal,
+  uint32_t *fb
+) {
+  int ch = lay->corner_h;
+  int cy = lay->corner_y;
+
+  if (lay->show_back) {
+    int hov = point_in_box(ui->hover_x, ui->hover_y, lay->btn_back_x, cy, lay->btn_back_w, ch);
+    dp_ui_draw_notched_box(fb, lay->w, lay->h, lay->btn_back_x + 2, cy + 2,
+                           lay->btn_back_w - 4, ch - 4, hov ? pal->hover : pal->paper, pal->line, 2);
+    int kw = dp_ui_draw_keycap(fb, lay->w, lay->h, lay->btn_back_x + 6, cy + (ch - 22) / 2, "Esc", pal, 0);
+    dp_ui_draw_pixel_icon(fb, lay->w, lay->h, lay->btn_back_x + 6 + kw + 6, cy + (ch - 9) / 2,
+                          1, DP_ICON_BACK, pal->ink);
+  }
+
+  {
+    int hov = point_in_box(ui->hover_x, ui->hover_y, lay->btn_set_x, cy, lay->btn_set_w, ch);
+    dp_ui_draw_notched_box(fb, lay->w, lay->h, lay->btn_set_x + 2, cy + 2,
+                           lay->btn_set_w - 4, ch - 4, hov ? pal->hover : pal->paper, pal->line, 2);
+    int kw = dp_ui_draw_keycap(fb, lay->w, lay->h, lay->btn_set_x + 6, cy + (ch - 22) / 2, "S", pal, 0);
+    dp_ui_draw_pixel_icon(fb, lay->w, lay->h, lay->btn_set_x + 6 + kw + 6, cy + (ch - 9) / 2,
+                          1, DP_ICON_SETTINGS, pal->ink);
+  }
+
+  {
+    int hov = point_in_box(ui->hover_x, ui->hover_y, lay->btn_get_x, cy, lay->btn_get_w, ch);
+    dp_ui_draw_notched_box(fb, lay->w, lay->h, lay->btn_get_x + 2, cy + 2,
+                           lay->btn_get_w - 4, ch - 4, hov ? pal->hover : pal->paper, pal->line, 2);
+    int kw = dp_ui_draw_keycap(fb, lay->w, lay->h, lay->btn_get_x + 6, cy + (ch - 22) / 2, "G", pal, 0);
+    draw_down_arrow_icon(fb, lay->w, lay->h, lay->btn_get_x + 6 + kw + 6, cy + (ch - 9) / 2, pal->ink);
+  }
+
+  if (lay->show_troph) {
+    int hov = point_in_box(ui->hover_x, ui->hover_y, lay->btn_troph_x, cy, lay->btn_troph_w, ch);
+    dp_ui_draw_notched_box(fb, lay->w, lay->h, lay->btn_troph_x + 2, cy + 2,
+                           lay->btn_troph_w - 4, ch - 4, hov ? pal->hover : pal->paper, pal->line, 2);
+    int kw = dp_ui_draw_keycap(fb, lay->w, lay->h, lay->btn_troph_x + 6, cy + (ch - 22) / 2, "T", pal, 0);
+    draw_trophy_icon(fb, lay->w, lay->h, lay->btn_troph_x + 6 + kw + 6, cy + (ch - 9) / 2, pal->blue);
+  }
+
+  if (!ui->search_active && lay->btn_find_w > 0) {
+    int hov = point_in_box(ui->hover_x, ui->hover_y, lay->btn_find_x, cy, lay->btn_find_w, ch);
+    dp_ui_draw_notched_box(fb, lay->w, lay->h, lay->btn_find_x + 2, cy + 2,
+                           lay->btn_find_w - 4, ch - 4, hov ? pal->hover : pal->paper, pal->line, 2);
+    int kw = dp_ui_draw_keycap(fb, lay->w, lay->h, lay->btn_find_x + 6, cy + (ch - 22) / 2, "/", pal, 0);
+    dp_ui_draw_pixel_icon(fb, lay->w, lay->h, lay->btn_find_x + 6 + kw + 5, cy + (ch - 9) / 2,
+                          1, DP_ICON_SEARCH, pal->ink);
+  }
+}
+
+static void render_inspect_view(
+  dp_catalog_ui *ui,
+  const dp_catalog *cat,
+  const catalog_layout *lay,
+  const dp_theme_palette *pal,
+  uint32_t *fb
+) {
+  const dp_catalog_game *g = &cat->games[ui->selected];
+  dp_ui_draw_notched_box(fb, lay->w, lay->h, lay->insp_x, lay->insp_y,
+                         lay->insp_w, lay->insp_h, pal->card, pal->line, 2);
+
+  int pad = 20;
+  int tw = (lay->w >= 900) ? 240 : 182;
+  int th = (lay->w >= 900) ? 150 : 114;
+  int tx = lay->insp_x + pad;
+  int ty = lay->insp_y + pad;
+
+  ui->card_rect_x = tx;
+  ui->card_rect_y = ty;
+  ui->card_rect_w = tw;
+  ui->card_rect_h = th;
+
+  dp_ui_draw_notched_box(fb, lay->w, lay->h, tx, ty, tw, th, pal->paper, pal->line, 2);
+  if (g->preview.frame_count > 0u) {
+    blit_thumb_opacity(ui, fb, lay->w, lay->h, tx + 4, ty + 4, tw - 8, th - 8,
+                       &g->preview.frames[0], 255);
+  } else {
+    draw_emblem_screen(fb, lay->w, lay->h, tx + 4, ty + 4, tw - 8, th - 8, 255);
+  }
+
+  int mx = tx + tw + 20;
+  int mw = lay->insp_x + lay->insp_w - pad - mx;
+  int cy = ty;
+  dp_font_draw_clipped(fb, lay->w, lay->h, mx, cy, mw, DP_FONT_LG_BOLD, pal->ink, g->title);
+  cy += dp_font_line_height(DP_FONT_LG_BOLD) + 4;
+
+  char meta[512];
+  if (g->year[0] && g->developer[0]) {
+    snprintf(meta, sizeof meta, "%s \xC2\xB7 %s \xC2\xB7 %s", g->platform, g->year, g->developer);
+  } else if (g->year[0]) {
+    snprintf(meta, sizeof meta, "%s \xC2\xB7 %s", g->platform, g->year);
+  } else {
+    snprintf(meta, sizeof meta, "%s", g->platform);
+  }
+  dp_font_draw_clipped(fb, lay->w, lay->h, mx, cy, mw, DP_FONT_SM, pal->dim, meta);
+  cy += dp_font_line_height(DP_FONT_SM) + 8;
+
+  if (g->summary[0]) {
+    int used = dp_font_draw_wrapped(fb, lay->w, lay->h, mx, cy, mw, 2, 2, DP_FONT_MD, pal->ink, g->summary);
+    cy += used + 8;
+  }
+
+  char copy_line[300];
+  if (g->copies_ready) {
+    snprintf(copy_line, sizeof copy_line, "Ready: %s", g->own_copy_confirm);
+    dp_font_draw_clipped(fb, lay->w, lay->h, mx, cy, mw, DP_FONT_SM, pal->ok, copy_line);
+  } else if (g->missing_copies[0]) {
+    snprintf(copy_line, sizeof copy_line, "Copy needed: %s", g->missing_copies);
+    dp_font_draw_clipped(fb, lay->w, lay->h, mx, cy, mw, DP_FONT_SM, pal->warn, copy_line);
+  } else if (g->needs[0]) {
+    snprintf(copy_line, sizeof copy_line, "Needs: %s", g->needs);
+    dp_font_draw_clipped(fb, lay->w, lay->h, mx, cy, mw, DP_FONT_SM, pal->warn, copy_line);
+  }
+  cy += dp_font_line_height(DP_FONT_SM) + 4;
+
+  if (g->achievement_count > 0u) {
+    const char *st = (g->achievement_status == DP_GAME_STATUS_MASTERED)
+      ? " (Mastered)"
+      : ((g->achievement_status == DP_GAME_STATUS_BEATEN) ? " (Beaten)" : "");
+    char tline[128];
+    snprintf(tline, sizeof tline, "Trophies %u/%u%s",
+             (unsigned)g->achievements_earned, (unsigned)g->achievement_count, st);
+    dp_font_draw_clipped(fb, lay->w, lay->h, mx, cy, mw, DP_FONT_SM,
+                         g->achievement_status != DP_GAME_STATUS_NONE ? pal->ok : pal->blue, tline);
+  }
+
+  const char *BLABELS[6] = {
+    g->copies_ready ? "Play" : "Setup",
+    "Copies",
+    "Controls",
+    "Trophies",
+    "Assets",
+    "Report"
+  };
+  for (int i = 0; i < 6; i++) {
+    int foc = (ui->detail_item == i);
+    uint32_t bg = (i == 0 && g->copies_ready) ? pal->act : pal->chip;
+    uint32_t fg = (i == 0 && g->copies_ready) ? pal->on_act : pal->on_chip;
+    uint32_t bd = foc ? pal->focus : ((i == 0 && g->copies_ready) ? pal->act : pal->line);
+    dp_ui_draw_notched_box(fb, lay->w, lay->h, lay->insp_bx[i], lay->insp_by,
+                           lay->insp_bw[i], lay->insp_bh, bg, bd, 2);
+    int btw = dp_font_measure(DP_FONT_SM, BLABELS[i]);
+    int btx = lay->insp_bx[i] + (lay->insp_bw[i] - btw) / 2;
+    if (btx < lay->insp_bx[i] + 4) btx = lay->insp_bx[i] + 4;
+    dp_font_draw_clipped(fb, lay->w, lay->h, btx,
+                         lay->insp_by + (lay->insp_bh - dp_font_line_height(DP_FONT_SM)) / 2,
+                         lay->insp_bw[i] - 8, DP_FONT_SM, fg, BLABELS[i]);
+  }
+
+  dp_font_draw(fb, lay->w, lay->h, lay->insp_ex_x, lay->insp_by + lay->insp_bh + 12,
+               DP_FONT_SM, pal->dim, "Extras");
+  if (g->extra_count == 0u) {
+    dp_font_draw(fb, lay->w, lay->h, lay->insp_ex_x, lay->insp_ex_y + 4,
+                 DP_FONT_MD, pal->dim, "No extras available");
+  } else {
+    for (int row = 0; row < VISIBLE_EXTRAS; row++) {
+      uint32_t eidx = (uint32_t)(ui->extra_scroll + row);
+      if (eidx >= g->extra_count) break;
+      int ey = lay->insp_ex_y + row * lay->insp_ex_step;
+      if (ey + lay->insp_ex_h > lay->insp_y + lay->insp_h - 10) break;
+      const dp_catalog_extra *ex = &g->extras[eidx];
+      int foc = (ui->detail_item == 6 + (int)eidx);
+      dp_ui_draw_notched_box(fb, lay->w, lay->h, lay->insp_ex_x, ey,
+                             lay->insp_ex_w, lay->insp_ex_h,
+                             ex->available ? pal->paper : pal->card_dim,
+                             foc ? pal->focus : pal->line, 2);
+      dp_font_draw_clipped(fb, lay->w, lay->h, lay->insp_ex_x + 12, ey + 5,
+                           lay->insp_ex_w - 84, DP_FONT_MD, pal->ink, ex->name);
+      if (lay->insp_ex_h >= 36) {
+        if (!ex->available && ex->needs_copy_label[0]) {
+          char req[128];
+          snprintf(req, sizeof req, "Needs %s", ex->needs_copy_label);
+          dp_font_draw_clipped(fb, lay->w, lay->h, lay->insp_ex_x + 12, ey + 21,
+                               lay->insp_ex_w - 84, DP_FONT_SM, pal->warn, req);
+        } else if (ex->description[0]) {
+          dp_font_draw_clipped(fb, lay->w, lay->h, lay->insp_ex_x + 12, ey + 21,
+                               lay->insp_ex_w - 84, DP_FONT_SM, pal->dim, ex->description);
+        }
+      }
+      int sw_x = lay->insp_ex_x + lay->insp_ex_w - 48;
+      int sw_y = ey + (lay->insp_ex_h - 20) / 2;
+      if (!ex->available) {
+        dp_ui_draw_pixel_icon(fb, lay->w, lay->h, sw_x + 14, sw_y + 3, 2, DP_ICON_LOCK, pal->warn);
+      } else {
+        dp_ui_draw_switch(fb, lay->w, lay->h, sw_x, sw_y, ex->enabled, pal);
+      }
+    }
+  }
 }
 
 void dp_catalog_ui_init(dp_catalog_ui *ui, const dp_catalog *cat) {
@@ -416,17 +1145,64 @@ void dp_catalog_ui_init(dp_catalog_ui *ui, const dp_catalog *cat) {
   memset(ui, 0, sizeof *ui);
   ui->prev_mouse_x = -1;
   ui->prev_mouse_y = -1;
+  ui->hover_x = -1;
+  ui->hover_y = -1;
   ui->last_sound = -1;
   ui->theme_pref = DP_THEME_SYSTEM;
   ui->theme_mode = DP_THEME_MODE_LIGHT;
   ui->motion = DP_MOTION_FULL;
   ui->logo_pose = DP_LOGO_POSE_LEAP;
   ui->logo_colour = DP_LOGO_COLOUR_DEEP;
-  ui->card_rect_x = (DP_CATALOG_WIDTH - ROW_CARD_W) / 2;
-  ui->card_rect_y = 84;
-  ui->card_rect_w = ROW_CARD_W;
-  ui->card_rect_h = ROW_CARD_H;
+  ui->canvas_w = DP_CATALOG_WIDTH;
+  ui->canvas_h = DP_CATALOG_HEIGHT;
+  ui->card_rect_x = (DP_CATALOG_WIDTH - 196) / 2;
+  ui->card_rect_y = 64;
+  ui->card_rect_w = 196;
+  ui->card_rect_h = 126;
   clamp_state(ui, cat);
+}
+
+void dp_catalog_ui_free(dp_catalog_ui *ui) {
+  if (!ui) return;
+  free(ui->dyn_pixels);
+  ui->dyn_pixels = NULL;
+  ui->dyn_cap_px = 0;
+  dp_ui_bg_cache_free(&ui->bg_cache);
+  dp_labels_bg_destroy(ui->labels_bg);
+  ui->labels_bg = NULL;
+  ui->managed_allocs = 0;
+}
+
+void dp_catalog_ui_set_size(dp_catalog_ui *ui, int width, int height) {
+  if (!ui) return;
+  if (width < 320) width = 320;
+  if (width > 3840) width = 3840;
+  if (height < 240) height = 240;
+  if (height > 2160) height = 2160;
+  ui->managed_allocs = 1;
+  if (ui->canvas_w == width && ui->canvas_h == height && (ui->dyn_pixels || (width == DP_CATALOG_WIDTH && height == DP_CATALOG_HEIGHT))) {
+    return;
+  }
+  size_t need = (size_t)width * (size_t)height;
+  if (width == DP_CATALOG_WIDTH && height == DP_CATALOG_HEIGHT && !ui->dyn_pixels) {
+    ui->canvas_w = width;
+    ui->canvas_h = height;
+    return;
+  }
+  if ((int)need > ui->dyn_cap_px) {
+    uint32_t *nbuf = (uint32_t *)realloc(ui->dyn_pixels, need * sizeof(uint32_t));
+    if (!nbuf) return;
+    ui->dyn_pixels = nbuf;
+    ui->dyn_cap_px = (int)need;
+  }
+  ui->canvas_w = width;
+  ui->canvas_h = height;
+}
+
+void dp_catalog_ui_set_status(dp_catalog_ui *ui, int sound_on, int pad_connected) {
+  if (!ui) return;
+  ui->sound_on = sound_on ? 1 : 0;
+  ui->pad_connected = pad_connected ? 1 : 0;
 }
 
 void dp_catalog_ui_set_theme(dp_catalog_ui *ui, dp_theme_pref pref, dp_theme_mode mode) {
@@ -448,19 +1224,53 @@ void dp_catalog_ui_set_look(
   ui->logo_pose = pose;
   ui->logo_colour = colour;
   if (ui->motion == DP_MOTION_CALM) {
-    ui->cam_x = (float)ui->list_scroll * (float)ROW_CARD_STEP;
+    ui->tab_anim_offset = 0.0f;
   }
 }
 
 void dp_catalog_ui_tick(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t dt_ms) {
   if (!ui) return;
   ui->anim_ms += (uint64_t)dt_ms;
+  if (ui->wake_ms > 0u) {
+    ui->wake_ms += dt_ms;
+    if (ui->wake_ms >= 420u) ui->wake_ms = 0u;
+  }
+  if (ui->note[0] && ui->note_ms > 0u) {
+    if (dt_ms >= ui->note_ms) {
+      ui->note[0] = '\0';
+      ui->note_ms = 0u;
+    } else {
+      ui->note_ms -= dt_ms;
+    }
+  }
+  if (ui->tab_anim_offset != 0.0f) {
+    if (ui->motion == DP_MOTION_CALM) {
+      ui->tab_anim_offset = 0.0f;
+    } else {
+      float decay = 1.0f - (float)(dt_ms > 0u ? dt_ms : 16u) * 0.015f;
+      if (decay < 0.0f) decay = 0.0f;
+      ui->tab_anim_offset *= decay;
+      if (ui->tab_anim_offset > -0.01f && ui->tab_anim_offset < 0.01f) ui->tab_anim_offset = 0.0f;
+    }
+  }
+
   if (ui->drag_active && ui->drag_moved) return;
-  int vis[256];
-  int vis_count = collect_visible_games(ui, cat, vis, 256);
-  int vpos = find_visible_pos(vis, vis_count, ui->selected);
-  if (vpos < 0) vpos = 0;
-  float target = (float)vpos * (float)ROW_CARD_STEP;
+
+  catalog_layout lay;
+  compute_layout(ui, cat, &lay);
+  console_entry systems[MAX_FILTER_CONSOLES];
+  int sys_count = 0;
+  int at_sys = is_at_systems_level(ui, cat, systems, &sys_count);
+  int vpos = 0;
+  if (at_sys) {
+    vpos = (ui->sys_sel >= 0 && ui->sys_sel < sys_count) ? ui->sys_sel : 0;
+  } else {
+    int vis[256];
+    int vis_count = collect_visible_games(ui, cat, vis, 256);
+    vpos = find_visible_pos(vis, vis_count, ui->selected);
+    if (vpos < 0) vpos = 0;
+  }
+  float target = (float)vpos * (float)lay.card_step;
   if (ui->motion == DP_MOTION_CALM) {
     ui->cam_x = target;
   } else {
@@ -480,6 +1290,7 @@ void dp_catalog_ui_set_note(dp_catalog_ui *ui, const char *note, int is_error) {
   if (!ui) return;
   snprintf(ui->note, sizeof ui->note, "%s", note ? note : "");
   ui->note_is_error = is_error ? 1 : 0;
+  ui->note_ms = (note && note[0]) ? 3200u : 0u;
 }
 
 void dp_catalog_ui_handle_text(
@@ -504,376 +1315,177 @@ void dp_catalog_ui_handle_text(
   clamp_state(ui, cat);
 }
 
-static void draw_card_preview_box(
-  dp_catalog_ui *ui,
-  uint32_t *px,
-  const dp_theme_palette *pal,
-  const dp_catalog_game *g,
-  int x,
-  int y,
-  int w,
-  int h,
-  int is_focused,
-  dp_motion_pref motion,
-  uint64_t anim_ms,
-  dp_theme_mode theme_mode
-) {
-  uint32_t accent = g->has_glow ? g->glow_rgba : pal->blue;
-  if (is_focused) {
-    draw_glow_halo(ui, px, x + w / 2, y + h / 2, w / 2 + 28, h / 2 + 22, accent,
-                   theme_mode == DP_THEME_MODE_DARK ? 92 : 120);
-  }
-
-  fill_rect(px, x, y, w, h, pal->paper);
-  if (g->preview.frame_count > 0u) {
-    uint32_t fi = 0u;
-    if (is_focused && motion == DP_MOTION_FULL && g->preview.frame_count > 1u) {
-      uint32_t d = g->preview.frame_delay_ms ? g->preview.frame_delay_ms : 110u;
-      fi = (uint32_t)((anim_ms / (uint64_t)d) % (uint64_t)g->preview.frame_count);
-    }
-    blit_cached_preview(ui, px, x + 3, y + 3, w - 6, h - 6, &g->preview.frames[fi], 3);
-  } else {
-    /* Clean typographic card with glow band & console tag (never fake game art). */
-    fill_rect(px, x + 3, y + 3, w - 6, h - 6, pal->card_dim);
-    draw_glow_halo(ui, px, x + w / 2, y + h / 2, w / 2 - 4, h / 2 - 4, accent, 56);
-    fill_rect(px, x + 3, y + 3, w - 6, 4, accent);
-    char cid[16];
-    upper_ascii(g->console_id[0] ? g->console_id : g->platform, cid, sizeof cid);
-    fill_rect(px, x + 10, y + 14, 42, 16, pal->chip);
-    stroke_rect(px, x + 10, y + 14, 42, 16, 1, pal->line);
-    draw_text_clipped(px, x + 16, y + 18, cid[0] ? cid : "GAME", 1, pal->on_chip, 5);
-    draw_wrapped_two_lines(px, x + 12, y + 48, g->title, pal->ink, (w - 24) / 6);
-    if (g->year[0]) draw_text_clipped(px, x + 12, y + h - 20, g->year, 1, pal->dim, 8);
-  }
-
-  stroke_rect(px, x, y, w, h, is_focused ? 2 : 1, is_focused ? pal->focus : pal->line);
-
-  if (g->is_early) {
-    fill_rect(px, x + w - 44, y + 8, 36, 14, pal->warn);
-    draw_text_clipped(px, x + w - 41, y + 11, "Early", 1, pal->on_act, 5);
-  }
-}
-
-static void draw_corner_cursor(
-  uint32_t *px,
-  const dp_theme_palette *pal,
-  int x,
-  int y,
-  int w,
-  int h,
-  dp_motion_pref motion,
-  uint64_t anim_ms
-) {
-  int gap = 6;
-  if (motion == DP_MOTION_FULL && ((anim_ms / 1000u) & 1u)) gap = 8;
-  int cx0 = x - gap;
-  int cy0 = y - gap;
-  int cw = w + gap * 2;
-  int ch = h + gap * 2;
-  int arm = 12;
-  int th = 3;
-  uint32_t c = pal->blue;
-  /* Top-left */
-  fill_rect(px, cx0, cy0, arm, th, c);
-  fill_rect(px, cx0, cy0, th, arm, c);
-  /* Top-right */
-  fill_rect(px, cx0 + cw - arm, cy0, arm, th, c);
-  fill_rect(px, cx0 + cw - th, cy0, th, arm, c);
-  /* Bottom-left */
-  fill_rect(px, cx0, cy0 + ch - th, arm, th, c);
-  fill_rect(px, cx0, cy0 + ch - arm, th, arm, c);
-  /* Bottom-right */
-  fill_rect(px, cx0 + cw - arm, cy0 + ch - th, arm, th, c);
-  fill_rect(px, cx0 + cw - th, cy0 + ch - arm, th, arm, c);
-}
-
-static void render_inspect_view(
-  dp_catalog_ui *ui,
-  const dp_catalog *cat,
-  const dp_theme_palette *pal
-) {
-  const dp_catalog_game *g = &cat->games[ui->selected];
-  fill_rect(ui->pixels, 18, 52, 604, 300, pal->card);
-  stroke_rect(ui->pixels, 18, 52, 604, 300, 1, pal->line);
-
-  ui->card_rect_x = 30;
-  ui->card_rect_y = 64;
-  ui->card_rect_w = 192;
-  ui->card_rect_h = 114;
-  draw_card_preview_box(ui, ui->pixels, pal, g, 30, 64, 192, 114, 1, ui->motion, ui->anim_ms, ui->theme_mode);
-
-  draw_text_clipped(ui->pixels, 236, 64, g->title, 1, pal->ink, 60);
-  char meta[512];
-  if (g->year[0] && g->developer[0]) {
-    snprintf(meta, sizeof meta, "%s  |  %s  |  %s", g->platform, g->year, g->developer);
-  } else if (g->year[0]) {
-    snprintf(meta, sizeof meta, "%s  |  %s", g->platform, g->year);
-  } else {
-    snprintf(meta, sizeof meta, "%s", g->platform);
-  }
-  draw_text_clipped(ui->pixels, 236, 78, meta, 1, pal->dim, 60);
-  if (g->summary[0]) {
-    draw_wrapped_two_lines(ui->pixels, 236, 94, g->summary, pal->ink, 60);
-  } else if (g->own_copy_confirm[0]) {
-    draw_text_clipped(ui->pixels, 236, 94, g->own_copy_confirm, 1, pal->dim, 60);
-  }
-
-  char copy_line[300];
-  if (g->copies_ready) {
-    snprintf(copy_line, sizeof copy_line, "Ready: %s", g->own_copy_confirm);
-    draw_text_clipped(ui->pixels, 236, 124, copy_line, 1, pal->ok, 60);
-  } else if (g->missing_copies[0]) {
-    snprintf(copy_line, sizeof copy_line, "Copy needed: %s", g->missing_copies);
-    draw_text_clipped(ui->pixels, 236, 124, copy_line, 1, pal->warn, 60);
-  } else if (g->needs[0]) {
-    snprintf(copy_line, sizeof copy_line, "Needs: %s", g->needs);
-    draw_text_clipped(ui->pixels, 236, 124, copy_line, 1, pal->warn, 60);
-  }
-
-  if (g->achievement_count > 0u) {
-    const char *st = g->achievement_status == DP_GAME_STATUS_MASTERED
-      ? " (Mastered)"
-      : (g->achievement_status == DP_GAME_STATUS_BEATEN ? " (Beaten)" : "");
-    char tline[128];
-    snprintf(tline, sizeof tline, "Trophies: %u / %u%s",
-             (unsigned)g->achievements_earned, (unsigned)g->achievement_count, st);
-    draw_text_clipped(ui->pixels, 236, 140, tline, 1,
-                      g->achievement_status != DP_GAME_STATUS_NONE ? pal->ok : pal->dim, 56);
-  }
-
-  /* 6 action buttons across the inspect toolbar */
-  static const int BX[6] = { 30, 120, 224, 314, 412, 502 };
-  static const int BW[6] = { 84, 98, 84, 92, 84, 108 };
-  const char *BLABELS[6] = {
-    g->copies_ready ? "Play" : "Setup",
-    "Copies/ROMs",
-    "Controls",
-    "Trophies",
-    "Assets",
-    "Report"
-  };
-  for (int i = 0; i < 6; i++) {
-    int foc = (ui->detail_item == i);
-    uint32_t bg = (i == 0 && g->copies_ready) ? pal->act : pal->chip;
-    uint32_t fg = (i == 0 && g->copies_ready) ? pal->on_act : pal->on_chip;
-    fill_rect(ui->pixels, BX[i], 188, BW[i], 26, bg);
-    stroke_rect(ui->pixels, BX[i], 188, BW[i], 26, foc ? 2 : 1,
-                foc ? pal->focus : (i == 0 && g->copies_ready ? pal->ok : pal->line));
-    draw_text_clipped(ui->pixels, BX[i] + 10, 197, BLABELS[i], 1, fg, 14);
-  }
-
-  draw_text_clipped(ui->pixels, 30, 222, "Extras", 1, pal->dim, 20);
-  if (g->extra_count == 0u) {
-    draw_text_clipped(ui->pixels, 30, 240, "No extras declared by module.", 1, pal->dim, 48);
-  } else {
-    for (int row = 0; row < VISIBLE_EXTRAS; row++) {
-      uint32_t eidx = (uint32_t)(ui->extra_scroll + row);
-      if (eidx >= g->extra_count) break;
-      const dp_catalog_extra *ex = &g->extras[eidx];
-      int ey = 236 + row * 34;
-      int foc = (ui->detail_item == 6 + (int)eidx);
-      fill_rect(ui->pixels, 30, ey, 580, 30, ex->available ? pal->paper : pal->card_dim);
-      stroke_rect(ui->pixels, 30, ey, 580, 30, foc ? 2 : 1, foc ? pal->focus : pal->line);
-      draw_text_clipped(ui->pixels, 42, ey + 6, ex->name, 1, pal->ink, 46);
-      if (!ex->available && ex->needs_copy_label[0]) {
-        char req[128];
-        snprintf(req, sizeof req, "Needs %s", ex->needs_copy_label);
-        draw_text_clipped(ui->pixels, 42, ey + 18, req, 1, pal->warn, 68);
-      } else if (ex->description[0]) {
-        draw_text_clipped(ui->pixels, 42, ey + 18, ex->description, 1, pal->dim, 68);
-      }
-      const char *pill = !ex->available ? "LOCKED" : (ex->enabled ? "ON" : "OFF");
-      uint32_t pcol = !ex->available ? pal->card_dim : (ex->enabled ? pal->ok : pal->chip);
-      uint32_t ptcol = !ex->available ? pal->warn : (ex->enabled ? pal->on_act : pal->on_chip);
-      fill_rect(ui->pixels, 542, ey + 4, 58, 22, pcol);
-      stroke_rect(ui->pixels, 542, ey + 4, 58, 22, 1, pal->line);
-      draw_text_clipped(ui->pixels, 554, ey + 11, pill, 1, ptcol, 8);
-    }
-  }
-}
-
 void dp_catalog_ui_render(dp_catalog_ui *ui, const dp_catalog *cat, dp_frame *out_frame) {
   if (!ui) return;
-  const dp_theme_palette *pal = dp_theme_palette_for(ui->theme_mode);
-  fill_rect(ui->pixels, 0, 0, DP_CATALOG_WIDTH, DP_CATALOG_HEIGHT, pal->page);
-
   clamp_state(ui, cat);
 
-  /* Top bar: La Plata dolphin mark + Dreamports + system filter pills + Search + Settings */
-  dp_mark_draw(ui->pixels, DP_CATALOG_WIDTH, DP_CATALOG_HEIGHT, 16, 10, 28,
-               ui->logo_pose, ui->logo_colour, ui->theme_mode, 1);
-  draw_text_clipped(ui->pixels, 48, 17, "Dreamports", 1, pal->ink, 12);
+  uint32_t *fb = NULL;
+  int W = 0, H = 0;
+  canvas_dims(ui, &fb, &W, &H);
 
-  /* Compact top bar: console filters, Get, Search, Trophies, Theme, Settings */
-  char filters[MAX_FILTER_CONSOLES][24];
-  int fcount = build_console_filters(cat, ui->early_dreamports, filters);
-  if (ui->filter_idx >= fcount) ui->filter_idx = 0;
-  int px_x = 122;
-  for (int f = 0; f < fcount && px_x < 246; f++) {
-    int len = (int)strlen(filters[f]);
-    int pw = len * 6 + 12;
-    if (px_x + pw > 250) break;
-    int active = (ui->filter_console[0] ? ci_eq_s(ui->filter_console, filters[f]) : (f == 0));
-    fill_rect(ui->pixels, px_x, 14, pw, 22, active ? pal->act : pal->chip);
-    stroke_rect(ui->pixels, px_x, 14, pw, 22, 1, active ? pal->focus : pal->line);
-    draw_text_clipped(ui->pixels, px_x + 6, 21, filters[f], 1, active ? pal->on_act : pal->on_chip, 8);
-    px_x += pw + 4;
+  catalog_layout lay;
+  compute_layout(ui, cat, &lay);
+  const dp_theme_palette *pal = dp_theme_palette_for(ui->theme_mode);
+
+  if (ui->managed_allocs && !ui->labels_bg) {
+    ui->labels_bg = dp_labels_bg_create();
+  }
+  if (ui->managed_allocs) {
+    dp_labels_bg_draw(ui->labels_bg, fb, W, H, lay.card_w, pal, ui->theme_mode,
+                      ui->motion, ui->anim_ms, ui->pane == DP_CATALOG_VIEW_ROW, &ui->bg_cache);
+  } else {
+    dp_ui_draw_page_bg(fb, W, H, pal, ui->theme_mode, NULL);
   }
 
-  /* Get / Search / Trophies / Theme / Settings top-right buttons */
-  fill_rect(ui->pixels, 254, 14, 44, 22, pal->act);
-  stroke_rect(ui->pixels, 254, 14, 44, 22, 1, pal->line);
-  draw_text_clipped(ui->pixels, 261, 21, "Get G", 1, pal->on_act, 6);
+  render_topbar(ui, &lay, pal, fb);
 
-  fill_rect(ui->pixels, 306, 14, 68, 22, ui->search_active ? pal->act : pal->chip);
-  stroke_rect(ui->pixels, 306, 14, 68, 22, 1, ui->search_active ? pal->focus : pal->line);
-  draw_text_clipped(ui->pixels, 314, 21, ui->search_active ? "Search*" : "Search/", 1,
-                    ui->search_active ? pal->on_act : pal->on_chip, 9);
-
-  fill_rect(ui->pixels, 380, 14, 76, 22, pal->chip);
-  stroke_rect(ui->pixels, 380, 14, 76, 22, 1, pal->line);
-  draw_text_clipped(ui->pixels, 388, 21, "Trophies", 1, pal->on_chip, 10);
-
-  const char *tlbl = ui->theme_mode == DP_THEME_MODE_DARK ? "Dark (M)" : "Light (M)";
-  fill_rect(ui->pixels, 462, 14, 72, 22, pal->chip);
-  stroke_rect(ui->pixels, 462, 14, 72, 22, 1, pal->line);
-  draw_text_clipped(ui->pixels, 470, 21, tlbl, 1, pal->on_chip, 9);
-
-  fill_rect(ui->pixels, 540, 14, 84, 22, pal->chip);
-  stroke_rect(ui->pixels, 540, 14, 84, 22, 1, pal->line);
-  draw_text_clipped(ui->pixels, 548, 21, "Settings (S)", 1, pal->on_chip, 12);
-
+  console_entry systems[MAX_FILTER_CONSOLES];
+  int sys_count = 0;
+  int at_sys = is_at_systems_level(ui, cat, systems, &sys_count);
   int vis[256];
   int vis_count = collect_visible_games(ui, cat, vis, 256);
 
   if (ui->pane == DP_CATALOG_VIEW_INSPECT && vis_count > 0) {
-    render_inspect_view(ui, cat, pal);
-  } else {
-    if (ui->search_active || ui->search_query[0]) {
-      fill_rect(ui->pixels, 18, 44, 604, 22, pal->paper);
-      stroke_rect(ui->pixels, 18, 44, 604, 22, ui->search_active ? 2 : 1,
-                  ui->search_active ? pal->focus : pal->line);
-      char sbuf[128];
-      snprintf(sbuf, sizeof sbuf, "Filter: %s%s", ui->search_query, ui->search_active ? "_" : "");
-      draw_text_clipped(ui->pixels, 26, 51, sbuf, 1, pal->ink, 74);
-      char rbuf[32];
-      snprintf(rbuf, sizeof rbuf, "%d found", vis_count);
-      draw_text_clipped(ui->pixels, 546, 51, rbuf, 1, pal->dim, 12);
+    render_inspect_view(ui, cat, &lay, pal, fb);
+  } else if (at_sys) {
+    if (ui->motion == DP_MOTION_CALM && !(ui->drag_active && ui->drag_moved)) {
+      ui->cam_x = (float)ui->sys_sel * (float)lay.card_step;
     }
-
-    if (vis_count == 0) {
-      fill_rect(ui->pixels, 120, 108, 400, 114, pal->card);
-      stroke_rect(ui->pixels, 120, 108, 400, 114, 1, pal->line);
-      draw_text_clipped(ui->pixels, 150, 128,
-                        (!cat || cat->count == 0u) ? "No games found in modules folder." : "No games match the active filter.",
-                        1, pal->ink, 52);
-      draw_text_clipped(ui->pixels, 150, 148,
-                        "Download signed Dreamports (no account needed) or place modules locally.",
-                        1, pal->dim, 60);
-      fill_rect(ui->pixels, 240, 178, 160, 26, pal->act);
-      stroke_rect(ui->pixels, 240, 178, 160, 26, 1, pal->focus);
-      draw_text_clipped(ui->pixels, 274, 187, "Get games (G)", 1, pal->on_act, 16);
-    } else {
-      int vpos = find_visible_pos(vis, vis_count, ui->selected);
-      if (ui->motion == DP_MOTION_CALM && !(ui->drag_active && ui->drag_moved)) {
-        ui->cam_x = (float)vpos * (float)ROW_CARD_STEP;
-      }
-
-      int center_x = (DP_CATALOG_WIDTH - ROW_CARD_W) / 2;
-      int row_y = (ui->search_active || ui->search_query[0]) ? 84 : 76;
-
-      /* Render horizontal card row centered on camera position */
-      for (int pass = 0; pass < 2; pass++) {
-        for (int vi = 0; vi < vis_count; vi++) {
-          int is_foc = (vi == vpos);
-          if ((pass == 0 && is_foc) || (pass == 1 && !is_foc)) continue;
-          const dp_catalog_game *g = &cat->games[vis[vi]];
-          int cx = center_x + (int)((float)vi * (float)ROW_CARD_STEP - ui->cam_x);
-          int cy = is_foc ? (row_y - 4) : (row_y + 4);
-          if (cx + ROW_CARD_W < -32 || cx > DP_CATALOG_WIDTH + 32) continue;
-
-          draw_card_preview_box(ui, ui->pixels, pal, g, cx, cy, ROW_CARD_W, ROW_CARD_H, is_foc,
-                                ui->motion, ui->anim_ms, ui->theme_mode);
-          if (is_foc) {
-            ui->card_rect_x = cx;
-            ui->card_rect_y = cy;
-            ui->card_rect_w = ROW_CARD_W;
-            ui->card_rect_h = ROW_CARD_H;
-            draw_corner_cursor(ui->pixels, pal, cx, cy, ROW_CARD_W, ROW_CARD_H,
-                               ui->motion, ui->anim_ms);
-          }
+    for (int pass = 0; pass < 2; pass++) {
+      for (int si = 0; si < sys_count; si++) {
+        int is_foc = (si == ui->sys_sel);
+        if ((pass == 0 && is_foc) || (pass == 1 && !is_foc)) continue;
+        int cx = lay.center_x + (int)((float)si * (float)lay.card_step - ui->cam_x);
+        int cy = lay.row_y - (is_foc ? lay.rise : 0) - lay.card_h / 2;
+        if (cx + lay.card_w < -32 || cx > W + 32) continue;
+        int op = is_foc ? 255 : edge_opacity(cx + lay.card_w / 2, W, 140);
+        if (op <= 0) continue;
+        draw_system_tile(fb, &lay, pal, &systems[si], cx, cy, op);
+        if (is_foc) {
+          ui->card_rect_x = cx;
+          ui->card_rect_y = cy;
+          ui->card_rect_w = lay.card_w;
+          ui->card_rect_h = lay.card_h;
+          draw_corner_cursor(fb, W, H, &lay, pal, ui->motion, ui->anim_ms);
         }
       }
+    }
+  } else if (vis_count == 0) {
+    int cx = lay.center_x;
+    int cy = lay.row_y - lay.rise - lay.card_h / 2;
+    dp_ui_blend_rect(fb, W, H, cx, cy, lay.card_w, lay.card_h, pal->hollow);
+    dp_ui_draw_dashed_rect(fb, W, H, cx, cy, lay.card_w, lay.card_h, 2, 6, pal->line);
+    const char *msg = (!cat || cat->count == 0u) ? "No Dreamports yet" : "No matches";
+    int mtw = dp_font_measure(DP_FONT_MD, msg);
+    dp_font_draw(fb, W, H, cx + (lay.card_w - mtw) / 2,
+                 cy + (lay.card_h - dp_font_line_height(DP_FONT_MD)) / 2,
+                 DP_FONT_MD, pal->dim, msg);
+    ui->card_rect_x = cx;
+    ui->card_rect_y = cy;
+    ui->card_rect_w = lay.card_w;
+    ui->card_rect_h = lay.card_h;
+  } else {
+    int vpos = find_visible_pos(vis, vis_count, ui->selected);
+    if (ui->motion == DP_MOTION_CALM && !(ui->drag_active && ui->drag_moved)) {
+      ui->cam_x = (float)vpos * (float)lay.card_step;
+    }
 
-      /* Nameplate cleanly centered below the focused card */
-      const dp_catalog_game *sg = &cat->games[vis[vpos]];
-      int np_x = 64;
-      int np_y = row_y + ROW_CARD_H + 14;
-      int np_w = DP_CATALOG_WIDTH - 128;
-      int np_h = 84;
-      fill_rect(ui->pixels, np_x, np_y, np_w, np_h, pal->paper);
-      stroke_rect(ui->pixels, np_x, np_y, np_w, np_h, 1, pal->line);
-
-      draw_text_clipped(ui->pixels, np_x + 14, np_y + 10, sg->title, 1, pal->ink, 74);
-      char det[512];
-      if (sg->year[0] && sg->developer[0]) {
-        snprintf(det, sizeof det, "%s  |  %s  |  %s", sg->platform, sg->year, sg->developer);
-      } else if (sg->year[0]) {
-        snprintf(det, sizeof det, "%s  |  %s", sg->platform, sg->year);
-      } else {
-        snprintf(det, sizeof det, "%s", sg->platform);
+    if (ui->tab_idx == 0 && !ui->search_query[0]) {
+      const char *hdr_cid = ui->filter_console[0] ? ui->filter_console
+        : (sys_count > 0 ? systems[0].id : cat->games[vis[vpos]].console_id);
+      const char *hdr_name = canonical_console_name(hdr_cid, cat->games[vis[vpos]].platform);
+      int tw = dp_font_measure(DP_FONT_MD_BOLD, hdr_name);
+      int icon_sz = (H >= 520) ? 22 : 18;
+      int has_ico = dp_ui_has_system_icon(hdr_cid);
+      int total_w = (has_ico ? icon_sz + 8 : 0) + tw;
+      int hx = (W - total_w) / 2;
+      int cur_top = lay.row_y - lay.rise - lay.card_h / 2 - lay.cg;
+      int hy = cur_top - 8 - (icon_sz > dp_font_line_height(DP_FONT_MD_BOLD) ? icon_sz : dp_font_line_height(DP_FONT_MD_BOLD));
+      if (has_ico) {
+        dp_ui_draw_system_icon(fb, W, H, hx, hy, icon_sz, hdr_cid, pal);
+        hx += icon_sz + 8;
       }
-      draw_text_clipped(ui->pixels, np_x + 14, np_y + 26, det, 1, pal->dim, 74);
+      dp_font_draw(fb, W, H, hx, hy + (icon_sz - dp_font_line_height(DP_FONT_MD_BOLD)) / 2,
+                   DP_FONT_MD_BOLD, pal->ink, hdr_name);
+    }
 
-      char num[128];
-      if (sg->achievement_count > 0u) {
-        const char *st = sg->achievement_status == DP_GAME_STATUS_MASTERED
-          ? "  Mastered"
-          : (sg->achievement_status == DP_GAME_STATUS_BEATEN ? "  Beaten" : "");
-        snprintf(num, sizeof num, "Trophies %u/%u%s",
-                 (unsigned)sg->achievements_earned, (unsigned)sg->achievement_count, st);
-        draw_text_clipped(ui->pixels, np_x + 14, np_y + 42, num, 1,
-                          sg->achievement_status != DP_GAME_STATUS_NONE ? pal->ok : pal->blue, 40);
+    for (int pass = 0; pass < 2; pass++) {
+      for (int vi = 0; vi < vis_count; vi++) {
+        int is_foc = (vi == vpos);
+        if ((pass == 0 && is_foc) || (pass == 1 && !is_foc)) continue;
+        const dp_catalog_game *g = &cat->games[vis[vi]];
+        int cx = lay.center_x + (int)((float)vi * (float)lay.card_step - ui->cam_x);
+        int cy = lay.row_y - (is_foc ? lay.rise : 0) - lay.card_h / 2;
+        if (cx + lay.card_w < -32 || cx > W + 32) continue;
+        int op = is_foc ? 255 : edge_opacity(cx + lay.card_w / 2, W, 140);
+        if (op <= 0) continue;
+        draw_game_tile(ui, fb, &lay, pal, g, cx, cy, is_foc, op);
+        if (is_foc) {
+          ui->card_rect_x = cx;
+          ui->card_rect_y = cy;
+          ui->card_rect_w = lay.card_w;
+          ui->card_rect_h = lay.card_h;
+          draw_corner_cursor(fb, W, H, &lay, pal, ui->motion, ui->anim_ms);
+        }
       }
-
-      draw_text_clipped(ui->pixels, np_x + 14, np_y + 58,
-                        sg->copies_ready ? "Ready to play" : "Needs your own copy (setup)",
-                        1, sg->copies_ready ? pal->ok : pal->warn, 42);
-      fill_rect(ui->pixels, np_x + np_w - 154, np_y + 48, 66, 24, sg->copies_ready ? pal->act : pal->chip);
-      stroke_rect(ui->pixels, np_x + np_w - 154, np_y + 48, 66, 24, 1, pal->line);
-      draw_text_clipped(ui->pixels, np_x + np_w - 138, np_y + 56, sg->copies_ready ? "Play" : "Setup", 1,
-                        sg->copies_ready ? pal->on_act : pal->on_chip, 8);
-      fill_rect(ui->pixels, np_x + np_w - 82, np_y + 48, 68, 24, pal->chip);
-      stroke_rect(ui->pixels, np_x + np_w - 82, np_y + 48, 68, 24, 1, pal->line);
-      draw_text_clipped(ui->pixels, np_x + np_w - 64, np_y + 56, "Card", 1, pal->on_chip, 8);
     }
   }
 
-  if (ui->note[0]) {
-    draw_text_clipped(ui->pixels, 18, 358, ui->note, 1, ui->note_is_error ? pal->err : pal->ok, 98);
-  } else if (cat && cat->warning_count > 0u) {
-    char wline[256];
-    snprintf(wline, sizeof wline, "Note: %.200s", cat->warnings[0]);
-    draw_text_clipped(ui->pixels, 18, 358, wline, 1, pal->warn, 98);
+  /* Auto-width Nameplate under stage row */
+  if (ui->pane == DP_CATALOG_VIEW_ROW) {
+    char l1[160], l2[160], l3[160];
+    format_nameplate_text(ui, cat, systems, sys_count, at_sys, vis, vis_count,
+                          l1, sizeof l1, l2, sizeof l2, l3, sizeof l3);
+    int hov = point_in_box(ui->hover_x, ui->hover_y, lay.np_x, lay.np_y, lay.np_w, lay.np_h);
+    dp_ui_draw_notched_box(fb, W, H, lay.np_x + 2, lay.np_y + 2, lay.np_w - 4, lay.np_h - 4,
+                           hov ? pal->hover : pal->paper, pal->line, 2);
+    int tx = lay.np_x + 10;
+    int ty = lay.np_y + 6;
+    if (at_sys || vis_count > 0) {
+      int kw = dp_ui_draw_keycap(fb, W, H, tx, lay.np_y + (lay.np_h - 22) / 2, "Enter", pal, 0);
+      tx += kw + 10;
+    } else {
+      tx += 4;
+    }
+    int max_np_tw = lay.np_x + lay.np_w - 10 - tx;
+    if (l1[0]) {
+      dp_font_draw_clipped(fb, W, H, tx, ty, max_np_tw, DP_FONT_MD,
+                           (at_sys || vis_count > 0) ? pal->ink : pal->dim, l1);
+      ty += dp_font_line_height(DP_FONT_MD) + 2;
+    }
+    if (l2[0]) {
+      dp_font_draw_clipped(fb, W, H, tx, ty, max_np_tw, DP_FONT_SM, pal->dim, l2);
+      ty += dp_font_line_height(DP_FONT_SM) + 2;
+    }
+    if (l3[0]) {
+      dp_font_draw_clipped(fb, W, H, tx, ty, max_np_tw, DP_FONT_SM, pal->blue, l3);
+    }
   }
 
-  draw_text_clipped(
-    ui->pixels,
-    18,
-    378,
-    ui->pane == DP_CATALOG_VIEW_INSPECT
-      ? "Left/Right: Action  Up/Down: Extras  Enter/A: Select  P: Play  B/Esc: Back to row"
-      : "Left/Right: Card  Enter/A: Inspect  P: Play  Tab: System  /: Search  S: Settings  Esc: Quit",
-    1,
-    pal->dim,
-    98
-  );
+  /* Quiet centered status note pill near top bar if active */
+  const char *note_str = ui->note[0] ? ui->note : (cat && cat->warning_count > 0u ? cat->warnings[0] : "");
+  int note_warn = (!ui->note[0] && cat && cat->warning_count > 0u);
+  if (note_str[0]) {
+    int ntw = dp_font_measure(DP_FONT_SM, note_str);
+    int pw = ntw + 20;
+    if (pw > W - 40) pw = W - 40;
+    int ph = 24;
+    int px = (W - pw) / 2;
+    int py = lay.top_h + 6;
+    uint32_t bd = ui->note_is_error ? pal->err : (note_warn ? pal->warn : pal->line);
+    uint32_t fg = ui->note_is_error ? pal->err : (note_warn ? pal->warn : pal->ink);
+    dp_ui_draw_notched_box(fb, W, H, px + 2, py + 2, pw - 4, ph - 4, pal->paper, bd, 2);
+    dp_font_draw_clipped(fb, W, H, px + 10, py + (ph - dp_font_line_height(DP_FONT_SM)) / 2,
+                         pw - 20, DP_FONT_SM, fg, note_str);
+  }
+
+  render_corners(ui, &lay, pal, fb);
 
   if (out_frame) {
-    out_frame->pixels = ui->pixels;
-    out_frame->width = DP_CATALOG_WIDTH;
-    out_frame->height = DP_CATALOG_HEIGHT;
-    out_frame->stride_pixels = DP_CATALOG_WIDTH;
+    out_frame->pixels = fb;
+    out_frame->width = W;
+    out_frame->height = H;
+    out_frame->stride_pixels = W;
   }
 }
 
@@ -883,29 +1495,52 @@ static void toggle_extra_action(
   int extra_idx,
   dp_profile *profile
 ) {
-  if (!g || extra_idx < 0 || (uint32_t)extra_idx >= g->extra_count) return;
+  if (!ui || !g || extra_idx < 0 || (uint32_t)extra_idx >= g->extra_count) return;
   char msg[256];
   if (dp_catalog_toggle_extra(g, (uint32_t)extra_idx, profile, msg, sizeof msg)) {
-    snprintf(msg, sizeof msg, "%s: %s", g->extras[extra_idx].name,
-             g->extras[extra_idx].enabled ? "ON" : "OFF");
-    dp_catalog_ui_set_note(ui, msg, 0);
     ui->last_sound = DP_UI_SND_TOGGLE;
+    dp_catalog_ui_set_note(ui, msg, 0);
   } else {
+    ui->last_sound = DP_UI_SND_BACK;
     dp_catalog_ui_set_note(ui, msg[0] ? msg : "Extra unavailable.", 1);
   }
 }
 
-static void cycle_console_filter(dp_catalog_ui *ui, const dp_catalog *cat) {
-  char filters[MAX_FILTER_CONSOLES][24];
-  int fcount = build_console_filters(cat, ui->early_dreamports, filters);
-  if (fcount <= 1) {
+static void switch_carousel_tab(dp_catalog_ui *ui, const dp_catalog *cat, int next_tab) {
+  if (next_tab == ui->tab_idx) return;
+  int old = ui->tab_idx;
+  ui->tab_idx = next_tab ? 1 : 0;
+  ui->tab_anim_offset = (next_tab > old) ? 1.0f : -1.0f;
+  ui->filter_idx = ui->tab_idx;
+  ui->in_system_view = 0;
+  ui->filter_console[0] = '\0';
+  ui->pane = DP_CATALOG_VIEW_ROW;
+  ui->cam_x = 0.0f;
+  clamp_state(ui, cat);
+  ui->last_sound = DP_UI_SND_MOVE;
+}
+
+static void cycle_tab_or_console(dp_catalog_ui *ui, const dp_catalog *cat) {
+  console_entry systems[MAX_FILTER_CONSOLES];
+  int sc = collect_systems(cat, ui->early_dreamports, systems);
+  if (sc <= 0) {
     ui->filter_idx = 0;
+    ui->in_system_view = 0;
     ui->filter_console[0] = '\0';
     return;
   }
-  ui->filter_idx = (ui->filter_idx + 1) % fcount;
-  if (ui->filter_idx == 0) ui->filter_console[0] = '\0';
-  else snprintf(ui->filter_console, sizeof ui->filter_console, "%.23s", filters[ui->filter_idx]);
+  ui->tab_idx = 0;
+  ui->filter_idx = (ui->filter_idx + 1) % (sc + 1);
+  if (ui->filter_idx == 0) {
+    ui->in_system_view = 0;
+    ui->filter_console[0] = '\0';
+  } else {
+    ui->in_system_view = 1;
+    snprintf(ui->filter_console, sizeof ui->filter_console, "%.23s", systems[ui->filter_idx - 1].id);
+    ui->selected = systems[ui->filter_idx - 1].first_game_idx;
+  }
+  ui->pane = DP_CATALOG_VIEW_ROW;
+  ui->cam_x = 0.0f;
   clamp_state(ui, cat);
   ui->last_sound = DP_UI_SND_MOVE;
 }
@@ -923,13 +1558,21 @@ int dp_catalog_ui_step_input(
   if (!ui) return DP_CATALOG_ACT_NONE;
   if (out_game_index) *out_game_index = -1;
   ui->last_sound = -1;
+  if (mouse_x >= 0 && mouse_y >= 0) {
+    ui->hover_x = mouse_x;
+    ui->hover_y = mouse_y;
+  }
 
   clamp_state(ui, cat);
+  catalog_layout lay;
+  compute_layout(ui, cat, &lay);
 
+  console_entry systems[MAX_FILTER_CONSOLES];
+  int sys_count = 0;
+  int at_sys = is_at_systems_level(ui, cat, systems, &sys_count);
   int vis[256];
   int vis_count = collect_visible_games(ui, cat, vis, 256);
 
-  /* Close search bar cleanly on Back before leaving row or screen. */
   if (ui->search_active && (ui_keys & DP_UI_BACK)) {
     ui->search_active = 0;
     ui->search_query[0] = '\0';
@@ -938,15 +1581,14 @@ int dp_catalog_ui_step_input(
     return DP_CATALOG_ACT_NONE;
   }
 
-  /* Ignore global letter shortcuts while typing a search filter (except arrows/Enter/Esc/Mouse). */
   if (ui->search_active && (ui_keys & DP_UI_ACTIVATE)) {
     ui->search_active = 0;
     if (vis_count > 0) {
       ui->pane = DP_CATALOG_VIEW_INSPECT;
       ui->detail_item = 0;
       ui->last_sound = DP_UI_SND_SELECT;
+      if (out_game_index) *out_game_index = ui->selected;
     }
-    if (out_game_index && vis_count > 0) *out_game_index = ui->selected;
     return DP_CATALOG_ACT_NONE;
   }
 
@@ -956,6 +1598,15 @@ int dp_catalog_ui_step_input(
     ui->pane = DP_CATALOG_VIEW_ROW;
     clamp_state(ui, cat);
     ui->last_sound = DP_UI_SND_TOGGLE;
+    return DP_CATALOG_ACT_NONE;
+  }
+
+  if (mouse_clicked && ui->search_active &&
+      point_in_box(mouse_x, mouse_y, lay.search_end_x, lay.search_end_y, lay.search_end_w, lay.search_end_h)) {
+    ui->search_active = 0;
+    ui->search_query[0] = '\0';
+    clamp_state(ui, cat);
+    ui->last_sound = DP_UI_SND_BACK;
     return DP_CATALOG_ACT_NONE;
   }
 
@@ -973,9 +1624,14 @@ int dp_catalog_ui_step_input(
       }
       if (out_game_index) *out_game_index = ui->selected;
     }
-    return DP_CATALOG_ACT_NONE;
+    if (!mouse_clicked) return DP_CATALOG_ACT_NONE;
   }
 
+  /* Global shortcuts & top-bar/corner clicks */
+  if (ui_keys & DP_UI_SOUND) {
+    ui->last_sound = DP_UI_SND_TOGGLE;
+    return DP_CATALOG_ACT_TOGGLE_SOUND;
+  }
   if (ui_keys & DP_UI_SETTINGS) {
     ui->last_sound = DP_UI_SND_SELECT;
     if (vis_count > 0 && out_game_index) *out_game_index = ui->selected;
@@ -1012,55 +1668,143 @@ int dp_catalog_ui_step_input(
   }
 
   if (mouse_clicked) {
-    if (point_in_box(mouse_x, mouse_y, 254, 14, 44, 22)) {
-      ui->last_sound = DP_UI_SND_SELECT;
-      return DP_CATALOG_ACT_GET_GAMES;
-    }
-    if (vis_count == 0 && point_in_box(mouse_x, mouse_y, 240, 178, 160, 26)) {
-      ui->last_sound = DP_UI_SND_SELECT;
-      return DP_CATALOG_ACT_GET_GAMES;
-    }
-    if (point_in_box(mouse_x, mouse_y, 306, 14, 68, 22)) {
-      ui->search_active = !ui->search_active;
-      ui->pane = DP_CATALOG_VIEW_ROW;
+    if (point_in_box(mouse_x, mouse_y, lay.btn_sound_x, lay.btn_sound_y, lay.btn_sound_w, lay.btn_sound_h)) {
       ui->last_sound = DP_UI_SND_TOGGLE;
+      return DP_CATALOG_ACT_TOGGLE_SOUND;
+    }
+    if (!ui->search_active) {
+      if (point_in_box(mouse_x, mouse_y, lay.btn_l_x, lay.btn_l_y, lay.btn_l_w, lay.btn_l_h)) {
+        switch_carousel_tab(ui, cat, (ui->tab_idx + 1) % 2);
+        return DP_CATALOG_ACT_NONE;
+      }
+      if (point_in_box(mouse_x, mouse_y, lay.btn_r_x, lay.btn_r_y, lay.btn_r_w, lay.btn_r_h)) {
+        switch_carousel_tab(ui, cat, (ui->tab_idx + 1) % 2);
+        return DP_CATALOG_ACT_NONE;
+      }
+      if (point_in_box(mouse_x, mouse_y, lay.tab0_x, lay.tab0_y, lay.tab0_w, lay.tab0_h)) {
+        switch_carousel_tab(ui, cat, 0);
+        return DP_CATALOG_ACT_NONE;
+      }
+      if (point_in_box(mouse_x, mouse_y, lay.tab1_x, lay.tab1_y, lay.tab1_w, lay.tab1_h)) {
+        switch_carousel_tab(ui, cat, 1);
+        return DP_CATALOG_ACT_NONE;
+      }
+    }
+
+    if (lay.show_back && point_in_box(mouse_x, mouse_y, lay.btn_back_x, lay.corner_y, lay.btn_back_w, lay.corner_h)) {
+      ui->in_system_view = 0;
+      ui->filter_console[0] = '\0';
+      ui->filter_idx = 0;
+      ui->cam_x = (float)ui->sys_sel * (float)lay.card_step;
+      ui->last_sound = DP_UI_SND_BACK;
       return DP_CATALOG_ACT_NONE;
     }
-    if (point_in_box(mouse_x, mouse_y, 380, 14, 76, 22) && vis_count > 0) {
+    if (point_in_box(mouse_x, mouse_y, lay.btn_set_x, lay.corner_y, lay.btn_set_w, lay.corner_h)) {
+      if (vis_count > 0 && out_game_index) *out_game_index = ui->selected;
+      ui->last_sound = DP_UI_SND_SELECT;
+      return DP_CATALOG_ACT_SETTINGS;
+    }
+    if (point_in_box(mouse_x, mouse_y, lay.btn_get_x, lay.corner_y, lay.btn_get_w, lay.corner_h)) {
+      ui->last_sound = DP_UI_SND_SELECT;
+      return DP_CATALOG_ACT_GET_GAMES;
+    }
+    if (lay.show_troph && vis_count > 0 &&
+        point_in_box(mouse_x, mouse_y, lay.btn_troph_x, lay.corner_y, lay.btn_troph_w, lay.corner_h)) {
       if (out_game_index) *out_game_index = ui->selected;
       ui->last_sound = DP_UI_SND_SELECT;
       return DP_CATALOG_ACT_ACHIEVEMENTS;
     }
-    if (point_in_box(mouse_x, mouse_y, 462, 14, 72, 22)) {
+    if (!ui->search_active && lay.btn_find_w > 0 &&
+        point_in_box(mouse_x, mouse_y, lay.btn_find_x, lay.corner_y, lay.btn_find_w, lay.corner_h)) {
+      ui->search_active = 1;
+      ui->pane = DP_CATALOG_VIEW_ROW;
       ui->last_sound = DP_UI_SND_TOGGLE;
-      return DP_CATALOG_ACT_THEME;
-    }
-    if (point_in_box(mouse_x, mouse_y, 540, 14, 84, 22)) {
-      if (out_game_index && vis_count > 0) *out_game_index = ui->selected;
-      ui->last_sound = DP_UI_SND_SELECT;
-      return DP_CATALOG_ACT_SETTINGS;
-    }
-    char filters[MAX_FILTER_CONSOLES][24];
-    int fcount = build_console_filters(cat, ui->early_dreamports, filters);
-    int px_x = 122;
-    for (int f = 0; f < fcount && px_x < 246; f++) {
-      int len = (int)strlen(filters[f]);
-      int pw = len * 6 + 12;
-      if (px_x + pw > 250) break;
-      if (point_in_box(mouse_x, mouse_y, px_x, 14, pw, 22)) {
-        ui->filter_idx = f;
-        if (f == 0) ui->filter_console[0] = '\0';
-        else snprintf(ui->filter_console, sizeof ui->filter_console, "%.23s", filters[f]);
-        ui->pane = DP_CATALOG_VIEW_ROW;
-        clamp_state(ui, cat);
-        ui->last_sound = DP_UI_SND_MOVE;
-        return DP_CATALOG_ACT_NONE;
-      }
-      px_x += pw + 4;
+      return DP_CATALOG_ACT_NONE;
     }
   }
 
+  /* Two-level Systems row interaction */
+  if (at_sys) {
+    if (ui_keys & (DP_UI_PREV_PART | DP_UI_NEXT_PART)) {
+      switch_carousel_tab(ui, cat, (ui->tab_idx + 1) % 2);
+      return DP_CATALOG_ACT_NONE;
+    }
+    if (ui_keys & DP_UI_NEXT_PANE) {
+      cycle_tab_or_console(ui, cat);
+      return DP_CATALOG_ACT_NONE;
+    }
+    if (ui_keys & DP_UI_BACK) {
+      ui->last_sound = DP_UI_SND_BACK;
+      return DP_CATALOG_ACT_QUIT;
+    }
+    if (ui_keys & (DP_UI_LEFT | DP_UI_UP)) {
+      ui->sys_sel = (ui->sys_sel + sys_count - 1) % sys_count;
+      ui->selected = systems[ui->sys_sel].first_game_idx;
+      ui->last_sound = DP_UI_SND_MOVE;
+      return DP_CATALOG_ACT_NONE;
+    }
+    if (ui_keys & (DP_UI_RIGHT | DP_UI_DOWN)) {
+      ui->sys_sel = (ui->sys_sel + 1) % sys_count;
+      ui->selected = systems[ui->sys_sel].first_game_idx;
+      ui->last_sound = DP_UI_SND_MOVE;
+      return DP_CATALOG_ACT_NONE;
+    }
+    if (ui_keys & DP_UI_ACTIVATE) {
+      ui->in_system_view = 1;
+      snprintf(ui->filter_console, sizeof ui->filter_console, "%.23s", systems[ui->sys_sel].id);
+      ui->selected = systems[ui->sys_sel].first_game_idx;
+      ui->cam_x = 0.0f;
+      ui->wake_ms = 1u;
+      clamp_state(ui, cat);
+      ui->last_sound = DP_UI_SND_SELECT;
+      return DP_CATALOG_ACT_NONE;
+    }
+    if (mouse_clicked) {
+      if (point_in_box(mouse_x, mouse_y, lay.np_x, lay.np_y, lay.np_w, lay.np_h)) {
+        ui->in_system_view = 1;
+        snprintf(ui->filter_console, sizeof ui->filter_console, "%.23s", systems[ui->sys_sel].id);
+        ui->selected = systems[ui->sys_sel].first_game_idx;
+        ui->cam_x = 0.0f;
+        ui->wake_ms = 1u;
+        clamp_state(ui, cat);
+        ui->last_sound = DP_UI_SND_SELECT;
+        return DP_CATALOG_ACT_NONE;
+      }
+      for (int si = 0; si < sys_count; si++) {
+        int cx = lay.center_x + (int)((float)si * (float)lay.card_step - ui->cam_x);
+        int cy = lay.row_y - ((si == ui->sys_sel) ? lay.rise : 0) - lay.card_h / 2;
+        if (point_in_box(mouse_x, mouse_y, cx, cy, lay.card_w, lay.card_h)) {
+          if (si == ui->sys_sel) {
+            ui->in_system_view = 1;
+            snprintf(ui->filter_console, sizeof ui->filter_console, "%.23s", systems[si].id);
+            ui->selected = systems[si].first_game_idx;
+            ui->cam_x = 0.0f;
+            ui->wake_ms = 1u;
+            clamp_state(ui, cat);
+            ui->last_sound = DP_UI_SND_SELECT;
+          } else {
+            ui->sys_sel = si;
+            ui->selected = systems[si].first_game_idx;
+            ui->last_sound = DP_UI_SND_MOVE;
+          }
+          return DP_CATALOG_ACT_NONE;
+        }
+      }
+    }
+    return DP_CATALOG_ACT_NONE;
+  }
+
   if (vis_count == 0) {
+    if (mouse_clicked &&
+        (point_in_box(mouse_x, mouse_y, lay.center_x, lay.row_y - lay.rise - lay.card_h / 2, lay.card_w, lay.card_h) ||
+         point_in_box(mouse_x, mouse_y, lay.np_x, lay.np_y, lay.np_w, lay.np_h))) {
+      ui->last_sound = DP_UI_SND_SELECT;
+      return DP_CATALOG_ACT_GET_GAMES;
+    }
+    if (ui_keys & (DP_UI_PREV_PART | DP_UI_NEXT_PART)) {
+      switch_carousel_tab(ui, cat, (ui->tab_idx + 1) % 2);
+      return DP_CATALOG_ACT_NONE;
+    }
     if (ui_keys & DP_UI_BACK) return DP_CATALOG_ACT_QUIT;
     return DP_CATALOG_ACT_NONE;
   }
@@ -1070,32 +1814,27 @@ int dp_catalog_ui_step_input(
   if (out_game_index) *out_game_index = ui->selected;
 
   if (ui->pane == DP_CATALOG_VIEW_ROW) {
+    if (ui_keys & (DP_UI_PREV_PART | DP_UI_NEXT_PART)) {
+      switch_carousel_tab(ui, cat, (ui->tab_idx + 1) % 2);
+      return DP_CATALOG_ACT_NONE;
+    }
     if (ui_keys & DP_UI_NEXT_PANE) {
-      cycle_console_filter(ui, cat);
+      cycle_tab_or_console(ui, cat);
       return DP_CATALOG_ACT_NONE;
     }
 
     if (mouse_clicked) {
-      int np_x = 64;
-      int row_y = (ui->search_active || ui->search_query[0]) ? 84 : 76;
-      int np_y = row_y + ROW_CARD_H + 14;
-      int np_w = DP_CATALOG_WIDTH - 128;
-      if (point_in_box(mouse_x, mouse_y, np_x + np_w - 154, np_y + 48, 66, 24)) {
-        ui->last_sound = DP_UI_SND_SELECT;
-        return g->copies_ready ? DP_CATALOG_ACT_PLAY : DP_CATALOG_ACT_SETUP_TO_PLAY;
-      }
-      if (point_in_box(mouse_x, mouse_y, np_x + np_w - 82, np_y + 48, 68, 24)) {
+      if (point_in_box(mouse_x, mouse_y, lay.np_x, lay.np_y, lay.np_w, lay.np_h)) {
         ui->pane = DP_CATALOG_VIEW_INSPECT;
         ui->detail_item = 0;
         ui->extra_scroll = 0;
         ui->last_sound = DP_UI_SND_SELECT;
         return DP_CATALOG_ACT_NONE;
       }
-      int center_x = (DP_CATALOG_WIDTH - ROW_CARD_W) / 2;
       for (int vi = 0; vi < vis_count; vi++) {
-        int cx = center_x + (int)((float)vi * (float)ROW_CARD_STEP - ui->cam_x);
-        int cy = (vi == vpos) ? (row_y - 4) : (row_y + 4);
-        if (point_in_box(mouse_x, mouse_y, cx, cy, ROW_CARD_W, ROW_CARD_H)) {
+        int cx = lay.center_x + (int)((float)vi * (float)lay.card_step - ui->cam_x);
+        int cy = lay.row_y - ((vi == vpos) ? lay.rise : 0) - lay.card_h / 2;
+        if (point_in_box(mouse_x, mouse_y, cx, cy, lay.card_w, lay.card_h)) {
           if (vi == vpos) {
             ui->pane = DP_CATALOG_VIEW_INSPECT;
             ui->detail_item = 0;
@@ -1105,6 +1844,7 @@ int dp_catalog_ui_step_input(
             ui->selected = vis[vi];
             ui->detail_item = 0;
             ui->extra_scroll = 0;
+            ui->wake_ms = 1u;
             dp_catalog_ui_set_note(ui, "", 0);
             ui->last_sound = DP_UI_SND_MOVE;
           }
@@ -1114,6 +1854,14 @@ int dp_catalog_ui_step_input(
     }
 
     if (ui_keys & DP_UI_BACK) {
+      if (ui->tab_idx == 0 && ui->in_system_view && sys_count >= 2) {
+        ui->in_system_view = 0;
+        ui->filter_console[0] = '\0';
+        ui->filter_idx = 0;
+        ui->cam_x = (float)ui->sys_sel * (float)lay.card_step;
+        ui->last_sound = DP_UI_SND_BACK;
+        return DP_CATALOG_ACT_NONE;
+      }
       ui->last_sound = DP_UI_SND_BACK;
       return DP_CATALOG_ACT_QUIT;
     }
@@ -1122,6 +1870,7 @@ int dp_catalog_ui_step_input(
       ui->selected = vis[vpos];
       ui->detail_item = 0;
       ui->extra_scroll = 0;
+      ui->wake_ms = 1u;
       dp_catalog_ui_set_note(ui, "", 0);
       ui->last_sound = DP_UI_SND_MOVE;
       return DP_CATALOG_ACT_NONE;
@@ -1131,6 +1880,7 @@ int dp_catalog_ui_step_input(
       ui->selected = vis[vpos];
       ui->detail_item = 0;
       ui->extra_scroll = 0;
+      ui->wake_ms = 1u;
       dp_catalog_ui_set_note(ui, "", 0);
       ui->last_sound = DP_UI_SND_MOVE;
       return DP_CATALOG_ACT_NONE;
@@ -1153,30 +1903,27 @@ int dp_catalog_ui_step_input(
     return DP_CATALOG_ACT_NONE;
   }
 
-  /* DP_CATALOG_VIEW_INSPECT */
+  /* Inspect View interactions */
   if (mouse_clicked) {
-    static const int BX[6] = { 30, 120, 224, 314, 412, 502 };
-    static const int BW[6] = { 84, 98, 84, 92, 84, 108 };
-    static const int BACT[6] = {
+    static const int B_ACTS[6] = {
       DP_CATALOG_ACT_PLAY, DP_CATALOG_ACT_COPIES, DP_CATALOG_ACT_CONTROLS,
       DP_CATALOG_ACT_ACHIEVEMENTS, DP_CATALOG_ACT_VIEWER, DP_CATALOG_ACT_REPORT
     };
     for (int i = 0; i < 6; i++) {
-      if (point_in_box(mouse_x, mouse_y, BX[i], 188, BW[i], 26)) {
+      if (point_in_box(mouse_x, mouse_y, lay.insp_bx[i], lay.insp_by, lay.insp_bw[i], lay.insp_bh)) {
         ui->detail_item = i;
         ui->last_sound = DP_UI_SND_SELECT;
         if (i == 0) return g->copies_ready ? DP_CATALOG_ACT_PLAY : DP_CATALOG_ACT_SETUP_TO_PLAY;
-        return BACT[i];
+        return B_ACTS[i];
       }
     }
     for (int row = 0; row < VISIBLE_EXTRAS; row++) {
       uint32_t eidx = (uint32_t)(ui->extra_scroll + row);
       if (eidx >= g->extra_count) break;
-      int ey = 236 + row * 34;
-      if (point_in_box(mouse_x, mouse_y, 30, ey, 580, 30)) {
+      int ey = lay.insp_ex_y + row * lay.insp_ex_step;
+      if (point_in_box(mouse_x, mouse_y, lay.insp_ex_x, ey, lay.insp_ex_w, lay.insp_ex_h)) {
         ui->detail_item = 6 + (int)eidx;
         toggle_extra_action(ui, g, (int)eidx, profile);
-        clamp_state(ui, cat);
         return DP_CATALOG_ACT_NONE;
       }
     }
@@ -1184,56 +1931,51 @@ int dp_catalog_ui_step_input(
 
   if (ui_keys & DP_UI_BACK) {
     ui->pane = DP_CATALOG_VIEW_ROW;
+    dp_catalog_ui_set_note(ui, "", 0);
     ui->last_sound = DP_UI_SND_BACK;
     return DP_CATALOG_ACT_NONE;
   }
-
-  int max_detail = 6 + (int)g->extra_count - 1;
+  int max_detail = 5 + (int)g->extra_count;
   if (ui_keys & DP_UI_LEFT) {
-    if (ui->detail_item > 0 && ui->detail_item <= 5) {
-      ui->detail_item--;
-      ui->last_sound = DP_UI_SND_MOVE;
-    } else if (ui->detail_item == 0) {
-      ui->pane = DP_CATALOG_VIEW_ROW;
-      ui->last_sound = DP_UI_SND_BACK;
-    }
+    if (ui->detail_item <= 5) ui->detail_item = (ui->detail_item + 5) % 6;
+    else ui->detail_item = 0;
+    ui->last_sound = DP_UI_SND_MOVE;
     return DP_CATALOG_ACT_NONE;
   }
   if (ui_keys & DP_UI_RIGHT) {
-    if (ui->detail_item < 5) {
-      ui->detail_item++;
-      ui->last_sound = DP_UI_SND_MOVE;
-    }
+    if (ui->detail_item <= 5) ui->detail_item = (ui->detail_item + 1) % 6;
+    else ui->detail_item = 5;
+    ui->last_sound = DP_UI_SND_MOVE;
     return DP_CATALOG_ACT_NONE;
   }
   if (ui_keys & DP_UI_UP) {
+    if (ui->detail_item <= 5) ui->detail_item = max_detail;
+    else ui->detail_item--;
     if (ui->detail_item >= 6) {
-      ui->detail_item--;
-      if (ui->detail_item < 6) ui->detail_item = 0;
-    } else if (g->extra_count > 0u) {
-      ui->detail_item = max_detail;
+      int ex = ui->detail_item - 6;
+      if (ex < ui->extra_scroll) ui->extra_scroll = ex;
     }
-    clamp_state(ui, cat);
     ui->last_sound = DP_UI_SND_MOVE;
     return DP_CATALOG_ACT_NONE;
   }
   if (ui_keys & DP_UI_DOWN) {
-    if (ui->detail_item < 6) {
-      if (g->extra_count > 0u) ui->detail_item = 6;
-    } else {
-      ui->detail_item = (ui->detail_item >= max_detail) ? 0 : (ui->detail_item + 1);
+    if (ui->detail_item <= 5) ui->detail_item = (g->extra_count > 0u) ? 6 : 0;
+    else if (ui->detail_item < max_detail) ui->detail_item++;
+    else ui->detail_item = 0;
+    if (ui->detail_item >= 6) {
+      int ex = ui->detail_item - 6;
+      if (ex >= ui->extra_scroll + VISIBLE_EXTRAS) ui->extra_scroll = ex - VISIBLE_EXTRAS + 1;
     }
-    clamp_state(ui, cat);
     ui->last_sound = DP_UI_SND_MOVE;
     return DP_CATALOG_ACT_NONE;
-  }
-  if (ui_keys & DP_UI_SECONDARY) {
-    ui->last_sound = DP_UI_SND_SELECT;
-    return DP_CATALOG_ACT_COPIES;
   }
   if (ui_keys & DP_UI_PLAY) {
     ui->last_sound = DP_UI_SND_SELECT;
     return g->copies_ready ? DP_CATALOG_ACT_PLAY : DP_CATALOG_ACT_SETUP_TO_PLAY;
+  }
+  if (ui_keys & DP_UI_SECONDARY) {
+    ui->last_sound = DP_UI_SND_SELECT;
+    return DP_CATALOG_ACT_COPIES;
   }
   if (ui_keys & DP_UI_ACTIVATE) {
     if (ui->detail_item == 0) {
@@ -1246,43 +1988,54 @@ int dp_catalog_ui_step_input(
     if (ui->detail_item == 4) { ui->last_sound = DP_UI_SND_SELECT; return DP_CATALOG_ACT_VIEWER; }
     if (ui->detail_item == 5) { ui->last_sound = DP_UI_SND_SELECT; return DP_CATALOG_ACT_REPORT; }
     toggle_extra_action(ui, g, ui->detail_item - 6, profile);
-    clamp_state(ui, cat);
     return DP_CATALOG_ACT_NONE;
   }
   return DP_CATALOG_ACT_NONE;
 }
 
 int dp_catalog_ui_scroll_wheel(dp_catalog_ui *ui, const dp_catalog *cat, int wheel_y) {
-  if (!ui || !cat || wheel_y == 0) return 0;
+  if (!ui || wheel_y == 0 || !cat) return 0;
+  ui->last_sound = -1;
+  clamp_state(ui, cat);
+
+  console_entry systems[MAX_FILTER_CONSOLES];
+  int sys_count = 0;
+  int at_sys = is_at_systems_level(ui, cat, systems, &sys_count);
+
+  if (at_sys) {
+    if (sys_count <= 1) return 0;
+    int delta = wheel_y < 0 ? 1 : -1;
+    ui->sys_sel = (ui->sys_sel + delta + sys_count) % sys_count;
+    ui->selected = systems[ui->sys_sel].first_game_idx;
+    ui->last_sound = DP_UI_SND_MOVE;
+    return 1;
+  }
+
   int vis[256];
   int vis_count = collect_visible_games(ui, cat, vis, 256);
   if (vis_count <= 0) return 0;
 
   if (ui->pane == DP_CATALOG_VIEW_INSPECT) {
-    const dp_catalog_game *g = &cat->games[ui->selected];
-    if ((int)g->extra_count <= VISIBLE_EXTRAS) return 0;
-    int old = ui->extra_scroll;
-    int max_sc = (int)g->extra_count - VISIBLE_EXTRAS;
-    ui->extra_scroll += (wheel_y > 0) ? -1 : 1;
-    if (ui->extra_scroll < 0) ui->extra_scroll = 0;
-    if (ui->extra_scroll > max_sc) ui->extra_scroll = max_sc;
-    if (ui->extra_scroll != old) {
-      ui->last_sound = DP_UI_SND_MOVE;
-      return 1;
-    }
-    return 0;
+    dp_catalog_game *g = &((dp_catalog *)cat)->games[ui->selected];
+    int max_ex = (int)g->extra_count - VISIBLE_EXTRAS;
+    if (max_ex <= 0) return 0;
+    int next = ui->extra_scroll + (wheel_y < 0 ? 1 : -1);
+    if (next < 0) next = 0;
+    if (next > max_ex) next = max_ex;
+    if (next == ui->extra_scroll) return 0;
+    ui->extra_scroll = next;
+    ui->last_sound = DP_UI_SND_MOVE;
+    return 1;
   }
 
   if (vis_count <= 1) return 0;
   int vpos = find_visible_pos(vis, vis_count, ui->selected);
-  if (vpos < 0) vpos = 0;
-  int next = (wheel_y > 0) ? (vpos + vis_count - 1) % vis_count : (vpos + 1) % vis_count;
-  if (next == vpos) return 0;
+  int next = (vpos + (wheel_y < 0 ? 1 : -1) + vis_count) % vis_count;
   ui->selected = vis[next];
   ui->detail_item = 0;
   ui->extra_scroll = 0;
+  ui->wake_ms = 1u;
   dp_catalog_ui_set_note(ui, "", 0);
-  clamp_state(ui, cat);
   ui->last_sound = DP_UI_SND_MOVE;
   return 1;
 }
@@ -1296,26 +2049,32 @@ int dp_catalog_ui_drag(
   int *out_suppress_click
 ) {
   if (out_suppress_click) *out_suppress_click = 0;
-  if (!ui || !cat || ui->pane != DP_CATALOG_VIEW_ROW) {
-    if (ui) {
-      ui->drag_active = 0;
-      ui->drag_moved = 0;
-    }
-    return 0;
-  }
-
-  int vis[256];
-  int vis_count = collect_visible_games(ui, cat, vis, 256);
-  if (vis_count <= 1) {
+  if (!ui) return 0;
+  ui->hover_x = mouse_x;
+  ui->hover_y = mouse_y;
+  if (!cat || ui->pane != DP_CATALOG_VIEW_ROW || ui->search_active) {
     ui->drag_active = 0;
     ui->drag_moved = 0;
     return 0;
   }
 
-  int row_y = (ui->search_active || ui->search_query[0]) ? 84 : 76;
+  catalog_layout lay;
+  compute_layout(ui, cat, &lay);
+  console_entry systems[MAX_FILTER_CONSOLES];
+  int sys_count = 0;
+  int at_sys = is_at_systems_level(ui, cat, systems, &sys_count);
+  int vis[256];
+  int vis_count = collect_visible_games(ui, cat, vis, 256);
+  int count = at_sys ? sys_count : vis_count;
+  if (count <= 1) {
+    ui->drag_active = 0;
+    ui->drag_moved = 0;
+    return 0;
+  }
+
   if (mouse_down) {
     if (!ui->drag_active) {
-      if (mouse_y >= row_y - 8 && mouse_y <= row_y + ROW_CARD_H + 8) {
+      if (mouse_y >= lay.top_h && mouse_y < lay.h - lay.bot_h && mouse_x >= 0 && mouse_x < lay.w) {
         ui->drag_active = 1;
         ui->drag_moved = 0;
         ui->drag_start_x = mouse_x;
@@ -1324,26 +2083,29 @@ int dp_catalog_ui_drag(
       }
       return 0;
     }
-    int total_dx = mouse_x - ui->drag_start_x;
-    if (total_dx < 0) total_dx = -total_dx;
-    if (total_dx > 8) ui->drag_moved = 1;
+    int dx = mouse_x - ui->drag_start_x;
+    if (!ui->drag_moved && (dx >= 8 || dx <= -8)) ui->drag_moved = 1;
     if (ui->drag_moved) {
-      float max_cam = (float)(vis_count - 1) * (float)ROW_CARD_STEP;
-      float next_cam = ui->drag_start_cam_x - (float)(mouse_x - ui->drag_start_x);
+      ui->drag_last_x = mouse_x;
+      float next_cam = ui->drag_start_cam_x - (float)dx;
+      float max_cam = (float)(count - 1) * (float)lay.card_step;
       if (next_cam < 0.0f) next_cam = 0.0f;
       if (next_cam > max_cam) next_cam = max_cam;
       ui->cam_x = next_cam;
-      ui->drag_last_x = mouse_x;
-
-      int nearest = (int)((next_cam + (float)ROW_CARD_STEP * 0.5f) / (float)ROW_CARD_STEP);
+      int nearest = (int)((ui->cam_x + (float)lay.card_step * 0.5f) / (float)lay.card_step);
       if (nearest < 0) nearest = 0;
-      if (nearest >= vis_count) nearest = vis_count - 1;
-      if (ui->selected != vis[nearest]) {
+      if (nearest >= count) nearest = count - 1;
+      if (at_sys) {
+        if (ui->sys_sel != nearest) {
+          ui->sys_sel = nearest;
+          ui->selected = systems[nearest].first_game_idx;
+        }
+      } else if (ui->selected != vis[nearest]) {
         ui->selected = vis[nearest];
         ui->detail_item = 0;
         ui->extra_scroll = 0;
+        ui->wake_ms = 1u;
         dp_catalog_ui_set_note(ui, "", 0);
-        ui->last_sound = DP_UI_SND_MOVE;
       }
       return 1;
     }
@@ -1351,10 +2113,10 @@ int dp_catalog_ui_drag(
   }
 
   if (ui->drag_active) {
-    int was_drag = ui->drag_moved;
+    int was_moved = ui->drag_moved;
     ui->drag_active = 0;
     ui->drag_moved = 0;
-    if (was_drag && out_suppress_click) *out_suppress_click = 1;
+    if (was_moved && out_suppress_click) *out_suppress_click = 1;
   }
   return 0;
 }
