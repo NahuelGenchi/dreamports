@@ -37,7 +37,8 @@ Code in `launcher/` is under the [MIT License](LICENSE), matching the Dreamports
 | [`achievements_ui.h`](achievements_ui.h), [`achievements_ui.c`](achievements_ui.c) | Pixel-font Trophies screen with earned dates and badges plus non-destructive unlock toast banner |
 | [`settings_ui.h`](settings_ui.h), [`settings_ui.c`](settings_ui.c) | Pixel-font Settings screen (theme, sound volume, mute, integer pixel scaling, controls shortcut, `.dpprofile` export/import, and profile sync controls) |
 | [`setup_ui.h`](setup_ui.h), [`setup_ui.c`](setup_ui.c) | Pixel-font interactive copy setup screen supporting keyboard, gamepad, mouse, drag-and-drop, file picker, Remember, Forget saved, Controls, and extras switches |
-| [`main.c`](main.c), [`build.mjs`](build.mjs), [`sdl3.mjs`](sdl3.mjs), [`sign.mjs`](sign.mjs) | CLI and catalog launcher executable, build helper (`buildLauncher`, `--module <game>`, `--all-modules`), SHA-256-pinned SDL3 provisioner (`.dreamports/sdl3/`), and offline Ed25519 release signing tool |
+| [`main.c`](main.c), [`build.mjs`](build.mjs), [`sdl3.mjs`](sdl3.mjs), [`sign.mjs`](sign.mjs), [`package.mjs`](package.mjs) | CLI and catalog launcher executable, build helper (`buildLauncher`, `--module <game>`, `--all-modules`), SHA-256-pinned SDL3 provisioner (`.dreamports/sdl3/`), offline Ed25519 release signing tool, and cross-platform packager (AppImage/Flatpak/`.tar.gz`, Windows NSIS installer/`.zip`, signed macOS `.app`/`.dmg`/`.zip`) |
+| [`packaging/`](packaging/icons.mjs) | La Plata dolphin icon generator (`icon_dump.c`, `icons.mjs`), Freedesktop `.desktop` + AppStream metainfo + Flatpak manifest (`net.dreamports.Launcher.yml`), and Windows `.rc`/DPI+UTF-8 manifest/per-user NSIS script (`installer.nsi`) |
 | [`test_loader.c`](test_loader.c), [`test_audio.c`](test_audio.c), [`test_copies.c`](test_copies.c), [`test_profile.c`](test_profile.c), [`test_profile_archive.c`](test_profile_archive.c), [`test_sync.c`](test_sync.c), [`test_report.c`](test_report.c), [`test_viewer.c`](test_viewer.c), [`test_look.c`](test_look.c), [`test_theme.c`](test_theme.c), [`test_controls.c`](test_controls.c), [`test_catalog.c`](test_catalog.c), [`test_achievements.c`](test_achievements.c), [`test_downloads.c`](test_downloads.c) | Headless tests for ABI handshake/execution/saves, pull-based audio resampling/soaks, copy/disc verification and setup UI, profile persistence, `.dpprofile` export/import security + Settings UI, HTTPS/loopback sync + `auth.tsv` isolation, problem report recording/`deflate-raw`/UI, in-memory Asset Viewer decoding + UI, PNG/dolphin mark/card row/transitions/look settings + Forget choices, light/dark themes, remappable controls, catalog discovery/frontmatter parsing, append-only achievements + UI, and SHA-512/RFC 8032 Ed25519/redirect/download/Get Games UI checks |
 
 ## Building and running
@@ -53,6 +54,14 @@ node launcher/build.mjs --module <game>
 ```
 
 Cross-platform builds share the same commands on Linux (`x86_64`, `arm64`), macOS (`arm64` Apple Clang), and Windows (`x64` MinGW GCC via `w64devkit`, copying `SDL3.dll` beside the executable): `buildLauncher` checks `SDL3_PREFIX`, `.dreamports/sdl3/`, and `pkg-config sdl3` in order, and `buildModule` emits `.so`, `.dylib`, or `.dll` shared libraries.
+
+## Packaging
+
+Run `node launcher/package.mjs --out .dreamports/packages --verify` to build self-contained packages, generate `SHA256SUMS`, and execute the packaged app headlessly:
+
+- **Linux (`x64`, `arm64`)** produces `Dreamports-linux-<arch>.AppImage` (using SHA-256-pinned `type2-runtime` `20251108`, `$ORIGIN/../lib` rpath, and bundled `libSDL3.so.0`) plus `Dreamports-linux-<arch>.tar.gz` and the Flatpak manifest at [`packaging/net.dreamports.Launcher.yml`](packaging/net.dreamports.Launcher.yml).
+- **Windows (`x64`)** produces the per-user installer `Dreamports-Setup-x64.exe` (`RequestExecutionLevel user`, preserving `%APPDATA%\Dreamports` on uninstall) and `Dreamports-windows-x64.zip` with embedded La Plata dolphin `.ico` and UTF-8/PerMonitorV2 DPI manifest.
+- **macOS (`arm64`)** builds `Dreamports.app` with bundled `@rpath/libSDL3.0.dylib`, signs via `codesign` (ad-hoc `-` by default, or `MACOS_SIGN_IDENTITY` with hardened runtime and optional `MACOS_NOTARY_PROFILE` notarization), and emits `Dreamports-macos-arm64.dmg` and `.zip`.
 
 ## Signed modules and key rotation
 

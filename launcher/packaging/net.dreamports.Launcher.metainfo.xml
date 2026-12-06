@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>net.dreamports.Launcher</id>
+  <name>Dreamports</name>
+  <summary>Play enhanced fan ports of classic games with your own legal copies</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <description>
+    <p>Dreamports is the port fans always dreamed of: the game you remember, with the extras you wished it had. The native launcher opens your signed Dreamport game modules, verifies your own ROMs or discs locally on your computer, keeps your saves safely backed up, and lets you fetch signed updates without an account.</p>
+  </description>
+  <launchable type="desktop-id">net.dreamports.Launcher.desktop</launchable>
+  <provides>
+    <binary>dreamports-launcher</binary>
+  </provides>
+  <url type="homepage">https://dreamports.net</url>
+  <content_rating type="oars-1.1" />
+</component>

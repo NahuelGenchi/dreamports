@@ -1,0 +1,41 @@
+id: net.dreamports.Launcher
+runtime: org.freedesktop.Platform
+runtime-version: '24.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.node22
+command: dreamports-launcher
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  - --device=all
+  - --filesystem=xdg-data/dreamports:create
+  - --env=PATH=/app/bin:/usr/bin:/usr/lib/sdk/node22/bin
+modules:
+  - name: sdl3
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DCMAKE_INSTALL_LIBDIR=lib
+      - -DSDL_TESTS=OFF
+      - -DSDL_EXAMPLES=OFF
+      - -DSDL_INSTALL_TESTS=OFF
+    sources:
+      - type: archive
+        url: https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-3.4.22.tar.gz
+        sha256: 60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427
+
+  - name: dreamports-launcher
+    buildsystem: simple
+    build-commands:
+      - cc -std=c11 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -ffp-contract=off -I launcher -I /app/include -L /app/lib -Wl,-rpath,/app/lib -o dreamports-launcher launcher/main.c launcher/loader.c launcher/ed25519.c launcher/verify.c launcher/downloads.c launcher/downloads_ui.c launcher/audio.c launcher/disc_hash.c launcher/copies.c launcher/profile.c launcher/profile_archive.c launcher/net.c launcher/sync.c launcher/report.c launcher/report_ui.c launcher/controls.c launcher/controls_ui.c launcher/catalog.c launcher/catalog_ui.c launcher/media.c launcher/mark.c launcher/setup_ui.c launcher/settings_ui.c launcher/viewer.c launcher/viewer_ui.c launcher/achievements.c launcher/achievements_ui.c launcher/theme.c launcher/host/sdl3.c -lSDL3 -lm -ldl -lssl -lcrypto
+      - install -Dm755 dreamports-launcher /app/bin/dreamports-launcher
+      - install -Dm644 launcher/packaging/net.dreamports.Launcher.desktop /app/share/applications/net.dreamports.Launcher.desktop
+      - install -Dm644 launcher/packaging/net.dreamports.Launcher.metainfo.xml /app/share/metainfo/net.dreamports.Launcher.metainfo.xml
+      - install -Dm644 launcher/LICENSE /app/share/licenses/net.dreamports.Launcher/LICENSE
+    sources:
+      - type: dir
+        path: ../..
