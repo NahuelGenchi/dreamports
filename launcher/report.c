@@ -953,11 +953,11 @@ static int write_file_atomic(const char *path, const void *data, size_t len, int
 
 static void utc_ymd_hms(int *y, int *mo, int *d, int *h, int *mi, int *s) {
   time_t now = time(NULL);
-  struct tm tmbuf;
   const struct tm *tm = NULL;
 #ifdef _WIN32
   tm = gmtime(&now);
 #else
+  struct tm tmbuf;
   tm = gmtime_r(&now, &tmbuf);
 #endif
   if (tm) {

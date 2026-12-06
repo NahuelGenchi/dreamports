@@ -1974,7 +1974,9 @@ test('problem reports record pre-session saves, pack RFC 1951 deflate-raw cleanl
   rmSync(work, { recursive: true, force: true });
   mkdirSync(work, { recursive: true });
 
-  const stackFlags = /gcc/i.test(cc) || cc === 'cc' ? ['-Wstack-usage=32768'] : [];
+  const stackFlags = process.platform !== 'darwin' && (/gcc/i.test(cc) || (process.platform === 'linux' && cc === 'cc'))
+    ? ['-Wstack-usage=32768']
+    : [];
   const testReportBin = join(work, process.platform === 'win32' ? 'test_report.exe' : 'test_report');
   runCompile([
     '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', ...stackFlags, '-Wno-unused-parameter',
