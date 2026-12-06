@@ -532,16 +532,29 @@ void dp_profile_capture_extras(dp_profile *profile, const dp_copies_state *copie
 
 static int stat_save_meta(const char *path, uint64_t *sz, int64_t *ms, int64_t *mns, int64_t *cs, int64_t *cns, uint64_t *dev, uint64_t *ino) {
 #ifdef _WIN32
-  struct _stat64 st;
-  if (_stat64(path, &st) != 0) return 0;
-  if ((st.st_mode & _S_IFMT) != _S_IFREG) return 0;
-  *sz = st.st_size >= 0 ? (uint64_t)st.st_size : 0u;
-  *ms = (int64_t)st.st_mtime;
-  *mns = 0;
-  *cs = (int64_t)st.st_ctime;
-  *cns = 0;
-  *dev = (uint64_t)st.st_dev;
-  *ino = 0u;
+  HANDLE h = CreateFileA(
+    path,
+    FILE_READ_ATTRIBUTES,
+    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+    NULL,
+    OPEN_EXISTING,
+    FILE_ATTRIBUTE_NORMAL,
+    NULL
+  );
+  if (h == INVALID_HANDLE_VALUE) return 0;
+  BY_HANDLE_FILE_INFORMATION info;
+  BOOL ok = GetFileInformationByHandle(h, &info);
+  CloseHandle(h);
+  if (!ok || (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) return 0;
+  uint64_t m100 = ((uint64_t)info.ftLastWriteTime.dwHighDateTime << 32) | (uint64_t)info.ftLastWriteTime.dwLowDateTime;
+  uint64_t c100 = ((uint64_t)info.ftCreationTime.dwHighDateTime << 32) | (uint64_t)info.ftCreationTime.dwLowDateTime;
+  *sz = ((uint64_t)info.nFileSizeHigh << 32) | (uint64_t)info.nFileSizeLow;
+  *ms = (int64_t)(m100 / 10000000ULL);
+  *mns = (int64_t)((m100 % 10000000ULL) * 100ULL);
+  *cs = (int64_t)(c100 / 10000000ULL);
+  *cns = (int64_t)((c100 % 10000000ULL) * 100ULL);
+  *dev = (uint64_t)info.dwVolumeSerialNumber;
+  *ino = ((uint64_t)info.nFileIndexHigh << 32) | (uint64_t)info.nFileIndexLow;
   return 1;
 #else
   struct stat st;

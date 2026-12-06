@@ -14,7 +14,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#ifndef _WIN32
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
 #include <sys/stat.h>
 #endif
 
@@ -177,6 +182,9 @@ static int run_tests(const char *dir) {
   ASSERT_TRUE(guard.backup_created == 0u);
 
   /* External modification preserves displaced file into .sav.bak before overwriting */
+#ifdef _WIN32
+  Sleep(25);
+#endif
   const uint8_t sav_ext[8] = {0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF, 0x11, 0x22};
   ASSERT_TRUE(write_raw(game_sav, sav_ext, sizeof sav_ext));
   ASSERT_TRUE(dp_save_guard_check_external(&guard, err, sizeof err));
