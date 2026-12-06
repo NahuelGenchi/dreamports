@@ -5,6 +5,8 @@
  * SPDX-License-Identifier: MIT
  */
 
+#include "achievements.h"
+#include "achievements_ui.h"
 #include "catalog.h"
 #include "catalog_ui.h"
 #include "controls.h"
@@ -13,6 +15,8 @@
 #include "host/host.h"
 #include "loader.h"
 #include "profile.h"
+#include "profile_archive.h"
+#include "settings_ui.h"
 #include "setup_ui.h"
 #include "theme.h"
 
@@ -63,11 +67,18 @@ typedef struct launcher_opts {
   const char *capture_keys_script;
   const char *dump_setup_path;
   const char *dump_controls_path;
+  const char *dump_achievements_path;
+  const char *dump_settings_path;
+  const char *achievements_store_arg;
+  const char *export_profile_path;
+  const char *import_profile_path;
   const char *buttons_path;
   const char *dump_path;
   const char *dump_sound_path;
   int show_setup;
   int show_controls;
+  int show_achievements;
+  int show_settings;
   int remember_opt;
   int forget_copies;
   int window_scale;
@@ -167,9 +178,12 @@ static void usage(const char *prog) {
     "Usage: %s [<module.so> [<copy>...]] [--modules-dir <dir>] [--entries-dir <dir>]\n"
     "          [--profile <dir>] [--console <id>] [--save <path>] [--start-point <words>]\n"
     "          [--optional <slot>=<path>] [--extra <id>=0|1] [--copies-store <path>]\n"
-    "          [--setup] [--controls] [--remember | --no-remember] [--forget-copies]\n"
+    "          [--setup] [--controls] [--achievements] [--settings] [--remember | --no-remember]\n"
+    "          [--forget-copies] [--achievements-store <path>]\n"
+    "          [--export-profile <file>] [--import-profile <file>]\n"
     "          [--drop <path>] [--ui-keys <seq>] [--capture-keys <list>]\n"
     "          [--dump-catalog <path>] [--dump-setup <path>] [--dump-controls <path>]\n"
+    "          [--dump-achievements <path>] [--dump-settings <path>]\n"
     "          [--hold-key <id>] [--hold-pad <id>] [--scale <n>] [--integer-scale]\n"
     "          [--theme system|light|dark] [--system-theme light|dark]\n"
     "          [--volume <0..2>] [--mute] [--headless] [--frames <n>]\n"
@@ -190,6 +204,8 @@ static uint32_t parse_script_key(char c) {
     case 'B': case 'b': return DP_UI_BACK;
     case 'T': case 't': return DP_UI_NEXT_PANE;
     case 'M': case 'm': return DP_UI_THEME;
+    case 'Y': case 'y': return DP_UI_TROPHIES;
+    case 'G': case 'g': return DP_UI_SETTINGS;
     default: return 0u;
   }
 }
@@ -577,6 +593,465 @@ static void fill_game_host_config(
   out->clear_rgba = setup_mode && theme ? dp_theme_palette_for(theme->mode)->page : 0xFF000000u;
 }
 
+static int run_achievements_screen(
+  dp_host *host,
+  const dp_catalog_game *game,
+  const dp_achievements_store *achievements,
+  launcher_theme_state *theme,
+  const launcher_opts *opts,
+  size_t *io_script_pos,
+  FILE *dump_ach_file,
+  int *out_window_closed
+) {
+  if (out_window_closed) *out_window_closed = 0;
+
+  dp_host_config mcfg;
+  char title[300];
+  snprintf(title, sizeof title, "Trophies - %s", (game && game->title[0]) ? game->title : "Dreamports");
+  menu_host_config(opts, theme, title, &mcfg);
+  char err[512];
+  if (!dp_host_reconfigure(host, &mcfg, err, sizeof err)) {
+    fprintf(stderr, "%s\n", err);
+    return -1;
+  }
+
+  dp_achievements_ui *ui = (dp_achievements_ui *)malloc(sizeof *ui);
+  if (!ui) return -1;
+  dp_achievements_ui_init(ui);
+  if (theme) dp_achievements_ui_set_theme(ui, theme->pref, theme->mode);
+
+  size_t script_len = opts->ui_keys_script ? strlen(opts->ui_keys_script) : 0u;
+  int result = 0;
+
+  for (;;) {
+    dp_host_events ev;
+    dp_host_poll(host, &ev);
+    theme_state_sync_from_host(theme, host, &ev);
+    if (theme) dp_achievements_ui_set_theme(ui, theme->pref, theme->mode);
+    if (ev.quit) {
+      if (out_window_closed) *out_window_closed = 1;
+      result = 0;
+      break;
+    }
+
+    uint32_t keys = ev.ui_keys;
+    if (script_len > 0u) {
+      if (*io_script_pos < script_len) {
+        keys |= parse_script_key(opts->ui_keys_script[(*io_script_pos)++]);
+      } else {
+        result = 0;
+        break;
+      }
+    }
+
+    int act = dp_achievements_ui_step_input(ui, game, keys, ev.mouse_x, ev.mouse_y, ev.mouse_clicked);
+    if (act == DP_ACHIEVEMENTS_ACT_THEME && theme) {
+      theme_state_cycle(theme, host, NULL, 0u);
+      dp_achievements_ui_set_theme(ui, theme->pref, theme->mode);
+    }
+
+    dp_frame frame;
+    dp_achievements_ui_render(ui, game, achievements, &frame);
+    if (!dp_host_present(host, &frame)) {
+      result = -1;
+      break;
+    }
+    if (dump_ach_file) write_frame_pixels(dump_ach_file, &frame);
+
+    if (act == DP_ACHIEVEMENTS_ACT_BACK) {
+      result = 0;
+      break;
+    }
+    if (!opts->ui_keys_script) dp_host_delay_ns(16000000ULL);
+  }
+
+  free(ui);
+  return result;
+}
+
+enum {
+  SETTINGS_DIALOG_EXPORT = 1001,
+  SETTINGS_DIALOG_IMPORT = 1002
+};
+
+static int has_dpprofile_ext(const char *path) {
+  if (!path) return 0;
+  size_t len = strlen(path);
+  const char *suf = ".dpprofile";
+  size_t slen = 10u;
+  if (len < slen) return 0;
+  const char *tail = path + (len - slen);
+  for (size_t i = 0u; i < slen; i++) {
+    char a = tail[i];
+    if (a >= 'A' && a <= 'Z') a = (char)(a - 'A' + 'a');
+    if (a != suf[i]) return 0;
+  }
+  return 1;
+}
+
+static void sync_catalog_extras_from_profile(dp_catalog *cat, const dp_profile *profile) {
+  if (!cat || !profile) return;
+  for (uint32_t i = 0u; i < cat->count; i++) {
+    dp_catalog_game *g = &cat->games[i];
+    for (uint32_t e = 0u; e < g->extra_count; e++) {
+      int val = 0;
+      if (dp_profile_get_extra(&profile->settings, g->game_id, g->extras[e].id, &val)) {
+        g->extras[e].enabled = (val && g->extras[e].available) ? 1 : 0;
+      }
+    }
+  }
+}
+
+static void reload_profile_live(
+  dp_profile *profile,
+  int use_profile,
+  launcher_opts *opts,
+  launcher_theme_state *theme,
+  dp_controls_store *controls,
+  dp_achievements_store *achievements,
+  const char *ach_store_path,
+  dp_catalog *cat,
+  dp_host *host
+) {
+  if (!use_profile || !profile) return;
+  char err[256];
+  if (dp_profile_load_settings(profile, err, sizeof err)) {
+    if (opts) {
+      opts->volume = profile->settings.volume;
+      opts->muted = profile->settings.muted;
+      opts->integer_scale = profile->settings.integer_scale;
+      opts->window_scale = profile->settings.window_scale;
+      if (host) {
+        dp_host_set_volume(host, opts->volume);
+        dp_host_set_muted(host, opts->muted);
+      }
+    }
+    if (theme) {
+      theme->pref = dp_theme_pref_parse(profile->settings.theme, NULL);
+      theme_state_refresh(theme);
+      if (host) dp_host_set_clear_color(host, dp_theme_palette_for(theme->mode)->page);
+    }
+  }
+  if (controls) (void)dp_controls_load(controls, profile->controls_path, err, sizeof err);
+  if (achievements) {
+    const char *ap = ach_store_path ? ach_store_path : profile->achievements_path;
+    (void)dp_achievements_load(achievements, ap, err, sizeof err);
+  }
+  if (cat) {
+    sync_catalog_extras_from_profile(cat, profile);
+    dp_catalog_sync_achievements(cat, achievements);
+  }
+}
+
+static void format_archive_note(
+  const char *verb,
+  const dp_profile_archive_summary *sum,
+  char *out,
+  size_t out_sz
+) {
+  if (!out || out_sz == 0u) return;
+  uint32_t trophies = (strcmp(verb, "exported") == 0) ? sum->achievement_count : sum->achievement_added;
+  if (sum->backup_count > 0u) {
+    snprintf(out, out_sz, "Profile %s (%u saves, %u trophies, %u backups)",
+             verb, (unsigned)sum->save_count, (unsigned)trophies, (unsigned)sum->backup_count);
+  } else {
+    snprintf(out, out_sz, "Profile %s (%u saves, %u trophies)",
+             verb, (unsigned)sum->save_count, (unsigned)trophies);
+  }
+}
+
+static int run_settings_screen(
+  dp_host *host,
+  launcher_opts *opts,
+  dp_profile *profile,
+  int use_profile,
+  dp_controls_store *controls,
+  dp_achievements_store *achievements,
+  const char *ach_store_path,
+  dp_catalog *cat,
+  launcher_theme_state *theme,
+  size_t *io_script_pos,
+  capture_step *caps,
+  int cap_count,
+  int *io_cap_pos,
+  FILE *dump_settings_file,
+  FILE *dump_controls_file,
+  int *out_window_closed
+) {
+  if (out_window_closed) *out_window_closed = 0;
+
+  dp_host_config mcfg;
+  menu_host_config(opts, theme, "Settings - Dreamports", &mcfg);
+  char err[512];
+  if (!dp_host_reconfigure(host, &mcfg, err, sizeof err)) {
+    fprintf(stderr, "%s\n", err);
+    return -1;
+  }
+
+  dp_settings_ui *ui = (dp_settings_ui *)malloc(sizeof *ui);
+  if (!ui) return -1;
+  dp_settings_ui_init(ui);
+  theme_state_sync_from_host(theme, host, NULL);
+  if (theme) dp_settings_ui_set_theme(ui, theme->pref, theme->mode);
+
+  if (use_profile && opts->drop_count > 0) {
+    for (int i = 0; i < opts->drop_count; i++) {
+      if (!has_dpprofile_ext(opts->drop_paths[i])) continue;
+      dp_profile_archive_summary sum;
+      char note[256];
+      if (dp_profile_import(profile, opts->drop_paths[i], &sum, note, sizeof note)) {
+        reload_profile_live(profile, use_profile, opts, theme, controls, achievements, ach_store_path, cat, host);
+        if (theme) dp_settings_ui_set_theme(ui, theme->pref, theme->mode);
+        format_archive_note("imported", &sum, note, sizeof note);
+        dp_settings_ui_set_note(ui, note, 0);
+      } else {
+        dp_settings_ui_set_note(ui, note[0] ? note : "Failed importing profile.", 1);
+      }
+    }
+  }
+
+  size_t script_len = opts->ui_keys_script ? strlen(opts->ui_keys_script) : 0u;
+  int result = 0;
+
+  for (;;) {
+    dp_host_events ev;
+    dp_host_poll(host, &ev);
+    theme_state_sync_from_host(theme, host, &ev);
+    if (theme) dp_settings_ui_set_theme(ui, theme->pref, theme->mode);
+    if (ev.quit) {
+      if (out_window_closed) *out_window_closed = 1;
+      result = 0;
+      break;
+    }
+
+    if (ev.drop_ready) {
+      int dc = dp_host_dropped_count(host);
+      for (int i = 0; i < dc; i++) {
+        const char *dp = dp_host_dropped_path(host, i);
+        if (!dp) continue;
+        if (!use_profile) {
+          dp_settings_ui_set_note(ui, "No active profile folder for import.", 1);
+          break;
+        }
+        if (!has_dpprofile_ext(dp)) {
+          dp_settings_ui_set_note(ui, "Drop a .dpprofile archive file here to import.", 1);
+          continue;
+        }
+        dp_profile_archive_summary sum;
+        char note[256];
+        if (dp_profile_import(profile, dp, &sum, note, sizeof note)) {
+          reload_profile_live(profile, use_profile, opts, theme, controls, achievements, ach_store_path, cat, host);
+          if (theme) dp_settings_ui_set_theme(ui, theme->pref, theme->mode);
+          format_archive_note("imported", &sum, note, sizeof note);
+          dp_settings_ui_set_note(ui, note, 0);
+        } else {
+          dp_settings_ui_set_note(ui, note[0] ? note : "Failed importing profile.", 1);
+        }
+      }
+      dp_host_clear_drops(host);
+    }
+
+    if (ev.dialog_done) {
+      if (!ev.dialog_canceled && dp_host_dialog_count(host) > 0) {
+        const char *path = dp_host_dialog_path(host, 0);
+        if (path && use_profile) {
+          dp_profile_archive_summary sum;
+          char note[256];
+          if (ev.dialog_tag == SETTINGS_DIALOG_EXPORT) {
+            if (dp_profile_export(profile, path, &sum, note, sizeof note)) {
+              format_archive_note("exported", &sum, note, sizeof note);
+              dp_settings_ui_set_note(ui, note, 0);
+            } else {
+              dp_settings_ui_set_note(ui, note[0] ? note : "Failed exporting profile.", 1);
+            }
+          } else if (ev.dialog_tag == SETTINGS_DIALOG_IMPORT) {
+            if (dp_profile_import(profile, path, &sum, note, sizeof note)) {
+              reload_profile_live(profile, use_profile, opts, theme, controls, achievements, ach_store_path, cat, host);
+              if (theme) dp_settings_ui_set_theme(ui, theme->pref, theme->mode);
+              format_archive_note("imported", &sum, note, sizeof note);
+              dp_settings_ui_set_note(ui, note, 0);
+            } else {
+              dp_settings_ui_set_note(ui, note[0] ? note : "Failed importing profile.", 1);
+            }
+          }
+        }
+      }
+      dp_host_clear_dialog(host);
+    }
+
+    uint32_t keys = ev.ui_keys;
+    if (script_len > 0u && io_script_pos) {
+      if (*io_script_pos < script_len) {
+        keys |= parse_script_key(opts->ui_keys_script[(*io_script_pos)++]);
+      } else {
+        result = 0;
+        break;
+      }
+    }
+
+    int act = dp_settings_ui_step_input(ui, keys, ev.mouse_x, ev.mouse_y, ev.mouse_clicked);
+    if (act == DP_SETTINGS_ACT_THEME && theme) {
+      char tnote[128];
+      theme_state_cycle(theme, host, tnote, sizeof tnote);
+      dp_settings_ui_set_theme(ui, theme->pref, theme->mode);
+      dp_settings_ui_set_note(ui, tnote, 0);
+    } else if (act == DP_SETTINGS_ACT_VOLUME_DOWN || act == DP_SETTINGS_ACT_VOLUME_UP) {
+      float step = (act == DP_SETTINGS_ACT_VOLUME_DOWN) ? -0.10f : 0.10f;
+      int pct = (int)((opts->volume + step) * 100.0f + 0.5f);
+      if (pct < 0) pct = 0;
+      if (pct > 200) pct = 200;
+      opts->volume = (float)pct / 100.0f;
+      dp_host_set_volume(host, opts->volume);
+      if (use_profile) {
+        profile->settings.volume = opts->volume;
+        (void)dp_profile_save_settings(profile, err, sizeof err);
+      }
+      char vnote[128];
+      snprintf(vnote, sizeof vnote, "Sound volume: %d%%", pct);
+      dp_settings_ui_set_note(ui, vnote, 0);
+    } else if (act == DP_SETTINGS_ACT_MUTE_TOGGLE) {
+      opts->muted = !opts->muted;
+      dp_host_set_muted(host, opts->muted);
+      if (use_profile) {
+        profile->settings.muted = opts->muted;
+        (void)dp_profile_save_settings(profile, err, sizeof err);
+      }
+      dp_settings_ui_set_note(ui, opts->muted ? "Sound muted" : "Sound unmuted", 0);
+    } else if (act == DP_SETTINGS_ACT_SCALE_TOGGLE) {
+      opts->integer_scale = !opts->integer_scale;
+      if (use_profile) {
+        profile->settings.integer_scale = opts->integer_scale;
+        (void)dp_profile_save_settings(profile, err, sizeof err);
+      }
+      menu_host_config(opts, theme, "Settings - Dreamports", &mcfg);
+      if (!dp_host_reconfigure(host, &mcfg, err, sizeof err)) {
+        dp_settings_ui_set_note(ui, err, 1);
+      } else {
+        dp_settings_ui_set_note(ui, opts->integer_scale ? "Integer pixel scaling: ON" : "Integer pixel scaling: OFF", 0);
+      }
+    } else if (act == DP_SETTINGS_ACT_CONTROLS) {
+      const char *cid = (opts->console_arg && opts->console_arg[0]) ? opts->console_arg : "gba";
+      uint32_t bcnt = 0u;
+      const char *const *btns = dp_controls_console_buttons(cid, &bcnt);
+      const char *cname = dp_controls_console_name(cid);
+      int closed = 0;
+      int cres = run_controls_screen(
+        host, controls, theme, cid, cname, btns, bcnt,
+        use_profile ? profile->controls_path : NULL, opts,
+        io_script_pos, caps, cap_count, io_cap_pos, dump_controls_file, &closed
+      );
+      if (closed && out_window_closed) *out_window_closed = 1;
+      if (cres < 0) {
+        result = -1;
+        break;
+      }
+      if (closed) {
+        result = 0;
+        break;
+      }
+      menu_host_config(opts, theme, "Settings - Dreamports", &mcfg);
+      if (!dp_host_reconfigure(host, &mcfg, err, sizeof err)) {
+        fprintf(stderr, "%s\n", err);
+        result = -1;
+        break;
+      }
+    } else if (act == DP_SETTINGS_ACT_EXPORT) {
+      if (!use_profile) {
+        dp_settings_ui_set_note(ui, "No active profile folder to export.", 1);
+      } else if (!dp_host_save_file_dialog(host, "Dreamports profile", "dreamports-profile.dpprofile",
+                                           "dpprofile", SETTINGS_DIALOG_EXPORT)) {
+        dp_settings_ui_set_note(ui, "Use --export-profile <file> when running headless.", 0);
+      }
+    } else if (act == DP_SETTINGS_ACT_IMPORT) {
+      if (!use_profile) {
+        dp_settings_ui_set_note(ui, "No active profile folder for import.", 1);
+      } else if (!dp_host_open_file_dialog(host, "Dreamports profile", "dpprofile", 0, SETTINGS_DIALOG_IMPORT)) {
+        dp_settings_ui_set_note(ui, "Use --import-profile <file> or drop .dpprofile when headless.", 0);
+      }
+    }
+
+    dp_settings_view view;
+    memset(&view, 0, sizeof view);
+    view.volume = opts->volume;
+    view.muted = opts->muted;
+    view.integer_scale = opts->integer_scale;
+    view.drag_hover = ev.drag_hover;
+    if (use_profile) {
+      dp_profile_archive_stats(profile, &view.save_count, &view.achievement_count);
+    }
+
+    dp_frame frame;
+    dp_settings_ui_render(ui, &view, &frame);
+    if (!dp_host_present(host, &frame)) {
+      result = -1;
+      break;
+    }
+    if (dump_settings_file) write_frame_pixels(dump_settings_file, &frame);
+
+    if (act == DP_SETTINGS_ACT_BACK) {
+      result = 0;
+      break;
+    }
+    if (!opts->ui_keys_script) dp_host_delay_ns(16000000ULL);
+  }
+
+  free(ui);
+  return result;
+}
+
+typedef struct unlock_hook_ctx {
+  dp_achievements_store *store;
+  const dp_module_info *info;
+  dp_host *host;
+  const launcher_theme_state *theme;
+  uint32_t unlocks;
+  uint32_t *toast_pixels;
+  uint64_t toast_until_ns;
+  int toast_active;
+  int io_failed;
+} unlock_hook_ctx;
+
+static void on_game_unlock(const char *id, void *userdata) {
+  unlock_hook_ctx *ctx = (unlock_hook_ctx *)userdata;
+  if (!ctx || !ctx->store || !ctx->info || !id || !id[0]) return;
+  char err[256];
+  int rec = dp_achievements_record(
+    ctx->store,
+    ctx->info->game_id,
+    id,
+    0,
+    ctx->info->achievements,
+    ctx->info->achievement_count,
+    err,
+    sizeof err
+  );
+  if (rec < 0) {
+    fprintf(stderr, "%s\n", err[0] ? err : "failed to persist achievement unlock");
+    ctx->io_failed = 1;
+    return;
+  }
+  if (rec == 0) return;
+  ctx->unlocks++;
+  if (ctx->host && ctx->toast_pixels) {
+    const dp_achievement_desc *desc = dp_achievements_find_declared(
+      ctx->info->achievements, ctx->info->achievement_count, id
+    );
+    dp_frame toast_frame;
+    dp_theme_mode mode = ctx->theme ? ctx->theme->mode : DP_THEME_MODE_LIGHT;
+    dp_achievements_render_toast(
+      (desc && desc->title && desc->title[0]) ? desc->title : id,
+      mode,
+      ctx->toast_pixels,
+      DP_ACHIEVEMENT_TOAST_WIDTH,
+      DP_ACHIEVEMENT_TOAST_HEIGHT,
+      &toast_frame
+    );
+    (void)dp_host_set_overlay(ctx->host, &toast_frame, 10, 10);
+    ctx->toast_until_ns = dp_host_now_ns() + 3000000000ULL;
+    ctx->toast_active = 1;
+  }
+}
+
 static int run_game_module(
   const char *module_path,
   const launcher_opts *opts,
@@ -584,6 +1059,7 @@ static int run_game_module(
   int use_profile,
   const char *store_path,
   dp_controls_store *controls,
+  dp_achievements_store *achievements,
   launcher_theme_state *theme,
   dp_catalog_game *sync_game,
   dp_host **host_inout,
@@ -613,6 +1089,7 @@ static int run_game_module(
   int exit_code = 1;
   int owns_host = 0;
   dp_host *host = NULL;
+  uint32_t *toast_pixels = NULL;
 
   dp_copies_init(copies, info, store_path);
   copies->remember = opts->remember_opt;
@@ -676,8 +1153,8 @@ static int run_game_module(
     }
   }
 
-  int need_setup = opts->show_setup || (!dp_copies_ready(copies) && !opts->headless && !opts->show_controls);
-  if (!opts->show_controls && !need_setup && !dp_copies_ready(copies)) {
+  int need_setup = opts->show_setup || (!dp_copies_ready(copies) && !opts->headless && !opts->show_controls && !opts->show_achievements);
+  if (!opts->show_controls && !opts->show_achievements && !need_setup && !dp_copies_ready(copies)) {
     for (uint32_t i = 0; i < copies->slot_count; i++) {
       if (copies->slots[i].required && !copies->slots[i].ready) {
         if (copies->slots[i].status[0]) fprintf(stderr, "%s\n", copies->slots[i].status);
@@ -706,7 +1183,7 @@ static int run_game_module(
   dp_controls_resolve(controls, info->console_id, info->console_name, info->buttons, info->button_count, &resolved_cc);
 
   dp_host_config hcfg;
-  fill_game_host_config(info, opts, theme, &resolved_cc, effective_sound_rate, need_setup || opts->show_controls, &hcfg);
+  fill_game_host_config(info, opts, theme, &resolved_cc, effective_sound_rate, need_setup || opts->show_controls || opts->show_achievements, &hcfg);
 
   if (!*host_inout) {
     *host_inout = dp_host_open(&hcfg, err, sizeof err);
@@ -724,7 +1201,7 @@ static int run_game_module(
     }
   }
   host = *host_inout;
-  if (need_setup || opts->show_controls) {
+  if (need_setup || opts->show_controls || opts->show_achievements) {
     theme_state_sync_from_host(theme, host, NULL);
   }
 
@@ -757,6 +1234,47 @@ static int run_game_module(
       fprintf(stderr, "%s\n", err);
       goto cleanup;
     }
+  }
+
+  if (opts->show_achievements) {
+    dp_catalog_game view;
+    memset(&view, 0, sizeof view);
+    snprintf(view.game_id, sizeof view.game_id, "%s", info->game_id ? info->game_id : "game");
+    snprintf(view.title, sizeof view.title, "%s", (info->title && info->title[0]) ? info->title : view.game_id);
+    if (info->achievements && info->achievement_count > 0u) {
+      uint32_t acount = info->achievement_count;
+      if (acount > DP_ACHIEVEMENTS_MAX_PER_GAME) acount = DP_ACHIEVEMENTS_MAX_PER_GAME;
+      view.achievements = (dp_catalog_achievement *)calloc(acount, sizeof *view.achievements);
+      view.module_achievements = (dp_achievement_desc *)calloc(acount, sizeof *view.module_achievements);
+      if (view.achievements && view.module_achievements) {
+        view.achievement_count = acount;
+        for (uint32_t ai = 0u; ai < acount; ai++) {
+          const dp_achievement_desc *src = &info->achievements[ai];
+          snprintf(view.achievements[ai].id, sizeof view.achievements[ai].id, "%s", src->id ? src->id : "");
+          snprintf(view.achievements[ai].title, sizeof view.achievements[ai].title, "%s",
+                   (src->title && src->title[0]) ? src->title : view.achievements[ai].id);
+          snprintf(view.achievements[ai].description, sizeof view.achievements[ai].description, "%s",
+                   src->description ? src->description : "");
+          view.achievements[ai].beaten = src->beaten ? 1 : 0;
+          view.module_achievements[ai].id = view.achievements[ai].id;
+          view.module_achievements[ai].title = view.achievements[ai].title;
+          view.module_achievements[ai].description = view.achievements[ai].description;
+          view.module_achievements[ai].beaten = view.achievements[ai].beaten;
+          if (achievements && dp_achievements_earned_at(achievements, view.game_id, view.achievements[ai].id, &view.achievements[ai].timestamp_ms)) {
+            view.achievements[ai].earned = 1;
+          }
+        }
+      }
+    }
+    FILE *ach_dump = opts->dump_achievements_path ? fopen(opts->dump_achievements_path, "wb") : NULL;
+    int ach_closed = 0;
+    int ares = run_achievements_screen(host, &view, achievements, theme, opts, &script_pos, ach_dump, &ach_closed);
+    if (ach_dump) fclose(ach_dump);
+    free(view.achievements);
+    free(view.module_achievements);
+    if (ach_closed && out_window_closed) *out_window_closed = 1;
+    exit_code = ares < 0 ? 1 : 0;
+    goto cleanup;
   }
 
   if (need_setup) {
@@ -855,6 +1373,16 @@ static int run_game_module(
   }
   api->set_save_notify(dp_save_guard_on_write, &save_guard);
 
+  toast_pixels = (uint32_t *)malloc((size_t)DP_ACHIEVEMENT_TOAST_WIDTH * (size_t)DP_ACHIEVEMENT_TOAST_HEIGHT * sizeof(uint32_t));
+  unlock_hook_ctx unlock_ctx;
+  memset(&unlock_ctx, 0, sizeof unlock_ctx);
+  unlock_ctx.store = achievements;
+  unlock_ctx.info = info;
+  unlock_ctx.host = host;
+  unlock_ctx.theme = theme;
+  unlock_ctx.toast_pixels = toast_pixels;
+  api->set_unlock_notify(on_game_unlock, &unlock_ctx);
+
   if (!dp_copies_apply_to_module(copies, api, err, sizeof err)) {
     fprintf(stderr, "%s\n", err);
     goto cleanup;
@@ -951,12 +1479,20 @@ static int run_game_module(
       exit_code = 1;
       break;
     }
+    if (unlock_ctx.toast_active && dp_host_now_ns() >= unlock_ctx.toast_until_ns) {
+      (void)dp_host_set_overlay(host, NULL, 0, 0);
+      unlock_ctx.toast_active = 0;
+    }
     if (!dp_host_present(host, &frame)) {
       fprintf(stderr, "host present failed\n");
       exit_code = 1;
       break;
     }
     if (dump_out) write_frame_pixels(dump_out, &frame);
+    if (unlock_ctx.io_failed) {
+      exit_code = 1;
+      break;
+    }
 
     int count = (int)(floor_of((double)(frame_no + 1) * samples_per_frame) - floor_of((double)frame_no * samples_per_frame));
     if (count > sample_room) {
@@ -1005,10 +1541,14 @@ static int run_game_module(
     exit_code = 1;
   }
   if (print_summary && exit_code == 0 && (opts->headless || opts->max_frames >= 0)) {
-    printf("frames=%lld saves=%u failed=%u\n", frame_no, (unsigned)api->saves_written(), (unsigned)api->saves_failed());
+    printf("frames=%lld saves=%u failed=%u unlocks=%u\n",
+           frame_no, (unsigned)api->saves_written(), (unsigned)api->saves_failed(), (unsigned)unlock_ctx.unlocks);
   }
 
 cleanup:
+  if (api && api->set_unlock_notify) api->set_unlock_notify(NULL, NULL);
+  if (host) (void)dp_host_set_overlay(host, NULL, 0, 0);
+  free(toast_pixels);
   for (int hk = 0; hk < opts->hold_key_count; hk++) {
     if (host) dp_host_inject_key(host, opts->hold_keys[hk], 0);
   }
@@ -1161,6 +1701,7 @@ static int launch_catalog_game(
   int use_profile,
   const char *store_path,
   dp_controls_store *controls,
+  dp_achievements_store *achievements,
   launcher_theme_state *theme,
   const launcher_opts *opts,
   FILE *game_dump_file,
@@ -1170,9 +1711,10 @@ static int launch_catalog_game(
   launcher_opts play_opts = *opts;
   play_opts.show_setup = 0;
   play_opts.show_controls = 0;
+  play_opts.show_achievements = 0;
   return run_game_module(
     game->module_path, &play_opts, profile, use_profile, store_path,
-    controls, theme, game, &host, game_dump_file, game_sound_file, 0, 1, out_window_closed
+    controls, achievements, theme, game, &host, game_dump_file, game_sound_file, 0, 1, out_window_closed
   );
 }
 
@@ -1193,11 +1735,13 @@ static void dir_from_argv0(const char *argv0, char *out, size_t out_size) {
 
 static int run_catalog_mode(
   const char *argv0,
-  const launcher_opts *opts,
+  launcher_opts *opts,
   dp_profile *profile,
   int use_profile,
   const char *store_path,
   dp_controls_store *controls,
+  dp_achievements_store *achievements,
+  const char *ach_store_path,
   launcher_theme_state *theme
 ) {
   char default_dir_buf[2][4096];
@@ -1233,6 +1777,7 @@ static int run_catalog_mode(
   dp_catalog cat;
   dp_catalog_init(&cat);
   dp_catalog_scan_dirs(&cat, scan_dirs, scan_count, opts->entries_dir, use_profile ? profile : NULL, store_path);
+  dp_catalog_sync_achievements(&cat, achievements);
 
   dp_host_config hcfg;
   catalog_host_config(opts, theme, &hcfg);
@@ -1262,23 +1807,45 @@ static int run_catalog_mode(
   FILE *cat_dump = opts->dump_catalog_path ? fopen(opts->dump_catalog_path, "wb") : NULL;
   FILE *setup_dump = opts->dump_setup_path ? fopen(opts->dump_setup_path, "wb") : NULL;
   FILE *ctrl_dump = opts->dump_controls_path ? fopen(opts->dump_controls_path, "wb") : NULL;
+  FILE *ach_dump = opts->dump_achievements_path ? fopen(opts->dump_achievements_path, "wb") : NULL;
+  FILE *settings_dump = opts->dump_settings_path ? fopen(opts->dump_settings_path, "wb") : NULL;
   FILE *game_dump = opts->dump_path ? fopen(opts->dump_path, "wb") : NULL;
   FILE *game_sound = opts->dump_sound_path ? fopen(opts->dump_sound_path, "wb") : NULL;
   if ((opts->dump_catalog_path && !cat_dump) ||
       (opts->dump_setup_path && !setup_dump) ||
       (opts->dump_controls_path && !ctrl_dump) ||
+      (opts->dump_achievements_path && !ach_dump) ||
+      (opts->dump_settings_path && !settings_dump) ||
       (opts->dump_path && !game_dump) ||
       (opts->dump_sound_path && !game_sound)) {
     fprintf(stderr, "can't open launcher output file\n");
     if (cat_dump) fclose(cat_dump);
     if (setup_dump) fclose(setup_dump);
     if (ctrl_dump) fclose(ctrl_dump);
+    if (ach_dump) fclose(ach_dump);
+    if (settings_dump) fclose(settings_dump);
     if (game_dump) fclose(game_dump);
     if (game_sound) fclose(game_sound);
     free(ui);
     dp_host_close(host);
     dp_catalog_free(&cat);
     return 1;
+  }
+
+  if (use_profile && opts->drop_count > 0) {
+    for (int i = 0; i < opts->drop_count; i++) {
+      if (!has_dpprofile_ext(opts->drop_paths[i])) continue;
+      dp_profile_archive_summary sum;
+      char note[256];
+      if (dp_profile_import(profile, opts->drop_paths[i], &sum, note, sizeof note)) {
+        reload_profile_live(profile, use_profile, opts, theme, controls, achievements, ach_store_path, &cat, host);
+        if (theme) dp_catalog_ui_set_theme(ui, theme->pref, theme->mode);
+        format_archive_note("imported", &sum, note, sizeof note);
+        dp_catalog_ui_set_note(ui, note, 0);
+      } else {
+        dp_catalog_ui_set_note(ui, note[0] ? note : "Failed importing profile.", 1);
+      }
+    }
   }
 
   size_t script_pos = 0u;
@@ -1294,6 +1861,29 @@ static int run_catalog_mode(
     theme_state_sync_from_host(theme, host, &ev);
     if (theme) dp_catalog_ui_set_theme(ui, theme->pref, theme->mode);
     if (ev.quit) break;
+
+    if (ev.drop_ready) {
+      int dc = dp_host_dropped_count(host);
+      for (int i = 0; i < dc; i++) {
+        const char *dp = dp_host_dropped_path(host, i);
+        if (!dp || !has_dpprofile_ext(dp)) continue;
+        if (!use_profile) {
+          dp_catalog_ui_set_note(ui, "No active profile folder for import.", 1);
+          break;
+        }
+        dp_profile_archive_summary sum;
+        char note[256];
+        if (dp_profile_import(profile, dp, &sum, note, sizeof note)) {
+          reload_profile_live(profile, use_profile, opts, theme, controls, achievements, ach_store_path, &cat, host);
+          if (theme) dp_catalog_ui_set_theme(ui, theme->pref, theme->mode);
+          format_archive_note("imported", &sum, note, sizeof note);
+          dp_catalog_ui_set_note(ui, note, 0);
+        } else {
+          dp_catalog_ui_set_note(ui, note[0] ? note : "Failed importing profile.", 1);
+        }
+      }
+      dp_host_clear_drops(host);
+    }
 
     uint32_t keys = ev.ui_keys;
     if (script_len > 0u) {
@@ -1342,6 +1932,43 @@ static int run_catalog_mode(
       continue;
     }
 
+    if (act == DP_CATALOG_ACT_SETTINGS) {
+      int closed = 0;
+      int sres = run_settings_screen(
+        host, opts, profile, use_profile, controls, achievements, ach_store_path, &cat,
+        theme, &script_pos, cap_steps, cap_count, &cap_pos, settings_dump, ctrl_dump, &closed
+      );
+      if (closed || sres < 0) {
+        if (sres < 0) exit_code = 1;
+        break;
+      }
+      catalog_host_config(opts, theme, &hcfg);
+      if (!dp_host_reconfigure(host, &hcfg, err, sizeof err)) {
+        fprintf(stderr, "%s\n", err);
+        exit_code = 1;
+        break;
+      }
+      continue;
+    }
+
+    if (act == DP_CATALOG_ACT_ACHIEVEMENTS && game_idx >= 0 && (uint32_t)game_idx < cat.count) {
+      int closed = 0;
+      int ares = run_achievements_screen(
+        host, &cat.games[game_idx], achievements, theme, opts, &script_pos, ach_dump, &closed
+      );
+      if (closed || ares < 0) {
+        if (ares < 0) exit_code = 1;
+        break;
+      }
+      catalog_host_config(opts, theme, &hcfg);
+      if (!dp_host_reconfigure(host, &hcfg, err, sizeof err)) {
+        fprintf(stderr, "%s\n", err);
+        exit_code = 1;
+        break;
+      }
+      continue;
+    }
+
     if ((act == DP_CATALOG_ACT_COPIES || act == DP_CATALOG_ACT_SETUP_TO_PLAY) &&
         game_idx >= 0 && (uint32_t)game_idx < cat.count) {
       int closed = 0;
@@ -1356,9 +1983,10 @@ static int run_catalog_mode(
       int should_play = (act == DP_CATALOG_ACT_SETUP_TO_PLAY && sres > 0 && cat.games[game_idx].copies_ready);
       if (should_play) {
         int rc = launch_catalog_game(
-          host, &cat.games[game_idx], profile, use_profile, store_path, controls, theme, opts,
+          host, &cat.games[game_idx], profile, use_profile, store_path, controls, achievements, theme, opts,
           game_dump, game_sound, &closed
         );
+        dp_catalog_sync_achievements(&cat, achievements);
         if (rc != 0) exit_code = rc;
         if (closed || rc != 0) break;
       }
@@ -1374,9 +2002,10 @@ static int run_catalog_mode(
     if (act == DP_CATALOG_ACT_PLAY && game_idx >= 0 && (uint32_t)game_idx < cat.count) {
       int closed = 0;
       int rc = launch_catalog_game(
-        host, &cat.games[game_idx], profile, use_profile, store_path, controls, theme, opts,
+        host, &cat.games[game_idx], profile, use_profile, store_path, controls, achievements, theme, opts,
         game_dump, game_sound, &closed
       );
+      dp_catalog_sync_achievements(&cat, achievements);
       if (rc != 0) {
         exit_code = rc;
         break;
@@ -1397,6 +2026,8 @@ static int run_catalog_mode(
   if (cat_dump) fclose(cat_dump);
   if (setup_dump) fclose(setup_dump);
   if (ctrl_dump) fclose(ctrl_dump);
+  if (ach_dump) fclose(ach_dump);
+  if (settings_dump) fclose(settings_dump);
   if (game_dump) fclose(game_dump);
   if (game_sound) fclose(game_sound);
   free(ui);
@@ -1413,249 +2044,363 @@ int main(int argc, char **argv) {
     }
   }
 
-  launcher_opts opts;
-  memset(&opts, 0, sizeof opts);
-  opts.start_point = "";
-  opts.remember_opt = 1;
-  opts.volume = 1.0f;
-  opts.max_frames = -1;
+  launcher_opts *opts = (launcher_opts *)calloc(1u, sizeof *opts);
+  dp_profile *profile = (dp_profile *)calloc(1u, sizeof *profile);
+  if (!opts || !profile) {
+    free(profile);
+    free(opts);
+    return 1;
+  }
+  opts->start_point = "";
+  opts->remember_opt = 1;
+  opts->volume = 1.0f;
+  opts->max_frames = -1;
+
+  int rc = 0;
+  dp_controls_store *controls = NULL;
+  dp_achievements_store achievements;
+  int achievements_inited = 0;
 
   for (int i = 1; i < argc; i++) {
     if (strcmp(argv[i], "--profile") == 0 && i + 1 < argc) {
-      opts.profile_arg = argv[++i];
+      opts->profile_arg = argv[++i];
     } else if (strcmp(argv[i], "--console") == 0 && i + 1 < argc) {
-      opts.console_arg = argv[++i];
+      opts->console_arg = argv[++i];
     } else if (strcmp(argv[i], "--modules-dir") == 0 && i + 1 < argc) {
-      if (opts.modules_dir_count >= MAX_MODULE_DIRS) {
+      if (opts->modules_dir_count >= MAX_MODULE_DIRS) {
         fprintf(stderr, "too many --modules-dir arguments\n");
-        return 2;
+        rc = 2;
+        goto done;
       }
-      opts.modules_dirs[opts.modules_dir_count++] = argv[++i];
+      opts->modules_dirs[opts->modules_dir_count++] = argv[++i];
     } else if (strcmp(argv[i], "--entries-dir") == 0 && i + 1 < argc) {
-      opts.entries_dir = argv[++i];
+      opts->entries_dir = argv[++i];
     } else if (strcmp(argv[i], "--dump-catalog") == 0 && i + 1 < argc) {
-      opts.dump_catalog_path = argv[++i];
+      opts->dump_catalog_path = argv[++i];
     } else if (strcmp(argv[i], "--save") == 0 && i + 1 < argc) {
-      opts.save_path = argv[++i];
+      opts->save_path = argv[++i];
     } else if (strcmp(argv[i], "--start-point") == 0 && i + 1 < argc) {
-      opts.start_point = argv[++i];
+      opts->start_point = argv[++i];
     } else if (strcmp(argv[i], "--copies-store") == 0 && i + 1 < argc) {
-      opts.copies_store_arg = argv[++i];
+      opts->copies_store_arg = argv[++i];
     } else if (strcmp(argv[i], "--setup") == 0) {
-      opts.show_setup = 1;
+      opts->show_setup = 1;
     } else if (strcmp(argv[i], "--controls") == 0) {
-      opts.show_controls = 1;
+      opts->show_controls = 1;
+    } else if (strcmp(argv[i], "--achievements") == 0) {
+      opts->show_achievements = 1;
+    } else if (strcmp(argv[i], "--settings") == 0) {
+      opts->show_settings = 1;
+    } else if (strcmp(argv[i], "--achievements-store") == 0 && i + 1 < argc) {
+      opts->achievements_store_arg = argv[++i];
+    } else if (strcmp(argv[i], "--dump-achievements") == 0 && i + 1 < argc) {
+      opts->dump_achievements_path = argv[++i];
+    } else if (strcmp(argv[i], "--dump-settings") == 0 && i + 1 < argc) {
+      opts->dump_settings_path = argv[++i];
+    } else if (strcmp(argv[i], "--export-profile") == 0 && i + 1 < argc) {
+      opts->export_profile_path = argv[++i];
+    } else if (strcmp(argv[i], "--import-profile") == 0 && i + 1 < argc) {
+      opts->import_profile_path = argv[++i];
     } else if (strcmp(argv[i], "--remember") == 0) {
-      opts.remember_opt = 1;
+      opts->remember_opt = 1;
     } else if (strcmp(argv[i], "--no-remember") == 0) {
-      opts.remember_opt = 0;
+      opts->remember_opt = 0;
     } else if (strcmp(argv[i], "--forget-copies") == 0) {
-      opts.forget_copies = 1;
+      opts->forget_copies = 1;
     } else if (strcmp(argv[i], "--drop") == 0 && i + 1 < argc) {
-      if (opts.drop_count >= MAX_DROPS) {
+      if (opts->drop_count >= MAX_DROPS) {
         fprintf(stderr, "too many --drop arguments\n");
-        return 2;
+        rc = 2;
+        goto done;
       }
-      opts.drop_paths[opts.drop_count++] = argv[++i];
+      opts->drop_paths[opts->drop_count++] = argv[++i];
     } else if (strcmp(argv[i], "--ui-keys") == 0 && i + 1 < argc) {
-      opts.ui_keys_script = argv[++i];
+      opts->ui_keys_script = argv[++i];
     } else if (strcmp(argv[i], "--capture-keys") == 0 && i + 1 < argc) {
-      opts.capture_keys_script = argv[++i];
+      opts->capture_keys_script = argv[++i];
     } else if (strcmp(argv[i], "--dump-setup") == 0 && i + 1 < argc) {
-      opts.dump_setup_path = argv[++i];
+      opts->dump_setup_path = argv[++i];
     } else if (strcmp(argv[i], "--dump-controls") == 0 && i + 1 < argc) {
-      opts.dump_controls_path = argv[++i];
+      opts->dump_controls_path = argv[++i];
     } else if (strcmp(argv[i], "--hold-key") == 0 && i + 1 < argc) {
       dp_key_code hk = dp_key_from_id(argv[++i]);
-      if (hk == DP_KEY_NONE || opts.hold_key_count >= MAX_HOLDS) {
+      if (hk == DP_KEY_NONE || opts->hold_key_count >= MAX_HOLDS) {
         fprintf(stderr, "invalid --hold-key value\n");
-        return 2;
+        rc = 2;
+        goto done;
       }
-      opts.hold_keys[opts.hold_key_count++] = hk;
+      opts->hold_keys[opts->hold_key_count++] = hk;
     } else if (strcmp(argv[i], "--hold-pad") == 0 && i + 1 < argc) {
       dp_pad_code hp = dp_pad_from_id(argv[++i]);
-      if (hp == DP_PAD_NONE || opts.hold_pad_count >= MAX_HOLDS) {
+      if (hp == DP_PAD_NONE || opts->hold_pad_count >= MAX_HOLDS) {
         fprintf(stderr, "invalid --hold-pad value\n");
-        return 2;
+        rc = 2;
+        goto done;
       }
-      opts.hold_pads[opts.hold_pad_count++] = hp;
+      opts->hold_pads[opts->hold_pad_count++] = hp;
     } else if (strcmp(argv[i], "--optional") == 0 && i + 1 < argc) {
-      if (opts.optional_count >= MAX_OPTIONALS || !parse_kv(argv[++i], &opts.optionals[opts.optional_count])) {
+      if (opts->optional_count >= MAX_OPTIONALS || !parse_kv(argv[++i], &opts->optionals[opts->optional_count])) {
         fprintf(stderr, "invalid --optional argument\n");
-        return 2;
+        rc = 2;
+        goto done;
       }
-      opts.optional_count++;
+      opts->optional_count++;
     } else if (strcmp(argv[i], "--extra") == 0 && i + 1 < argc) {
-      if (opts.extra_count >= MAX_EXTRAS || !parse_kv(argv[++i], &opts.extras[opts.extra_count])) {
+      if (opts->extra_count >= MAX_EXTRAS || !parse_kv(argv[++i], &opts->extras[opts->extra_count])) {
         fprintf(stderr, "invalid --extra argument\n");
-        return 2;
+        rc = 2;
+        goto done;
       }
-      opts.extra_count++;
+      opts->extra_count++;
     } else if (strcmp(argv[i], "--scale") == 0 && i + 1 < argc) {
-      opts.window_scale = atoi(argv[++i]);
-      if (opts.window_scale <= 0 || opts.window_scale > 16) {
+      opts->window_scale = atoi(argv[++i]);
+      if (opts->window_scale <= 0 || opts->window_scale > 16) {
         fprintf(stderr, "invalid --scale value\n");
-        return 2;
+        rc = 2;
+        goto done;
       }
-      opts.scale_set = 1;
+      opts->scale_set = 1;
     } else if (strcmp(argv[i], "--integer-scale") == 0) {
-      opts.integer_scale = 1;
-      opts.int_scale_set = 1;
+      opts->integer_scale = 1;
+      opts->int_scale_set = 1;
     } else if (strcmp(argv[i], "--volume") == 0 && i + 1 < argc) {
       char *end = NULL;
-      opts.volume = strtof(argv[++i], &end);
-      if (!end || *end != '\0' || !isfinite(opts.volume) || opts.volume < 0.0f || opts.volume > 2.0f) {
+      opts->volume = strtof(argv[++i], &end);
+      if (!end || *end != '\0' || !isfinite(opts->volume) || opts->volume < 0.0f || opts->volume > 2.0f) {
         fprintf(stderr, "invalid --volume value (expected 0.0 to 2.0)\n");
-        return 2;
+        rc = 2;
+        goto done;
       }
-      opts.volume_set = 1;
+      opts->volume_set = 1;
     } else if (strcmp(argv[i], "--mute") == 0) {
-      opts.muted = 1;
-      opts.mute_set = 1;
+      opts->muted = 1;
+      opts->mute_set = 1;
     } else if (strcmp(argv[i], "--theme") == 0 && i + 1 < argc) {
       int ok = 0;
-      opts.theme_pref = dp_theme_pref_parse(argv[++i], &ok);
+      opts->theme_pref = dp_theme_pref_parse(argv[++i], &ok);
       if (!ok) {
         fprintf(stderr, "invalid --theme value (expected system, light, or dark)\n");
-        return 2;
+        rc = 2;
+        goto done;
       }
-      opts.theme_set = 1;
+      opts->theme_set = 1;
     } else if (strcmp(argv[i], "--system-theme") == 0 && i + 1 < argc) {
       int ok = 0;
-      opts.sys_theme = dp_system_theme_parse(argv[++i], &ok);
-      if (!ok || opts.sys_theme == DP_SYSTEM_THEME_UNKNOWN) {
+      opts->sys_theme = dp_system_theme_parse(argv[++i], &ok);
+      if (!ok || opts->sys_theme == DP_SYSTEM_THEME_UNKNOWN) {
         fprintf(stderr, "invalid --system-theme value (expected light or dark)\n");
-        return 2;
+        rc = 2;
+        goto done;
       }
-      opts.sys_theme_set = 1;
+      opts->sys_theme_set = 1;
     } else if (strcmp(argv[i], "--headless") == 0) {
-      opts.headless = 1;
+      opts->headless = 1;
     } else if (strcmp(argv[i], "--frames") == 0 && i + 1 < argc) {
-      opts.max_frames = atoll(argv[++i]);
-      if (opts.max_frames < 0) {
+      opts->max_frames = atoll(argv[++i]);
+      if (opts->max_frames < 0) {
         fprintf(stderr, "invalid --frames count\n");
-        return 2;
+        rc = 2;
+        goto done;
       }
     } else if (strcmp(argv[i], "--buttons") == 0 && i + 1 < argc) {
-      opts.buttons_path = argv[++i];
+      opts->buttons_path = argv[++i];
     } else if (strcmp(argv[i], "--dump") == 0 && i + 1 < argc) {
-      opts.dump_path = argv[++i];
+      opts->dump_path = argv[++i];
     } else if (strcmp(argv[i], "--dump-sound") == 0 && i + 1 < argc) {
-      opts.dump_sound_path = argv[++i];
+      opts->dump_sound_path = argv[++i];
     } else if (argv[i][0] != '-') {
-      if (!opts.module_path) {
-        opts.module_path = argv[i];
+      if (!opts->module_path) {
+        opts->module_path = argv[i];
       } else {
-        if (opts.pos_copy_count >= MAX_POS_COPIES) {
+        if (opts->pos_copy_count >= MAX_POS_COPIES) {
           fprintf(stderr, "too many positional copy files\n");
-          return 2;
+          rc = 2;
+          goto done;
         }
-        opts.pos_copies[opts.pos_copy_count++] = argv[i];
+        opts->pos_copies[opts->pos_copy_count++] = argv[i];
       }
     } else {
       fprintf(stderr, "unknown or incomplete option: %s\n", argv[i]);
       usage(argv[0]);
-      return 2;
+      rc = 2;
+      goto done;
     }
   }
 
   const char *env_profile = getenv("DREAMPORTS_PROFILE");
-  int use_profile = (opts.profile_arg && opts.profile_arg[0]) || (env_profile && env_profile[0]) || (!opts.headless);
-  dp_profile profile;
-  memset(&profile, 0, sizeof profile);
+  int use_profile = (opts->profile_arg && opts->profile_arg[0]) || (env_profile && env_profile[0]) ||
+                    (!opts->headless) || opts->export_profile_path || opts->import_profile_path;
   char err[512];
   if (use_profile) {
     char pdir[DP_PROFILE_PATH_MAX];
-    if (!dp_profile_resolve_dir(opts.profile_arg, pdir, sizeof pdir) ||
-        !dp_profile_init(&profile, pdir, 1, err, sizeof err) ||
-        !dp_profile_load_settings(&profile, err, sizeof err)) {
+    int archive_cli_only = (opts->export_profile_path || opts->import_profile_path) ? 1 : 0;
+    if (!dp_profile_resolve_dir(opts->profile_arg, pdir, sizeof pdir) ||
+        !dp_profile_init(profile, pdir, !archive_cli_only, err, sizeof err) ||
+        (!archive_cli_only && !dp_profile_load_settings(profile, err, sizeof err))) {
       fprintf(stderr, "%s\n", err[0] ? err : "failed to initialize profile");
-      return 1;
+      rc = 1;
+      goto done;
     }
-    char legacy_copies[DP_COPIES_PATH_MAX];
-    if (dp_copies_store_default_path(legacy_copies, sizeof legacy_copies)) {
-      (void)dp_profile_migrate_legacy_copies(&profile, legacy_copies, err, sizeof err);
+    if (!archive_cli_only) {
+      char legacy_copies[DP_COPIES_PATH_MAX];
+      if (dp_copies_store_default_path(legacy_copies, sizeof legacy_copies)) {
+        (void)dp_profile_migrate_legacy_copies(profile, legacy_copies, err, sizeof err);
+      }
+      FILE *schk = fopen(profile->settings_path, "rb");
+      if (schk) {
+        fclose(schk);
+      } else {
+        (void)dp_profile_save_settings(profile, err, sizeof err);
+      }
     }
-    FILE *schk = fopen(profile.settings_path, "rb");
-    if (schk) {
-      fclose(schk);
-    } else {
-      (void)dp_profile_save_settings(&profile, err, sizeof err);
-    }
-    if (!opts.volume_set) opts.volume = profile.settings.volume;
-    if (!opts.mute_set) opts.muted = profile.settings.muted;
-    if (!opts.scale_set) opts.window_scale = profile.settings.window_scale;
-    if (!opts.int_scale_set) opts.integer_scale = profile.settings.integer_scale;
+    if (!opts->volume_set) opts->volume = profile->settings.volume;
+    if (!opts->mute_set) opts->muted = profile->settings.muted;
+    if (!opts->scale_set) opts->window_scale = profile->settings.window_scale;
+    if (!opts->int_scale_set) opts->integer_scale = profile->settings.integer_scale;
   }
 
-  dp_controls_store *controls = (dp_controls_store *)calloc(1u, sizeof *controls);
-  if (!controls) return 1;
+  if (opts->export_profile_path || opts->import_profile_path) {
+    int op_ok = 1;
+    dp_profile_archive_summary sum;
+    if (opts->export_profile_path) {
+      op_ok = dp_profile_export(profile, opts->export_profile_path, &sum, err, sizeof err);
+      if (op_ok) {
+        printf("Profile exported to %s (%u saves, %u trophies)\n",
+               opts->export_profile_path, (unsigned)sum.save_count, (unsigned)sum.achievement_count);
+      } else {
+        fprintf(stderr, "%s\n", err[0] ? err : "failed to export profile");
+      }
+    }
+    if (op_ok && opts->import_profile_path) {
+      op_ok = dp_profile_import(profile, opts->import_profile_path, &sum, err, sizeof err);
+      if (op_ok) {
+        printf("Profile imported from %s (%u saves, %u new trophies, %u backups)\n",
+               opts->import_profile_path, (unsigned)sum.save_count,
+               (unsigned)sum.achievement_added, (unsigned)sum.backup_count);
+      } else {
+        fprintf(stderr, "%s\n", err[0] ? err : "failed to import profile");
+      }
+    }
+    rc = op_ok ? 0 : 1;
+    goto done;
+  }
+
+  controls = (dp_controls_store *)calloc(1u, sizeof *controls);
+  if (!controls) {
+    rc = 1;
+    goto done;
+  }
   dp_controls_store_init(controls);
   if (use_profile) {
-    if (!dp_controls_load(controls, profile.controls_path, err, sizeof err)) {
+    if (!dp_controls_load(controls, profile->controls_path, err, sizeof err)) {
       fprintf(stderr, "%s\n", err);
-      free(controls);
-      return 1;
+      rc = 1;
+      goto done;
     }
   }
 
   const char *store_path = NULL;
-  if (opts.copies_store_arg) {
-    store_path = opts.copies_store_arg;
+  if (opts->copies_store_arg) {
+    store_path = opts->copies_store_arg;
   } else if (use_profile) {
-    store_path = profile.copies_path;
+    store_path = profile->copies_path;
+  }
+
+  const char *ach_store_path = NULL;
+  if (opts->achievements_store_arg) {
+    ach_store_path = opts->achievements_store_arg;
+  } else if (use_profile) {
+    ach_store_path = profile->achievements_path;
+  }
+  dp_achievements_init(&achievements, ach_store_path);
+  achievements_inited = 1;
+  if (ach_store_path && !dp_achievements_load(&achievements, ach_store_path, err, sizeof err)) {
+    fprintf(stderr, "%s\n", err);
+    rc = 1;
+    goto done;
   }
 
   launcher_theme_state theme;
   memset(&theme, 0, sizeof theme);
-  theme.pref = use_profile ? dp_theme_pref_parse(profile.settings.theme, NULL) : DP_THEME_SYSTEM;
-  if (opts.theme_set) theme.pref = opts.theme_pref;
-  theme.sys_override = opts.sys_theme_set ? 1 : 0;
-  theme.sys_theme = opts.sys_theme_set ? opts.sys_theme : DP_SYSTEM_THEME_UNKNOWN;
-  theme.profile = use_profile ? &profile : NULL;
+  theme.pref = use_profile ? dp_theme_pref_parse(profile->settings.theme, NULL) : DP_THEME_SYSTEM;
+  if (opts->theme_set) theme.pref = opts->theme_pref;
+  theme.sys_override = opts->sys_theme_set ? 1 : 0;
+  theme.sys_theme = opts->sys_theme_set ? opts->sys_theme : DP_SYSTEM_THEME_UNKNOWN;
+  theme.profile = use_profile ? profile : NULL;
   theme.use_profile = use_profile;
   theme_state_refresh(&theme);
 
-  int rc = 0;
-  if (!opts.module_path && opts.show_controls) {
-    const char *cid = (opts.console_arg && opts.console_arg[0]) ? opts.console_arg : "gba";
+  if (!opts->module_path && opts->show_settings) {
+    dp_host_config mcfg;
+    menu_host_config(opts, &theme, "Settings - Dreamports", &mcfg);
+    dp_host *host = dp_host_open(&mcfg, err, sizeof err);
+    if (!host) {
+      fprintf(stderr, "%s\n", err);
+      rc = 1;
+      goto done;
+    }
+    dp_host_set_volume(host, opts->volume);
+    dp_host_set_muted(host, opts->muted);
+    theme_state_sync_from_host(&theme, host, NULL);
+    size_t spos = 0u;
+    capture_step caps[MAX_CAPTURES];
+    int ccnt = parse_capture_list(opts->capture_keys_script, caps, MAX_CAPTURES);
+    int cpos = 0;
+    FILE *sdump = opts->dump_settings_path ? fopen(opts->dump_settings_path, "wb") : NULL;
+    FILE *cdump = opts->dump_controls_path ? fopen(opts->dump_controls_path, "wb") : NULL;
+    int closed = 0;
+    int sres = run_settings_screen(
+      host, opts, profile, use_profile, controls, &achievements, ach_store_path, NULL,
+      &theme, &spos, caps, ccnt, &cpos, sdump, cdump, &closed
+    );
+    if (sdump) fclose(sdump);
+    if (cdump) fclose(cdump);
+    dp_host_close(host);
+    rc = sres < 0 ? 1 : 0;
+  } else if (!opts->module_path && opts->show_controls) {
+    const char *cid = (opts->console_arg && opts->console_arg[0]) ? opts->console_arg : "gba";
     uint32_t bcnt = 0u;
     const char *const *btns = dp_controls_console_buttons(cid, &bcnt);
     const char *cname = dp_controls_console_name(cid);
     dp_host_config mcfg;
-    menu_host_config(&opts, &theme, cname, &mcfg);
+    menu_host_config(opts, &theme, cname, &mcfg);
     dp_host *host = dp_host_open(&mcfg, err, sizeof err);
     if (!host) {
       fprintf(stderr, "%s\n", err);
-      free(controls);
-      return 1;
+      rc = 1;
+      goto done;
     }
-    dp_host_set_volume(host, opts.volume);
-    dp_host_set_muted(host, opts.muted);
+    dp_host_set_volume(host, opts->volume);
+    dp_host_set_muted(host, opts->muted);
     theme_state_sync_from_host(&theme, host, NULL);
     size_t spos = 0u;
     capture_step caps[MAX_CAPTURES];
-    int ccnt = parse_capture_list(opts.capture_keys_script, caps, MAX_CAPTURES);
+    int ccnt = parse_capture_list(opts->capture_keys_script, caps, MAX_CAPTURES);
     int cpos = 0;
-    FILE *cdump = opts.dump_controls_path ? fopen(opts.dump_controls_path, "wb") : NULL;
+    FILE *cdump = opts->dump_controls_path ? fopen(opts->dump_controls_path, "wb") : NULL;
     int closed = 0;
     int cres = run_controls_screen(
       host, controls, &theme, cid, cname, btns, bcnt,
-      use_profile ? profile.controls_path : NULL, &opts,
+      use_profile ? profile->controls_path : NULL, opts,
       &spos, caps, ccnt, &cpos, cdump, &closed
     );
     if (cdump) fclose(cdump);
     dp_host_close(host);
     rc = cres < 0 ? 1 : 0;
-  } else if (!opts.module_path) {
-    rc = run_catalog_mode(argv[0], &opts, &profile, use_profile, store_path, controls, &theme);
+  } else if (!opts->module_path) {
+    rc = run_catalog_mode(argv[0], opts, profile, use_profile, store_path, controls, &achievements, ach_store_path, &theme);
   } else {
     dp_host *host = NULL;
     rc = run_game_module(
-      opts.module_path, &opts, &profile, use_profile, store_path,
-      controls, &theme, NULL, &host, NULL, NULL, 1, 0, NULL
+      opts->module_path, opts, profile, use_profile, store_path,
+      controls, &achievements, &theme, NULL, &host, NULL, NULL, 1, 0, NULL
     );
   }
+
+done:
+  if (achievements_inited) dp_achievements_free(&achievements);
   free(controls);
+  free(profile);
+  free(opts);
   return rc;
 }

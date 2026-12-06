@@ -26,7 +26,9 @@ typedef enum dp_catalog_action {
   DP_CATALOG_ACT_SETUP_TO_PLAY = 3,
   DP_CATALOG_ACT_QUIT = 4,
   DP_CATALOG_ACT_CONTROLS = 5,
-  DP_CATALOG_ACT_THEME = 6
+  DP_CATALOG_ACT_THEME = 6,
+  DP_CATALOG_ACT_ACHIEVEMENTS = 7,
+  DP_CATALOG_ACT_SETTINGS = 8
 } dp_catalog_action;
 
 typedef struct dp_catalog_ui {

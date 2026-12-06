@@ -36,7 +36,7 @@ export function playPage(module, rom, keys, { words = '', memory = false } = {})
         ? address => { throw new Error(`The game called 0x${(address >>> 0).toString(16).toUpperCase().padStart(8, '0')}, which has no code in it yet.`); }
         : () => { throw new Error(`The game called ${String(name)}, which has no code in it yet.`); }),
     }),
-    dreamports: { save_read() {}, save_write() {} },
+    dreamports: { save_read() {}, save_write() {}, unlock() {} },
   });
   const bytes = (at, n) => new Uint8Array(game.memory.buffer, at, n);
   bytes(game.dp_rom(rom.length), rom.length).set(rom);

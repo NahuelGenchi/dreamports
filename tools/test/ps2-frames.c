@@ -18,6 +18,7 @@ uint32_t dp_draw_list_count(void);
 // the programs it runs keep no saves
 void host_save_read(uint8_t *bytes, uint32_t size) {}
 void host_save_write(const uint8_t *bytes, uint32_t size) {}
+void host_unlock(const char *id, uint32_t size) { (void)id; (void)size; }
 
 int main(int argc, char **argv) {
   if (argc != 5) {

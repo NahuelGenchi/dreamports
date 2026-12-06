@@ -89,6 +89,9 @@ void dp_host_inject_pad(dp_host *host, dp_pad_code pad, int down);
 /** Uploads and presents one RGBA framebuffer (pixel-art nearest scaling). */
 int dp_host_present(dp_host *host, const dp_frame *frame);
 
+/** Sets or clears a transient top-right RGBA overlay drawn on the window only (never mutating `frame->pixels`). */
+int dp_host_set_overlay(dp_host *host, const dp_frame *overlay, int margin_x, int margin_y);
+
 /** Returns the latest OS system theme reported by the host backend. */
 dp_system_theme dp_host_system_theme(const dp_host *host);
 
@@ -125,6 +128,18 @@ int dp_host_open_file_dialog(
   const char *title,
   const char *extensions,
   int allow_many,
+  int tag
+);
+
+/**
+ * Opens an asynchronous native file-save dialog (suppressed cleanly in headless mode,
+ * returning 0 immediately without opening an OS dialog). Returns 1 if launched.
+ */
+int dp_host_save_file_dialog(
+  dp_host *host,
+  const char *title,
+  const char *default_name,
+  const char *extensions,
   int tag
 );
 

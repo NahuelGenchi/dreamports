@@ -106,6 +106,35 @@ void kit_host_on_save(kit_host_save_hook hook, void *with) {
   save_with = with;
 }
 
+static kit_unlock_fn unlock_hook;
+static void *unlock_with;
+
+void kit_host_on_unlock(kit_unlock_fn fn, void *userdata) {
+  unlock_hook = fn;
+  unlock_with = userdata;
+}
+
+static int valid_achievement_id(const char *id, size_t len) {
+  if (!id || len == 0 || len > 64) return 0;
+  for (size_t i = 0; i < len; i++) {
+    char c = id[i];
+    int lower = c >= 'a' && c <= 'z';
+    int digit = c >= '0' && c <= '9';
+    if (i == 0 ? !(lower || digit) : !(lower || digit || c == '-')) return 0;
+  }
+  return 1;
+}
+
+void host_unlock(const char *id, uint32_t size) {
+  if (!id || size == 0 || size > 64u) return;
+  if (!valid_achievement_id(id, size)) return;
+  if (!unlock_hook) return;
+  char buf[65];
+  memcpy(buf, id, size);
+  buf[size] = '\0';
+  unlock_hook(buf, unlock_with);
+}
+
 int kit_host_save_at(const char *path) {
   if (strlen(path) >= sizeof save_path) return went_wrong("The save's path is too long", path, 0);
   strcpy(save_path, path);

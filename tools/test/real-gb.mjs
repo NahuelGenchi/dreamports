@@ -67,7 +67,7 @@ function drawn(machine) {
 // samples a frame's time holds, 16 bits each.
 function playInC(wasm, rom, machine, frames, heldAt) {
   const nothing = () => {};
-  const { exports: game } = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(wasm)), { dreamports: { save_read: nothing, save_write: nothing } });
+  const { exports: game } = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(wasm)), { dreamports: { save_read: nothing, save_write: nothing, unlock: nothing } });
   const at = game.dp_rom(rom.length);
   new Uint8Array(game.memory.buffer, at, rom.length).set(rom);
   game.dp_start_point(0);

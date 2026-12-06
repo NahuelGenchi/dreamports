@@ -37,6 +37,10 @@ extern int gWithinSeen, gWithinLeft[6], gHeavy[6], gBesideLeft[6];
 // what Probe gives back, and what Sense left on the stack, as Low finds it (#2224)
 extern int gProbe, gSenseLeft[6];
 typedef int (*Probe_)(int pos, int other, int layer, unsigned char *out);
+// a const struct whose field holds a shift count, and what Shift and Spill keep and left (#2316)
+struct ShiftInfo { unsigned int pad[7]; unsigned char shift; };
+extern const struct ShiftInfo gShiftInfo;
+extern int gShifted, gShiftLeft[6], gSpilled, gSpill, gSpillLeft[6];
 
 void Inner(void);
 void Push(void);
@@ -383,6 +387,38 @@ void Low(int *out) {
   Take((struct Left *)&low.word[0], out);
 }
 
+/** Shift, 0x080012C0: shifts a parameter by a byte read from a const global struct and keeps it across a call. */
+void Shift(unsigned short count) {
+  Probe(count << gShiftInfo.shift, 0, 0, (unsigned char *)&gSpilled);
+  Deep();
+  gShifted = count << gShiftInfo.shift;
+}
+
+/** Spill, 0x08001340: keeps nine values live so the compiler spills its pointer parameter at entry outside locals. */
+void Spill(int *out, int a, int b, int c) {
+  int pad[4];
+  int v0 = a + 1;
+  int v1 = b + 2;
+  int v2 = c + 3;
+  int v3 = a + 4;
+  int v4 = b + 5;
+  int v5 = c + 6;
+  int v6 = a + 7;
+  int v7 = b + 8;
+  int v8 = c + 9;
+  pad[0] = v0;
+  Inner();
+  *out = v0 + v1 + v2 + v3 + v4 + v5 + v6 + v7 + v8 + pad[0];
+}
+
+/** More, 0x08001400: runs Shift and Spill and looks at what each left on the stack (#2316). */
+void More(void) {
+  Shift(3);
+  Look(gShiftLeft);
+  Spill(&gSpill, 1, 2, 3);
+  Low(gSpillLeft);
+}
+
 /** Senses, 0x080010C0: Beside, then Sense the way that stores offset in its frame, then the way that keeps it in a
  *  register, followed by a look at what they left, where the first one's offset is still there. */
 void Senses(void) {
@@ -392,6 +428,7 @@ void Senses(void) {
   gProbe = 0;
   Sense(1, 2, 3, 5, (unsigned char *)0, Probe);
   Low(gSenseLeft);
+  More();
 }
 
 /** Slots, 0x08000D80: sets the program's own slot's field and the pointer to it in memory, then Data, and with the

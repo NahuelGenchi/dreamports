@@ -6,15 +6,27 @@ import { NAME_PATTERN, WAYS, achievementsDataOf, deviceKeyOf, isWay, type Way } 
 import { showTitle } from '../lib/title';
 import { control } from './controls';
 
+interface AppToken {
+  id: string;
+  label: string;
+  created: number;
+  used: number | null;
+  expires: number;
+}
 interface Profile {
   name: string;
   public: boolean;
   since: number;
   // the accounts that sign in to it
   ways: Way[];
+  // active app tokens scoped to achievements
+  apps?: AppToken[];
   // the time each achievement was earned, by game and then id
   achievements: Record<string, Record<string, number>>;
 }
+type AppPending =
+  | { kind: 'loopback'; port: number; state: string; challenge: string; label: string }
+  | { kind: 'code'; code?: string; label?: string };
 interface Achievement {
   id: string;
   title: string;
@@ -28,7 +40,59 @@ const PLAYER = 'dreamports:player';
 // what the profile had earned when the site last said, by game, noted with the name, so a game's numbers are right on
 // their first frame
 const EARNED = 'dreamports:earned';
+// an app sign-in request carried across browser sign-in redirects
+const APP_PENDING = 'dreamports:app-auth';
 const LOADING = 'Loading…';
+
+function cleanAppLabel(raw: string): string {
+  return raw.replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60) || 'Dreamports app';
+}
+
+function normalizeDeviceCode(raw: string): string | null {
+  const clean = raw.replace(/[\s-]+/g, '').toUpperCase();
+  if (!/^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{8}$/.test(clean)) return null;
+  return `${clean.slice(0, 4)}-${clean.slice(4)}`;
+}
+
+function readAppPending(): AppPending | null {
+  try {
+    const raw = JSON.parse(sessionStorage.getItem(APP_PENDING) ?? 'null') as Partial<AppPending> | null;
+    if (!raw || typeof raw !== 'object') return null;
+    if (raw.kind === 'loopback') {
+      if (
+        typeof raw.port === 'number' &&
+        Number.isInteger(raw.port) &&
+        raw.port >= 1024 &&
+        raw.port <= 65535 &&
+        typeof raw.state === 'string' &&
+        /^[A-Za-z0-9_-]{16,64}$/.test(raw.state) &&
+        typeof raw.challenge === 'string' &&
+        /^[A-Za-z0-9_-]{43}$/.test(raw.challenge)
+      ) {
+        return { kind: 'loopback', port: raw.port, state: raw.state, challenge: raw.challenge, label: cleanAppLabel(typeof raw.label === 'string' ? raw.label : '') };
+      }
+      return null;
+    }
+    if (raw.kind === 'code') {
+      const code = typeof raw.code === 'string' ? normalizeDeviceCode(raw.code) ?? undefined : undefined;
+      const label = typeof raw.label === 'string' ? cleanAppLabel(raw.label) : undefined;
+      return code && label ? { kind: 'code', code, label } : { kind: 'code' };
+    }
+  } catch {}
+  return null;
+}
+
+function writeAppPending(req: AppPending) {
+  try {
+    sessionStorage.setItem(APP_PENDING, JSON.stringify(req));
+  } catch {}
+}
+
+function clearAppPending() {
+  try {
+    sessionStorage.removeItem(APP_PENDING);
+  } catch {}
+}
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const day = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
@@ -328,6 +392,16 @@ function startProfile(card: HTMLDialogElement) {
   const age = byId<HTMLInputElement>('pf-age');
   const publicSwitch = byId('pf-public');
   const confirm = byId('pf-confirm');
+  const appBox = byId('pf-app');
+  const appConsent = byId('pf-app-consent');
+  const appTitle = byId('pf-app-title');
+  const appDesc = byId('pf-app-desc');
+  const appAllow = byId('pf-app-allow');
+  const appCancel = byId('pf-app-cancel');
+  const appCodeForm = byId<HTMLFormElement>('pf-app-code-form');
+  const appCodeInput = byId<HTMLInputElement>('pf-app-code');
+  const appCodeCancel = byId('pf-app-code-cancel');
+  const appsList = byId('pf-apps');
   const firstWay = out.querySelector<HTMLElement>('.pf-way')!;
   // the profile showing, once all of it is there
   let me: Profile | null = null;
@@ -338,12 +412,102 @@ function startProfile(card: HTMLDialogElement) {
   // address goes back to plain /profile/
   let back: URLSearchParams | null = location.pathname === '/profile/' && location.search ? new URLSearchParams(location.search) : null;
   if (back) history.replaceState(history.state, '', location.pathname + location.hash);
+  let badAppLink = false;
+  if (back?.has('app')) {
+    const mode = back.get('app');
+    if (mode === 'loopback') {
+      const port = Number(back.get('port'));
+      const state = back.get('state') ?? '';
+      const challenge = back.get('challenge') ?? '';
+      const label = cleanAppLabel(back.get('label') ?? '');
+      if (Number.isInteger(port) && port >= 1024 && port <= 65535 && /^[A-Za-z0-9_-]{16,64}$/.test(state) && /^[A-Za-z0-9_-]{43}$/.test(challenge)) {
+        writeAppPending({ kind: 'loopback', port, state, challenge, label });
+      } else {
+        clearAppPending();
+        badAppLink = true;
+      }
+    } else if (mode === 'code') {
+      writeAppPending({ kind: 'code' });
+    }
+  }
 
   const say = (text: string) => {
     clearTimeout(slow);
     status.textContent = text;
   };
   const wayName = (way?: string | null) => (isWay(way) ? WAYS[way] : 'That account');
+
+  function renderAppBox() {
+    const pending = me ? readAppPending() : null;
+    if (!pending) {
+      appBox.hidden = true;
+      appConsent.hidden = true;
+      appCodeForm.hidden = true;
+      return;
+    }
+    appBox.hidden = false;
+    if (pending.kind === 'loopback') {
+      appConsent.hidden = false;
+      appCodeForm.hidden = true;
+      appTitle.textContent = `Allow ${pending.label}?`;
+      appDesc.textContent = 'Lets this app keep your Dreamports achievements in sync on this device.';
+      return;
+    }
+    if (pending.code && pending.label) {
+      appConsent.hidden = false;
+      appCodeForm.hidden = true;
+      appTitle.textContent = `Allow ${pending.label}?`;
+      appDesc.textContent = `Lets the device showing code ${pending.code} keep your Dreamports achievements in sync.`;
+      return;
+    }
+    appConsent.hidden = true;
+    appCodeForm.hidden = false;
+  }
+
+  function renderAppsList(profile: Profile) {
+    const rows: HTMLElement[] = [];
+    for (const app of profile.apps ?? []) {
+      const row = el('div', 'set-row');
+      const text = el('div', 'set-text');
+      const meta = app.used ? `Signed in ${day.format(app.created)} · Last used ${day.format(app.used)}` : `Signed in ${day.format(app.created)}`;
+      text.append(el('span', 'set-label', app.label), el('span', 'set-desc', meta));
+      const revoke = el('button', 'btn btn--alt', 'Take away') as HTMLButtonElement;
+      revoke.type = 'button';
+      revoke.addEventListener('click', () =>
+        step(async () => {
+          const { ok, data } = await api<{ player: Profile }>(`/api/me/apps/${encodeURIComponent(app.id)}`, 'DELETE');
+          if (!ok) {
+            say((data as { error?: string }).error ?? 'That didn’t work. Try again.');
+            return;
+          }
+          say(`${app.label} no longer signs in to your profile.`);
+          await show(data.player);
+          byId('pf-app-start-code')?.focus({ preventScroll: true });
+        }),
+      );
+      row.append(text, revoke);
+      rows.push(row);
+    }
+    const addRow = el('div', 'set-row');
+    const addText = el('div', 'set-text');
+    addText.append(
+      el('span', 'set-label', 'Sign in on another device'),
+      el('span', 'set-desc', 'Connect a desktop or handheld app with its 8-character code.'),
+    );
+    const startCode = el('button', 'btn btn--alt', 'Sign in on a device') as HTMLButtonElement;
+    startCode.type = 'button';
+    startCode.id = 'pf-app-start-code';
+    startCode.addEventListener('click', () => {
+      writeAppPending({ kind: 'code' });
+      appCodeInput.value = '';
+      say('');
+      renderAppBox();
+      appCodeInput.focus();
+    });
+    addRow.append(addText, startCode);
+    rows.push(addRow);
+    appsList.replaceChildren(...rows);
+  }
 
   function showState(state: State, soft = card.open) {
     const before = title.textContent;
@@ -398,6 +562,7 @@ function startProfile(card: HTMLDialogElement) {
         row.querySelector<HTMLElement>('[data-link]')!.hidden = linked;
         row.querySelector<HTMLElement>('[data-unlink]')!.hidden = !linked || only;
       }
+      renderAppsList(profile);
       const blocks = await gameBlocks(games, profile.achievements, true);
       // something newer has been shown while the games' lists were on their way
       if (mine !== turn) return;
@@ -406,10 +571,18 @@ function startProfile(card: HTMLDialogElement) {
       byId('pf-pick-lead').textContent = `You’re in with ${WAYS[pending]}.`;
     }
     me = profile;
+    renderAppBox();
+    if (!profile && !status.textContent) {
+      const appReq = readAppPending();
+      if (appReq) say(appReq.kind === 'loopback' ? `Sign in to connect ${appReq.label}.` : 'Sign in to enter your device code.');
+    }
     showState(profile ? 'in' : pending ? 'pick' : 'out');
     // focus that was on a state now hidden, or on none yet, moves to the one showing
     focus ||= card.open && !document.activeElement?.closest('.pf-state:not([hidden])');
-    if (focus) (profile ? publicSwitch : pending ? nameInput : firstWay).focus({ preventScroll: true });
+    if (focus) {
+      const appFocus = profile && !appBox.hidden ? (!appConsent.hidden ? appAllow : appCodeInput) : null;
+      (appFocus ?? (profile ? publicSwitch : pending ? nameInput : firstWay)).focus({ preventScroll: true });
+    }
   }
 
   async function refresh(again: boolean) {
@@ -524,8 +697,94 @@ function startProfile(card: HTMLDialogElement) {
     );
   }
 
+  appCodeForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    step(async () => {
+      const code = normalizeDeviceCode(appCodeInput.value);
+      if (!code) {
+        say('Enter the 8-character code shown on your device.');
+        appCodeInput.focus();
+        return;
+      }
+      const { ok, data } = await api<{ label: string; expires: number }>('/api/app/device/lookup', 'POST', { code });
+      if (!ok) {
+        say((data as { error?: string }).error ?? 'That code wasn’t found or has expired.');
+        appCodeInput.focus();
+        return;
+      }
+      say('');
+      writeAppPending({ kind: 'code', code, label: data.label });
+      renderAppBox();
+      appAllow.focus();
+    });
+  });
+
+  appCodeCancel.addEventListener('click', () => {
+    clearAppPending();
+    appCodeInput.value = '';
+    say('');
+    renderAppBox();
+    byId('pf-app-start-code')?.focus({ preventScroll: true });
+  });
+
+  appAllow.addEventListener('click', () =>
+    step(async () => {
+      const pending = readAppPending();
+      if (!pending) return;
+      if (pending.kind === 'loopback') {
+        const { ok, data } = await api<{ redirect: string }>('/api/app/loopback/approve', 'POST', {
+          port: pending.port,
+          state: pending.state,
+          challenge: pending.challenge,
+          label: pending.label,
+        });
+        if (!ok) {
+          say((data as { error?: string }).error ?? 'That didn’t work. Start again from the app.');
+          return;
+        }
+        if (typeof data.redirect !== 'string' || !data.redirect.startsWith('http://127.0.0.1:')) {
+          say('That app sign-in link wasn’t valid. Start again from the app.');
+          return;
+        }
+        clearAppPending();
+        renderAppBox();
+        say(`Sending you back to ${pending.label}…`);
+        window.location.replace(data.redirect);
+        return;
+      }
+      if (pending.kind === 'code' && pending.code) {
+        const { ok, data } = await api<{ approved: boolean; label: string }>('/api/app/device/approve', 'POST', { code: pending.code });
+        if (!ok) {
+          say((data as { error?: string }).error ?? 'That didn’t work. Check your code and try again.');
+          return;
+        }
+        clearAppPending();
+        appCodeInput.value = '';
+        renderAppBox();
+        say(`You’re signed in on ${data.label}. You can go back to your device.`);
+        const refreshed = await api<{ player: Profile | null }>('/api/me');
+        if (refreshed.ok && refreshed.data.player) await show(refreshed.data.player);
+      }
+    }),
+  );
+
+  appCancel.addEventListener('click', () =>
+    step(async () => {
+      const pending = readAppPending();
+      if (pending?.kind === 'code' && pending.code) {
+        await api('/api/app/device/deny', 'POST', { code: pending.code });
+      }
+      clearAppPending();
+      appCodeInput.value = '';
+      renderAppBox();
+      say('App sign-in cancelled.');
+      publicSwitch.focus({ preventScroll: true });
+    }),
+  );
+
   byId('pf-sign-out').addEventListener('click', () =>
     step(async () => {
+      clearAppPending();
       await api('/api/sign-out', 'POST', {});
       say('You’re signed out. What you earn now stays on this device until you sign in again.');
       await show(null, null, true);
@@ -547,6 +806,7 @@ function startProfile(card: HTMLDialogElement) {
         say((data as { error?: string }).error ?? 'That didn’t work. Try again.');
         return;
       }
+      clearAppPending();
       say('Your profile is deleted.');
       await show(null, null, true);
     }),
@@ -557,6 +817,10 @@ function startProfile(card: HTMLDialogElement) {
     say('');
     const trouble = back?.get('trouble');
     if (trouble) say((Object.hasOwn(TROUBLE, trouble) ? TROUBLE[trouble] : TROUBLE.failed)(wayName(back?.get('way'))));
+    if (badAppLink) {
+      badAppLink = false;
+      say('That app sign-in link wasn’t valid. Start again from the app.');
+    }
     if (!me) {
       const name = playerNoted();
       if (name || back?.has('signed-in') || back?.has('new') || back?.has('linked')) wait(name);

@@ -134,7 +134,7 @@ static void clamp_state(dp_catalog_ui *ui, const dp_catalog *cat) {
   if (ui->list_scroll < 0) ui->list_scroll = 0;
 
   const dp_catalog_game *g = &cat->games[ui->selected];
-  int max_detail = 3 + (int)g->extra_count;
+  int max_detail = 5 + (int)g->extra_count;
   if (ui->detail_item < 0) ui->detail_item = 0;
   if (ui->detail_item > max_detail) ui->detail_item = max_detail;
 
@@ -192,6 +192,25 @@ void dp_catalog_ui_render(dp_catalog_ui *ui, const dp_catalog *cat, dp_frame *ou
 
   int theme_foc = (cat && cat->count > 0u && ui->pane == PANE_DETAIL &&
                    ui->detail_item == 3 + (int)cat->games[ui->selected].extra_count);
+  int troph_foc = (cat && cat->count > 0u && ui->pane == PANE_DETAIL &&
+                   ui->detail_item == 4 + (int)cat->games[ui->selected].extra_count);
+  int settings_foc = (cat && cat->count > 0u && ui->pane == PANE_DETAIL &&
+                      ui->detail_item == 5 + (int)cat->games[ui->selected].extra_count);
+  fill_rect(ui->pixels, 222, 14, 96, 26, pal->chip);
+  stroke_rect(ui->pixels, 222, 14, 96, 26, settings_foc ? 2 : 1, settings_foc ? pal->focus : pal->line);
+  draw_text_clipped(ui->pixels, 242, 23, "Settings", 1, pal->on_chip, 12);
+  if (cat && cat->count > 0u) {
+    const dp_catalog_game *sg = &cat->games[ui->selected];
+    char trlbl[36];
+    if (sg->achievement_count > 0u) {
+      snprintf(trlbl, sizeof trlbl, "Trophies %u/%u", (unsigned)sg->achievements_earned, (unsigned)sg->achievement_count);
+    } else {
+      snprintf(trlbl, sizeof trlbl, "Trophies");
+    }
+    fill_rect(ui->pixels, 326, 14, 128, 26, pal->chip);
+    stroke_rect(ui->pixels, 326, 14, 128, 26, troph_foc ? 2 : 1, troph_foc ? pal->focus : pal->line);
+    draw_text_clipped(ui->pixels, 336, 23, trlbl, 1, pal->on_chip, 18);
+  }
   char tlbl[32];
   snprintf(tlbl, sizeof tlbl, "Theme: %s", dp_theme_pref_label(ui->theme_pref));
   fill_rect(ui->pixels, 462, 14, 160, 26, pal->chip);
@@ -227,8 +246,17 @@ void dp_catalog_ui_render(dp_catalog_ui *ui, const dp_catalog *cat, dp_frame *ou
       draw_text_clipped(ui->pixels, rx + rw - 42, ry + 8, badge, 1, g->copies_ready ? pal->ok : pal->warn, 6);
 
       char sub[192];
-      if (g->year[0]) snprintf(sub, sizeof sub, "%s (%s)", g->platform, g->year);
-      else snprintf(sub, sizeof sub, "%s", g->platform);
+      if (g->achievement_count > 0u && g->year[0]) {
+        snprintf(sub, sizeof sub, "%s (%s)  %u/%u", g->platform, g->year,
+                 (unsigned)g->achievements_earned, (unsigned)g->achievement_count);
+      } else if (g->achievement_count > 0u) {
+        snprintf(sub, sizeof sub, "%s  %u/%u", g->platform,
+                 (unsigned)g->achievements_earned, (unsigned)g->achievement_count);
+      } else if (g->year[0]) {
+        snprintf(sub, sizeof sub, "%s (%s)", g->platform, g->year);
+      } else {
+        snprintf(sub, sizeof sub, "%s", g->platform);
+      }
       draw_text_clipped(ui->pixels, rx + 12, ry + 25, sub, 1, pal->dim, 32);
     }
   }
@@ -270,6 +298,21 @@ void dp_catalog_ui_render(dp_catalog_ui *ui, const dp_catalog *cat, dp_frame *ou
     }
 
     /* Action buttons: Play (0), Copies / ROMs (1), Controls (2) */
+    if (g->achievement_count > 0u) {
+      const char *st = g->achievement_status == DP_GAME_STATUS_MASTERED
+        ? "Mastered"
+        : (g->achievement_status == DP_GAME_STATUS_BEATEN ? "Beaten" : "");
+      char tline[128];
+      if (st[0]) {
+        snprintf(tline, sizeof tline, "Trophies: %u / %u (%s)",
+                 (unsigned)g->achievements_earned, (unsigned)g->achievement_count, st);
+      } else {
+        snprintf(tline, sizeof tline, "Trophies: %u / %u",
+                 (unsigned)g->achievements_earned, (unsigned)g->achievement_count);
+      }
+      uint32_t tcol = g->achievement_status != DP_GAME_STATUS_NONE ? pal->ok : pal->dim;
+      draw_text_clipped(ui->pixels, 420, 184, tline, 1, tcol, 32);
+    }
     int play_foc = (ui->pane == PANE_DETAIL && ui->detail_item == 0);
     fill_rect(ui->pixels, 272, 146, 96, 26, g->copies_ready ? pal->act : pal->chip);
     stroke_rect(ui->pixels, 272, 146, 96, 26, play_foc ? 2 : 1,
@@ -333,7 +376,7 @@ void dp_catalog_ui_render(dp_catalog_ui *ui, const dp_catalog *cat, dp_frame *ou
     ui->pixels,
     20,
     378,
-    "Up/Down: Browse   Enter/A: Select   Tab/LB: Switch Pane   M: Theme   B/Esc: Back",
+    "Up/Down: Browse  Enter/A: Select  T/Y: Trophies  S: Settings  M: Theme  B/Esc: Back",
     1,
     pal->dim,
     98
@@ -375,6 +418,8 @@ int dp_catalog_ui_step_input(
 
   if (cat->count == 0u) {
     if (ui_keys & DP_UI_THEME) return DP_CATALOG_ACT_THEME;
+    if (ui_keys & DP_UI_SETTINGS) return DP_CATALOG_ACT_SETTINGS;
+    if (mouse_clicked && point_in_box(mouse_x, mouse_y, 222, 14, 96, 26)) return DP_CATALOG_ACT_SETTINGS;
     if (mouse_clicked && point_in_box(mouse_x, mouse_y, 462, 14, 160, 26)) return DP_CATALOG_ACT_THEME;
     if (ui_keys & DP_UI_BACK) return DP_CATALOG_ACT_QUIT;
     return DP_CATALOG_ACT_NONE;
@@ -385,9 +430,25 @@ int dp_catalog_ui_step_input(
   ui->prev_mouse_y = mouse_y;
 
   if (ui_keys & DP_UI_THEME) return DP_CATALOG_ACT_THEME;
+  if (ui_keys & DP_UI_SETTINGS) return DP_CATALOG_ACT_SETTINGS;
+  if (ui_keys & DP_UI_TROPHIES) {
+    if (out_game_index) *out_game_index = ui->selected;
+    return DP_CATALOG_ACT_ACHIEVEMENTS;
+  }
 
   if (mouse_moved || mouse_clicked) {
-    if (point_in_box(mouse_x, mouse_y, 462, 14, 160, 26)) {
+    if (point_in_box(mouse_x, mouse_y, 222, 14, 96, 26)) {
+      ui->pane = PANE_DETAIL;
+      ui->detail_item = 5 + (int)cat->games[ui->selected].extra_count;
+      if (mouse_clicked) return DP_CATALOG_ACT_SETTINGS;
+    } else if (point_in_box(mouse_x, mouse_y, 326, 14, 128, 26)) {
+      ui->pane = PANE_DETAIL;
+      ui->detail_item = 4 + (int)cat->games[ui->selected].extra_count;
+      if (mouse_clicked) {
+        if (out_game_index) *out_game_index = ui->selected;
+        return DP_CATALOG_ACT_ACHIEVEMENTS;
+      }
+    } else if (point_in_box(mouse_x, mouse_y, 462, 14, 160, 26)) {
       ui->pane = PANE_DETAIL;
       ui->detail_item = 3 + (int)cat->games[ui->selected].extra_count;
       if (mouse_clicked) return DP_CATALOG_ACT_THEME;
@@ -496,7 +557,9 @@ int dp_catalog_ui_step_input(
   }
 
   int theme_item = 3 + (int)g->extra_count;
-  int max_detail = theme_item;
+  int troph_item = 4 + (int)g->extra_count;
+  int settings_item = 5 + (int)g->extra_count;
+  int max_detail = settings_item;
   if (ui_keys & DP_UI_LEFT) {
     if (ui->detail_item == 1 || ui->detail_item == 2) {
       ui->detail_item--;
@@ -529,6 +592,8 @@ int dp_catalog_ui_step_input(
     if (ui->detail_item == 1) return DP_CATALOG_ACT_COPIES;
     if (ui->detail_item == 2) return DP_CATALOG_ACT_CONTROLS;
     if (ui->detail_item == theme_item) return DP_CATALOG_ACT_THEME;
+    if (ui->detail_item == troph_item) return DP_CATALOG_ACT_ACHIEVEMENTS;
+    if (ui->detail_item == settings_item) return DP_CATALOG_ACT_SETTINGS;
     toggle_extra_action(ui, g, ui->detail_item - 3, profile);
     clamp_state(ui, cat);
     return DP_CATALOG_ACT_NONE;

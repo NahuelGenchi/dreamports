@@ -202,7 +202,8 @@ int dp_profile_init(dp_profile *profile, const char *profile_dir, int create_dir
   if (!join_two(profile->saves_dir, sizeof profile->saves_dir, profile->dir, sep, "saves") ||
       !join_two(profile->copies_path, sizeof profile->copies_path, profile->dir, sep, "copies.tsv") ||
       !join_two(profile->settings_path, sizeof profile->settings_path, profile->dir, sep, "settings.tsv") ||
-      !join_two(profile->controls_path, sizeof profile->controls_path, profile->dir, sep, "controls.tsv")) {
+      !join_two(profile->controls_path, sizeof profile->controls_path, profile->dir, sep, "controls.tsv") ||
+      !join_two(profile->achievements_path, sizeof profile->achievements_path, profile->dir, sep, "achievements.jsonl")) {
     set_err(err, err_size, "Profile subpath too long.");
     return 0;
   }
@@ -385,6 +386,79 @@ static void record_unknown(dp_profile_settings *s, const char *key, const char *
   snprintf(dst->value, sizeof dst->value, "%s", val);
 }
 
+static int parse_settings_line(dp_profile_settings *s, char *line) {
+  size_t len = strlen(line);
+  while (len > 0u && (line[len - 1u] == '\n' || line[len - 1u] == '\r')) line[--len] = '\0';
+  if (len == 0u || line[0] == '#' || strcmp(line, "dp-settings-v1") == 0) return 1;
+
+  char *tab = strchr(line, '\t');
+  if (!tab) return 0;
+
+  char key[256];
+  char val[1024];
+  const char *p = read_escaped(line, key, sizeof key);
+  read_escaped(p, val, sizeof val);
+  if (!key[0]) return 0;
+
+  if (strcmp(key, "name") == 0) {
+    if (val[0]) snprintf(s->name, sizeof s->name, "%.127s", val);
+  } else if (strcmp(key, "volume") == 0) {
+    char *end = NULL;
+    float v = strtof(val, &end);
+    if (end && *end == '\0' && isfinite(v) && v >= 0.0f && v <= 2.0f) s->volume = v;
+  } else if (strcmp(key, "muted") == 0) {
+    s->muted = atoi(val) ? 1 : 0;
+  } else if (strcmp(key, "window_scale") == 0) {
+    int sc = atoi(val);
+    if (sc >= 0 && sc <= 16) s->window_scale = sc;
+  } else if (strcmp(key, "integer_scale") == 0) {
+    s->integer_scale = atoi(val) ? 1 : 0;
+  } else if (strcmp(key, "theme") == 0) {
+    if (strcmp(val, "system") == 0 || strcmp(val, "light") == 0 || strcmp(val, "dark") == 0) {
+      snprintf(s->theme, sizeof s->theme, "%.15s", val);
+    }
+  } else if (strncmp(key, "extra.", 6) == 0) {
+    const char *rest = key + 6;
+    const char *dot = strchr(rest, '.');
+    if (dot && dot > rest && dot[1]) {
+      char gid[128];
+      size_t glen = (size_t)(dot - rest);
+      if (glen < sizeof gid) {
+        memcpy(gid, rest, glen);
+        gid[glen] = '\0';
+        dp_profile_set_extra(s, gid, dot + 1, atoi(val) ? 1 : 0);
+      }
+    }
+  } else {
+    record_unknown(s, key, val);
+  }
+  return 1;
+}
+
+int dp_profile_parse_settings_text(dp_profile_settings *out, const char *text, size_t len) {
+  if (!out || (!text && len > 0u)) return 0;
+  defaults_of(out);
+  if (len == 0u) return 1;
+  if (memchr(text, '\0', len) != NULL) return 0;
+  for (size_t i = 0u; i < len; i++) {
+    unsigned char ch = (unsigned char)text[i];
+    if (ch < 0x20u && ch != '\t' && ch != '\n' && ch != '\r') return 0;
+  }
+
+  size_t pos = 0u;
+  while (pos < len) {
+    const char *nl = (const char *)memchr(text + pos, '\n', len - pos);
+    size_t line_len = nl ? (size_t)(nl - (text + pos)) : (len - pos);
+    if (line_len >= 2048u) return 0;
+    char line[2048];
+    memcpy(line, text + pos, line_len);
+    line[line_len] = '\0';
+    if (!parse_settings_line(out, line)) return 0;
+    pos = nl ? (pos + line_len + 1u) : len;
+  }
+  return 1;
+}
+
 int dp_profile_load_settings(dp_profile *profile, char *err, size_t err_size) {
   if (!profile || !profile->settings_path[0]) return 0;
   defaults_of(&profile->settings);
@@ -398,48 +472,7 @@ int dp_profile_load_settings(dp_profile *profile, char *err, size_t err_size) {
 
   char line[2048];
   while (fgets(line, sizeof line, f)) {
-    size_t len = strlen(line);
-    while (len > 0u && (line[len - 1u] == '\n' || line[len - 1u] == '\r')) line[--len] = '\0';
-    if (len == 0u || line[0] == '#' || strcmp(line, "dp-settings-v1") == 0) continue;
-
-    char key[256];
-    char val[1024];
-    const char *p = read_escaped(line, key, sizeof key);
-    read_escaped(p, val, sizeof val);
-    if (!key[0]) continue;
-
-    if (strcmp(key, "name") == 0) {
-      if (val[0]) snprintf(profile->settings.name, sizeof profile->settings.name, "%.127s", val);
-    } else if (strcmp(key, "volume") == 0) {
-      char *end = NULL;
-      float v = strtof(val, &end);
-      if (end && *end == '\0' && isfinite(v) && v >= 0.0f && v <= 2.0f) profile->settings.volume = v;
-    } else if (strcmp(key, "muted") == 0) {
-      profile->settings.muted = atoi(val) ? 1 : 0;
-    } else if (strcmp(key, "window_scale") == 0) {
-      int sc = atoi(val);
-      if (sc >= 0 && sc <= 16) profile->settings.window_scale = sc;
-    } else if (strcmp(key, "integer_scale") == 0) {
-      profile->settings.integer_scale = atoi(val) ? 1 : 0;
-    } else if (strcmp(key, "theme") == 0) {
-      if (strcmp(val, "system") == 0 || strcmp(val, "light") == 0 || strcmp(val, "dark") == 0) {
-        snprintf(profile->settings.theme, sizeof profile->settings.theme, "%.15s", val);
-      }
-    } else if (strncmp(key, "extra.", 6) == 0) {
-      const char *rest = key + 6;
-      const char *dot = strchr(rest, '.');
-      if (dot && dot > rest && dot[1]) {
-        char gid[128];
-        size_t glen = (size_t)(dot - rest);
-        if (glen < sizeof gid) {
-          memcpy(gid, rest, glen);
-          gid[glen] = '\0';
-          dp_profile_set_extra(&profile->settings, gid, dot + 1, atoi(val) ? 1 : 0);
-        }
-      }
-    } else {
-      record_unknown(&profile->settings, key, val);
-    }
+    (void)parse_settings_line(&profile->settings, line);
   }
 
   fclose(f);

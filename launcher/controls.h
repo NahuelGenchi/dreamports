@@ -115,6 +115,9 @@ const char *dp_controls_console_name(const char *console_id);
 /** Initializes an empty controls store. */
 void dp_controls_store_init(dp_controls_store *store);
 
+/** Parses raw `controls.tsv` bytes strictly into `store`, rejecting embedded NULs and invalid rows. */
+int dp_controls_parse_text(dp_controls_store *store, const char *text, size_t len);
+
 /** Loads `<profile>/controls.tsv`, ignoring missing files and leftover `.tmp` files cleanly. */
 int dp_controls_load(dp_controls_store *store, const char *path, char *err, size_t err_size);
 

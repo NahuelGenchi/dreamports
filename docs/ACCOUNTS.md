@@ -45,7 +45,7 @@ To set or change a secret: `npx wrangler secret put <NAME>` for dreamports.net, 
 3. If that account already signs in to a profile, the player is signed in. If not, the Worker notes the account for half an hour and the profile asks for a name; picking one makes the profile, and **Cancel** forgets the account.
 4. The Worker sends the player back to `/profile/` with how it went: `?signed-in`, `?new`, `?linked`, or `?trouble=` `cancelled`, `taken`, `expired` or `failed`, each with `&way=<service>`. The profile reads it once and puts the address back to plain `/profile/`.
 
-A signed-in player can link another account from **Signs in with** on their profile (`/api/oauth/<service>/start?link`). An account that already signs in to another profile can't be linked, and a profile's last way in can't be unlinked. Unlinking an account also signs the profile out on every other device, so whoever signed in through it is out too.
+A signed-in player can link another account from **Signs in with** on their profile (`/api/oauth/<service>/start?link`). An account that already signs in to another profile can't be linked, and a profile's last way in can't be unlinked. Unlinking an account also signs the profile out on every other device and takes away every app sign-in, so whoever signed in through it is out too.
 
 ## What a profile keeps
 
@@ -57,6 +57,8 @@ A signed-in player can link another account from **Signs in with** on their prof
 | Each achievement, by game and id, with when it was earned | The point of the profile | The player; everyone, once the profile is public |
 | Whether the profile is public | The player's choice; off by default | The player |
 | Each session: a SHA-256 of its cookie's value, and when it started and ends | To keep the player signed in for a year, or until they sign out | Nobody but the player, in their data download |
+| Each signed-in app (`app_tokens`): an id, a SHA-256 of its `dpa_` token, its label, when it signed in, when it was last used, and when it ends | To let the launcher read and save achievements without seeing the rest of the profile; can be taken away from `/profile/` | The player sees labels and dates in `/profile/` and their data download; tokens are never kept or shown again |
+| Short-lived app sign-in grants (`app_grants`): a SHA-256 of a 60-second `127.0.0.1` PKCE code or 10-minute `XXXX-XXXX` device code | To finish signing an app in | Nobody; removed once claimed, denied, or expired |
 | For half an hour after an account new to the site signs in: a SHA-256 of a cookie's value, the service and the account's id | So the player can pick a name | Nobody; it goes once the profile is made, the player cancels, or the half hour ends |
 
 No email address, no password, no token from a service, no IP address and nothing about the device. The player can download all of it (`/api/me/data`, a JSON file) and delete all of it from the profile. Deleting also forgets the accounts it signed in with, so they're new to the site again.
@@ -108,6 +110,17 @@ All of it is under `/api/`, answers in JSON, and is never cached. Anything that 
 | `DELETE /api/me` | Deletes the profile and everything in it, and signs out |
 | `GET /api/me/data` | Everything the profile keeps, as a file to download |
 | `DELETE /api/me/ways/<service>` | Unlinks that account, unless it's the profile's last way in |
+| `DELETE /api/me/apps/<id>` | Takes away one signed-in app token |
+| `POST /api/app/loopback/approve` | Browser consent from `/profile/` for an app listening on `http://127.0.0.1:<port>/callback`; issues a 60-second single-use PKCE code |
+| `POST /api/app/token` | Trades a loopback `code` and PKCE `verifier` for a `dpa_` token limited to achievements (no cross-site `Origin`) |
+| `POST /api/app/device/start` | Starts a browserless device sign-in and returns `device_code`, `user_code` (`XXXX-XXXX`), and `/profile/?app=code` |
+| `POST /api/app/device/lookup` | Browser check from `/profile/` showing the waiting device's label before consent |
+| `POST /api/app/device/approve` | Browser consent allowing the waiting device code |
+| `POST /api/app/device/deny` | Browser action cancelling the waiting device code |
+| `POST /api/app/device/poll` | Device check with `device_code` returning `pending`, `cancelled`, `expired` (`410`), or `approved` with a one-time `dpa_` token |
+| `GET /api/app/achievements` | Fetches the player's name and achievements using an app `Bearer dpa_` token (optional `?game=<id>`) |
+| `POST /api/app/achievements` | Saves one game (`{ game, earned }`) or many (`{ games }`) using an app `Bearer dpa_` token; earliest time wins |
+| `POST /api/app/sign-out` | Takes away the calling app's `Bearer dpa_` token immediately |
 | `POST /api/sign-up` `{ name, age: true }` | Makes the profile for the account waiting for a name, and signs in |
 | `DELETE /api/sign-up` | Forgets the account waiting for a name |
 | `POST /api/sign-out` | Signs out |

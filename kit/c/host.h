@@ -44,6 +44,9 @@ int kit_host_save_at(const char *path);
 /** Called whenever the game writes its save memory (host_save_write), before the next frame runs. */
 typedef void (*kit_host_save_hook)(const uint8_t *bytes, uint32_t size, void *with);
 void kit_host_on_save(kit_host_save_hook hook, void *with);
+/** Called whenever the game unlocks an achievement id (`kit_unlock` -> `host_unlock`). */
+typedef void (*kit_unlock_fn)(const char *id, void *userdata);
+void kit_host_on_unlock(kit_unlock_fn fn, void *userdata);
 /** How many times the save memory has been kept in its file since the program started, and how many times it couldn't
  *  be, which kit_host_problem() says more of. */
 uint32_t kit_host_saves(void);

@@ -65,6 +65,7 @@ typedef struct dp_profile {
   char copies_path[DP_PROFILE_PATH_MAX];
   char settings_path[DP_PROFILE_PATH_MAX];
   char controls_path[DP_PROFILE_PATH_MAX];
+  char achievements_path[DP_PROFILE_PATH_MAX];
   dp_profile_settings settings;
 } dp_profile;
 
@@ -107,6 +108,9 @@ int dp_profile_save_path(const dp_profile *profile, const char *game_id, char *o
 
 /** Migrates an older `legacy_copies_path` to `<profile>/copies.tsv` when destination is absent. */
 int dp_profile_migrate_legacy_copies(const dp_profile *profile, const char *legacy_copies_path, char *err, size_t err_size);
+
+/** Parses raw `settings.tsv` bytes strictly into `out`, rejecting embedded NULs and control bytes. */
+int dp_profile_parse_settings_text(dp_profile_settings *out, const char *text, size_t len);
 
 /** Loads `<profile>/settings.tsv` cleanly (returning defaults if absent), ignoring leftover `.tmp` files. */
 int dp_profile_load_settings(dp_profile *profile, char *err, size_t err_size);

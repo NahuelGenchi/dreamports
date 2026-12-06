@@ -85,6 +85,13 @@ uint8_t *kit_save(uint32_t size) {
 void kit_save_write(void) {
   if (save_bytes) host_save_write(save_bytes, save_size);
 }
+void kit_unlock(const char *id) {
+  if (!id || !id[0]) return;
+  uint32_t size = 0;
+  while (size <= 64u && id[size]) size++;
+  if (size == 0u || size > 64u) return;
+  host_unlock(id, size);
+}
 
 // the picture, made again only when it needs more room than it has
 static uint32_t *screen;

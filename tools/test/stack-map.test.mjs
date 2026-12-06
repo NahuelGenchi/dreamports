@@ -117,3 +117,35 @@ test('a routine in assembly from a table: its pushes and stores from where it st
   assert.deepEqual(calls[1].regs.r0, { param: 'thing' });
   assert.equal(r.instrs.at(-1).anchor.kind, 'return');
 });
+
+test('entry-block stores before any branch or call are marked entry, while later stores are not', () => {
+  const fn = stackMap(one('f', [
+    '\tpush\t{r4, lr}', '\tsub\tsp, sp, #0x8',
+    '\tstr\tr0, [sp, #0x4]',
+    '\tcmp\tr0, #0', '\tbeq\t.L2',
+    '\tstr\tr1, [sp]',
+    '.L2:', '\tbl\tg',
+    '\tstr\tr0, [sp, #0x4]',
+    '\tadd\tsp, sp, #0x8', '\tpop\t{r4}', '\tpop\t{r0}', '\tbx\tr0',
+  ].join('\n'))).functions.f;
+  assert.deepEqual(fn.stores.map(s => [s.fbreg, !!s.entry]), [[4, true], [0, false], [4, false]]);
+});
+
+test('a byte load from a symbol tracks a read and register shift while keeping loads for mutable structs', () => {
+  const fn = stackMap(one('f', [
+    '\tpush\t{r4, lr}',
+    '\tldr\tr1, .L9', '\tldrb\tr2, [r1, #0x1c]',
+    '\tmov\tr4, #0x3', '\tlsl\tr4, r2',
+    '\tldrh\tr5, [r1, #0x6]',
+    '\tbl\tg',
+    '\tpop\t{r4}', '\tpop\t{r0}', '\tbx\tr0',
+    '\t.align\t2, 0', '.L9:', '\t.word\tgInfo',
+  ].join('\n'))).functions.f;
+  assert.deepEqual(fn.calls[0].regs.r4, {
+    shift: 'lsl',
+    value: { const: 3 },
+    by: { read: { symbol: 'gInfo', add: 28 }, bytes: 1, signed: false },
+  });
+  assert.deepEqual(fn.calls[0].regs.r5, { read: { symbol: 'gInfo', add: 6 }, bytes: 2, signed: false });
+  assert.deepEqual(fn.calls[0].loads.r5.base.value, { symbol: 'gInfo', add: 0 });
+});

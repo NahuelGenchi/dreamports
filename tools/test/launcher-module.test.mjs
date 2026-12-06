@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { LAUNCHER_DIR, buildLauncher, buildModule, cKit, gameModuleMeta, moduleMetaHeader, sdl3Flags, sharedLibExt } from '../lib/c.mjs';
+import { LAUNCHER_DIR, buildLauncher, buildModule, buildWasm, cKit, gameModuleMeta, moduleMetaHeader, sdl3Flags, sharedLibExt } from '../lib/c.mjs';
 import { LOCAL, REPO } from '../lib/paths.mjs';
 import { readAnyCopy } from '../lib/read-copy.mjs';
 import { cdFrames, madeUpPs2Disc, madeUpSound, toRaw, writeChd, writeChdV4, writeCso } from './made-up-disc.mjs';
@@ -81,12 +81,12 @@ test('dp_loader_open enforces DP_MODULE_ABI_VERSION handshake and dp_loader_clos
       {
         name: 'mismatch-v999',
         code: `#include "module.h"\nDP_MODULE_API int dp_module_describe(uint32_t host, uint32_t *mod, const dp_module_api **api) { if (mod) *mod = 999u; if (api) *api = NULL; (void)host; return 0; }\n`,
-        expectText: 'version 1, module reported version 999',
+        expectText: 'version 2, module reported version 999',
       },
       {
         name: 'mismatch-v0',
         code: `#include "module.h"\nDP_MODULE_API int dp_module_describe(uint32_t host, uint32_t *mod, const dp_module_api **api) { if (mod) *mod = 0u; if (api) *api = NULL; (void)host; return 1; }\n`,
-        expectText: 'version 1, module reported version 0',
+        expectText: 'version 2, module reported version 0',
       },
       {
         name: 'bad-table-size',
@@ -207,7 +207,7 @@ void game_sound(float *left, float *right, int count) {
     ], { encoding: 'utf8' });
     assert.equal(inspect.status, 0, inspect.stderr);
     const lines = inspect.stdout.trim().split(/\r?\n/);
-    assert.ok(lines.includes('abi=1'));
+    assert.ok(lines.includes('abi=2'));
     assert.ok(lines.includes('build_way=direct'));
     assert.ok(lines.includes('copy=main:1:0:1:0123456789abcdef0123456789abcdef01234567'));
     assert.ok(lines.includes('copy=bonus:0:0:0:'));
@@ -414,7 +414,7 @@ test('SDL3 launcher binary runs direct C shared library cleanly with dummy video
       env: { ...process.env, SDL_VIDEODRIVER: 'dummy', SDL_AUDIODRIVER: 'dummy' },
     });
     assert.notEqual(refused.status, 0);
-    assert.ok(refused.stderr.includes('version 1, module reported version 999'), refused.stderr);
+    assert.ok(refused.stderr.includes('version 2, module reported version 999'), refused.stderr);
 
     const kit = cKit('made-up');
     const gameSrc = join(work, 'synthetic.c');
@@ -723,6 +723,7 @@ test('game catalog, entry.md frontmatter, C-only extras filtering, and multi-gam
       join(LAUNCHER_DIR, 'profile.c'),
       join(LAUNCHER_DIR, 'copies.c'),
       join(LAUNCHER_DIR, 'disc_hash.c'),
+      join(LAUNCHER_DIR, 'achievements.c'),
       join(LAUNCHER_DIR, 'theme.c'),
       ...libs,
     ]);
@@ -753,7 +754,7 @@ test('game catalog, entry.md frontmatter, C-only extras filtering, and multi-gam
       };
       static const dp_module_info INFO = {
         "cat-sonic", "Fallback Sonic Title", "mu", "Made-Up", "direct",
-        64, 48, 1, 60, 44100.0, 0, 0, BTNS, 2, COPIES, 2, EXTRAS, 2
+        64, 48, 1, 60, 44100.0, 0, 0, BTNS, 2, COPIES, 2, EXTRAS, 2, NULL, 0
       };
       static uint32_t fb[64 * 48];
       static int extra_on[2];
@@ -764,6 +765,7 @@ test('game catalog, entry.md frontmatter, C-only extras filtering, and multi-gam
       static const dp_module_info *m_info(void) { return &INFO; }
       static int m_save_path(const char *p) { snprintf(spath, sizeof spath, "%s", p ? p : ""); return 1; }
       static void m_save_notify(dp_save_notify_fn fn, void *u) { sfn = fn; sctx = u; }
+      static void m_unlock_notify(dp_unlock_notify_fn fn, void *u) { (void)fn; (void)u; }
       static uint32_t m_sw(void) { return 1u; }
       static uint32_t m_sf(void) { return 0u; }
       static void m_sp(const char *w) { (void)w; }
@@ -795,7 +797,7 @@ test('game catalog, entry.md frontmatter, C-only extras filtering, and multi-gam
       static void m_shut(void) { started = 0; }
       static const dp_module_api API = {
         DP_MODULE_ABI_VERSION, sizeof(dp_module_api),
-        m_info, m_save_path, m_save_notify, m_sw, m_sf, m_sp, m_attach, m_attached,
+        m_info, m_save_path, m_save_notify, m_unlock_notify, m_sw, m_sf, m_sp, m_attach, m_attached,
         m_eavail, m_eget, m_eset, m_srate, m_start, m_step, m_draw, m_sound, m_stop, m_err, m_clr, m_shut
       };
       DP_MODULE_API int dp_module_describe(uint32_t hv, uint32_t *mv, const dp_module_api **oa) {
@@ -817,7 +819,7 @@ test('game catalog, entry.md frontmatter, C-only extras filtering, and multi-gam
       };
       static const dp_module_info INFO = {
         "cat-beta", "Alpha Runner", "mu", "Made-Up", "direct",
-        64, 48, 1, 60, 44100.0, 0, 0, BTNS, 1, COPIES, 1, NULL, 0
+        64, 48, 1, 60, 44100.0, 0, 0, BTNS, 1, COPIES, 1, NULL, 0, NULL, 0
       };
       static uint32_t fb[64 * 48];
       static char spath[512];
@@ -826,6 +828,7 @@ test('game catalog, entry.md frontmatter, C-only extras filtering, and multi-gam
       static const dp_module_info *m_info(void) { return &INFO; }
       static int m_save_path(const char *p) { snprintf(spath, sizeof spath, "%s", p ? p : ""); return 1; }
       static void m_save_notify(dp_save_notify_fn fn, void *u) { sfn = fn; sctx = u; }
+      static void m_unlock_notify(dp_unlock_notify_fn fn, void *u) { (void)fn; (void)u; }
       static uint32_t m_sw(void) { return 1u; }
       static uint32_t m_sf(void) { return 0u; }
       static void m_sp(const char *w) { (void)w; }
@@ -855,7 +858,7 @@ test('game catalog, entry.md frontmatter, C-only extras filtering, and multi-gam
       static void m_shut(void) {}
       static const dp_module_api API = {
         DP_MODULE_ABI_VERSION, sizeof(dp_module_api),
-        m_info, m_save_path, m_save_notify, m_sw, m_sf, m_sp, m_attach, m_attached,
+        m_info, m_save_path, m_save_notify, m_unlock_notify, m_sw, m_sf, m_sp, m_attach, m_attached,
         m_eavail, m_eget, m_eset, m_srate, m_start, m_step, m_draw, m_sound, m_stop, m_err, m_clr, m_shut
       };
       DP_MODULE_API int dp_module_describe(uint32_t hv, uint32_t *mv, const dp_module_api **oa) {
@@ -991,6 +994,7 @@ test('remappable keyboard and controller bindings persist in profile and drive i
       join(LAUNCHER_DIR, 'profile.c'),
       join(LAUNCHER_DIR, 'copies.c'),
       join(LAUNCHER_DIR, 'disc_hash.c'),
+      join(LAUNCHER_DIR, 'achievements.c'),
       join(LAUNCHER_DIR, 'theme.c'),
       ...libs,
     ]);
@@ -1016,13 +1020,14 @@ test('remappable keyboard and controller bindings persist in profile and drive i
       };
       static const dp_module_info INFO = {
         "ctrl-gba", "Control Test Game", "gba", "Game Boy Advance", "direct",
-        64, 48, 1, 60, 44100.0, 0, 0, BTNS, 10, COPIES, 1, NULL, 0
+        64, 48, 1, 60, 44100.0, 0, 0, BTNS, 10, COPIES, 1, NULL, 0, NULL, 0
       };
       static uint32_t fb[64 * 48];
       static uint32_t held_btns;
       static const dp_module_info *m_info(void) { return &INFO; }
       static int m_save_path(const char *p) { (void)p; return 1; }
       static void m_save_notify(dp_save_notify_fn fn, void *u) { (void)fn; (void)u; }
+      static void m_unlock_notify(dp_unlock_notify_fn fn, void *u) { (void)fn; (void)u; }
       static uint32_t m_sw(void) { return 0u; }
       static uint32_t m_sf(void) { return 0u; }
       static void m_sp(const char *w) { (void)w; }
@@ -1047,7 +1052,7 @@ test('remappable keyboard and controller bindings persist in profile and drive i
       static void m_shut(void) {}
       static const dp_module_api API = {
         DP_MODULE_ABI_VERSION, sizeof(dp_module_api),
-        m_info, m_save_path, m_save_notify, m_sw, m_sf, m_sp, m_attach, m_attached,
+        m_info, m_save_path, m_save_notify, m_unlock_notify, m_sw, m_sf, m_sp, m_attach, m_attached,
         m_eavail, m_eget, m_eset, m_srate, m_start, m_step, m_draw, m_sound, m_stop, m_err, m_clr, m_shut
       };
       DP_MODULE_API int dp_module_describe(uint32_t hv, uint32_t *mv, const dp_module_api **oa) {
@@ -1137,6 +1142,7 @@ test('light and dark theme resolves system preference, updates UI screens, persi
       join(LAUNCHER_DIR, 'profile.c'),
       join(LAUNCHER_DIR, 'copies.c'),
       join(LAUNCHER_DIR, 'disc_hash.c'),
+      join(LAUNCHER_DIR, 'achievements.c'),
       ...libs,
     ]);
 
@@ -1167,12 +1173,13 @@ test('light and dark theme resolves system preference, updates UI screens, persi
       };
       static const dp_module_info INFO = {
         "theme-gba", "Theme Test Game", "gba", "Game Boy Advance", "direct",
-        64, 48, 1, 60, 44100.0, 0, 0, BTNS, 2, COPIES, 1, NULL, 0
+        64, 48, 1, 60, 44100.0, 0, 0, BTNS, 2, COPIES, 1, NULL, 0, NULL, 0
       };
       static uint32_t fb[64 * 48];
       static const dp_module_info *m_info(void) { return &INFO; }
       static int m_save_path(const char *p) { (void)p; return 1; }
       static void m_save_notify(dp_save_notify_fn fn, void *u) { (void)fn; (void)u; }
+      static void m_unlock_notify(dp_unlock_notify_fn fn, void *u) { (void)fn; (void)u; }
       static uint32_t m_sw(void) { return 0u; }
       static uint32_t m_sf(void) { return 0u; }
       static void m_sp(const char *w) { (void)w; }
@@ -1196,7 +1203,7 @@ test('light and dark theme resolves system preference, updates UI screens, persi
       static void m_shut(void) {}
       static const dp_module_api API = {
         DP_MODULE_ABI_VERSION, sizeof(dp_module_api),
-        m_info, m_save_path, m_save_notify, m_sw, m_sf, m_sp, m_attach, m_attached,
+        m_info, m_save_path, m_save_notify, m_unlock_notify, m_sw, m_sf, m_sp, m_attach, m_attached,
         m_eavail, m_eget, m_eset, m_srate, m_start, m_step, m_draw, m_sound, m_stop, m_err, m_clr, m_shut
       };
       DP_MODULE_API int dp_module_describe(uint32_t hv, uint32_t *mv, const dp_module_api **oa) {
@@ -1300,6 +1307,347 @@ test('light and dark theme resolves system preference, updates UI screens, persi
     assert.equal(rGameL.status, 0, rGameL.stderr);
     assert.deepEqual(readFileSync(gameDark), readFileSync(gameLight));
     assert.equal(readFileSync(gameLight).readUInt32LE(8), 0xFF123456);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test('kit_unlock across direct C, wasm2c, and WebAssembly packages static lists, writes append-only achievements.jsonl, and drives Trophies UI', async () => {
+  const work = join(LOCAL, 'tmp', `launcher-ach-${process.pid}`);
+  rmSync(work, { recursive: true, force: true });
+  mkdirSync(work, { recursive: true });
+  try {
+    const testAch = join(work, process.platform === 'win32' ? 'test_achievements.exe' : 'test_achievements');
+    const libs = ['-lm', ...(process.platform === 'win32' ? ['-lbcrypt'] : [])];
+    runCompile([
+      '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
+      '-I', LAUNCHER_DIR,
+      '-o', testAch,
+      join(LAUNCHER_DIR, 'test_achievements.c'),
+      join(LAUNCHER_DIR, 'achievements.c'),
+      join(LAUNCHER_DIR, 'achievements_ui.c'),
+      join(LAUNCHER_DIR, 'theme.c'),
+      ...libs,
+    ]);
+    const unitDir = join(work, 'unit');
+    mkdirSync(unitDir, { recursive: true });
+    const unitRes = spawnSync(testAch, ['--self-test', unitDir], { encoding: 'utf8' });
+    assert.equal(unitRes.status, 0, unitRes.stderr || unitRes.stdout);
+    assert.ok(unitRes.stdout.includes('achievements tests passed'), unitRes.stdout);
+
+    // Real game static achievement list parsing without executing game JS
+    const sonicMeta = await gameModuleMeta(join(REPO, 'games', 'sonic-advance', 'c'));
+    assert.equal(sonicMeta.achievements.length, 32);
+    assert.equal(sonicMeta.achievements.find(a => a.id === 'neo-green-hill')?.beaten, true);
+    assert.equal(sonicMeta.achievements.find(a => a.id === 'hundred-rings')?.beaten, false);
+
+    const kit = cKit('made-up');
+    const gameSrc = join(work, 'ach_game.c');
+    writeFileSync(gameSrc, `
+#include "console.h"
+#include <stdint.h>
+
+static uint32_t frame;
+
+void game_start(void) {
+  frame = 0u;
+}
+
+void game_step(uint32_t buttons) {
+  (void)buttons;
+  if (frame == 0u) {
+    kit_unlock("first-step");
+  } else if (frame == 1u) {
+    kit_unlock("beat-stage");
+  } else if (frame == 2u) {
+    kit_unlock("not-declared");
+    kit_unlock("BAD_ID");
+    kit_unlock("first-step");
+    kit_unlock(NULL);
+    kit_unlock("");
+  }
+  frame++;
+}
+
+void game_draw(void) {
+  uint32_t *px = kit_screen(SCREEN_W, SCREEN_H);
+  uint32_t col = 0xFF204080u ^ (frame << 2);
+  for (int i = 0; i < SCREEN_W * SCREEN_H; i++) px[i] = col;
+}
+
+void game_sound(float *left, float *right, int count) {
+  for (int i = 0; i < count; i++) left[i] = right[i] = 0.0f;
+}
+`);
+
+    const rom = Buffer.from([0x11, 0x22, 0x33, 0x44]);
+    const romSha1 = createHash('sha1').update(rom).digest('hex');
+    const romPath = join(work, 'ach.mu');
+    writeFileSync(romPath, rom);
+
+    // 1. WebAssembly build emits dreamports.unlock import cleanly
+    const wasmOut = join(work, 'ach_game.wasm');
+    await buildWasm([gameSrc, ...kit.sources], wasmOut, kit);
+    const wasmUnlocked = [];
+    let wasmMem = null;
+    const wasmMod = new WebAssembly.Module(readFileSync(wasmOut));
+    const { exports: wasmExports } = new WebAssembly.Instance(wasmMod, {
+      dreamports: {
+        save_read() {},
+        save_write() {},
+        unlock(at, size) {
+          wasmUnlocked.push(new TextDecoder().decode(new Uint8Array(wasmMem.buffer, at, size)));
+        },
+      },
+    });
+    wasmMem = wasmExports.memory;
+    const romAt = wasmExports.dp_rom(rom.length);
+    new Uint8Array(wasmMem.buffer, romAt, rom.length).set(rom);
+    wasmExports.dp_start_point(0);
+    wasmExports.dp_start();
+    for (let f = 0; f < 3; f++) wasmExports.dp_step(0);
+    assert.deepEqual(wasmUnlocked, ['first-step', 'beat-stage', 'not-declared', 'BAD_ID', 'first-step']);
+
+    // 2. Direct-C and wasm2c shared libraries carry static achievements in dp_module_info
+    const meta = {
+      gameId: 'ach-demo',
+      title: 'Achievement Demo',
+      consoleId: 'made-up',
+      consoleName: 'Made-Up',
+      screenWidth: 64,
+      screenHeight: 48,
+      frameTicks: 1,
+      frameClock: 60,
+      soundRate: 44100,
+      hasTouch: false,
+      usesDisc: false,
+      buttons: ['A', 'B'],
+      copies: [
+        { id: 'main', label: 'Demo ROM', kind: 'cartridge', required: true, extensions: '.mu', maxBytes: 1024, versions: [{ name: 'v1', sha1: romSha1, title: 'ACH', code: 'AC', sizeBytes: 4 }] },
+      ],
+      extras: [],
+      achievements: [
+        { id: 'first-step', title: 'First Step', description: 'Run frame 0', beaten: false },
+        { id: 'beat-stage', title: 'Stage Clear', description: 'Run frame 1', beaten: true },
+      ],
+      hasExtraSet: false,
+    };
+
+    const modDir = join(work, 'modules');
+    mkdirSync(modDir, { recursive: true });
+    const directLib = join(modDir, `ach_direct${ext}`);
+    await buildModule([...kit.launcherHost.direct, gameSrc], directLib, { folders: kit.folders, meta });
+    const wasmLib = join(work, `ach_wasm2c${ext}`);
+    await buildModule([...kit.launcherHost.module], wasmLib, { folders: kit.folders, module: wasmOut, meta });
+
+    const loader = buildTestLoader(work);
+    for (const lib of [directLib, wasmLib]) {
+      const ins = spawnSync(loader, ['--inspect', lib], { encoding: 'utf8' });
+      assert.equal(ins.status, 0, ins.stderr);
+      assert.ok(ins.stdout.includes('abi=2'), ins.stdout);
+      assert.ok(ins.stdout.includes('achievement_count=2'), ins.stdout);
+      assert.ok(ins.stdout.includes('achievement=first-step:0:First Step'), ins.stdout);
+      assert.ok(ins.stdout.includes('achievement=beat-stage:1:Stage Clear'), ins.stdout);
+    }
+
+    if (!sdl3Flags()) return;
+
+    const launcher = buildLauncher(join(work, process.platform === 'win32' ? 'dreamports-launcher.exe' : 'dreamports-launcher'));
+    const envDummy = { ...process.env, SDL_VIDEODRIVER: 'dummy', SDL_AUDIODRIVER: 'dummy' };
+    const storeDirect = join(work, 'direct-achievements.jsonl');
+    const storeWasm = join(work, 'wasm-achievements.jsonl');
+    const profDir = join(work, 'profile');
+    const dumpDirectUnlock = join(work, 'direct-unlock.bin');
+    const dumpDirectRepeat = join(work, 'direct-repeat.bin');
+    const dumpWasmUnlock = join(work, 'wasm-unlock.bin');
+
+    const r1 = spawnSync(launcher, [
+      directLib, romPath, '--headless', '--profile', profDir, '--achievements-store', storeDirect,
+      '--frames', '3', '--dump', dumpDirectUnlock,
+    ], { encoding: 'utf8', env: envDummy });
+    assert.equal(r1.status, 0, r1.stderr);
+    assert.ok(r1.stdout.includes('unlocks=2'), r1.stdout);
+
+    const log1 = readFileSync(storeDirect, 'utf8');
+    const rows1 = log1.trim().split(/\r?\n/).map(line => JSON.parse(line));
+    assert.equal(rows1.length, 2);
+    assert.deepEqual(rows1.map(r => r.id), ['first-step', 'beat-stage']);
+    assert.ok(rows1.every(r => r.game === 'ach-demo' && Number.isInteger(r.timestamp) && r.timestamp > 0));
+
+    // Re-running emits 0 new unlocks, leaves file byte-for-byte identical, and produces bit-identical game frames
+    const r2 = spawnSync(launcher, [
+      directLib, romPath, '--headless', '--profile', profDir, '--achievements-store', storeDirect,
+      '--frames', '3', '--dump', dumpDirectRepeat,
+    ], { encoding: 'utf8', env: envDummy });
+    assert.equal(r2.status, 0, r2.stderr);
+    assert.ok(r2.stdout.includes('unlocks=0'), r2.stdout);
+    assert.equal(readFileSync(storeDirect, 'utf8'), log1);
+    assert.deepEqual(readFileSync(dumpDirectRepeat), readFileSync(dumpDirectUnlock));
+
+    // wasm2c build matches direct-C unlocks and pixels
+    const rw = spawnSync(launcher, [
+      wasmLib, romPath, '--headless', '--achievements-store', storeWasm,
+      '--frames', '3', '--dump', dumpWasmUnlock,
+    ], { encoding: 'utf8', env: envDummy });
+    assert.equal(rw.status, 0, rw.stderr);
+    assert.ok(rw.stdout.includes('unlocks=2'), rw.stdout);
+    const rowsWasm = readFileSync(storeWasm, 'utf8').trim().split(/\r?\n/).map(line => JSON.parse(line));
+    assert.deepEqual(rowsWasm.map(r => r.id), ['first-step', 'beat-stage']);
+    assert.deepEqual(readFileSync(dumpWasmUnlock), readFileSync(dumpDirectUnlock));
+
+    // Catalog Trophies UI ('Y' -> Trophies screen, 'B' -> Catalog, 'B' -> Exit) & direct --achievements mode
+    const catOut = join(work, 'cat.bin');
+    const achOut = join(work, 'ach-cat.bin');
+    const achDirectOut = join(work, 'ach-direct.bin');
+    const rc = spawnSync(launcher, [
+      '--headless', '--modules-dir', modDir, '--profile', profDir,
+      '--achievements-store', storeDirect, '--dump-catalog', catOut, '--dump-achievements', achOut,
+      '--ui-keys', 'YBB',
+    ], { encoding: 'utf8', env: envDummy });
+    assert.equal(rc.status, 0, rc.stderr);
+    assert.ok(statSync(catOut).size >= 8 + 640 * 400 * 4);
+    assert.ok(statSync(achOut).size >= 8 + 640 * 400 * 4);
+
+    const rd = spawnSync(launcher, [
+      directLib, '--headless', '--achievements', '--achievements-store', storeDirect,
+      '--theme', 'dark', '--dump-achievements', achDirectOut, '--ui-keys', 'B',
+    ], { encoding: 'utf8', env: envDummy });
+    assert.equal(rd.status, 0, rd.stderr);
+    assert.ok(statSync(achDirectOut).size >= 8 + 640 * 400 * 4);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test('portable profile export and import exclude copy paths, back up differing saves, merge trophies, and drive Settings UI', async () => {
+  const work = join(LOCAL, 'tmp', `launcher-profile-archive-${process.pid}`);
+  rmSync(work, { recursive: true, force: true });
+  mkdirSync(work, { recursive: true });
+  try {
+    const testBin = join(work, process.platform === 'win32' ? 'test_profile_archive.exe' : 'test_profile_archive');
+    const libs = ['-lm', ...(process.platform === 'win32' ? ['-lbcrypt'] : [])];
+    runCompile([
+      '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
+      '-I', LAUNCHER_DIR,
+      '-o', testBin,
+      join(LAUNCHER_DIR, 'test_profile_archive.c'),
+      join(LAUNCHER_DIR, 'profile_archive.c'),
+      join(LAUNCHER_DIR, 'settings_ui.c'),
+      join(LAUNCHER_DIR, 'profile.c'),
+      join(LAUNCHER_DIR, 'copies.c'),
+      join(LAUNCHER_DIR, 'controls.c'),
+      join(LAUNCHER_DIR, 'achievements.c'),
+      join(LAUNCHER_DIR, 'disc_hash.c'),
+      join(LAUNCHER_DIR, 'theme.c'),
+      ...libs,
+    ]);
+    const selfDir = join(work, 'self');
+    mkdirSync(selfDir, { recursive: true });
+    const unitRes = spawnSync(testBin, ['--self-test', selfDir], { encoding: 'utf8' });
+    assert.equal(unitRes.status, 0, unitRes.stderr || unitRes.stdout);
+    assert.ok(unitRes.stdout.includes('profile archive tests passed'), unitRes.stdout);
+
+    if (!sdl3Flags()) return;
+
+    const launcher = buildLauncher(join(work, process.platform === 'win32' ? 'dreamports-launcher.exe' : 'dreamports-launcher'));
+    const envDummy = { ...process.env, SDL_VIDEODRIVER: 'dummy', SDL_AUDIODRIVER: 'dummy' };
+    const srcProf = join(work, 'src-profile');
+    const dstProf = join(work, 'dst-profile');
+    const archPath = join(work, 'player.dpprofile');
+    mkdirSync(join(srcProf, 'saves'), { recursive: true });
+
+    writeFileSync(join(srcProf, 'settings.tsv'), [
+      'dp-settings-v1',
+      'name\tPlayer',
+      'volume\t0.700000',
+      'muted\t1',
+      'window_scale\t0',
+      'integer_scale\t1',
+      'theme\tdark',
+      'extra.sonic-advance.widescreen\t1',
+    ].join('\n') + '\n');
+    writeFileSync(join(srcProf, 'controls.tsv'), '# dreamports controls v1\ngba\tA\tkey\tK\n');
+    writeFileSync(join(srcProf, 'achievements.jsonl'), '{"game":"ach-demo","id":"first-step","timestamp":1200}\n');
+    writeFileSync(join(srcProf, 'saves', 'ach-demo.sav'), Buffer.from([0xAA, 0xBB, 0xCC, 0xDD]));
+    writeFileSync(join(srcProf, 'copies.tsv'), '/secret/path/local-rom.gba\tsonic\tdeadbeef\n');
+
+    // 1. CLI --export-profile creates valid .dpprofile without leaking copies.tsv
+    const expRes = spawnSync(launcher, [
+      '--headless', '--profile', srcProf, '--export-profile', archPath,
+    ], { encoding: 'utf8', env: envDummy });
+    assert.equal(expRes.status, 0, expRes.stderr);
+    assert.ok(expRes.stdout.includes('1 saves, 1 trophies'), expRes.stdout);
+    const archBuf = readFileSync(archPath);
+    assert.equal(archBuf.subarray(0, 8).toString('ascii'), 'DPPROF01');
+    assert.equal(archBuf.includes('/secret/path/local-rom.gba'), false);
+    assert.equal(archBuf.includes('copies.tsv'), false);
+
+    // 2. CLI --import-profile into fresh profile restores everything except copies.tsv
+    const impFresh = spawnSync(launcher, [
+      '--headless', '--profile', dstProf, '--import-profile', archPath,
+    ], { encoding: 'utf8', env: envDummy });
+    assert.equal(impFresh.status, 0, impFresh.stderr);
+    assert.equal(existsSync(join(dstProf, 'copies.tsv')), false);
+    assert.ok(readFileSync(join(dstProf, 'settings.tsv'), 'utf8').includes('theme\tdark'));
+    assert.ok(readFileSync(join(dstProf, 'controls.tsv'), 'utf8').includes('gba\tA\tkey\tK'));
+    assert.deepEqual(readFileSync(join(dstProf, 'saves', 'ach-demo.sav')), Buffer.from([0xAA, 0xBB, 0xCC, 0xDD]));
+
+    // 3. Non-destructive merge: differing local save becomes .sav.bak, copies.tsv stays, achievements union-merge
+    writeFileSync(join(dstProf, 'copies.tsv'), '/home/dst/own-copy.gba\tsonic\t1234\n');
+    writeFileSync(join(dstProf, 'saves', 'ach-demo.sav'), Buffer.from([0x11, 0x22, 0x33]));
+    writeFileSync(join(dstProf, 'achievements.jsonl'), '{"game":"ach-demo","id":"second-step","timestamp":3000}\n');
+    const impMerge = spawnSync(launcher, [
+      '--headless', '--profile', dstProf, '--import-profile', archPath,
+    ], { encoding: 'utf8', env: envDummy });
+    assert.equal(impMerge.status, 0, impMerge.stderr);
+    assert.ok(impMerge.stdout.includes('1 backups'), impMerge.stdout);
+    assert.deepEqual(readFileSync(join(dstProf, 'saves', 'ach-demo.sav.bak')), Buffer.from([0x11, 0x22, 0x33]));
+    assert.deepEqual(readFileSync(join(dstProf, 'saves', 'ach-demo.sav')), Buffer.from([0xAA, 0xBB, 0xCC, 0xDD]));
+    assert.equal(readFileSync(join(dstProf, 'copies.tsv'), 'utf8'), '/home/dst/own-copy.gba\tsonic\t1234\n');
+    const mergedJsonl = readFileSync(join(dstProf, 'achievements.jsonl'), 'utf8');
+    assert.ok(mergedJsonl.includes('first-step') && mergedJsonl.includes('second-step'));
+
+    // 4. Tampered archive is refused cleanly and leaves target untouched
+    const badPath = join(work, 'tampered.dpprofile');
+    const badBytes = Buffer.from(archBuf);
+    badBytes[24] ^= 0xFF;
+    writeFileSync(badPath, badBytes);
+    const impBad = spawnSync(launcher, [
+      '--headless', '--profile', dstProf, '--import-profile', badPath,
+    ], { encoding: 'utf8', env: envDummy });
+    assert.notEqual(impBad.status, 0);
+
+    // 5. Headless --settings screen applies dropped .dpprofile live (flipping to dark) and honors Light/Dark theme
+    const dropProf = join(work, 'drop-profile');
+    const setLight = join(work, 'settings-light.bin');
+    const setDark = join(work, 'settings-dark.bin');
+    const rDrop = spawnSync(launcher, [
+      '--headless', '--settings', '--profile', dropProf, '--drop', archPath,
+      '--theme', 'light', '--dump-settings', setDark, '--ui-keys', 'B',
+    ], { encoding: 'utf8', env: envDummy });
+    assert.equal(rDrop.status, 0, rDrop.stderr);
+    assert.equal(readFileSync(setDark).readUInt32LE(8), 0xFF240A05);
+    assert.ok(readFileSync(join(dropProf, 'settings.tsv'), 'utf8').includes('theme\tdark'));
+
+    const rLight = spawnSync(launcher, [
+      '--headless', '--settings', '--profile', dropProf, '--theme', 'light',
+      '--dump-settings', setLight, '--ui-keys', 'B',
+    ], { encoding: 'utf8', env: envDummy });
+    assert.equal(rLight.status, 0, rLight.stderr);
+    assert.equal(readFileSync(setLight).readUInt32LE(8), 0xFFFFFFFF);
+
+    // 6. Game Catalog opens Settings via 'G' shortcut and returns cleanly with 'B'
+    const catDump = join(work, 'cat-set.bin');
+    const setCatDump = join(work, 'settings-cat.bin');
+    const modDir = join(work, 'empty-modules');
+    mkdirSync(modDir, { recursive: true });
+    const rCat = spawnSync(launcher, [
+      '--headless', '--modules-dir', modDir, '--profile', dropProf,
+      '--dump-catalog', catDump, '--dump-settings', setCatDump, '--ui-keys', 'GBB',
+    ], { encoding: 'utf8', env: envDummy });
+    assert.equal(rCat.status, 0, rCat.stderr);
+    assert.ok(statSync(catDump).size >= 8 + 640 * 400 * 4);
+    assert.ok(statSync(setCatDump).size >= 8 + 640 * 400 * 4);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

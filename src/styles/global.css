@@ -2144,8 +2144,34 @@ dialog.card[open] {
   gap: 10px;
 }
 
-.pf-confirm .set-row {
+.pf-confirm .set-row,
+.pf-app .set-row,
+.pf-apps .set-row {
   flex-wrap: wrap;
+}
+
+.pf-app[hidden],
+.pf-app [hidden] {
+  display: none;
+}
+
+.pf-app-code-row {
+  align-items: flex-start;
+}
+
+.pf-app-code-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+}
+
+.pf-app-code-input {
+  flex: 1 1 170px;
+  min-width: 140px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
 }
 
 .card-profile[aria-busy='true'] :is(.btn, .switch) {

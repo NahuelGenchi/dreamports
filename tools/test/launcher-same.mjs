@@ -112,7 +112,7 @@ async function runSuite() {
     await buildGameModule(REAL_MODULE_FOLDER, realModule);
     const inspectOut = execFileSync(inspector, ['--inspect', realModule], { cwd: REPO, encoding: 'utf8' });
     const realFields = parseInspectOutput(inspectOut);
-    assert.equal(realFields.abi, '1');
+    assert.equal(realFields.abi, '2');
     assert.equal(realFields.game_id, 'ghosts-n-goblins');
     assert.equal(realFields.console_id, 'nes');
     assert.equal(realFields.build_way, 'direct');

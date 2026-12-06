@@ -236,7 +236,7 @@ export async function bothWaysChecks({ work, check, exe }) {
     if (lists) rmSync(listsFile, { force: true });
     const compiled = new WebAssembly.Module(readFileSync(wasmFile));
     const nothing = () => {};
-    const { exports: wasm } = new WebAssembly.Instance(compiled, { dreamports: { save_read: nothing, save_write: nothing } });
+    const { exports: wasm } = new WebAssembly.Instance(compiled, { dreamports: { save_read: nothing, save_write: nothing, unlock: nothing } });
     const theirDisc = disc && await pageDisc(disc);
     // every run of sectors the game has asked for, read and handed over, until it asks for no more
     let served = 0;
@@ -572,7 +572,7 @@ export async function bothWaysChecks({ work, check, exe }) {
     ].join('\n'));
     const pad2Module = new WebAssembly.Module(readFileSync(await buildWasm([pad2Source, ...NES.sources], join(work, 'nes-pad2.wasm'), NES)));
     const nothing = () => {};
-    const { exports: pad2 } = new WebAssembly.Instance(pad2Module, { dreamports: { save_read: nothing, save_write: nothing } });
+    const { exports: pad2 } = new WebAssembly.Instance(pad2Module, { dreamports: { save_read: nothing, save_write: nothing, unlock: nothing } });
     const bigChrRom = Buffer.alloc(16 + 0x4000 + 8 * 0x2000);
     bigChrRom.write('NES\x1A', 0, 'binary');
     bigChrRom[4] = 1;
@@ -1298,7 +1298,7 @@ export async function bothWaysChecks({ work, check, exe }) {
     writeFileSync(badSrc, '#include "module.h"\nDP_MODULE_API int dp_module_describe(uint32_t host, uint32_t *mod, const dp_module_api **api) { if (mod) *mod = 999u; if (api) *api = NULL; (void)host; return 0; }\n');
     execFileSync(compiler, ['-std=c11', '-O2', '-Wall', '-Wextra', '-DDP_MODULE_BUILDING', '-I', LAUNCHER_DIR, ...shared, '-o', badLib, badSrc], { encoding: 'utf8' });
     const refused = spawnSync(loader, ['--refuse', badLib], { encoding: 'utf8' });
-    check(refused.status === 0 && refused.stdout.includes('version 1, module reported version 999'), `launcher ABI version mismatch: ${refused.stdout.trim()}`);
+    check(refused.status === 0 && refused.stdout.includes('version 2, module reported version 999'), `launcher ABI version mismatch: ${refused.stdout.trim()}`);
 
     const game = fileURLToPath(new URL('../made-up-game.c', import.meta.url));
     const cartridge = Buffer.concat([Buffer.from('MADEUP'), Buffer.from(new Uint16Array([0x001F, 0x07E0, 0xF800, 0xFFFF, 0x0000, 0, 0, 0]).buffer)]);
