@@ -1013,7 +1013,13 @@ export function moduleMetaHeader(meta) {
 export async function buildModule(sources, out, { folders, computerFlags = [], module = null, paused = 'dp_paused', meta, target = null }) {
   const compiler = process.env.CC || (process.platform === 'win32' ? 'gcc' : 'cc');
   const hostTarget = target ?? (/mingw/i.test(compiler) ? 'win32' : process.platform);
-  const sharedFlags = hostTarget === 'win32' ? ['-shared'] : hostTarget === 'darwin' ? ['-dynamiclib', '-fPIC', '-fvisibility=hidden'] : ['-shared', '-fPIC', '-fvisibility=hidden'];
+  const sharedFlags = hostTarget === 'win32'
+    ? ['-shared']
+    : hostTarget === 'darwin'
+      ? ['-dynamiclib', '-fPIC', '-fvisibility=hidden']
+      : hostTarget === 'android'
+        ? ['-shared', '-fPIC', '-fvisibility=hidden', '-Wl,-z,max-page-size=16384']
+        : ['-shared', '-fPIC', '-fvisibility=hidden'];
   const work = `${out}.module`;
   rmSync(work, { recursive: true, force: true });
   mkdirSync(dirname(out), { recursive: true });
@@ -1158,6 +1164,7 @@ export function buildLauncher(out, { extraObjects = [], rpaths = null } = {}) {
     join(LAUNCHER_DIR, 'viewer_ui.c'),
     join(LAUNCHER_DIR, 'achievements.c'),
     join(LAUNCHER_DIR, 'achievements_ui.c'),
+    join(LAUNCHER_DIR, 'touch_ui.c'),
     join(LAUNCHER_DIR, 'theme.c'),
     join(LAUNCHER_DIR, 'host', 'gles2.c'),
     join(LAUNCHER_DIR, 'host', 'sdl3_gpu.c'),

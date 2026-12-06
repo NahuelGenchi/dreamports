@@ -16,6 +16,8 @@ const VALID_TARGETS = new Set([
   'windows-arm64',
   'macos-arm64',
   'macos-x64',
+  'android-arm64',
+  'android-x64',
 ]);
 
 function isUnderDir(candidate, root) {

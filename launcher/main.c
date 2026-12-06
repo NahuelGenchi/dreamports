@@ -27,6 +27,7 @@
 #include "setup_ui.h"
 #include "sync.h"
 #include "theme.h"
+#include "touch_ui.h"
 #include "verify.h"
 #include "viewer.h"
 #include "viewer_ui.h"
@@ -130,6 +131,11 @@ typedef struct launcher_opts {
   int sys_theme_set;
   int headless;
   dp_gpu_mode gpu_mode;
+  dp_touch_mode touch_mode;
+  int touch_opacity;
+  int touch_opacity_set;
+  int headless_win_w;
+  int headless_win_h;
   long long max_frames;
   kv_arg optionals[MAX_OPTIONALS];
   int optional_count;
@@ -228,7 +234,8 @@ static void usage(const char *prog) {
     "          [--dump-viewer <path>]\n"
     "          [--hold-key <id>] [--hold-pad <id>] [--scale <n>] [--integer-scale]\n"
     "          [--theme system|light|dark] [--system-theme light|dark]\n"
-    "          [--gpu auto|sdl3|gles2|software]\n"
+    "          [--gpu auto|sdl3|gles2|software] [--touch-controls auto|on|off]\n"
+    "          [--touch-opacity <20..100>] [--window-size <WxH>]\n"
     "          [--volume <0..2>] [--mute] [--headless] [--frames <n>]\n"
     "          [--buttons <path>] [--dump <path>] [--dump-sound <path>]\n",
     prog ? prog : "dreamports-launcher"
@@ -506,6 +513,8 @@ static void menu_host_config(
   out->integer_scale = opts->integer_scale;
   out->sound_rate = 48000.0;
   out->headless = opts->headless;
+  out->headless_win_w = opts->headless_win_w;
+  out->headless_win_h = opts->headless_win_h;
   out->clear_rgba = theme ? dp_theme_palette_for(theme->mode)->page : dp_theme_palette_for(DP_THEME_MODE_LIGHT)->page;
 }
 
@@ -636,6 +645,11 @@ static void fill_game_host_config(
   out->integer_scale = opts->integer_scale;
   out->sound_rate = effective_sound_rate > 0.0 ? effective_sound_rate : 48000.0;
   out->headless = opts->headless;
+  out->touch_mode = opts->touch_mode;
+  out->touch_opacity = opts->touch_opacity;
+  out->touch_controls_active = setup_mode ? 0 : 1;
+  out->headless_win_w = opts->headless_win_w;
+  out->headless_win_h = opts->headless_win_h;
   out->has_touch = info->has_touch;
   if (info->console_id && strcmp(info->console_id, "nds") == 0) {
     out->touch_x = 0;
@@ -1268,6 +1282,18 @@ static void settings_look_sync(settings_look_state *st, const dp_profile *profil
   }
 }
 
+typedef struct game_lifecycle_ctx {
+  dp_profile *profile;
+  int use_profile;
+} game_lifecycle_ctx;
+
+static void on_game_lifecycle(void *userdata) {
+  game_lifecycle_ctx *ctx = (game_lifecycle_ctx *)userdata;
+  if (!ctx || !ctx->use_profile || !ctx->profile) return;
+  char lerr[256];
+  (void)dp_profile_save_settings(ctx->profile, lerr, sizeof lerr);
+}
+
 static void sync_catalog_ui_look(
   dp_catalog_ui *ui,
   const dp_profile *profile,
@@ -1674,6 +1700,8 @@ static int run_settings_screen(
         dp_profile_forget_choices(&profile->settings);
         (void)dp_profile_save_settings(profile, err, sizeof err);
       }
+      opts->touch_opacity = DP_TOUCH_OPACITY_DEFAULT;
+      dp_host_set_touch_opacity(host, opts->touch_opacity);
       settings_look_sync(&look, profile, 0);
       if (theme) {
         theme->pref = DP_THEME_SYSTEM;
@@ -1682,6 +1710,19 @@ static int run_settings_screen(
         dp_settings_ui_set_theme(ui, theme->pref, theme->mode);
       }
       dp_settings_ui_set_note(ui, "Choices forgotten (saves and trophies kept).", 0);
+    } else if (act == DP_SETTINGS_ACT_TOUCH_OPACITY_DOWN || act == DP_SETTINGS_ACT_TOUCH_OPACITY_UP) {
+      int cur = dp_touch_clamp_opacity(opts->touch_opacity);
+      int next = dp_touch_clamp_opacity(cur + (act == DP_SETTINGS_ACT_TOUCH_OPACITY_UP ? 5 : -5));
+      opts->touch_opacity = next;
+      if (use_profile) {
+        profile->settings.touch_opacity = next;
+        (void)dp_profile_save_settings(profile, err, sizeof err);
+      }
+      dp_host_set_touch_opacity(host, next);
+      play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_TOGGLE);
+      char onote[64];
+      snprintf(onote, sizeof onote, "Button opacity: %d%%", next);
+      dp_settings_ui_set_note(ui, onote, 0);
     }
 
     dp_settings_view view;
@@ -1695,6 +1736,7 @@ static int run_settings_screen(
     view.transition = look.transition;
     view.logo_pose = look.pose;
     view.logo_colour = look.colour;
+    view.touch_opacity = dp_touch_clamp_opacity(opts->touch_opacity);
     view.drag_hover = ev.drag_hover;
     if (use_profile) {
       dp_profile_archive_stats(profile, &view.save_count, &view.achievement_count);
@@ -2231,6 +2273,11 @@ static int run_game_module(
   for (int hk = 0; hk < opts->hold_key_count; hk++) dp_host_inject_key(host, opts->hold_keys[hk], 1);
   for (int hp = 0; hp < opts->hold_pad_count; hp++) dp_host_inject_pad(host, opts->hold_pads[hp], 1);
 
+  game_lifecycle_ctx life_ctx;
+  life_ctx.profile = profile;
+  life_ctx.use_profile = use_profile;
+  dp_host_set_lifecycle_hook(host, on_game_lifecycle, &life_ctx);
+
   while (opts->max_frames < 0 || frame_no < opts->max_frames) {
     if (buttons_file && !has_btn) break;
 
@@ -2240,11 +2287,14 @@ static int run_game_module(
       theme->sys_theme = ev.system_theme;
       theme_state_refresh(theme);
     }
+    if (ev.background_requested && use_profile) {
+      (void)dp_profile_save_settings(profile, err, sizeof err);
+    }
     if (ev.quit) {
       if (out_window_closed) *out_window_closed = 1;
       break;
     }
-    if (ev.escape_pressed) {
+    if (ev.escape_pressed || ev.menu_pressed) {
       break;
     }
     if (ev.report_pressed) {
@@ -2477,7 +2527,10 @@ cleanup:
     free(rec);
   }
   if (api && api->set_unlock_notify) api->set_unlock_notify(NULL, NULL);
-  if (host) (void)dp_host_set_overlay(host, NULL, 0, 0);
+  if (host) {
+    dp_host_set_lifecycle_hook(host, NULL, NULL);
+    (void)dp_host_set_overlay(host, NULL, 0, 0);
+  }
   free(gpu_pixels);
   dp_gpu_frame_buf_free(&gpu_frame_buf);
   free(toast_pixels);
@@ -2507,6 +2560,8 @@ static void catalog_host_config(const launcher_opts *opts, const launcher_theme_
   out->integer_scale = opts->integer_scale;
   out->sound_rate = 48000.0;
   out->headless = opts->headless;
+  out->headless_win_w = opts->headless_win_w;
+  out->headless_win_h = opts->headless_win_h;
   out->clear_rgba = theme ? dp_theme_palette_for(theme->mode)->page : dp_theme_palette_for(DP_THEME_MODE_LIGHT)->page;
 }
 
@@ -2867,8 +2922,8 @@ static int run_catalog_mode(
   const char *ach_store_path,
   launcher_theme_state *theme
 ) {
-  char default_dir_buf[2][4096];
-  const char *default_dirs[2];
+  char default_dir_buf[3][4096];
+  const char *default_dirs[3];
   int default_count = 0;
 
   const char *const *scan_dirs = opts->modules_dirs;
@@ -2880,18 +2935,26 @@ static int run_catalog_mode(
       default_dirs[default_count] = default_dir_buf[default_count];
       default_count++;
     }
-    char exe_dir[4096];
-    dir_from_argv0(argv0, exe_dir, sizeof exe_dir);
-    if (exe_dir[0]) {
-      if (snprintf(default_dir_buf[default_count], sizeof default_dir_buf[0], "%s/modules", exe_dir) <
-            (int)sizeof default_dir_buf[0]) {
+    const char *android_libs = dp_host_android_native_lib_dir();
+    if (android_libs && android_libs[0] &&
+        snprintf(default_dir_buf[default_count], sizeof default_dir_buf[0], "%s", android_libs) <
+          (int)sizeof default_dir_buf[0]) {
+      default_dirs[default_count] = default_dir_buf[default_count];
+      default_count++;
+    } else {
+      char exe_dir[4096];
+      dir_from_argv0(argv0, exe_dir, sizeof exe_dir);
+      if (exe_dir[0]) {
+        if (snprintf(default_dir_buf[default_count], sizeof default_dir_buf[0], "%s/modules", exe_dir) <
+              (int)sizeof default_dir_buf[0]) {
+          default_dirs[default_count] = default_dir_buf[default_count];
+          default_count++;
+        }
+      } else if (default_count < 3) {
+        snprintf(default_dir_buf[default_count], sizeof default_dir_buf[0], "modules");
         default_dirs[default_count] = default_dir_buf[default_count];
         default_count++;
       }
-    } else if (default_count < 2) {
-      snprintf(default_dir_buf[default_count], sizeof default_dir_buf[0], "modules");
-      default_dirs[default_count] = default_dir_buf[default_count];
-      default_count++;
     }
     scan_dirs = default_dirs;
     scan_count = default_count;
@@ -3304,7 +3367,18 @@ static int run_catalog_mode(
   return exit_code;
 }
 
-int main(int argc, char **argv) {
+static int parse_window_size_arg(const char *arg, int *out_w, int *out_h) {
+  int w = 0, h = 0;
+  char extra = '\0';
+  if (!arg || sscanf(arg, "%dx%d%c", &w, &h, &extra) != 2) return 0;
+  if (w < 1 || h < 1 || w > 8192 || h > 8192) return 0;
+  *out_w = w;
+  *out_h = h;
+  return 1;
+}
+
+static int dp_launcher_main(int argc, char **argv) {
+  dp_host_init_platform();
   for (int i = 1; i < argc; i++) {
     if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
       usage(argv[0]);
@@ -3324,6 +3398,8 @@ int main(int argc, char **argv) {
   opts->start_point = "";
   opts->remember_opt = 1;
   opts->volume = 1.0f;
+  opts->touch_mode = DP_TOUCH_MODE_AUTO;
+  opts->touch_opacity = DP_TOUCH_OPACITY_DEFAULT;
   opts->max_frames = -1;
 
   int rc = 0;
@@ -3530,6 +3606,28 @@ int main(int argc, char **argv) {
         rc = 2;
         goto done;
       }
+    } else if (strcmp(argv[i], "--touch-controls") == 0 && i + 1 < argc) {
+      if (!dp_touch_parse_mode(argv[++i], &opts->touch_mode)) {
+        fprintf(stderr, "invalid --touch-controls mode (expected auto, on, or off)\n");
+        rc = 2;
+        goto done;
+      }
+    } else if (strcmp(argv[i], "--touch-opacity") == 0 && i + 1 < argc) {
+      char *end = NULL;
+      long val = strtol(argv[++i], &end, 10);
+      if (!end || *end != '\0' || val < DP_TOUCH_OPACITY_MIN || val > DP_TOUCH_OPACITY_MAX) {
+        fprintf(stderr, "invalid --touch-opacity value (expected 20 to 100)\n");
+        rc = 2;
+        goto done;
+      }
+      opts->touch_opacity = dp_touch_clamp_opacity((int)val);
+      opts->touch_opacity_set = 1;
+    } else if (strcmp(argv[i], "--window-size") == 0 && i + 1 < argc) {
+      if (!parse_window_size_arg(argv[++i], &opts->headless_win_w, &opts->headless_win_h)) {
+        fprintf(stderr, "invalid --window-size (expected WxH between 1 and 8192)\n");
+        rc = 2;
+        goto done;
+      }
     } else if (strcmp(argv[i], "--headless") == 0) {
       opts->headless = 1;
     } else if (strcmp(argv[i], "--frames") == 0 && i + 1 < argc) {
@@ -3582,7 +3680,9 @@ int main(int argc, char **argv) {
   if (use_profile) {
     char pdir[DP_PROFILE_PATH_MAX];
     int archive_cli_only = (opts->export_profile_path || opts->import_profile_path) ? 1 : 0;
-    if (!dp_profile_resolve_dir(opts->profile_arg, pdir, sizeof pdir) ||
+    const char *plat_pdir = (!opts->profile_arg || !opts->profile_arg[0]) ? dp_host_default_profile_dir() : NULL;
+    const char *resolved_arg = plat_pdir ? plat_pdir : opts->profile_arg;
+    if (!dp_profile_resolve_dir(resolved_arg, pdir, sizeof pdir) ||
         !dp_profile_init(profile, pdir, !archive_cli_only, err, sizeof err) ||
         (!archive_cli_only && !dp_profile_load_settings(profile, err, sizeof err))) {
       fprintf(stderr, "%s\n", err[0] ? err : "failed to initialize profile");
@@ -3623,6 +3723,9 @@ int main(int argc, char **argv) {
     if (!opts->mute_set) opts->muted = profile->settings.muted;
     if (!opts->scale_set) opts->window_scale = profile->settings.window_scale;
     if (!opts->int_scale_set) opts->integer_scale = profile->settings.integer_scale;
+    if (!opts->touch_opacity_set && profile->settings.touch_opacity > 0) {
+      opts->touch_opacity = dp_touch_clamp_opacity(profile->settings.touch_opacity);
+    }
   }
 
   if (opts->export_profile_path || opts->import_profile_path) {
@@ -3868,3 +3971,13 @@ done:
   free(opts);
   return rc;
 }
+
+#if defined(__ANDROID__)
+__attribute__((visibility("default"))) int SDL_main(int argc, char **argv) {
+  return dp_launcher_main(argc, argv);
+}
+#else
+int main(int argc, char **argv) {
+  return dp_launcher_main(argc, argv);
+}
+#endif

@@ -46,7 +46,7 @@ typedef int dp_sock_t;
 #define DP_INVALID_SOCK (-1)
 #endif
 
-#if defined(__linux__)
+#if defined(__linux__) && !defined(__ANDROID__)
 #include <sys/random.h>
 #include <openssl/err.h>
 #include <openssl/ssl.h>
@@ -54,6 +54,12 @@ typedef int dp_sock_t;
 #elif defined(__APPLE__)
 #include <curl/curl.h>
 #endif
+
+static dp_net_android_http_fn g_android_http_fn = NULL;
+
+void dp_net_set_android_http_fn(dp_net_android_http_fn fn) {
+  g_android_http_fn = fn;
+}
 
 static void set_err(char *buf, size_t sz, const char *msg) {
   if (!buf || !sz) return;
@@ -67,7 +73,7 @@ int dp_net_random_bytes(uint8_t *out, size_t len) {
   if (len == 0u) return 1;
 #if defined(_WIN32)
   return BCryptGenRandom(NULL, out, (ULONG)len, BCRYPT_USE_SYSTEM_PREFERRED_RNG) == 0;
-#elif defined(__APPLE__)
+#elif defined(__APPLE__) || defined(__ANDROID__)
   arc4random_buf(out, len);
   return 1;
 #else
@@ -740,7 +746,7 @@ oom:
   return 0;
 }
 
-#if defined(__linux__)
+#if defined(__linux__) && !defined(__ANDROID__)
 static int ssl_write_cb(void *ctx, const char *buf, size_t len) {
   int n = SSL_write((SSL *)ctx, buf, (int)len);
   return n > 0 ? n : -1;
@@ -1317,8 +1323,22 @@ int dp_http_request(const dp_http_req *req, dp_http_res *res, char *err, size_t 
       ok = run_http1_exchange(&sock, sock_write_cb, sock_read_cb, req, cur_path, host, port, 0,
                               max_resp, res, loc, 4096u, err, err_size);
       sock_close(sock);
+    } else if (g_android_http_fn) {
+      size_t full_sz = strlen(cur_origin) + strlen(cur_path) + 4u;
+      char *full_url = (char *)malloc(full_sz);
+      if (!full_url) {
+        set_err(err, err_size, "Out of memory building request URL.");
+        ok = 0;
+      } else {
+        snprintf(full_url, full_sz, "%s%s", cur_origin, cur_path);
+        ok = g_android_http_fn(req, full_url, max_resp, res, loc, 4096u, err, err_size);
+        free(full_url);
+      }
     } else {
-#if defined(__linux__)
+#if defined(__ANDROID__)
+      set_err(err, err_size, "Android HTTPS bridge is not initialized.");
+      ok = 0;
+#elif defined(__linux__)
       ok = https_request_openssl(req, cur_path, host, port, max_resp, res, loc, 4096u, err, err_size);
 #elif defined(_WIN32)
       ok = https_request_winhttp(req, cur_path, host, port, max_resp, res, loc, 4096u, err, err_size);
