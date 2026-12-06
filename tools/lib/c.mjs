@@ -1127,6 +1127,8 @@ export function buildLauncher(out) {
     join(LAUNCHER_DIR, 'controls_ui.c'),
     join(LAUNCHER_DIR, 'catalog.c'),
     join(LAUNCHER_DIR, 'catalog_ui.c'),
+    join(LAUNCHER_DIR, 'media.c'),
+    join(LAUNCHER_DIR, 'mark.c'),
     join(LAUNCHER_DIR, 'setup_ui.c'),
     join(LAUNCHER_DIR, 'settings_ui.c'),
     join(LAUNCHER_DIR, 'viewer.c'),

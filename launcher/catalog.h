@@ -12,6 +12,7 @@
 #include <stdint.h>
 #include "achievements.h"
 #include "copies.h"
+#include "media.h"
 #include "profile.h"
 
 #ifdef __cplusplus
@@ -40,6 +41,7 @@ typedef struct dp_entry_meta {
   char own_copy_confirm[256];
   uint32_t glow_rgba;
   int has_glow;
+  int is_early;
   dp_entry_extra extras[DP_ENTRY_MAX_EXTRAS];
   uint32_t extra_count;
 } dp_entry_meta;
@@ -67,6 +69,7 @@ typedef struct dp_catalog_achievement {
 typedef struct dp_catalog_game {
   char game_id[128];
   char title[256];
+  char console_id[24];
   char platform[128];
   char year[32];
   char developer[256];
@@ -77,8 +80,10 @@ typedef struct dp_catalog_game {
   uint32_t glow_rgba;
   int has_glow;
   int has_entry;
+  int is_early;
   char module_path[DP_CATALOG_PATH_MAX];
   char entry_path[DP_CATALOG_PATH_MAX];
+  dp_media_clip preview;
   int screen_width;
   int screen_height;
   uint32_t copy_count;
@@ -101,6 +106,7 @@ typedef struct dp_catalog {
   char **warnings;
   uint32_t warning_count;
   uint32_t warning_capacity;
+  char media_dir[DP_CATALOG_PATH_MAX];
 } dp_catalog;
 
 /** Parses YAML frontmatter metadata from an `entry.md` buffer cleanly into `out`. Returns 1 when frontmatter parsed. */
@@ -126,6 +132,9 @@ void dp_catalog_init(dp_catalog *cat);
 
 /** Frees all game entries and warnings owned by `cat`. */
 void dp_catalog_free(dp_catalog *cat);
+
+/** Sets optional capture media directory used by subsequent scans on `cat`. */
+void dp_catalog_set_media_dir(dp_catalog *cat, const char *media_dir);
 
 /**
  * Scans `module_dirs[0..dir_count-1]` for game modules, checks DP_MODULE_ABI_VERSION,

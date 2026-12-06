@@ -446,6 +446,10 @@ int dp_entry_parse_text(const char *text, size_t len, dp_entry_meta *out) {
       else if (strcmp(key, "needs") == 0) copy_str(out->needs, sizeof out->needs, parsed);
       else if (strcmp(key, "glow") == 0) {
         if (parse_glow_hex(parsed, &out->glow_rgba)) out->has_glow = 1;
+      } else if (strcmp(key, "early") == 0) {
+        if (ci_eq(parsed, "true") || strcmp(parsed, "1") == 0 || ci_eq(parsed, "yes")) out->is_early = 1;
+      } else if (strcmp(key, "released") == 0) {
+        if (ci_eq(parsed, "false") || strcmp(parsed, "0") == 0 || ci_eq(parsed, "no")) out->is_early = 1;
       } else if (strcmp(key, "ownCopy") == 0 && !parsed[0]) {
         section = SEC_OWN_COPY;
         section_indent = 0u;
@@ -662,6 +666,7 @@ void dp_catalog_free(dp_catalog *cat) {
   if (!cat) return;
   if (cat->games) {
     for (uint32_t i = 0u; i < cat->count; i++) {
+      dp_media_clip_free(&cat->games[i].preview);
       free(cat->games[i].achievements);
       free(cat->games[i].module_achievements);
     }
@@ -672,6 +677,11 @@ void dp_catalog_free(dp_catalog *cat) {
     free(cat->warnings);
   }
   memset(cat, 0, sizeof *cat);
+}
+
+void dp_catalog_set_media_dir(dp_catalog *cat, const char *media_dir) {
+  if (!cat) return;
+  copy_str(cat->media_dir, sizeof cat->media_dir, media_dir ? media_dir : "");
 }
 
 static void add_warning(dp_catalog *cat, const char *msg) {
@@ -816,9 +826,12 @@ static void inspect_module_file(
 
   const dp_module_info *info = mod.api->info ? mod.api->info() : NULL;
   if (!info || !info->game_id || !info->game_id[0]) {
-    char w[DP_CATALOG_PATH_MAX + 64u];
-    snprintf(w, sizeof w, "Skipping module with missing game_id: %s", mod_path);
-    add_warning(cat, w);
+    char *w = (char *)malloc(DP_CATALOG_PATH_MAX + 64u);
+    if (w) {
+      snprintf(w, DP_CATALOG_PATH_MAX + 64u, "Skipping module with missing game_id: %s", mod_path);
+      add_warning(cat, w);
+      free(w);
+    }
     dp_loader_close(&mod);
     return;
   }
@@ -828,19 +841,21 @@ static void inspect_module_file(
     return;
   }
 
-  dp_entry_meta entry;
-  memset(&entry, 0, sizeof entry);
-  char epath[DP_CATALOG_PATH_MAX];
-  int found_entry = dp_catalog_find_entry(info->game_id, mod_path, entries_dir, epath, sizeof epath);
-  if (found_entry) {
-    (void)dp_entry_load_file(epath, &entry);
-  }
-
+  dp_entry_meta *entry = (dp_entry_meta *)calloc(1u, sizeof *entry);
+  char *epath = (char *)calloc(1u, DP_CATALOG_PATH_MAX);
   dp_copies_state *copies = (dp_copies_state *)calloc(1u, sizeof *copies);
-  if (!copies) {
+  if (!entry || !epath || !copies) {
+    free(copies);
+    free(epath);
+    free(entry);
     dp_loader_close(&mod);
     return;
   }
+  int found_entry = dp_catalog_find_entry(info->game_id, mod_path, entries_dir, epath, DP_CATALOG_PATH_MAX);
+  if (found_entry) {
+    (void)dp_entry_load_file(epath, entry);
+  }
+
   const char *store = (copies_store_path && copies_store_path[0])
     ? copies_store_path
     : ((profile && profile->copies_path[0]) ? profile->copies_path : NULL);
@@ -851,37 +866,44 @@ static void inspect_module_file(
   dp_catalog_game *g = append_game(cat);
   if (!g) {
     free(copies);
+    free(epath);
+    free(entry);
     dp_loader_close(&mod);
     return;
   }
 
   copy_str(g->game_id, sizeof g->game_id, info->game_id);
+  copy_str(g->console_id, sizeof g->console_id, info->console_id);
   copy_str(g->module_path, sizeof g->module_path, mod_path);
-  if (found_entry && entry.has_frontmatter) {
+  if (found_entry && entry->has_frontmatter) {
     g->has_entry = 1;
+    g->is_early = entry->is_early ? 1 : 0;
     copy_str(g->entry_path, sizeof g->entry_path, epath);
   }
+  (void)dp_media_load_clip(
+    g->game_id, mod_path, entries_dir, cat->media_dir[0] ? cat->media_dir : NULL, &g->preview
+  );
 
   copy_str(g->title, sizeof g->title,
-           (entry.title[0]) ? entry.title : (info->title && info->title[0] ? info->title : info->game_id));
+           (entry->title[0]) ? entry->title : (info->title && info->title[0] ? info->title : info->game_id));
   copy_str(g->platform, sizeof g->platform,
-           (entry.platform[0]) ? entry.platform : (info->console_name && info->console_name[0] ? info->console_name : info->console_id));
-  copy_str(g->year, sizeof g->year, entry.year);
-  copy_str(g->developer, sizeof g->developer, entry.developer);
-  copy_str(g->publisher, sizeof g->publisher, entry.publisher);
-  copy_str(g->summary, sizeof g->summary, entry.summary);
-  if (entry.needs[0]) {
-    copy_str(g->needs, sizeof g->needs, entry.needs);
+           (entry->platform[0]) ? entry->platform : (info->console_name && info->console_name[0] ? info->console_name : info->console_id));
+  copy_str(g->year, sizeof g->year, entry->year);
+  copy_str(g->developer, sizeof g->developer, entry->developer);
+  copy_str(g->publisher, sizeof g->publisher, entry->publisher);
+  copy_str(g->summary, sizeof g->summary, entry->summary);
+  if (entry->needs[0]) {
+    copy_str(g->needs, sizeof g->needs, entry->needs);
   } else if (info->copy_count > 0u && info->copies && info->copies[0].label) {
     copy_str(g->needs, sizeof g->needs, info->copies[0].label);
   }
-  if (entry.own_copy_confirm[0]) {
-    copy_str(g->own_copy_confirm, sizeof g->own_copy_confirm, entry.own_copy_confirm);
+  if (entry->own_copy_confirm[0]) {
+    copy_str(g->own_copy_confirm, sizeof g->own_copy_confirm, entry->own_copy_confirm);
   } else {
     snprintf(g->own_copy_confirm, sizeof g->own_copy_confirm, "I own this game");
   }
-  if (entry.has_glow) {
-    g->glow_rgba = entry.glow_rgba;
+  if (entry->has_glow) {
+    g->glow_rgba = entry->glow_rgba;
     g->has_glow = 1;
   }
 
@@ -901,12 +923,14 @@ static void inspect_module_file(
     if (ex->description && ex->description[0]) {
       copy_str(ce->description, sizeof ce->description, ex->description);
     } else {
-      const dp_entry_extra *match = find_matching_entry_extra(&entry, ex);
+      const dp_entry_extra *match = find_matching_entry_extra(entry, ex);
       if (match && match->text[0]) copy_str(ce->description, sizeof ce->description, match->text);
     }
     copy_str(ce->needs_copy, sizeof ce->needs_copy, ex->needs_copy);
     ce->default_on = ex->default_on ? 1 : 0;
   }
+  free(epath);
+  free(entry);
 
   uint32_t acount = info->achievements ? info->achievement_count : 0u;
   if (acount > DP_ACHIEVEMENTS_MAX_PER_GAME) acount = DP_ACHIEVEMENTS_MAX_PER_GAME;
@@ -1076,8 +1100,11 @@ int dp_catalog_scan_dirs(
   const char *copies_store_path
 ) {
   if (!cat) return 0;
+  char saved_media[DP_CATALOG_PATH_MAX];
+  copy_str(saved_media, sizeof saved_media, cat->media_dir);
   dp_catalog_free(cat);
   dp_catalog_init(cat);
+  copy_str(cat->media_dir, sizeof cat->media_dir, saved_media);
 
   if (module_dirs && dir_count > 0) {
     for (int i = 0; i < dir_count; i++) {

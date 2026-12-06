@@ -54,6 +54,12 @@ typedef struct dp_profile_settings {
   int window_scale;
   int integer_scale;
   char theme[16];
+  int menu_sounds;
+  char motion[16];
+  int early_dreamports;
+  char transition[16];
+  char logo_pose[16];
+  char logo_colour[16];
   int sync_enabled;
   char server_url[256];
   dp_profile_extra_pref extras[DP_PROFILE_MAX_EXTRAS];
@@ -129,6 +135,11 @@ int dp_profile_load_settings(dp_profile *profile, char *err, size_t err_size);
 
 /** Atomically saves `<profile>/settings.tsv` while preserving other games' extras and unknown keys. */
 int dp_profile_save_settings(const dp_profile *profile, char *err, size_t err_size);
+
+/** Resets site visual/UI choices (`theme`, `menu_sounds`, `motion`, `early_dreamports`,
+ *  `transition`, `logo_pose`, `logo_colour`) back to defaults without touching saves, copies,
+ *  achievements, controls, or sync settings. */
+void dp_profile_forget_choices(dp_profile_settings *s);
 
 /** Validates and normalizes `raw` server origin (`https://...`, or `http://127.0.0.1|localhost`). */
 int dp_profile_normalize_server_url(const char *raw, char *out, size_t out_size);

@@ -146,14 +146,12 @@ static void test_catalog_scan_and_ui(
   dp_catalog_ui_init(ui, &cat);
 
   int out_idx = -1;
-  /* Select row 1 (DOWN), move to Detail pane (RIGHT), down x2 to extra 0 (palette), activate (ACTIVATE) */
+  /* Select card 1 (DOWN), open Inspect (ACTIVATE), down once jumps to extra 0 (palette), activate (ACTIVATE) */
   CHECK(dp_catalog_ui_step_input(ui, &cat, &prof, DP_UI_DOWN, -1, -1, 0, &out_idx) == DP_CATALOG_ACT_NONE, "select zeta");
   CHECK(ui->selected == 1, "selected index 1");
-  CHECK(dp_catalog_ui_step_input(ui, &cat, &prof, DP_UI_RIGHT, -1, -1, 0, &out_idx) == DP_CATALOG_ACT_NONE, "focus detail");
+  CHECK(dp_catalog_ui_step_input(ui, &cat, &prof, DP_UI_ACTIVATE, -1, -1, 0, &out_idx) == DP_CATALOG_ACT_NONE, "open inspect");
   dp_catalog_ui_step_input(ui, &cat, &prof, DP_UI_DOWN, -1, -1, 0, &out_idx);
-  dp_catalog_ui_step_input(ui, &cat, &prof, DP_UI_DOWN, -1, -1, 0, &out_idx);
-  dp_catalog_ui_step_input(ui, &cat, &prof, DP_UI_DOWN, -1, -1, 0, &out_idx);
-  CHECK(ui->detail_item == 3, "focused extra 0");
+  CHECK(ui->detail_item == 6, "focused extra 0");
   dp_catalog_ui_step_input(ui, &cat, &prof, DP_UI_ACTIVATE, -1, -1, 0, &out_idx);
   CHECK(cat.games[1].extras[0].enabled == 1, "palette toggled ON in UI");
 

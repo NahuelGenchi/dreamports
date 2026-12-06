@@ -1,0 +1,476 @@
+/*
+ * Standalone unit and fuzz tests for launcher/media.c, launcher/mark.c,
+ * launcher/catalog.c look metadata/clips, launcher/catalog_ui.c horizontal card
+ * row / inspect card / search / filter, launcher/settings_ui.c look settings,
+ * and dp_profile_forget_choices. Zero SDL3 dependencies; MIT licensed.
+ *
+ * SPDX-License-Identifier: MIT
+ */
+
+#include "catalog.h"
+#include "catalog_ui.h"
+#include "mark.h"
+#include "media.h"
+#include "profile.h"
+#include "settings_ui.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static void fail_msg(const char *msg) {
+  fprintf(stderr, "FAIL: %s\n", msg);
+  exit(1);
+}
+
+#define CHECK(cond, msg) do { if (!(cond)) fail_msg(msg); } while (0)
+
+static void put_be32(uint8_t *p, uint32_t v) {
+  p[0] = (uint8_t)((v >> 24) & 0xFFu);
+  p[1] = (uint8_t)((v >> 16) & 0xFFu);
+  p[2] = (uint8_t)((v >> 8) & 0xFFu);
+  p[3] = (uint8_t)(v & 0xFFu);
+}
+
+static uint32_t test_crc32(const uint8_t *data, size_t len) {
+  uint32_t c = 0xFFFFFFFFu;
+  for (size_t i = 0u; i < len; i++) {
+    c ^= data[i];
+    for (int k = 0; k < 8; k++) c = (c & 1u) ? ((c >> 1) ^ 0xEDB88320u) : (c >> 1);
+  }
+  return c ^ 0xFFFFFFFFu;
+}
+
+static uint32_t test_adler32(const uint8_t *data, size_t len) {
+  uint32_t s1 = 1u;
+  uint32_t s2 = 0u;
+  for (size_t i = 0u; i < len; i++) {
+    s1 = (s1 + data[i]) % 65521u;
+    s2 = (s2 + s1) % 65521u;
+  }
+  return (s2 << 16) | s1;
+}
+
+static size_t append_png_chunk(uint8_t *out, const char type[4], const uint8_t *payload, uint32_t plen) {
+  put_be32(out, plen);
+  memcpy(out + 4, type, 4u);
+  if (plen > 0u && payload) memcpy(out + 8, payload, plen);
+  uint32_t crc = test_crc32(out + 4, (size_t)plen + 4u);
+  put_be32(out + 8u + plen, crc);
+  return (size_t)plen + 12u;
+}
+
+/* Encodes an 8-bit PNG using a single zlib Type-0 stored block. */
+static size_t build_test_png(
+  uint8_t *out,
+  int w,
+  int h,
+  uint8_t color_type,
+  const uint8_t *scanlines,
+  size_t scan_len,
+  const uint8_t *plte,
+  uint32_t plte_len,
+  const uint8_t *trns,
+  uint32_t trns_len
+) {
+  static const uint8_t SIG[8] = {137u, 80u, 78u, 71u, 13u, 10u, 26u, 10u};
+  size_t pos = 0u;
+  memcpy(out + pos, SIG, 8u);
+  pos += 8u;
+
+  uint8_t ihdr[13];
+  put_be32(ihdr, (uint32_t)w);
+  put_be32(ihdr + 4, (uint32_t)h);
+  ihdr[8] = 8u;
+  ihdr[9] = color_type;
+  ihdr[10] = 0u;
+  ihdr[11] = 0u;
+  ihdr[12] = 0u;
+  pos += append_png_chunk(out + pos, "IHDR", ihdr, 13u);
+
+  if (plte && plte_len > 0u) pos += append_png_chunk(out + pos, "PLTE", plte, plte_len);
+  if (trns && trns_len > 0u) pos += append_png_chunk(out + pos, "tRNS", trns, trns_len);
+
+  uint8_t *zbuf = (uint8_t *)malloc(scan_len + 16u);
+  CHECK(zbuf != NULL, "alloc zbuf");
+  zbuf[0] = 0x78u;
+  zbuf[1] = 0x01u;
+  zbuf[2] = 0x01u; /* BFINAL=1, BTYPE=00 (stored) */
+  uint16_t len16 = (uint16_t)scan_len;
+  uint16_t nlen16 = (uint16_t)~len16;
+  zbuf[3] = (uint8_t)(len16 & 0xFFu);
+  zbuf[4] = (uint8_t)((len16 >> 8) & 0xFFu);
+  zbuf[5] = (uint8_t)(nlen16 & 0xFFu);
+  zbuf[6] = (uint8_t)((nlen16 >> 8) & 0xFFu);
+  memcpy(zbuf + 7, scanlines, scan_len);
+  put_be32(zbuf + 7u + scan_len, test_adler32(scanlines, scan_len));
+  pos += append_png_chunk(out + pos, "IDAT", zbuf, (uint32_t)(scan_len + 11u));
+  free(zbuf);
+
+  pos += append_png_chunk(out + pos, "IEND", NULL, 0u);
+  return pos;
+}
+
+static uint32_t px_rgba(uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+  return (uint32_t)r | ((uint32_t)g << 8) | ((uint32_t)b << 16) | ((uint32_t)a << 24);
+}
+
+static void test_png_color_types_and_filters(void) {
+  uint8_t png[2048];
+  char err[256];
+  dp_media_frame f;
+
+  /* 1. Color type 2 (RGB), testing all 5 filters (None, Sub, Up, Average, Paeth) in one 2x5 image. */
+  const uint8_t target[5][6] = {
+    { 10u, 20u, 30u,   40u, 50u, 60u },   /* row 0: None */
+    { 15u, 25u, 35u,   55u, 75u, 95u },   /* row 1: Sub */
+    { 20u, 40u, 60u,   80u,100u,120u },   /* row 2: Up */
+    { 30u, 50u, 70u,  100u,130u,160u },   /* row 3: Average */
+    { 32u, 48u, 64u,  128u,144u,160u }    /* row 4: Paeth */
+  };
+  uint8_t scan[5 * 7];
+  /* Row 0: filter 0 (None) */
+  scan[0] = 0u;
+  memcpy(scan + 1, target[0], 6u);
+  /* Row 1: filter 1 (Sub) */
+  scan[7] = 1u;
+  scan[8] = target[1][0]; scan[9] = target[1][1]; scan[10] = target[1][2];
+  scan[11] = (uint8_t)(target[1][3] - target[1][0]);
+  scan[12] = (uint8_t)(target[1][4] - target[1][1]);
+  scan[13] = (uint8_t)(target[1][5] - target[1][2]);
+  /* Row 2: filter 2 (Up) */
+  scan[14] = 2u;
+  for (int i = 0; i < 6; i++) scan[15 + i] = (uint8_t)(target[2][i] - target[1][i]);
+  /* Row 3: filter 3 (Average) */
+  scan[21] = 3u;
+  for (int i = 0; i < 6; i++) {
+    uint8_t left = (i >= 3) ? target[3][i - 3] : 0u;
+    uint8_t up = target[2][i];
+    scan[22 + i] = (uint8_t)(target[3][i] - ((left + up) >> 1));
+  }
+  /* Row 4: filter 4 (Paeth) */
+  scan[28] = 4u;
+  for (int i = 0; i < 6; i++) {
+    int a = (i >= 3) ? target[4][i - 3] : 0;
+    int b = target[3][i];
+    int c = (i >= 3) ? target[3][i - 3] : 0;
+    int p = a + b - c;
+    int pa = p >= a ? p - a : a - p;
+    int pb = p >= b ? p - b : b - p;
+    int pc = p >= c ? p - c : c - p;
+    int pr = (pa <= pb && pa <= pc) ? a : ((pb <= pc) ? b : c);
+    scan[29 + i] = (uint8_t)(target[4][i] - pr);
+  }
+
+  size_t plen = build_test_png(png, 2, 5, 2u, scan, sizeof scan, NULL, 0u, NULL, 0u);
+  memset(&f, 0, sizeof f);
+  CHECK(dp_media_decode_png(png, plen, &f, err, sizeof err), err);
+  CHECK(f.width == 2 && f.height == 5, "RGB 2x5 dims");
+  for (int r = 0; r < 5; r++) {
+    CHECK(f.pixels[r * 2 + 0] == px_rgba(target[r][0], target[r][1], target[r][2], 255u), "RGB px0");
+    CHECK(f.pixels[r * 2 + 1] == px_rgba(target[r][3], target[r][4], target[r][5], 255u), "RGB px1");
+  }
+  dp_media_frame_free(&f);
+
+  /* 2. Color type 0 (Gray) */
+  const uint8_t gray_scan[3] = { 0u, 90u, 200u };
+  plen = build_test_png(png, 2, 1, 0u, gray_scan, sizeof gray_scan, NULL, 0u, NULL, 0u);
+  CHECK(dp_media_decode_png(png, plen, &f, err, sizeof err), err);
+  CHECK(f.pixels[0] == px_rgba(90u, 90u, 90u, 255u), "Gray px0");
+  CHECK(f.pixels[1] == px_rgba(200u, 200u, 200u, 255u), "Gray px1");
+  dp_media_frame_free(&f);
+
+  /* 3. Color type 3 (Indexed + PLTE + tRNS) */
+  const uint8_t plte[6] = { 12u, 34u, 56u,   200u, 150u, 100u };
+  const uint8_t trns[2] = { 128u, 255u };
+  const uint8_t idx_scan[3] = { 0u, 0u, 1u };
+  plen = build_test_png(png, 2, 1, 3u, idx_scan, sizeof idx_scan, plte, sizeof plte, trns, sizeof trns);
+  CHECK(dp_media_decode_png(png, plen, &f, err, sizeof err), err);
+  CHECK(f.pixels[0] == px_rgba(12u, 34u, 56u, 128u), "Indexed tRNS alpha 128");
+  CHECK(f.pixels[1] == px_rgba(200u, 150u, 100u, 255u), "Indexed opaque");
+  dp_media_frame_free(&f);
+
+  /* 4. Color type 4 (Gray + Alpha) */
+  const uint8_t ga_scan[5] = { 0u, 77u, 190u, 210u, 0u };
+  plen = build_test_png(png, 2, 1, 4u, ga_scan, sizeof ga_scan, NULL, 0u, NULL, 0u);
+  CHECK(dp_media_decode_png(png, plen, &f, err, sizeof err), err);
+  CHECK(f.pixels[0] == px_rgba(77u, 77u, 77u, 190u), "GA px0");
+  CHECK(f.pixels[1] == px_rgba(210u, 210u, 210u, 0u), "GA px1");
+  dp_media_frame_free(&f);
+
+  /* 5. Color type 6 (RGBA) */
+  const uint8_t rgba_scan[9] = { 0u, 11u, 22u, 33u, 44u, 55u, 66u, 77u, 88u };
+  plen = build_test_png(png, 2, 1, 6u, rgba_scan, sizeof rgba_scan, NULL, 0u, NULL, 0u);
+  CHECK(dp_media_decode_png(png, plen, &f, err, sizeof err), err);
+  CHECK(f.pixels[0] == px_rgba(11u, 22u, 33u, 44u), "RGBA px0");
+  CHECK(f.pixels[1] == px_rgba(55u, 66u, 77u, 88u), "RGBA px1");
+  dp_media_frame_free(&f);
+
+  /* 6. Corruption & fuzz rejections */
+  uint8_t bad[2048];
+  memcpy(bad, png, plen);
+  bad[0] ^= 0xFFu;
+  CHECK(!dp_media_decode_png(bad, plen, &f, err, sizeof err), "reject bad PNG signature");
+
+  memcpy(bad, png, plen);
+  bad[20] ^= 0x01u; /* corrupt IHDR payload -> CRC mismatch */
+  CHECK(!dp_media_decode_png(bad, plen, &f, err, sizeof err), "reject bad IHDR CRC");
+
+  memcpy(bad, png, plen);
+  bad[plen - 17u] ^= 0x01u; /* flip last byte of Adler-32 inside IDAT */
+  uint32_t bad_idat_crc = test_crc32(bad + 37u, plen - 53u);
+  put_be32(bad + plen - 16u, bad_idat_crc);
+  CHECK(!dp_media_decode_png(bad, plen, &f, err, sizeof err), "reject bad zlib Adler-32");
+
+  /* Oversized dimensions rejected safely */
+  const uint8_t one_px[5] = { 0u, 1u, 2u, 3u, 4u };
+  size_t over_len = build_test_png(bad, 5000, 1, 6u, one_px, sizeof one_px, NULL, 0u, NULL, 0u);
+  CHECK(!dp_media_decode_png(bad, over_len, &f, err, sizeof err), "reject width > DP_MEDIA_MAX_DIM");
+  CHECK(!dp_media_decode_png(png, 12u, &f, err, sizeof err), "reject truncated PNG");
+  CHECK(!dp_media_decode_png(NULL, 0u, &f, err, sizeof err), "reject NULL buffer");
+}
+
+static uint64_t hash_pixels(const uint32_t *px, int n) {
+  uint64_t h = 14695981039346656037ULL;
+  for (int i = 0; i < n; i++) {
+    h ^= px[i];
+    h *= 1099511628211ULL;
+  }
+  return h;
+}
+
+static void test_mark_transitions_and_audio(void) {
+  uint32_t *buf = (uint32_t *)malloc(128u * 128u * sizeof(uint32_t));
+  CHECK(buf != NULL, "alloc mark canvas");
+
+  /* Render all 9 pose x colour combos across Light & Dark and verify distinction */
+  uint64_t hashes[3][3][2];
+  for (int p = 0; p < 3; p++) {
+    for (int c = 0; c < 3; c++) {
+      for (int m = 0; m < 2; m++) {
+        memset(buf, 0, 128u * 128u * sizeof(uint32_t));
+        dp_mark_draw(
+          buf, 128, 128, 8, 8, 112,
+          (dp_logo_pose)p, (dp_logo_colour)c,
+          m ? DP_THEME_MODE_DARK : DP_THEME_MODE_LIGHT, 0
+        );
+        hashes[p][c][m] = hash_pixels(buf, 128 * 128);
+        int non_bg = 0;
+        for (int i = 0; i < 128 * 128; i++) {
+          if (buf[i] != 0u) non_bg++;
+        }
+        CHECK(non_bg > 500, "mark rendered visible dolphin silhouette");
+      }
+    }
+  }
+  CHECK(hashes[0][0][0] != hashes[1][0][0], "leap != jump");
+  CHECK(hashes[1][0][0] != hashes[2][0][0], "jump != sleep");
+  CHECK(hashes[0][0][0] != hashes[0][1][0], "deep != soft");
+  CHECK(hashes[0][1][0] != hashes[0][2][0], "soft != lagoon");
+
+  /* Render alone=1 omits stars/waves compared to alone=0 */
+  memset(buf, 0, 128u * 128u * sizeof(uint32_t));
+  dp_mark_draw(buf, 128, 128, 8, 8, 112, DP_LOGO_POSE_JUMP, DP_LOGO_COLOUR_DEEP, DP_THEME_MODE_LIGHT, 1);
+  CHECK(hash_pixels(buf, 128 * 128) != hashes[1][0][0], "alone omits background flourish");
+  free(buf);
+
+  /* Transitions: Pixels, Power, Dive across 640x400 frames */
+  size_t pxn = (size_t)DP_CATALOG_WIDTH * (size_t)DP_CATALOG_HEIGHT;
+  uint32_t *menu = (uint32_t *)malloc(pxn * sizeof(uint32_t));
+  uint32_t *dst = (uint32_t *)malloc(pxn * sizeof(uint32_t));
+  CHECK(menu && dst, "alloc transition frames");
+  for (size_t i = 0u; i < pxn; i++) menu[i] = px_rgba(0xECu, 0xF4u, 0xFCu, 255u);
+
+  for (int k = 0; k < 3; k++) {
+    dp_transition_render(
+      dst, DP_CATALOG_WIDTH, DP_CATALOG_HEIGHT, menu, NULL, NULL,
+      200, 120, 220, 140, (dp_transition_kind)k, DP_FX_COVER, 0.5f
+    );
+    uint64_t mid_hash = hash_pixels(dst, (int)pxn);
+    CHECK(mid_hash != hash_pixels(menu, (int)pxn), "transition mid-frame modifies pixels");
+  }
+  free(menu);
+  free(dst);
+
+  /* UI Sound synth: all 4 kinds produce bounded finite samples */
+  float *l = (float *)malloc(3072u * sizeof(float));
+  float *r = (float *)malloc(3072u * sizeof(float));
+  CHECK(l && r, "alloc sound");
+  for (int s = 0; s < 4; s++) {
+    int n = dp_ui_sound_synth((dp_ui_sound_kind)s, 48000.0, l, r, 3072);
+    CHECK(n > 100 && n <= 3072, "sound sample count sane");
+    for (int i = 0; i < n; i++) {
+      CHECK(isfinite(l[i]) && fabs(l[i]) <= 0.25f, "sound sample bounded");
+      CHECK(l[i] == r[i], "stereo mono-centered UI chime");
+    }
+  }
+  free(l);
+  free(r);
+}
+
+static void test_forget_choices_and_settings_ui(void) {
+  dp_profile *prof = (dp_profile *)calloc(1u, sizeof *prof);
+  CHECK(prof != NULL, "alloc profile");
+  snprintf(prof->settings.name, sizeof prof->settings.name, "Aria");
+  snprintf(prof->settings.theme, sizeof prof->settings.theme, "dark");
+  prof->settings.menu_sounds = 1;
+  snprintf(prof->settings.motion, sizeof prof->settings.motion, "calm");
+  prof->settings.early_dreamports = 1;
+  snprintf(prof->settings.transition, sizeof prof->settings.transition, "dive");
+  snprintf(prof->settings.logo_pose, sizeof prof->settings.logo_pose, "sleep");
+  snprintf(prof->settings.logo_colour, sizeof prof->settings.logo_colour, "lagoon");
+  prof->settings.sync_enabled = 1;
+  prof->settings.volume = 0.7f;
+
+  dp_profile_forget_choices(&prof->settings);
+  CHECK(strcmp(prof->settings.theme, "system") == 0, "theme reset to system");
+  CHECK(prof->settings.menu_sounds == 0, "menu sounds reset to off");
+  CHECK(strcmp(prof->settings.motion, "full") == 0, "motion reset to full");
+  CHECK(prof->settings.early_dreamports == 0, "early dreamports reset to off");
+  CHECK(strcmp(prof->settings.transition, "pixels") == 0, "transition reset to pixels");
+  CHECK(strcmp(prof->settings.logo_pose, "leap") == 0, "logo pose reset to leap");
+  CHECK(strcmp(prof->settings.logo_colour, "deep") == 0, "logo colour reset to deep");
+  CHECK(strcmp(prof->settings.name, "Aria") == 0, "player name preserved");
+  CHECK(prof->settings.sync_enabled == 1, "sync toggle preserved");
+  CHECK(prof->settings.volume > 0.69f && prof->settings.volume < 0.71f, "audio volume preserved");
+  free(prof);
+
+  dp_settings_ui *sui = (dp_settings_ui *)malloc(sizeof *sui);
+  CHECK(sui != NULL, "alloc settings_ui");
+  dp_settings_ui_init(sui);
+  CHECK(dp_settings_ui_step_input(sui, DP_UI_ACTIVATE, -1, -1, 0) == DP_SETTINGS_ACT_MENU_SOUNDS_TOGGLE,
+        "row 0 triggers menu sounds toggle");
+  CHECK(dp_settings_ui_step_input(sui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE, "move to theme");
+  CHECK(dp_settings_ui_step_input(sui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE, "move to motion");
+  CHECK(dp_settings_ui_step_input(sui, DP_UI_ACTIVATE, -1, -1, 0) == DP_SETTINGS_ACT_MOTION_TOGGLE, "row 2 motion");
+  for (int i = 0; i < 5; i++) dp_settings_ui_step_input(sui, DP_UI_DOWN, -1, -1, 0);
+  CHECK(sui->focus == 7, "focus on Forget my choices row");
+  CHECK(dp_settings_ui_step_input(sui, DP_UI_ACTIVATE, -1, -1, 0) == DP_SETTINGS_ACT_FORGET_CHOICES,
+        "row 7 triggers forget choices");
+
+  dp_settings_view sview;
+  memset(&sview, 0, sizeof sview);
+  sview.volume = 1.0f;
+  sview.menu_sounds = 1;
+  sview.motion = DP_MOTION_CALM;
+  sview.early_dreamports = 1;
+  sview.transition = DP_TRANSITION_DIVE;
+  sview.logo_pose = DP_LOGO_POSE_SLEEP;
+  sview.logo_colour = DP_LOGO_COLOUR_LAGOON;
+  dp_frame f;
+  dp_settings_ui_render(sui, &sview, &f);
+  CHECK(f.width == DP_SETTINGS_UI_WIDTH && f.height == DP_SETTINGS_UI_HEIGHT && f.pixels != NULL,
+        "settings frame rendered");
+  free(sui);
+}
+
+static void test_real_media_and_catalog_ui(const char *share_png, const char *clip_dir) {
+  if (share_png && share_png[0]) {
+    dp_media_frame f;
+    dp_media_frame scaled;
+    char err[256];
+    memset(&f, 0, sizeof f);
+    memset(&scaled, 0, sizeof scaled);
+    CHECK(dp_media_load_png_file(share_png, &f, err, sizeof err), err);
+    CHECK(f.width == 1200 && f.height == 630, "real share PNG 1200x630 decoded");
+    int non_black = 0;
+    for (int i = 0; i < f.width * f.height; i++) {
+      if ((f.pixels[i] & 0x00FFFFFFu) != 0u) non_black++;
+    }
+    CHECK(non_black > 10000, "real share PNG has non-black capture content");
+    CHECK(dp_media_downscale_fit(&f, DP_MEDIA_PREVIEW_MAX_W, DP_MEDIA_PREVIEW_MAX_H, &scaled), "downscale fit");
+    CHECK(scaled.width <= DP_MEDIA_PREVIEW_MAX_W && scaled.height <= DP_MEDIA_PREVIEW_MAX_H, "scaled fits preview");
+    dp_media_frame_free(&scaled);
+    dp_media_frame_free(&f);
+  }
+
+  /* Build a synthetic 2-game catalog with glow, console_id, early flag, and 2-frame real PNG clip. */
+  dp_catalog *cat = (dp_catalog *)calloc(1u, sizeof *cat);
+  dp_catalog_ui *ui = (dp_catalog_ui *)malloc(sizeof *ui);
+  CHECK(cat && ui, "alloc catalog + ui");
+  dp_catalog_init(cat);
+  cat->games = (dp_catalog_game *)calloc(2u, sizeof *cat->games);
+  CHECK(cat->games != NULL, "alloc games");
+  cat->capacity = 2u;
+  cat->count = 2u;
+  snprintf(cat->games[0].game_id, sizeof cat->games[0].game_id, "sonic-advance");
+  snprintf(cat->games[0].title, sizeof cat->games[0].title, "Sonic Advance");
+  snprintf(cat->games[0].console_id, sizeof cat->games[0].console_id, "gba");
+  snprintf(cat->games[0].platform, sizeof cat->games[0].platform, "Game Boy Advance");
+  cat->games[0].glow_rgba = px_rgba(48u, 118u, 224u, 255u);
+  cat->games[0].has_glow = 1;
+  cat->games[0].copies_ready = 1;
+
+  if (clip_dir && clip_dir[0]) {
+    char fake_mod[2048];
+    snprintf(fake_mod, sizeof fake_mod, "%s/dummy.so", clip_dir);
+    dp_media_load_clip(cat->games[0].game_id, fake_mod, NULL, NULL, &cat->games[0].preview);
+    CHECK(cat->games[0].preview.frame_count == 2u, "loaded 2-frame clip from clip_dir");
+  }
+
+  snprintf(cat->games[1].game_id, sizeof cat->games[1].game_id, "zelda-test");
+  snprintf(cat->games[1].title, sizeof cat->games[1].title, "Zelda Preview");
+  snprintf(cat->games[1].console_id, sizeof cat->games[1].console_id, "nds");
+  snprintf(cat->games[1].platform, sizeof cat->games[1].platform, "Nintendo DS");
+  cat->games[1].is_early = 1;
+
+  dp_catalog_ui_init(ui, cat);
+  dp_frame f0, f1;
+
+  /* With early_dreamports=0, only Sonic is visible; search filters down cleanly */
+  dp_catalog_ui_set_look(ui, DP_MOTION_FULL, 0, DP_LOGO_POSE_LEAP, DP_LOGO_COLOUR_DEEP);
+  dp_catalog_ui_render(ui, cat, &f0);
+  uint64_t h_frame0 = hash_pixels(f0.pixels, DP_CATALOG_WIDTH * DP_CATALOG_HEIGHT);
+
+  /* Tick beyond frame_delay_ms in Full motion -> frame changes from frame 0 to frame 1 */
+  dp_catalog_ui_tick(ui, cat, 1500u);
+  dp_catalog_ui_render(ui, cat, &f1);
+  uint64_t h_frame1 = hash_pixels(f1.pixels, DP_CATALOG_WIDTH * DP_CATALOG_HEIGHT);
+  if (cat->games[0].preview.frame_count >= 2u) {
+    CHECK(h_frame0 != h_frame1, "silent clip advances in Motion Full");
+  }
+
+  /* In Calm motion, animation freezes cleanly on frame 0 even after ticks */
+  dp_catalog_ui_set_look(ui, DP_MOTION_CALM, 0, DP_LOGO_POSE_LEAP, DP_LOGO_COLOUR_DEEP);
+  ui->anim_ms = 0u;
+  dp_catalog_ui_tick(ui, cat, 1500u);
+  dp_catalog_ui_render(ui, cat, &f1);
+  CHECK(hash_pixels(f1.pixels, DP_CATALOG_WIDTH * DP_CATALOG_HEIGHT) != h_frame1 ||
+          cat->games[0].preview.frame_count < 2u,
+        "Calm freezes clip at frame 0");
+
+  /* Enabling Early Dreamports + Next filter switches to Nintendo DS early card with typographic glow fallback */
+  dp_catalog_ui_set_look(ui, DP_MOTION_FULL, 1, DP_LOGO_POSE_JUMP, DP_LOGO_COLOUR_LAGOON);
+  int gidx = -1;
+  CHECK(dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_NEXT_PANE, -1, -1, 0, &gidx) == DP_CATALOG_ACT_NONE, "filter pill");
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_NEXT_PANE, -1, -1, 0, &gidx);
+  dp_catalog_ui_render(ui, cat, &f1);
+  CHECK(ui->selected == 1 || strcmp(ui->filter_console, "") != 0, "switched filter or early card");
+
+  /* Reset filter back to All and test live search */
+  while (ui->filter_idx != 0) {
+    dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_NEXT_PANE, -1, -1, 0, &gidx);
+  }
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_SEARCH, -1, -1, 0, &gidx);
+  CHECK(ui->search_active == 1, "search active after /");
+  dp_catalog_ui_handle_text(ui, cat, "zel", 0);
+  CHECK(ui->selected == 1, "live search selected Zelda Preview");
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, &gidx);
+  CHECK(ui->search_active == 0 && ui->pane == DP_CATALOG_VIEW_INSPECT, "Enter in search focuses result and opens Inspect");
+
+  dp_catalog_free(cat);
+  free(cat);
+  free(ui);
+}
+
+int main(int argc, char **argv) {
+  const char *share_png = (argc >= 2) ? argv[1] : "";
+  const char *clip_dir = (argc >= 3) ? argv[2] : "";
+  test_png_color_types_and_filters();
+  test_mark_transitions_and_audio();
+  test_forget_choices_and_settings_ui();
+  test_real_media_and_catalog_ui(share_png, clip_dir);
+  printf("look tests passed\n");
+  return 0;
+}

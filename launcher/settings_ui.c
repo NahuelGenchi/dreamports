@@ -1,6 +1,7 @@
 /*
  * Interactive pixel-font Settings screen for the Dreamports native launcher
- * (theme, audio, scaling, controls, portable archive, and profile sync).
+ * (site appearance, motion, menu sounds, transitions, logo pose/colour,
+ * sound, scaling, controls, portable archive, profile sync, and Forget my choices).
  * Renders directly to 640x400 RGBA pixels with zero SDL3 dependencies.
  *
  * SPDX-License-Identifier: MIT
@@ -13,22 +14,29 @@
 #include <string.h>
 
 enum {
-  ROW_THEME = 0,
-  ROW_VOLUME = 1,
-  ROW_MUTE = 2,
-  ROW_SCALE = 3,
-  ROW_CONTROLS = 4,
-  ROW_EXPORT = 5,
-  ROW_IMPORT = 6,
-  ROW_SYNC_TOGGLE = 7,
-  ROW_SERVER = 8,
-  ROW_SIGN_IN_BROWSER = 9,
-  ROW_SIGN_IN_CODE = 10,
-  ROW_SYNC_NOW = 11,
-  ROW_SIGN_OUT = 12,
-  ROW_COUNT = 13,
-  ROW_BACK = 13,
-  SETTINGS_FOCUS_COUNT = 14,
+  ROW_MENU_SOUNDS = 0,
+  ROW_THEME = 1,
+  ROW_MOTION = 2,
+  ROW_EARLY = 3,
+  ROW_TRANSITION = 4,
+  ROW_LOGO_POSE = 5,
+  ROW_LOGO_COLOUR = 6,
+  ROW_FORGET = 7,
+  ROW_VOLUME = 8,
+  ROW_MUTE = 9,
+  ROW_SCALE = 10,
+  ROW_CONTROLS = 11,
+  ROW_EXPORT = 12,
+  ROW_IMPORT = 13,
+  ROW_SYNC_TOGGLE = 14,
+  ROW_SERVER = 15,
+  ROW_SIGN_IN_BROWSER = 16,
+  ROW_SIGN_IN_CODE = 17,
+  ROW_SYNC_NOW = 18,
+  ROW_SIGN_OUT = 19,
+  ROW_COUNT = 20,
+  ROW_BACK = 20,
+  SETTINGS_FOCUS_COUNT = 21,
   VISIBLE_ROWS = 7
 };
 
@@ -236,8 +244,11 @@ void dp_settings_ui_render(
   const dp_settings_view *v = view ? view : &def_view;
   ui->flow_active = (v->flow_kind != 0) ? 1 : 0;
 
-  draw_text_clipped(ui->pixels, 20, 14, "Settings", 2, pal->ink, 24);
-  draw_text_clipped(ui->pixels, 20, 34, "Appearance, sound, controls, archive, and profile sync", 1, pal->dim, 78);
+  /* Live La Plata dolphin logo preview beside Settings heading */
+  dp_mark_draw(ui->pixels, DP_SETTINGS_UI_WIDTH, DP_SETTINGS_UI_HEIGHT, 20, 11, 36,
+               v->logo_pose, v->logo_colour, ui->theme_mode, 0);
+  draw_text_clipped(ui->pixels, 64, 14, "Settings", 2, pal->ink, 24);
+  draw_text_clipped(ui->pixels, 64, 34, "What you change here stays in this profile", 1, pal->dim, 68);
 
   int back_foc = (!ui->flow_active && ui->focus == ROW_BACK);
   fill_rect(ui->pixels, 524, 14, 98, 26, pal->chip);
@@ -258,15 +269,43 @@ void dp_settings_ui_render(
     for (int slot = 0; slot < VISIBLE_ROWS; slot++) {
       int row = ui->scroll_top + slot;
       int foc = (ui->focus == row);
-      if (row == ROW_THEME) {
+      if (row == ROW_MENU_SOUNDS) {
         draw_setting_row(ui->pixels, pal, slot, foc,
-                         "Appearance theme", "Matches computer theme when set to System",
+                         "Menu sounds", "Subtle chimes while moving through cards and settings",
+                         v->menu_sounds ? "On" : "Off", v->menu_sounds ? 1 : 0);
+      } else if (row == ROW_THEME) {
+        draw_setting_row(ui->pixels, pal, slot, foc,
+                         "Appearance", "Light, Dark, or follow the computer theme (System)",
                          dp_theme_pref_label(ui->theme_pref), 0);
+      } else if (row == ROW_MOTION) {
+        draw_setting_row(ui->pixels, pal, slot, foc,
+                         "Motion", "Full glides and animates clips; Calm snaps and pauses clips",
+                         dp_motion_label(v->motion), v->motion == DP_MOTION_FULL ? 1 : 0);
+      } else if (row == ROW_EARLY) {
+        draw_setting_row(ui->pixels, pal, slot, foc,
+                         "Early Dreamports", "Show early Dreamports still being finished in the row",
+                         v->early_dreamports ? "Show" : "Hide", v->early_dreamports ? 1 : 0);
+      } else if (row == ROW_TRANSITION) {
+        draw_setting_row(ui->pixels, pal, slot, foc,
+                         "Transition", "How a game opens over the menu and returns to it",
+                         dp_transition_label(v->transition), 0);
+      } else if (row == ROW_LOGO_POSE) {
+        draw_setting_row(ui->pixels, pal, slot, foc,
+                         "Logo", "Pose for the Dreamports mark (Leap, Jump, or Sleep)",
+                         dp_logo_pose_label(v->logo_pose), 0);
+      } else if (row == ROW_LOGO_COLOUR) {
+        draw_setting_row(ui->pixels, pal, slot, foc,
+                         "Logo colour", "Palette for the Dreamports mark (Deep, Soft, or Lagoon)",
+                         dp_logo_colour_label(v->logo_colour), 0);
+      } else if (row == ROW_FORGET) {
+        draw_setting_row(ui->pixels, pal, slot, foc,
+                         "Forget my choices", "Reset look, logo, transition, and motion (keeps saves and trophies)",
+                         "Forget", 0);
       } else if (row == ROW_VOLUME) {
         draw_volume_row(ui->pixels, pal, slot, foc, v->volume);
       } else if (row == ROW_MUTE) {
         draw_setting_row(ui->pixels, pal, slot, foc,
-                         "Mute sound", "Silence game audio without changing volume level",
+                         "Mute sound", "Silence audio without changing volume level",
                          v->muted ? "Muted" : "Audible", v->muted ? 1 : 0);
       } else if (row == ROW_SCALE) {
         draw_setting_row(ui->pixels, pal, slot, foc,
@@ -347,7 +386,14 @@ void dp_settings_ui_render(
 
 static int action_for_row(int row, int delta) {
   switch (row) {
+    case ROW_MENU_SOUNDS: return DP_SETTINGS_ACT_MENU_SOUNDS_TOGGLE;
     case ROW_THEME: return DP_SETTINGS_ACT_THEME;
+    case ROW_MOTION: return DP_SETTINGS_ACT_MOTION_TOGGLE;
+    case ROW_EARLY: return DP_SETTINGS_ACT_EARLY_TOGGLE;
+    case ROW_TRANSITION: return delta < 0 ? DP_SETTINGS_ACT_TRANSITION_PREV : DP_SETTINGS_ACT_TRANSITION_NEXT;
+    case ROW_LOGO_POSE: return delta < 0 ? DP_SETTINGS_ACT_POSE_PREV : DP_SETTINGS_ACT_POSE_NEXT;
+    case ROW_LOGO_COLOUR: return delta < 0 ? DP_SETTINGS_ACT_COLOUR_PREV : DP_SETTINGS_ACT_COLOUR_NEXT;
+    case ROW_FORGET: return DP_SETTINGS_ACT_FORGET_CHOICES;
     case ROW_VOLUME: return delta < 0 ? DP_SETTINGS_ACT_VOLUME_DOWN : DP_SETTINGS_ACT_VOLUME_UP;
     case ROW_MUTE: return DP_SETTINGS_ACT_MUTE_TOGGLE;
     case ROW_SCALE: return DP_SETTINGS_ACT_SCALE_TOGGLE;
@@ -363,6 +409,12 @@ static int action_for_row(int row, int delta) {
     case ROW_BACK: return DP_SETTINGS_ACT_BACK;
     default: return DP_SETTINGS_ACT_NONE;
   }
+}
+
+static int row_accepts_lr(int row) {
+  return row == ROW_MENU_SOUNDS || row == ROW_THEME || row == ROW_MOTION || row == ROW_EARLY ||
+         row == ROW_TRANSITION || row == ROW_LOGO_POSE || row == ROW_LOGO_COLOUR ||
+         row == ROW_VOLUME || row == ROW_MUTE || row == ROW_SCALE || row == ROW_SYNC_TOGGLE;
 }
 
 int dp_settings_ui_step_input(
@@ -424,17 +476,11 @@ int dp_settings_ui_step_input(
     return DP_SETTINGS_ACT_NONE;
   }
   if (ui_keys & DP_UI_LEFT) {
-    if (ui->focus == ROW_VOLUME) return DP_SETTINGS_ACT_VOLUME_DOWN;
-    if (ui->focus == ROW_THEME || ui->focus == ROW_MUTE || ui->focus == ROW_SCALE || ui->focus == ROW_SYNC_TOGGLE) {
-      return action_for_row(ui->focus, -1);
-    }
+    if (row_accepts_lr(ui->focus)) return action_for_row(ui->focus, -1);
     return DP_SETTINGS_ACT_NONE;
   }
   if (ui_keys & DP_UI_RIGHT) {
-    if (ui->focus == ROW_VOLUME) return DP_SETTINGS_ACT_VOLUME_UP;
-    if (ui->focus == ROW_THEME || ui->focus == ROW_MUTE || ui->focus == ROW_SCALE || ui->focus == ROW_SYNC_TOGGLE) {
-      return action_for_row(ui->focus, 1);
-    }
+    if (row_accepts_lr(ui->focus)) return action_for_row(ui->focus, 1);
     return DP_SETTINGS_ACT_NONE;
   }
   if (ui_keys & DP_UI_ACTIVATE) {
