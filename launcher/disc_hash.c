@@ -2431,8 +2431,8 @@ static int hash_chd(FILE *f, const uint8_t head[124], uint64_t file_size, uint64
   out->size_bytes = total_image_bytes;
   out->is_disc = 1;
   snprintf(out->format, sizeof out->format, "chd");
-  if (ntracks > 0) snprintf(out->detail, sizeof out->detail, "CHD v%u, %d track%s", st.version, ntracks, ntracks == 1 ? "" : "s");
-  else snprintf(out->detail, sizeof out->detail, "CHD v%u", st.version);
+  if (ntracks > 0) snprintf(out->detail, sizeof out->detail, "CHD v%u, %d track%s", (unsigned)st.version, ntracks, ntracks == 1 ? "" : "s");
+  else snprintf(out->detail, sizeof out->detail, "CHD v%u", (unsigned)st.version);
   return 1;
 }
 

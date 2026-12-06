@@ -476,7 +476,7 @@ function emitTargetScript({ target, plan, workDir, artifactOut, inContainer }) {
     );
     cc = 'arm-none-eabi-gcc';
     cflags = '-std=gnu11 -O2 -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft -mword-relocations -ffunction-sections -fdata-sections -D_3DS -D__3DS__ -fwrapv -ffp-contract=off -Wall -Wextra -Wno-unused-parameter -I "$DEVKITPRO/libctru/include"';
-    lflags = '-specs=3dsx.specs -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft -L "$DEVKITPRO/libctru/lib" -lctru -lm';
+    lflags = '-specs=3dsx.specs -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft -Wl,--gc-sections -L "$DEVKITPRO/libctru/lib" -lctru -lm';
   }
 
   const allSources = [
@@ -515,7 +515,11 @@ function emitTargetScript({ target, plan, workDir, artifactOut, inContainer }) {
     writeFileSync(icon, makeHandheldIconPng(48, 48));
     lines.push(
       `smdhtool --create ${shQuote(plan.meta.title)} ${shQuote('Dreamports GBA Dreamport')} ${shQuote('Dreamports')} ${shQuote(toContainer(icon))} ${shQuote(toContainer(smdh))}`,
-      `3dsxtool ${shQuote(toContainer(elf))} ${shQuote(toContainer(artifactOut))} --smdh=${shQuote(toContainer(smdh))}`
+      `if ! 3dsxtool ${shQuote(toContainer(elf))} ${shQuote(toContainer(artifactOut))} --smdh=${shQuote(toContainer(smdh))}; then`,
+      `  arm-none-eabi-readelf -lW ${shQuote(toContainer(elf))} >&2 || true`,
+      `  arm-none-eabi-readelf -SW ${shQuote(toContainer(elf))} >&2 || true`,
+      `  exit 1`,
+      `fi`
     );
   }
 
