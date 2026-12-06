@@ -17,24 +17,10 @@ enum {
   ITEM_TOGGLE_EXTRA = 3,
   ITEM_TOGGLE_REMEMBER = 4,
   ITEM_FORGET = 5,
-  ITEM_PLAY = 6
+  ITEM_CONTROLS = 6,
+  ITEM_PLAY = 7,
+  ITEM_THEME = 8
 };
-
-/* Dreamports RGBA8888 (R in lowest byte -> little-endian ABGR uint32) palette */
-#define RGBA(r, g, b) (0xFF000000u | ((uint32_t)(b) << 16) | ((uint32_t)(g) << 8) | (uint32_t)(r))
-
-static const uint32_t COL_BG = RGBA(7, 16, 46);
-static const uint32_t COL_CARD = RGBA(14, 27, 68);
-static const uint32_t COL_CARD_DIM = RGBA(11, 21, 52);
-static const uint32_t COL_BORDER = RGBA(42, 66, 128);
-static const uint32_t COL_FOCUS = RGBA(92, 200, 255);
-static const uint32_t COL_TEXT = RGBA(242, 246, 255);
-static const uint32_t COL_MUTED = RGBA(154, 174, 220);
-static const uint32_t COL_OK = RGBA(36, 199, 122);
-static const uint32_t COL_REQ = RGBA(255, 130, 88);
-static const uint32_t COL_ERR = RGBA(255, 110, 110);
-static const uint32_t COL_BTN = RGBA(28, 52, 118);
-static const uint32_t COL_PLAY = RGBA(29, 158, 102);
 
 /* Standard public-domain 5x7 column-encoded bitmap font for printable ASCII (32..126). */
 static const uint8_t FONT5X7[95][5] = {
@@ -136,11 +122,13 @@ static void build_layout(dp_setup_ui *ui, const dp_copies_state *copies) {
     }
   }
 
-  add_item(ui, 24, 344, 210, 22, ITEM_TOGGLE_REMEMBER, 0);
+  add_item(ui, 24, 344, 178, 22, ITEM_TOGGLE_REMEMBER, 0);
   if (dp_copies_any_saved(copies)) {
-    add_item(ui, 246, 344, 190, 22, ITEM_FORGET, 0);
+    add_item(ui, 210, 344, 148, 22, ITEM_FORGET, 0);
   }
-  add_item(ui, 504, 342, 112, 26, ITEM_PLAY, 0);
+  add_item(ui, 366, 343, 104, 24, ITEM_CONTROLS, 0);
+  add_item(ui, 480, 342, 136, 26, ITEM_PLAY, 0);
+  add_item(ui, 462, 14, 160, 26, ITEM_THEME, 0);
 
   if (ui->focus >= ui->item_count) ui->focus = ui->item_count > 0 ? ui->item_count - 1 : 0;
   if (ui->focus < 0) ui->focus = 0;
@@ -149,6 +137,8 @@ static void build_layout(dp_setup_ui *ui, const dp_copies_state *copies) {
 void dp_setup_ui_init(dp_setup_ui *ui, const dp_copies_state *copies) {
   if (!ui) return;
   memset(ui, 0, sizeof *ui);
+  ui->theme_pref = DP_THEME_SYSTEM;
+  ui->theme_mode = DP_THEME_MODE_LIGHT;
   build_layout(ui, copies);
   if (copies && dp_copies_ready(copies)) {
     for (int i = 0; i < ui->item_count; i++) {
@@ -160,6 +150,12 @@ void dp_setup_ui_init(dp_setup_ui *ui, const dp_copies_state *copies) {
   }
 }
 
+void dp_setup_ui_set_theme(dp_setup_ui *ui, dp_theme_pref pref, dp_theme_mode mode) {
+  if (!ui) return;
+  ui->theme_pref = pref;
+  ui->theme_mode = mode;
+}
+
 void dp_setup_ui_set_note(dp_setup_ui *ui, const char *note, int is_error) {
   if (!ui) return;
   snprintf(ui->note, sizeof ui->note, "%s", note ? note : "");
@@ -169,16 +165,17 @@ void dp_setup_ui_set_note(dp_setup_ui *ui, const char *note, int is_error) {
 void dp_setup_ui_render(dp_setup_ui *ui, const dp_copies_state *copies, int drag_hover, dp_frame *out_frame) {
   if (!ui) return;
   build_layout(ui, copies);
-  fill_rect(ui->pixels, 0, 0, DP_SETUP_WIDTH, DP_SETUP_HEIGHT, COL_BG);
+  const dp_theme_palette *pal = dp_theme_palette_for(ui->theme_mode);
+  fill_rect(ui->pixels, 0, 0, DP_SETUP_WIDTH, DP_SETUP_HEIGHT, pal->page);
 
   const dp_module_info *info = copies ? copies->info : NULL;
   const char *title = (info && info->title && info->title[0]) ? info->title : "Dreamports Launcher";
   const char *con = (info && info->console_name && info->console_name[0]) ? info->console_name : "Console";
 
-  draw_text_clipped(ui->pixels, 24, 16, title, 2, COL_TEXT, 42);
+  draw_text_clipped(ui->pixels, 24, 16, title, 2, pal->ink, 35);
   char sub[128];
   snprintf(sub, sizeof sub, "%s  |  Drop copy files or pick below", con);
-  draw_text_clipped(ui->pixels, 24, 36, sub, 1, COL_MUTED, 96);
+  draw_text_clipped(ui->pixels, 24, 36, sub, 1, pal->dim, 72);
 
   int item_cursor = 0;
   int y = 58;
@@ -186,13 +183,13 @@ void dp_setup_ui_render(dp_setup_ui *ui, const dp_copies_state *copies, int drag
 
   for (uint32_t i = 0; i < shown_slots; i++) {
     const dp_copy_slot_state *s = &copies->slots[i];
-    fill_rect(ui->pixels, 24, y, 592, 50, s->ready ? COL_CARD : COL_CARD_DIM);
-    stroke_rect(ui->pixels, 24, y, 592, 50, 1, s->ready ? COL_OK : COL_BORDER);
+    fill_rect(ui->pixels, 24, y, 592, 50, s->ready ? pal->card : pal->card_dim);
+    stroke_rect(ui->pixels, 24, y, 592, 50, 1, s->ready ? pal->ok : pal->line);
 
     const char *badge = s->ready ? "[OK]" : (s->required ? "[REQ]" : "[OPT]");
-    uint32_t bcol = s->ready ? COL_OK : (s->required ? COL_REQ : COL_MUTED);
+    uint32_t bcol = s->ready ? pal->ok : (s->required ? pal->warn : pal->dim);
     draw_text_clipped(ui->pixels, 34, y + 10, badge, 1, bcol, 8);
-    draw_text_clipped(ui->pixels, 76, y + 10, s->label, 1, COL_TEXT, 54);
+    draw_text_clipped(ui->pixels, 76, y + 10, s->label, 1, pal->ink, 54);
 
     char detail[256];
     if (s->ready) {
@@ -206,32 +203,32 @@ void dp_setup_ui_render(dp_setup_ui *ui, const dp_copies_state *copies, int drag
     } else {
       snprintf(detail, sizeof detail, "%s", s->required ? "Required - click Add or drop file" : "Optional");
     }
-    draw_text_clipped(ui->pixels, 34, y + 26, detail, 1, s->status_is_error ? COL_ERR : COL_MUTED, 62);
+    draw_text_clipped(ui->pixels, 34, y + 26, detail, 1, s->status_is_error ? pal->err : pal->dim, 62);
 
     if (s->ready) {
       const dp_setup_rect *r1 = &ui->items[item_cursor];
       int foc1 = (ui->focus == item_cursor++);
-      fill_rect(ui->pixels, r1->x, r1->y, r1->w, r1->h, COL_BTN);
-      stroke_rect(ui->pixels, r1->x, r1->y, r1->w, r1->h, foc1 ? 2 : 1, foc1 ? COL_FOCUS : COL_BORDER);
-      draw_text_clipped(ui->pixels, r1->x + 14, r1->y + 7, "Change", 1, COL_TEXT, 10);
+      fill_rect(ui->pixels, r1->x, r1->y, r1->w, r1->h, pal->chip);
+      stroke_rect(ui->pixels, r1->x, r1->y, r1->w, r1->h, foc1 ? 2 : 1, foc1 ? pal->focus : pal->line);
+      draw_text_clipped(ui->pixels, r1->x + 14, r1->y + 7, "Change", 1, pal->on_chip, 10);
 
       const dp_setup_rect *r2 = &ui->items[item_cursor];
       int foc2 = (ui->focus == item_cursor++);
-      fill_rect(ui->pixels, r2->x, r2->y, r2->w, r2->h, COL_BTN);
-      stroke_rect(ui->pixels, r2->x, r2->y, r2->w, r2->h, foc2 ? 2 : 1, foc2 ? COL_FOCUS : COL_BORDER);
-      draw_text_clipped(ui->pixels, r2->x + 14, r2->y + 7, "Remove", 1, COL_TEXT, 10);
+      fill_rect(ui->pixels, r2->x, r2->y, r2->w, r2->h, pal->chip);
+      stroke_rect(ui->pixels, r2->x, r2->y, r2->w, r2->h, foc2 ? 2 : 1, foc2 ? pal->focus : pal->line);
+      draw_text_clipped(ui->pixels, r2->x + 14, r2->y + 7, "Remove", 1, pal->on_chip, 10);
     } else {
       const dp_setup_rect *r1 = &ui->items[item_cursor];
       int foc1 = (ui->focus == item_cursor++);
-      fill_rect(ui->pixels, r1->x, r1->y, r1->w, r1->h, COL_BTN);
-      stroke_rect(ui->pixels, r1->x, r1->y, r1->w, r1->h, foc1 ? 2 : 1, foc1 ? COL_FOCUS : COL_BORDER);
-      draw_text_clipped(ui->pixels, r1->x + 34, r1->y + 7, "Add", 1, COL_TEXT, 8);
+      fill_rect(ui->pixels, r1->x, r1->y, r1->w, r1->h, pal->chip);
+      stroke_rect(ui->pixels, r1->x, r1->y, r1->w, r1->h, foc1 ? 2 : 1, foc1 ? pal->focus : pal->line);
+      draw_text_clipped(ui->pixels, r1->x + 34, r1->y + 7, "Add", 1, pal->on_chip, 8);
     }
     y += 58;
   }
 
   if (copies && copies->extra_count > 0u) {
-    draw_text_clipped(ui->pixels, 24, y + 4, "Extras", 1, COL_MUTED, 20);
+    draw_text_clipped(ui->pixels, 24, y + 4, "Extras", 1, pal->dim, 20);
     y += 18;
     uint32_t shown_extras = copies->extra_count > 4u ? 4u : copies->extra_count;
     for (uint32_t i = 0; i < shown_extras; i++) {
@@ -249,45 +246,57 @@ void dp_setup_ui_render(dp_setup_ui *ui, const dp_copies_state *copies, int drag
       } else {
         snprintf(eline, sizeof eline, "%s", ex->name ? ex->name : ex->id);
       }
-      draw_text_clipped(ui->pixels, 32, y + 9, eline, 1, avail ? COL_TEXT : COL_MUTED, 74);
+      draw_text_clipped(ui->pixels, 32, y + 9, eline, 1, avail ? pal->ink : pal->dim, 74);
 
-      fill_rect(ui->pixels, r->x, r->y, r->w, r->h, avail ? (on ? COL_PLAY : COL_BTN) : COL_CARD_DIM);
-      stroke_rect(ui->pixels, r->x, r->y, r->w, r->h, foc ? 2 : 1, foc ? COL_FOCUS : COL_BORDER);
-      draw_text_clipped(ui->pixels, r->x + (avail ? 34 : 20), r->y + 6, avail ? (on ? "ON" : "OFF") : "LOCKED", 1, avail ? COL_TEXT : COL_MUTED, 10);
+      uint32_t sw_bg = avail ? (on ? pal->act : pal->chip) : pal->card_dim;
+      uint32_t sw_fg = avail ? (on ? pal->on_act : pal->on_chip) : pal->dim;
+      fill_rect(ui->pixels, r->x, r->y, r->w, r->h, sw_bg);
+      stroke_rect(ui->pixels, r->x, r->y, r->w, r->h, foc ? 2 : 1, foc ? pal->focus : pal->line);
+      draw_text_clipped(ui->pixels, r->x + (avail ? 34 : 20), r->y + 6, avail ? (on ? "ON" : "OFF") : "LOCKED", 1, sw_fg, 10);
       y += 24;
     }
   }
 
   if (ui->note[0]) {
-    draw_text_clipped(ui->pixels, 24, 324, ui->note, 1, ui->note_is_error ? COL_ERR : COL_MUTED, 98);
+    draw_text_clipped(ui->pixels, 24, 324, ui->note, 1, ui->note_is_error ? pal->err : pal->dim, 98);
   }
 
   while (item_cursor < ui->item_count) {
     const dp_setup_rect *r = &ui->items[item_cursor];
     int foc = (ui->focus == item_cursor++);
     if (r->kind == ITEM_TOGGLE_REMEMBER) {
-      fill_rect(ui->pixels, r->x, r->y, r->w, r->h, COL_CARD);
-      stroke_rect(ui->pixels, r->x, r->y, r->w, r->h, foc ? 2 : 1, foc ? COL_FOCUS : COL_BORDER);
+      fill_rect(ui->pixels, r->x, r->y, r->w, r->h, pal->card);
+      stroke_rect(ui->pixels, r->x, r->y, r->w, r->h, foc ? 2 : 1, foc ? pal->focus : pal->line);
       char rlbl[48];
-      snprintf(rlbl, sizeof rlbl, "[%c] Remember on device", (copies && copies->remember) ? 'x' : ' ');
-      draw_text_clipped(ui->pixels, r->x + 10, r->y + 7, rlbl, 1, COL_TEXT, 32);
+      snprintf(rlbl, sizeof rlbl, "[%c] Remember", (copies && copies->remember) ? 'x' : ' ');
+      draw_text_clipped(ui->pixels, r->x + 10, r->y + 7, rlbl, 1, pal->ink, 24);
     } else if (r->kind == ITEM_FORGET) {
-      fill_rect(ui->pixels, r->x, r->y, r->w, r->h, COL_BTN);
-      stroke_rect(ui->pixels, r->x, r->y, r->w, r->h, foc ? 2 : 1, foc ? COL_FOCUS : COL_BORDER);
-      draw_text_clipped(ui->pixels, r->x + 12, r->y + 7, "Forget saved copies", 1, COL_TEXT, 28);
+      fill_rect(ui->pixels, r->x, r->y, r->w, r->h, pal->chip);
+      stroke_rect(ui->pixels, r->x, r->y, r->w, r->h, foc ? 2 : 1, foc ? pal->focus : pal->line);
+      draw_text_clipped(ui->pixels, r->x + 12, r->y + 7, "Forget saved", 1, pal->on_chip, 20);
+    } else if (r->kind == ITEM_CONTROLS) {
+      fill_rect(ui->pixels, r->x, r->y, r->w, r->h, pal->chip);
+      stroke_rect(ui->pixels, r->x, r->y, r->w, r->h, foc ? 2 : 1, foc ? pal->focus : pal->line);
+      draw_text_clipped(ui->pixels, r->x + 22, r->y + 8, "Controls", 1, pal->on_chip, 14);
     } else if (r->kind == ITEM_PLAY) {
       int can_play = copies && dp_copies_ready(copies);
-      fill_rect(ui->pixels, r->x, r->y, r->w, r->h, can_play ? COL_PLAY : COL_CARD_DIM);
-      stroke_rect(ui->pixels, r->x, r->y, r->w, r->h, foc ? 2 : 1, foc ? COL_FOCUS : (can_play ? COL_OK : COL_BORDER));
-      draw_text_clipped(ui->pixels, r->x + 36, r->y + 9, "Play", 1, can_play ? COL_TEXT : COL_MUTED, 10);
+      fill_rect(ui->pixels, r->x, r->y, r->w, r->h, can_play ? pal->act : pal->card_dim);
+      stroke_rect(ui->pixels, r->x, r->y, r->w, r->h, foc ? 2 : 1, foc ? pal->focus : (can_play ? pal->ok : pal->line));
+      draw_text_clipped(ui->pixels, r->x + 48, r->y + 9, "Play", 1, can_play ? pal->on_act : pal->dim, 10);
+    } else if (r->kind == ITEM_THEME) {
+      char tlbl[32];
+      snprintf(tlbl, sizeof tlbl, "Theme: %s", dp_theme_pref_label(ui->theme_pref));
+      fill_rect(ui->pixels, r->x, r->y, r->w, r->h, pal->chip);
+      stroke_rect(ui->pixels, r->x, r->y, r->w, r->h, foc ? 2 : 1, foc ? pal->focus : pal->line);
+      draw_text_clipped(ui->pixels, r->x + 14, r->y + 9, tlbl, 1, pal->on_chip, 22);
     }
   }
 
   if (drag_hover) {
-    stroke_rect(ui->pixels, 8, 8, DP_SETUP_WIDTH - 16, DP_SETUP_HEIGHT - 16, 3, COL_FOCUS);
-    fill_rect(ui->pixels, 180, 176, 280, 48, COL_BG);
-    stroke_rect(ui->pixels, 180, 176, 280, 48, 2, COL_FOCUS);
-    draw_text_clipped(ui->pixels, 206, 194, "Drop files to attach copies", 1, COL_TEXT, 36);
+    stroke_rect(ui->pixels, 8, 8, DP_SETUP_WIDTH - 16, DP_SETUP_HEIGHT - 16, 3, pal->focus);
+    fill_rect(ui->pixels, 180, 176, 280, 48, pal->page);
+    stroke_rect(ui->pixels, 180, 176, 280, 48, 2, pal->focus);
+    draw_text_clipped(ui->pixels, 206, 194, "Drop files to attach copies", 1, pal->ink, 36);
   }
 
   if (out_frame) {
@@ -329,6 +338,7 @@ int dp_setup_ui_step_input(
   }
 
   if (ui_keys & DP_UI_BACK) return DP_SETUP_ACT_QUIT;
+  if (ui_keys & DP_UI_THEME) return DP_SETUP_ACT_THEME;
 
   if (ui_keys & DP_UI_PLAY) {
     if (dp_copies_ready(copies)) return DP_SETUP_ACT_PLAY;
@@ -402,6 +412,12 @@ int dp_setup_ui_step_input(
       dp_setup_ui_set_note(ui, err, 1);
     }
     return DP_SETUP_ACT_NONE;
+  }
+  if (sel->kind == ITEM_CONTROLS) {
+    return DP_SETUP_ACT_CONTROLS;
+  }
+  if (sel->kind == ITEM_THEME) {
+    return DP_SETUP_ACT_THEME;
   }
   if (sel->kind == ITEM_PLAY) {
     if (dp_copies_ready(copies)) return DP_SETUP_ACT_PLAY;

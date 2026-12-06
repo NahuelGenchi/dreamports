@@ -1,0 +1,697 @@
+/*
+ * Remappable per-console keyboard and controller bindings and atomic TSV
+ * persistence for the Dreamports native launcher. Zero SDL3 headers; MIT licensed.
+ *
+ * SPDX-License-Identifier: MIT
+ */
+
+#if defined(__APPLE__)
+#define _DARWIN_C_SOURCE 1
+#elif !defined(_WIN32)
+#define _POSIX_C_SOURCE 200809L
+#define _FILE_OFFSET_BITS 64
+#endif
+
+#include "controls.h"
+
+#include <ctype.h>
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <io.h>
+#include <windows.h>
+#else
+#include <unistd.h>
+#endif
+
+typedef struct key_meta {
+  dp_key_code code;
+  const char *id;
+  const char *label;
+} key_meta;
+
+static const key_meta KEY_TABLE[DP_KEY_COUNT] = {
+  { DP_KEY_NONE, "NONE", "None" },
+  { DP_KEY_A, "A", "A" }, { DP_KEY_B, "B", "B" }, { DP_KEY_C, "C", "C" }, { DP_KEY_D, "D", "D" },
+  { DP_KEY_E, "E", "E" }, { DP_KEY_F, "F", "F" }, { DP_KEY_G, "G", "G" }, { DP_KEY_H, "H", "H" },
+  { DP_KEY_I, "I", "I" }, { DP_KEY_J, "J", "J" }, { DP_KEY_K, "K", "K" }, { DP_KEY_L, "L", "L" },
+  { DP_KEY_M, "M", "M" }, { DP_KEY_N, "N", "N" }, { DP_KEY_O, "O", "O" }, { DP_KEY_P, "P", "P" },
+  { DP_KEY_Q, "Q", "Q" }, { DP_KEY_R, "R", "R" }, { DP_KEY_S, "S", "S" }, { DP_KEY_T, "T", "T" },
+  { DP_KEY_U, "U", "U" }, { DP_KEY_V, "V", "V" }, { DP_KEY_W, "W", "W" }, { DP_KEY_X, "X", "X" },
+  { DP_KEY_Y, "Y", "Y" }, { DP_KEY_Z, "Z", "Z" },
+  { DP_KEY_0, "0", "0" }, { DP_KEY_1, "1", "1" }, { DP_KEY_2, "2", "2" }, { DP_KEY_3, "3", "3" },
+  { DP_KEY_4, "4", "4" }, { DP_KEY_5, "5", "5" }, { DP_KEY_6, "6", "6" }, { DP_KEY_7, "7", "7" },
+  { DP_KEY_8, "8", "8" }, { DP_KEY_9, "9", "9" },
+  { DP_KEY_UP, "UP", "Arrow Up" }, { DP_KEY_DOWN, "DOWN", "Arrow Down" },
+  { DP_KEY_LEFT, "LEFT", "Arrow Left" }, { DP_KEY_RIGHT, "RIGHT", "Arrow Right" },
+  { DP_KEY_ENTER, "ENTER", "Enter" }, { DP_KEY_BACKSPACE, "BACKSPACE", "Backspace" },
+  { DP_KEY_SPACE, "SPACE", "Space" }, { DP_KEY_TAB, "TAB", "Tab" }, { DP_KEY_ESCAPE, "ESCAPE", "Esc" },
+  { DP_KEY_LSHIFT, "LSHIFT", "Left Shift" }, { DP_KEY_RSHIFT, "RSHIFT", "Right Shift" },
+  { DP_KEY_LCTRL, "LCTRL", "Left Ctrl" }, { DP_KEY_RCTRL, "RCTRL", "Right Ctrl" },
+  { DP_KEY_LALT, "LALT", "Left Alt" }, { DP_KEY_RALT, "RALT", "Right Alt" },
+  { DP_KEY_MINUS, "MINUS", "-" }, { DP_KEY_EQUALS, "EQUALS", "=" },
+  { DP_KEY_LBRACKET, "LBRACKET", "[" }, { DP_KEY_RBRACKET, "RBRACKET", "]" },
+  { DP_KEY_SEMICOLON, "SEMICOLON", ";" }, { DP_KEY_APOSTROPHE, "APOSTROPHE", "'" },
+  { DP_KEY_COMMA, "COMMA", "," }, { DP_KEY_PERIOD, "PERIOD", "." },
+  { DP_KEY_SLASH, "SLASH", "/" }, { DP_KEY_BACKSLASH, "BACKSLASH", "\\" },
+  { DP_KEY_GRAVE, "GRAVE", "`" },
+  { DP_KEY_F1, "F1", "F1" }, { DP_KEY_F2, "F2", "F2" }, { DP_KEY_F3, "F3", "F3" },
+  { DP_KEY_F4, "F4", "F4" }, { DP_KEY_F5, "F5", "F5" }, { DP_KEY_F6, "F6", "F6" },
+  { DP_KEY_F7, "F7", "F7" }, { DP_KEY_F8, "F8", "F8" }, { DP_KEY_F9, "F9", "F9" },
+  { DP_KEY_F10, "F10", "F10" }, { DP_KEY_F11, "F11", "F11" }, { DP_KEY_F12, "F12", "F12" },
+  { DP_KEY_KP_0, "KP_0", "Num 0" }, { DP_KEY_KP_1, "KP_1", "Num 1" }, { DP_KEY_KP_2, "KP_2", "Num 2" },
+  { DP_KEY_KP_3, "KP_3", "Num 3" }, { DP_KEY_KP_4, "KP_4", "Num 4" }, { DP_KEY_KP_5, "KP_5", "Num 5" },
+  { DP_KEY_KP_6, "KP_6", "Num 6" }, { DP_KEY_KP_7, "KP_7", "Num 7" }, { DP_KEY_KP_8, "KP_8", "Num 8" },
+  { DP_KEY_KP_9, "KP_9", "Num 9" }, { DP_KEY_KP_ENTER, "KP_ENTER", "Num Enter" }
+};
+
+typedef struct pad_meta {
+  dp_pad_code code;
+  const char *id;
+  const char *label;
+} pad_meta;
+
+static const pad_meta PAD_TABLE[DP_PAD_COUNT] = {
+  { DP_PAD_NONE, "NONE", "None" },
+  { DP_PAD_A, "A", "A" }, { DP_PAD_B, "B", "B" }, { DP_PAD_X, "X", "X" }, { DP_PAD_Y, "Y", "Y" },
+  { DP_PAD_LB, "LB", "LB" }, { DP_PAD_RB, "RB", "RB" }, { DP_PAD_LT, "LT", "LT" }, { DP_PAD_RT, "RT", "RT" },
+  { DP_PAD_BACK, "BACK", "View" }, { DP_PAD_START, "START", "Menu" },
+  { DP_PAD_LS, "LS", "LS" }, { DP_PAD_RS, "RS", "RS" },
+  { DP_PAD_DPAD_UP, "DPAD_UP", "D-Pad Up" }, { DP_PAD_DPAD_DOWN, "DPAD_DOWN", "D-Pad Down" },
+  { DP_PAD_DPAD_LEFT, "DPAD_LEFT", "D-Pad Left" }, { DP_PAD_DPAD_RIGHT, "DPAD_RIGHT", "D-Pad Right" },
+  { DP_PAD_LSTICK_UP, "LSTICK_UP", "Left Stick Up" }, { DP_PAD_LSTICK_DOWN, "LSTICK_DOWN", "Left Stick Down" },
+  { DP_PAD_LSTICK_LEFT, "LSTICK_LEFT", "Left Stick Left" }, { DP_PAD_LSTICK_RIGHT, "LSTICK_RIGHT", "Left Stick Right" },
+  { DP_PAD_RSTICK_UP, "RSTICK_UP", "Right Stick Up" }, { DP_PAD_RSTICK_DOWN, "RSTICK_DOWN", "Right Stick Down" },
+  { DP_PAD_RSTICK_LEFT, "RSTICK_LEFT", "Right Stick Left" }, { DP_PAD_RSTICK_RIGHT, "RSTICK_RIGHT", "Right Stick Right" }
+};
+
+static int ci_eq(const char *a, const char *b) {
+  const unsigned char *pa = (const unsigned char *)(a ? a : "");
+  const unsigned char *pb = (const unsigned char *)(b ? b : "");
+  while (*pa && *pb) {
+    if (tolower(*pa) != tolower(*pb)) return 0;
+    pa++;
+    pb++;
+  }
+  return *pa == *pb;
+}
+
+const char *dp_key_id(dp_key_code key) {
+  if (key < 0 || key >= DP_KEY_COUNT) return "NONE";
+  return KEY_TABLE[key].id;
+}
+
+const char *dp_key_label(dp_key_code key) {
+  if (key < 0 || key >= DP_KEY_COUNT) return "None";
+  return KEY_TABLE[key].label;
+}
+
+dp_key_code dp_key_from_id(const char *id) {
+  if (!id || !id[0]) return DP_KEY_NONE;
+  if (ci_eq(id, "ArrowUp")) return DP_KEY_UP;
+  if (ci_eq(id, "ArrowDown")) return DP_KEY_DOWN;
+  if (ci_eq(id, "ArrowLeft")) return DP_KEY_LEFT;
+  if (ci_eq(id, "ArrowRight")) return DP_KEY_RIGHT;
+  if (ci_eq(id, "Return")) return DP_KEY_ENTER;
+  if (ci_eq(id, "Esc")) return DP_KEY_ESCAPE;
+  for (int i = 0; i < DP_KEY_COUNT; i++) {
+    if (ci_eq(id, KEY_TABLE[i].id)) return KEY_TABLE[i].code;
+  }
+  return DP_KEY_NONE;
+}
+
+const char *dp_pad_id(dp_pad_code pad) {
+  if (pad < 0 || pad >= DP_PAD_COUNT) return "NONE";
+  return PAD_TABLE[pad].id;
+}
+
+const char *dp_pad_label(dp_pad_code pad) {
+  if (pad < 0 || pad >= DP_PAD_COUNT) return "None";
+  return PAD_TABLE[pad].label;
+}
+
+dp_pad_code dp_pad_from_id(const char *id) {
+  if (!id || !id[0]) return DP_PAD_NONE;
+  for (int i = 0; i < DP_PAD_COUNT; i++) {
+    if (ci_eq(id, PAD_TABLE[i].id)) return PAD_TABLE[i].code;
+  }
+  return DP_PAD_NONE;
+}
+
+void dp_button_label(const char *button_name, char *out, size_t out_size) {
+  if (!out || out_size == 0u) return;
+  out[0] = '\0';
+  if (!button_name || !button_name[0]) return;
+
+  if (strcmp(button_name, "A") == 0 || strcmp(button_name, "B") == 0 ||
+      strcmp(button_name, "C") == 0 || strcmp(button_name, "X") == 0 ||
+      strcmp(button_name, "Y") == 0 || strcmp(button_name, "Z") == 0 ||
+      strcmp(button_name, "L") == 0 || strcmp(button_name, "R") == 0 ||
+      strcmp(button_name, "L1") == 0 || strcmp(button_name, "R1") == 0 ||
+      strcmp(button_name, "L2") == 0 || strcmp(button_name, "R2") == 0 ||
+      strcmp(button_name, "L3") == 0 || strcmp(button_name, "R3") == 0) {
+    snprintf(out, out_size, "%s", button_name);
+    return;
+  }
+  if (strcmp(button_name, "C_UP") == 0) { snprintf(out, out_size, "C-Up"); return; }
+  if (strcmp(button_name, "C_DOWN") == 0) { snprintf(out, out_size, "C-Down"); return; }
+  if (strcmp(button_name, "C_LEFT") == 0) { snprintf(out, out_size, "C-Left"); return; }
+  if (strcmp(button_name, "C_RIGHT") == 0) { snprintf(out, out_size, "C-Right"); return; }
+  if (strcmp(button_name, "L_ANALOG") == 0) { snprintf(out, out_size, "L Analog"); return; }
+  if (strcmp(button_name, "R_ANALOG") == 0) { snprintf(out, out_size, "R Analog"); return; }
+
+  size_t pos = 0u;
+  int cap_next = 1;
+  for (const unsigned char *p = (const unsigned char *)button_name; *p && pos + 1u < out_size; p++) {
+    if (*p == '_') {
+      out[pos++] = ' ';
+      cap_next = 1;
+    } else if (cap_next) {
+      out[pos++] = (char)toupper(*p);
+      cap_next = 0;
+    } else {
+      out[pos++] = (char)tolower(*p);
+    }
+  }
+  out[pos] = '\0';
+}
+
+/* Console button tables matching kit/consoles.js verbatim. */
+static const char *const BTNS_GBA[] = { "A", "B", "L", "R", "SELECT", "START", "UP", "DOWN", "LEFT", "RIGHT" };
+static const char *const BTNS_NES[] = { "A", "B", "SELECT", "START", "UP", "DOWN", "LEFT", "RIGHT" };
+static const char *const BTNS_SNES[] = { "A", "B", "X", "Y", "L", "R", "SELECT", "START", "UP", "DOWN", "LEFT", "RIGHT" };
+static const char *const BTNS_GB[] = { "A", "B", "SELECT", "START", "UP", "DOWN", "LEFT", "RIGHT" };
+static const char *const BTNS_MD[] = { "A", "B", "C", "X", "Y", "Z", "MODE", "START", "UP", "DOWN", "LEFT", "RIGHT" };
+static const char *const BTNS_N64[] = { "A", "B", "Z", "L", "R", "START", "C_UP", "C_DOWN", "C_LEFT", "C_RIGHT", "UP", "DOWN", "LEFT", "RIGHT", "STICK_LEFT", "STICK_RIGHT", "STICK_UP", "STICK_DOWN" };
+static const char *const BTNS_PS1[] = { "CROSS", "CIRCLE", "SQUARE", "TRIANGLE", "L1", "R1", "L2", "R2", "L3", "R3", "SELECT", "START", "UP", "DOWN", "LEFT", "RIGHT", "STICK_LEFT", "STICK_RIGHT", "STICK_UP", "STICK_DOWN" };
+static const char *const BTNS_GC[] = { "A", "B", "X", "Y", "Z", "L", "R", "L_ANALOG", "R_ANALOG", "START", "UP", "DOWN", "LEFT", "RIGHT", "STICK_LEFT", "STICK_RIGHT", "STICK_UP", "STICK_DOWN", "C_UP", "C_DOWN", "C_LEFT", "C_RIGHT" };
+static const char *const BTNS_NDS[] = { "A", "B", "X", "Y", "L", "R", "SELECT", "START", "UP", "DOWN", "LEFT", "RIGHT" };
+static const char *const BTNS_PSP[] = { "CROSS", "CIRCLE", "SQUARE", "TRIANGLE", "L", "R", "SELECT", "START", "UP", "DOWN", "LEFT", "RIGHT", "STICK_LEFT", "STICK_RIGHT", "STICK_UP", "STICK_DOWN" };
+static const char *const BTNS_MU[] = { "A", "B", "START", "UP", "DOWN", "LEFT", "RIGHT" };
+
+typedef struct console_desc {
+  const char *id;
+  const char *name;
+  const char *const *buttons;
+  uint32_t count;
+} console_desc;
+
+static const console_desc CONSOLE_DEFS[] = {
+  { "gba", "Game Boy Advance", BTNS_GBA, (uint32_t)(sizeof BTNS_GBA / sizeof BTNS_GBA[0]) },
+  { "nes", "NES", BTNS_NES, (uint32_t)(sizeof BTNS_NES / sizeof BTNS_NES[0]) },
+  { "snes", "Super Nintendo", BTNS_SNES, (uint32_t)(sizeof BTNS_SNES / sizeof BTNS_SNES[0]) },
+  { "gb", "Game Boy", BTNS_GB, (uint32_t)(sizeof BTNS_GB / sizeof BTNS_GB[0]) },
+  { "gbc", "Game Boy Color", BTNS_GB, (uint32_t)(sizeof BTNS_GB / sizeof BTNS_GB[0]) },
+  { "md", "Mega Drive", BTNS_MD, (uint32_t)(sizeof BTNS_MD / sizeof BTNS_MD[0]) },
+  { "n64", "Nintendo 64", BTNS_N64, (uint32_t)(sizeof BTNS_N64 / sizeof BTNS_N64[0]) },
+  { "ps1", "PlayStation", BTNS_PS1, (uint32_t)(sizeof BTNS_PS1 / sizeof BTNS_PS1[0]) },
+  { "ps2", "PlayStation 2", BTNS_PS1, (uint32_t)(sizeof BTNS_PS1 / sizeof BTNS_PS1[0]) },
+  { "gamecube", "Nintendo GameCube", BTNS_GC, (uint32_t)(sizeof BTNS_GC / sizeof BTNS_GC[0]) },
+  { "nds", "Nintendo DS", BTNS_NDS, (uint32_t)(sizeof BTNS_NDS / sizeof BTNS_NDS[0]) },
+  { "psp", "PlayStation Portable", BTNS_PSP, (uint32_t)(sizeof BTNS_PSP / sizeof BTNS_PSP[0]) },
+  { "made-up", "Made-up console", BTNS_MU, (uint32_t)(sizeof BTNS_MU / sizeof BTNS_MU[0]) }
+};
+
+const char *const *dp_controls_console_buttons(const char *console_id, uint32_t *out_count) {
+  if (out_count) *out_count = 0u;
+  if (!console_id || !console_id[0]) return NULL;
+  for (size_t i = 0u; i < sizeof CONSOLE_DEFS / sizeof CONSOLE_DEFS[0]; i++) {
+    if (strcmp(CONSOLE_DEFS[i].id, console_id) == 0) {
+      if (out_count) *out_count = CONSOLE_DEFS[i].count;
+      return CONSOLE_DEFS[i].buttons;
+    }
+  }
+  return NULL;
+}
+
+const char *dp_controls_console_name(const char *console_id) {
+  if (!console_id || !console_id[0]) return "Console";
+  for (size_t i = 0u; i < sizeof CONSOLE_DEFS / sizeof CONSOLE_DEFS[0]; i++) {
+    if (strcmp(CONSOLE_DEFS[i].id, console_id) == 0) return CONSOLE_DEFS[i].name;
+  }
+  return console_id;
+}
+
+void dp_controls_store_init(dp_controls_store *store) {
+  if (!store) return;
+  memset(store, 0, sizeof *store);
+}
+
+static void upsert_override(
+  dp_controls_store *store,
+  const char *console_id,
+  const char *button_name,
+  int kind,
+  const char *value_id
+) {
+  if (!store || !console_id || !console_id[0] || !button_name || !button_name[0] || !value_id || !value_id[0]) return;
+  for (uint32_t i = 0u; i < store->count; i++) {
+    dp_control_override *e = &store->entries[i];
+    if (e->kind == kind && strcmp(e->console_id, console_id) == 0 && strcmp(e->button_name, button_name) == 0) {
+      snprintf(e->value_id, sizeof e->value_id, "%s", value_id);
+      return;
+    }
+  }
+  if (store->count >= DP_CONTROLS_MAX_OVERRIDES) return;
+  dp_control_override *e = &store->entries[store->count++];
+  snprintf(e->console_id, sizeof e->console_id, "%s", console_id);
+  snprintf(e->button_name, sizeof e->button_name, "%s", button_name);
+  e->kind = kind;
+  snprintf(e->value_id, sizeof e->value_id, "%s", value_id);
+}
+
+static void remove_override(dp_controls_store *store, const char *console_id, const char *button_name, int kind) {
+  if (!store || !console_id || !button_name) return;
+  for (uint32_t i = 0u; i < store->count; i++) {
+    const dp_control_override *e = &store->entries[i];
+    if (e->kind == kind && strcmp(e->console_id, console_id) == 0 && strcmp(e->button_name, button_name) == 0) {
+      store->entries[i] = store->entries[store->count - 1u];
+      store->count--;
+      return;
+    }
+  }
+}
+
+static const char *find_override_value(
+  const dp_controls_store *store,
+  const char *console_id,
+  const char *button_name,
+  int kind
+) {
+  if (!store || !console_id || !button_name) return NULL;
+  for (uint32_t i = 0u; i < store->count; i++) {
+    const dp_control_override *e = &store->entries[i];
+    if (e->kind == kind && strcmp(e->console_id, console_id) == 0 && strcmp(e->button_name, button_name) == 0) {
+      return e->value_id;
+    }
+  }
+  return NULL;
+}
+
+static int valid_tsv_token(const char *s) {
+  if (!s || !s[0]) return 0;
+  for (const char *p = s; *p; p++) {
+    if (*p == '\t' || *p == '\r' || *p == '\n') return 0;
+  }
+  return 1;
+}
+
+int dp_controls_load(dp_controls_store *store, const char *path, char *err, size_t err_size) {
+  if (err && err_size > 0u) err[0] = '\0';
+  if (!store) return 0;
+  dp_controls_store_init(store);
+  if (!path || !path[0]) return 1;
+
+  FILE *f = fopen(path, "r");
+  if (!f) {
+    if (errno == ENOENT) return 1;
+    if (err && err_size > 0u) snprintf(err, err_size, "Can't read controls file: %s", strerror(errno));
+    return 0;
+  }
+
+  char line[1024];
+  while (fgets(line, sizeof line, f)) {
+    size_t len = strlen(line);
+    while (len > 0u && (line[len - 1u] == '\n' || line[len - 1u] == '\r')) line[--len] = '\0';
+    if (len == 0u || line[0] == '#') continue;
+
+    char *tab1 = strchr(line, '\t');
+    if (!tab1) continue;
+    *tab1 = '\0';
+    char *tab2 = strchr(tab1 + 1, '\t');
+    if (!tab2) continue;
+    *tab2 = '\0';
+    char *tab3 = strchr(tab2 + 1, '\t');
+    if (!tab3) continue;
+    *tab3 = '\0';
+    char *tab4 = strchr(tab3 + 1, '\t');
+    if (tab4) *tab4 = '\0';
+
+    const char *console_id = line;
+    const char *button = tab1 + 1;
+    const char *kind_str = tab2 + 1;
+    const char *val = tab3 + 1;
+    if (!valid_tsv_token(console_id) || !valid_tsv_token(button) || !valid_tsv_token(val)) continue;
+
+    int kind = -1;
+    if (strcmp(kind_str, "key") == 0) kind = DP_CTRL_KEY;
+    else if (strcmp(kind_str, "pad") == 0) kind = DP_CTRL_PAD;
+    else continue;
+
+    upsert_override(store, console_id, button, kind, val);
+  }
+  fclose(f);
+  return 1;
+}
+
+static int flush_to_disk(FILE *f) {
+  if (fflush(f) != 0) return 0;
+#ifdef _WIN32
+  int fd = _fileno(f);
+  if (fd >= 0 && _commit(fd) != 0) return 0;
+#else
+  int fd = fileno(f);
+  if (fd >= 0 && fsync(fd) != 0) return 0;
+#endif
+  return 1;
+}
+
+static int replace_file_atomic(const char *tmp_path, const char *dst_path) {
+#ifdef _WIN32
+  return MoveFileExA(tmp_path, dst_path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) ? 1 : 0;
+#else
+  return rename(tmp_path, dst_path) == 0 ? 1 : 0;
+#endif
+}
+
+int dp_controls_save(const dp_controls_store *store, const char *path, char *err, size_t err_size) {
+  if (err && err_size > 0u) err[0] = '\0';
+  if (!store || !path || !path[0]) {
+    if (err && err_size > 0u) snprintf(err, err_size, "Missing controls path.");
+    return 0;
+  }
+
+  char tmp[4128];
+  if (snprintf(tmp, sizeof tmp, "%s.tmp", path) >= (int)sizeof tmp) {
+    if (err && err_size > 0u) snprintf(err, err_size, "Controls path too long.");
+    return 0;
+  }
+
+  FILE *f = fopen(tmp, "wb");
+  if (!f) {
+    if (err && err_size > 0u) snprintf(err, err_size, "Can't write controls file: %s", strerror(errno));
+    return 0;
+  }
+
+  fprintf(f, "# dreamports controls v1\n");
+  for (uint32_t i = 0u; i < store->count; i++) {
+    const dp_control_override *e = &store->entries[i];
+    const char *kstr = e->kind == DP_CTRL_KEY ? "key" : "pad";
+    fprintf(f, "%s\t%s\t%s\t%s\n", e->console_id, e->button_name, kstr, e->value_id);
+  }
+
+  if (ferror(f) || !flush_to_disk(f)) {
+    fclose(f);
+    remove(tmp);
+    if (err && err_size > 0u) snprintf(err, err_size, "Failed flushing controls file.");
+    return 0;
+  }
+  if (fclose(f) != 0 || !replace_file_atomic(tmp, path)) {
+    remove(tmp);
+    if (err && err_size > 0u) snprintf(err, err_size, "Failed saving controls file.");
+    return 0;
+  }
+  return 1;
+}
+
+static const dp_key_code FACE_KEYS[] = {
+  DP_KEY_Z, DP_KEY_X, DP_KEY_A, DP_KEY_S,
+  DP_KEY_C, DP_KEY_D, DP_KEY_Q, DP_KEY_W,
+  DP_KEY_E, DP_KEY_R
+};
+
+static const dp_pad_code FACE_PADS[] = {
+  DP_PAD_A, DP_PAD_B, DP_PAD_X, DP_PAD_Y
+};
+
+void dp_controls_resolve(
+  const dp_controls_store *store,
+  const char *console_id,
+  const char *console_name,
+  const char *const *buttons,
+  uint32_t button_count,
+  dp_console_controls *out
+) {
+  if (!out) return;
+  memset(out, 0, sizeof *out);
+
+  const char *cid = (console_id && console_id[0]) ? console_id : "console";
+  snprintf(out->console_id, sizeof out->console_id, "%s", cid);
+  snprintf(
+    out->console_name,
+    sizeof out->console_name,
+    "%s",
+    (console_name && console_name[0]) ? console_name : dp_controls_console_name(cid)
+  );
+
+  if ((!buttons || button_count == 0u) && console_id && console_id[0]) {
+    buttons = dp_controls_console_buttons(console_id, &button_count);
+  }
+  if (!buttons || button_count == 0u) return;
+
+  uint32_t n = button_count > DP_CONTROLS_MAX_BUTTONS ? DP_CONTROLS_MAX_BUTTONS : button_count;
+  out->button_count = n;
+
+  size_t face_key = 0u;
+  size_t face_pad = 0u;
+  size_t num_face_keys = sizeof FACE_KEYS / sizeof FACE_KEYS[0];
+  size_t num_face_pads = sizeof FACE_PADS / sizeof FACE_PADS[0];
+
+  for (uint32_t i = 0u; i < n; i++) {
+    dp_button_binding *b = &out->buttons[i];
+    const char *name = buttons[i] ? buttons[i] : "";
+    snprintf(b->name, sizeof b->name, "%s", name);
+
+    dp_key_code dk = DP_KEY_NONE;
+    dp_pad_code dp = DP_PAD_NONE;
+
+    if (strcmp(name, "UP") == 0) {
+      dk = DP_KEY_UP;
+      dp = DP_PAD_DPAD_UP;
+    } else if (strcmp(name, "DOWN") == 0) {
+      dk = DP_KEY_DOWN;
+      dp = DP_PAD_DPAD_DOWN;
+    } else if (strcmp(name, "LEFT") == 0) {
+      dk = DP_KEY_LEFT;
+      dp = DP_PAD_DPAD_LEFT;
+    } else if (strcmp(name, "RIGHT") == 0) {
+      dk = DP_KEY_RIGHT;
+      dp = DP_PAD_DPAD_RIGHT;
+    } else if (strcmp(name, "STICK_LEFT") == 0) {
+      dk = DP_KEY_LEFT;
+      dp = DP_PAD_LSTICK_LEFT;
+    } else if (strcmp(name, "STICK_RIGHT") == 0) {
+      dk = DP_KEY_RIGHT;
+      dp = DP_PAD_LSTICK_RIGHT;
+    } else if (strcmp(name, "STICK_UP") == 0) {
+      dk = DP_KEY_UP;
+      dp = DP_PAD_LSTICK_UP;
+    } else if (strcmp(name, "STICK_DOWN") == 0) {
+      dk = DP_KEY_DOWN;
+      dp = DP_PAD_LSTICK_DOWN;
+    } else if (strcmp(name, "C_UP") == 0) {
+      dk = DP_KEY_I;
+      dp = DP_PAD_RSTICK_UP;
+    } else if (strcmp(name, "C_DOWN") == 0) {
+      dk = DP_KEY_K;
+      dp = DP_PAD_RSTICK_DOWN;
+    } else if (strcmp(name, "C_LEFT") == 0) {
+      dk = DP_KEY_J;
+      dp = DP_PAD_RSTICK_LEFT;
+    } else if (strcmp(name, "C_RIGHT") == 0) {
+      dk = DP_KEY_L;
+      dp = DP_PAD_RSTICK_RIGHT;
+    } else if (strcmp(name, "START") == 0) {
+      dk = DP_KEY_ENTER;
+      dp = DP_PAD_START;
+    } else if (strcmp(name, "SELECT") == 0 || strcmp(name, "MODE") == 0) {
+      dk = DP_KEY_BACKSPACE;
+      dp = DP_PAD_BACK;
+    } else if (strcmp(name, "L") == 0 || strcmp(name, "L1") == 0) {
+      if (face_key < num_face_keys) dk = FACE_KEYS[face_key++];
+      dp = DP_PAD_LB;
+    } else if (strcmp(name, "R") == 0 || strcmp(name, "R1") == 0) {
+      if (face_key < num_face_keys) dk = FACE_KEYS[face_key++];
+      dp = DP_PAD_RB;
+    } else if (strcmp(name, "L2") == 0 || strcmp(name, "L_ANALOG") == 0) {
+      if (face_key < num_face_keys) dk = FACE_KEYS[face_key++];
+      dp = DP_PAD_LT;
+    } else if (strcmp(name, "R2") == 0 || strcmp(name, "R_ANALOG") == 0) {
+      if (face_key < num_face_keys) dk = FACE_KEYS[face_key++];
+      dp = DP_PAD_RT;
+    } else if (strcmp(name, "L3") == 0) {
+      if (face_key < num_face_keys) dk = FACE_KEYS[face_key++];
+      dp = DP_PAD_LS;
+    } else if (strcmp(name, "R3") == 0) {
+      if (face_key < num_face_keys) dk = FACE_KEYS[face_key++];
+      dp = DP_PAD_RS;
+    } else {
+      if (face_key < num_face_keys) dk = FACE_KEYS[face_key++];
+      if (face_pad < num_face_pads) dp = FACE_PADS[face_pad++];
+    }
+
+    b->default_key = dk;
+    b->default_pad = dp;
+    b->key = dk;
+    b->pad = dp;
+
+    if (store) {
+      const char *kval = find_override_value(store, cid, name, DP_CTRL_KEY);
+      if (kval) {
+        if (ci_eq(kval, "NONE")) {
+          b->key = DP_KEY_NONE;
+        } else {
+          dp_key_code parsed = dp_key_from_id(kval);
+          if (parsed != DP_KEY_NONE) b->key = parsed;
+        }
+      }
+      const char *pval = find_override_value(store, cid, name, DP_CTRL_PAD);
+      if (pval) {
+        if (ci_eq(pval, "NONE")) {
+          b->pad = DP_PAD_NONE;
+        } else {
+          dp_pad_code parsed = dp_pad_from_id(pval);
+          if (parsed != DP_PAD_NONE) b->pad = parsed;
+        }
+      }
+    }
+  }
+}
+
+static void sync_button_store(dp_controls_store *store, const char *console_id, const dp_button_binding *b) {
+  if (!store || !console_id || !b) return;
+  if (b->key == b->default_key) remove_override(store, console_id, b->name, DP_CTRL_KEY);
+  else upsert_override(store, console_id, b->name, DP_CTRL_KEY, dp_key_id(b->key));
+
+  if (b->pad == b->default_pad) remove_override(store, console_id, b->name, DP_CTRL_PAD);
+  else upsert_override(store, console_id, b->name, DP_CTRL_PAD, dp_pad_id(b->pad));
+}
+
+int dp_controls_rebind_key(
+  dp_controls_store *store,
+  dp_console_controls *cc,
+  uint32_t button_index,
+  dp_key_code new_key,
+  char *note,
+  size_t note_size
+) {
+  if (note && note_size > 0u) note[0] = '\0';
+  if (!cc || button_index >= cc->button_count) return 0;
+  if (new_key < 0 || new_key >= DP_KEY_COUNT) return 0;
+
+  if (new_key == DP_KEY_ESCAPE) {
+    if (note && note_size > 0u) {
+      snprintf(note, note_size, "Esc is reserved for returning to the launcher.");
+    }
+    return 0;
+  }
+
+  dp_button_binding *target = &cc->buttons[button_index];
+  dp_key_code old_key = target->key;
+  char blabel[64];
+  dp_button_label(target->name, blabel, sizeof blabel);
+
+  int swapped_idx = -1;
+  if (new_key != DP_KEY_NONE) {
+    for (uint32_t i = 0u; i < cc->button_count; i++) {
+      if (i == button_index) continue;
+      if (cc->buttons[i].key == new_key) {
+        if (swapped_idx < 0) {
+          cc->buttons[i].key = old_key;
+          swapped_idx = (int)i;
+        } else {
+          cc->buttons[i].key = DP_KEY_NONE;
+        }
+        sync_button_store(store, cc->console_id, &cc->buttons[i]);
+      }
+    }
+  }
+
+  target->key = new_key;
+  sync_button_store(store, cc->console_id, target);
+
+  if (note && note_size > 0u) {
+    if (swapped_idx >= 0) {
+      char olabel[64];
+      dp_button_label(cc->buttons[swapped_idx].name, olabel, sizeof olabel);
+      snprintf(note, note_size, "%s set to %s (swapped with %s).", blabel, dp_key_label(new_key), olabel);
+    } else {
+      snprintf(note, note_size, "%s key set to %s.", blabel, dp_key_label(new_key));
+    }
+  }
+  return 1;
+}
+
+int dp_controls_rebind_pad(
+  dp_controls_store *store,
+  dp_console_controls *cc,
+  uint32_t button_index,
+  dp_pad_code new_pad,
+  char *note,
+  size_t note_size
+) {
+  if (note && note_size > 0u) note[0] = '\0';
+  if (!cc || button_index >= cc->button_count) return 0;
+  if (new_pad < 0 || new_pad >= DP_PAD_COUNT) return 0;
+
+  dp_button_binding *target = &cc->buttons[button_index];
+  dp_pad_code old_pad = target->pad;
+  char blabel[64];
+  dp_button_label(target->name, blabel, sizeof blabel);
+
+  int swapped_idx = -1;
+  if (new_pad != DP_PAD_NONE) {
+    for (uint32_t i = 0u; i < cc->button_count; i++) {
+      if (i == button_index) continue;
+      if (cc->buttons[i].pad == new_pad) {
+        if (swapped_idx < 0) {
+          cc->buttons[i].pad = old_pad;
+          swapped_idx = (int)i;
+        } else {
+          cc->buttons[i].pad = DP_PAD_NONE;
+        }
+        sync_button_store(store, cc->console_id, &cc->buttons[i]);
+      }
+    }
+  }
+
+  target->pad = new_pad;
+  sync_button_store(store, cc->console_id, target);
+
+  if (note && note_size > 0u) {
+    if (swapped_idx >= 0) {
+      char olabel[64];
+      dp_button_label(cc->buttons[swapped_idx].name, olabel, sizeof olabel);
+      snprintf(note, note_size, "%s set to %s (swapped with %s).", blabel, dp_pad_label(new_pad), olabel);
+    } else {
+      snprintf(note, note_size, "%s controller set to %s.", blabel, dp_pad_label(new_pad));
+    }
+  }
+  return 1;
+}
+
+void dp_controls_reset_button(dp_controls_store *store, dp_console_controls *cc, uint32_t button_index) {
+  if (!cc || button_index >= cc->button_count) return;
+  dp_button_binding *b = &cc->buttons[button_index];
+  b->key = b->default_key;
+  b->pad = b->default_pad;
+  sync_button_store(store, cc->console_id, b);
+}
+
+void dp_controls_reset_console(dp_controls_store *store, dp_console_controls *cc) {
+  if (!cc) return;
+  if (store) {
+    uint32_t write = 0u;
+    for (uint32_t i = 0u; i < store->count; i++) {
+      if (strcmp(store->entries[i].console_id, cc->console_id) != 0) {
+        store->entries[write++] = store->entries[i];
+      }
+    }
+    store->count = write;
+  }
+  for (uint32_t i = 0u; i < cc->button_count; i++) {
+    cc->buttons[i].key = cc->buttons[i].default_key;
+    cc->buttons[i].pad = cc->buttons[i].default_pad;
+  }
+}
+
+void dp_controls_reset_all(dp_controls_store *store) {
+  if (!store) return;
+  store->count = 0u;
+}

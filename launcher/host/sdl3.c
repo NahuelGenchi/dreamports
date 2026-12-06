@@ -39,10 +39,10 @@ typedef struct dp_dialog_handoff {
 } dp_dialog_handoff;
 
 typedef struct button_map {
+  dp_key_code dp_key;
+  dp_pad_code dp_pad;
   SDL_Scancode key;
-  SDL_GamepadButton pad;
-  SDL_GamepadAxis axis;
-  int axis_sign;
+  int is_dpad;
 } button_map;
 
 struct dp_host {
@@ -70,11 +70,20 @@ struct dp_host {
   int has_stick_buttons;
   button_map buttons[MAX_MAPPED_BUTTONS];
 
+  uint8_t inj_keys[DP_KEY_COUNT];
+  uint8_t prev_inj_keys[DP_KEY_COUNT];
+  uint32_t inj_pad_mask;
+  uint32_t prev_pad_mask;
+
   dp_audio audio_ring;
   int audio_ready;
 
+  dp_system_theme system_theme;
+  uint32_t clear_rgba;
+
   uint32_t prev_ui_keys;
   int prev_mouse_down;
+  int prev_guide_down;
   int drag_hover;
   int drop_batch_active;
   int drop_ready;
@@ -102,18 +111,92 @@ static void SDLCALL sdl3_audio_callback(void *userdata, SDL_AudioStream *stream,
   }
 }
 
-static const SDL_Scancode FACE_KEYS[] = {
-  SDL_SCANCODE_Z, SDL_SCANCODE_X, SDL_SCANCODE_A, SDL_SCANCODE_S,
-  SDL_SCANCODE_C, SDL_SCANCODE_D, SDL_SCANCODE_Q, SDL_SCANCODE_W,
-  SDL_SCANCODE_E, SDL_SCANCODE_R,
+typedef struct key_sdl_pair {
+  dp_key_code dp;
+  SDL_Scancode sdl;
+} key_sdl_pair;
+
+static const key_sdl_pair KEY_SDL_MAP[] = {
+  { DP_KEY_A, SDL_SCANCODE_A }, { DP_KEY_B, SDL_SCANCODE_B }, { DP_KEY_C, SDL_SCANCODE_C },
+  { DP_KEY_D, SDL_SCANCODE_D }, { DP_KEY_E, SDL_SCANCODE_E }, { DP_KEY_F, SDL_SCANCODE_F },
+  { DP_KEY_G, SDL_SCANCODE_G }, { DP_KEY_H, SDL_SCANCODE_H }, { DP_KEY_I, SDL_SCANCODE_I },
+  { DP_KEY_J, SDL_SCANCODE_J }, { DP_KEY_K, SDL_SCANCODE_K }, { DP_KEY_L, SDL_SCANCODE_L },
+  { DP_KEY_M, SDL_SCANCODE_M }, { DP_KEY_N, SDL_SCANCODE_N }, { DP_KEY_O, SDL_SCANCODE_O },
+  { DP_KEY_P, SDL_SCANCODE_P }, { DP_KEY_Q, SDL_SCANCODE_Q }, { DP_KEY_R, SDL_SCANCODE_R },
+  { DP_KEY_S, SDL_SCANCODE_S }, { DP_KEY_T, SDL_SCANCODE_T }, { DP_KEY_U, SDL_SCANCODE_U },
+  { DP_KEY_V, SDL_SCANCODE_V }, { DP_KEY_W, SDL_SCANCODE_W }, { DP_KEY_X, SDL_SCANCODE_X },
+  { DP_KEY_Y, SDL_SCANCODE_Y }, { DP_KEY_Z, SDL_SCANCODE_Z },
+  { DP_KEY_0, SDL_SCANCODE_0 }, { DP_KEY_1, SDL_SCANCODE_1 }, { DP_KEY_2, SDL_SCANCODE_2 },
+  { DP_KEY_3, SDL_SCANCODE_3 }, { DP_KEY_4, SDL_SCANCODE_4 }, { DP_KEY_5, SDL_SCANCODE_5 },
+  { DP_KEY_6, SDL_SCANCODE_6 }, { DP_KEY_7, SDL_SCANCODE_7 }, { DP_KEY_8, SDL_SCANCODE_8 },
+  { DP_KEY_9, SDL_SCANCODE_9 },
+  { DP_KEY_UP, SDL_SCANCODE_UP }, { DP_KEY_DOWN, SDL_SCANCODE_DOWN },
+  { DP_KEY_LEFT, SDL_SCANCODE_LEFT }, { DP_KEY_RIGHT, SDL_SCANCODE_RIGHT },
+  { DP_KEY_ENTER, SDL_SCANCODE_RETURN }, { DP_KEY_BACKSPACE, SDL_SCANCODE_BACKSPACE },
+  { DP_KEY_SPACE, SDL_SCANCODE_SPACE }, { DP_KEY_TAB, SDL_SCANCODE_TAB },
+  { DP_KEY_ESCAPE, SDL_SCANCODE_ESCAPE },
+  { DP_KEY_LSHIFT, SDL_SCANCODE_LSHIFT }, { DP_KEY_RSHIFT, SDL_SCANCODE_RSHIFT },
+  { DP_KEY_LCTRL, SDL_SCANCODE_LCTRL }, { DP_KEY_RCTRL, SDL_SCANCODE_RCTRL },
+  { DP_KEY_LALT, SDL_SCANCODE_LALT }, { DP_KEY_RALT, SDL_SCANCODE_RALT },
+  { DP_KEY_MINUS, SDL_SCANCODE_MINUS }, { DP_KEY_EQUALS, SDL_SCANCODE_EQUALS },
+  { DP_KEY_LBRACKET, SDL_SCANCODE_LEFTBRACKET }, { DP_KEY_RBRACKET, SDL_SCANCODE_RIGHTBRACKET },
+  { DP_KEY_SEMICOLON, SDL_SCANCODE_SEMICOLON }, { DP_KEY_APOSTROPHE, SDL_SCANCODE_APOSTROPHE },
+  { DP_KEY_COMMA, SDL_SCANCODE_COMMA }, { DP_KEY_PERIOD, SDL_SCANCODE_PERIOD },
+  { DP_KEY_SLASH, SDL_SCANCODE_SLASH }, { DP_KEY_BACKSLASH, SDL_SCANCODE_BACKSLASH },
+  { DP_KEY_GRAVE, SDL_SCANCODE_GRAVE },
+  { DP_KEY_F1, SDL_SCANCODE_F1 }, { DP_KEY_F2, SDL_SCANCODE_F2 }, { DP_KEY_F3, SDL_SCANCODE_F3 },
+  { DP_KEY_F4, SDL_SCANCODE_F4 }, { DP_KEY_F5, SDL_SCANCODE_F5 }, { DP_KEY_F6, SDL_SCANCODE_F6 },
+  { DP_KEY_F7, SDL_SCANCODE_F7 }, { DP_KEY_F8, SDL_SCANCODE_F8 }, { DP_KEY_F9, SDL_SCANCODE_F9 },
+  { DP_KEY_F10, SDL_SCANCODE_F10 }, { DP_KEY_F11, SDL_SCANCODE_F11 }, { DP_KEY_F12, SDL_SCANCODE_F12 },
+  { DP_KEY_KP_0, SDL_SCANCODE_KP_0 }, { DP_KEY_KP_1, SDL_SCANCODE_KP_1 }, { DP_KEY_KP_2, SDL_SCANCODE_KP_2 },
+  { DP_KEY_KP_3, SDL_SCANCODE_KP_3 }, { DP_KEY_KP_4, SDL_SCANCODE_KP_4 }, { DP_KEY_KP_5, SDL_SCANCODE_KP_5 },
+  { DP_KEY_KP_6, SDL_SCANCODE_KP_6 }, { DP_KEY_KP_7, SDL_SCANCODE_KP_7 }, { DP_KEY_KP_8, SDL_SCANCODE_KP_8 },
+  { DP_KEY_KP_9, SDL_SCANCODE_KP_9 }, { DP_KEY_KP_ENTER, SDL_SCANCODE_KP_ENTER }
 };
 
-static const SDL_GamepadButton FACE_PADS[] = {
-  SDL_GAMEPAD_BUTTON_SOUTH,
-  SDL_GAMEPAD_BUTTON_EAST,
-  SDL_GAMEPAD_BUTTON_WEST,
-  SDL_GAMEPAD_BUTTON_NORTH,
-};
+static SDL_Scancode sdl_scancode_from_dp(dp_key_code k) {
+  for (size_t i = 0u; i < sizeof KEY_SDL_MAP / sizeof KEY_SDL_MAP[0]; i++) {
+    if (KEY_SDL_MAP[i].dp == k) return KEY_SDL_MAP[i].sdl;
+  }
+  return SDL_SCANCODE_UNKNOWN;
+}
+
+static dp_key_code dp_key_from_sdl(SDL_Scancode sc) {
+  for (size_t i = 0u; i < sizeof KEY_SDL_MAP / sizeof KEY_SDL_MAP[0]; i++) {
+    if (KEY_SDL_MAP[i].sdl == sc) return KEY_SDL_MAP[i].dp;
+  }
+  return DP_KEY_NONE;
+}
+
+static uint32_t sample_sdl_pad_mask(SDL_Gamepad *pad, int16_t lx, int16_t ly, int16_t rx, int16_t ry, int16_t lt, int16_t rt) {
+  if (!pad) return 0u;
+  uint32_t m = 0u;
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_SOUTH)) m |= (1u << DP_PAD_A);
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_EAST)) m |= (1u << DP_PAD_B);
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_WEST)) m |= (1u << DP_PAD_X);
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_NORTH)) m |= (1u << DP_PAD_Y);
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER)) m |= (1u << DP_PAD_LB);
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER)) m |= (1u << DP_PAD_RB);
+  if (lt > TRIGGER_THRESHOLD) m |= (1u << DP_PAD_LT);
+  if (rt > TRIGGER_THRESHOLD) m |= (1u << DP_PAD_RT);
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_BACK)) m |= (1u << DP_PAD_BACK);
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_START)) m |= (1u << DP_PAD_START);
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_LEFT_STICK)) m |= (1u << DP_PAD_LS);
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_RIGHT_STICK)) m |= (1u << DP_PAD_RS);
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_UP)) m |= (1u << DP_PAD_DPAD_UP);
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_DOWN)) m |= (1u << DP_PAD_DPAD_DOWN);
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_LEFT)) m |= (1u << DP_PAD_DPAD_LEFT);
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_RIGHT)) m |= (1u << DP_PAD_DPAD_RIGHT);
+  if (ly < -STICK_DEADZONE) m |= (1u << DP_PAD_LSTICK_UP);
+  if (ly > STICK_DEADZONE) m |= (1u << DP_PAD_LSTICK_DOWN);
+  if (lx < -STICK_DEADZONE) m |= (1u << DP_PAD_LSTICK_LEFT);
+  if (lx > STICK_DEADZONE) m |= (1u << DP_PAD_LSTICK_RIGHT);
+  if (ry < -STICK_DEADZONE) m |= (1u << DP_PAD_RSTICK_UP);
+  if (ry > STICK_DEADZONE) m |= (1u << DP_PAD_RSTICK_DOWN);
+  if (rx < -STICK_DEADZONE) m |= (1u << DP_PAD_RSTICK_LEFT);
+  if (rx > STICK_DEADZONE) m |= (1u << DP_PAD_RSTICK_RIGHT);
+  return m;
+}
 
 static void set_err(char *buf, size_t size, const char *prefix, const char *detail) {
   if (!buf || !size) return;
@@ -121,100 +204,39 @@ static void set_err(char *buf, size_t size, const char *prefix, const char *deta
   else snprintf(buf, size, "%s", prefix);
 }
 
-static void init_button_map(dp_host *host, const char *const *names, uint32_t count) {
-  uint32_t n = count > MAX_MAPPED_BUTTONS ? MAX_MAPPED_BUTTONS : count;
+static void init_button_map(dp_host *host, const dp_host_config *config) {
+  dp_console_controls resolved;
+  const dp_console_controls *cc = config->controls;
+  if (!cc) {
+    dp_controls_resolve(NULL, NULL, NULL, config->buttons, config->button_count, &resolved);
+    cc = &resolved;
+  }
+
+  uint32_t n = cc->button_count > MAX_MAPPED_BUTTONS ? MAX_MAPPED_BUTTONS : cc->button_count;
   host->button_count = n;
   host->has_stick_buttons = 0;
 
-  size_t face_key = 0;
-  size_t face_pad = 0;
-  size_t num_face_keys = sizeof FACE_KEYS / sizeof FACE_KEYS[0];
-  size_t num_face_pads = sizeof FACE_PADS / sizeof FACE_PADS[0];
-
-  for (uint32_t i = 0; i < n; i++) {
+  for (uint32_t i = 0u; i < n; i++) {
+    const dp_button_binding *b = &cc->buttons[i];
     button_map *m = &host->buttons[i];
-    m->key = SDL_SCANCODE_UNKNOWN;
-    m->pad = SDL_GAMEPAD_BUTTON_INVALID;
-    m->axis = SDL_GAMEPAD_AXIS_INVALID;
-    m->axis_sign = 0;
+    m->dp_key = b->key;
+    m->dp_pad = b->pad;
+    m->key = sdl_scancode_from_dp(b->key);
+    m->is_dpad = 0;
+    if (strncmp(b->name, "STICK_", 6) == 0) host->has_stick_buttons = 1;
+    if (strcmp(b->name, "LEFT") == 0) m->is_dpad = 1;
+    else if (strcmp(b->name, "RIGHT") == 0) m->is_dpad = 2;
+    else if (strcmp(b->name, "UP") == 0) m->is_dpad = 3;
+    else if (strcmp(b->name, "DOWN") == 0) m->is_dpad = 4;
+  }
+}
 
-    const char *name = names && names[i] ? names[i] : "";
-    if (strncmp(name, "STICK_", 6) == 0) host->has_stick_buttons = 1;
-
-    if (strcmp(name, "UP") == 0) {
-      m->key = SDL_SCANCODE_UP;
-      m->pad = SDL_GAMEPAD_BUTTON_DPAD_UP;
-    } else if (strcmp(name, "DOWN") == 0) {
-      m->key = SDL_SCANCODE_DOWN;
-      m->pad = SDL_GAMEPAD_BUTTON_DPAD_DOWN;
-    } else if (strcmp(name, "LEFT") == 0) {
-      m->key = SDL_SCANCODE_LEFT;
-      m->pad = SDL_GAMEPAD_BUTTON_DPAD_LEFT;
-    } else if (strcmp(name, "RIGHT") == 0) {
-      m->key = SDL_SCANCODE_RIGHT;
-      m->pad = SDL_GAMEPAD_BUTTON_DPAD_RIGHT;
-    } else if (strcmp(name, "STICK_LEFT") == 0) {
-      m->key = SDL_SCANCODE_LEFT;
-      m->axis = SDL_GAMEPAD_AXIS_LEFTX;
-      m->axis_sign = -1;
-    } else if (strcmp(name, "STICK_RIGHT") == 0) {
-      m->key = SDL_SCANCODE_RIGHT;
-      m->axis = SDL_GAMEPAD_AXIS_LEFTX;
-      m->axis_sign = 1;
-    } else if (strcmp(name, "STICK_UP") == 0) {
-      m->key = SDL_SCANCODE_UP;
-      m->axis = SDL_GAMEPAD_AXIS_LEFTY;
-      m->axis_sign = -1;
-    } else if (strcmp(name, "STICK_DOWN") == 0) {
-      m->key = SDL_SCANCODE_DOWN;
-      m->axis = SDL_GAMEPAD_AXIS_LEFTY;
-      m->axis_sign = 1;
-    } else if (strcmp(name, "C_UP") == 0) {
-      m->key = SDL_SCANCODE_I;
-      m->axis = SDL_GAMEPAD_AXIS_RIGHTY;
-      m->axis_sign = -1;
-    } else if (strcmp(name, "C_DOWN") == 0) {
-      m->key = SDL_SCANCODE_K;
-      m->axis = SDL_GAMEPAD_AXIS_RIGHTY;
-      m->axis_sign = 1;
-    } else if (strcmp(name, "C_LEFT") == 0) {
-      m->key = SDL_SCANCODE_J;
-      m->axis = SDL_GAMEPAD_AXIS_RIGHTX;
-      m->axis_sign = -1;
-    } else if (strcmp(name, "C_RIGHT") == 0) {
-      m->key = SDL_SCANCODE_L;
-      m->axis = SDL_GAMEPAD_AXIS_RIGHTX;
-      m->axis_sign = 1;
-    } else if (strcmp(name, "START") == 0) {
-      m->key = SDL_SCANCODE_RETURN;
-      m->pad = SDL_GAMEPAD_BUTTON_START;
-    } else if (strcmp(name, "SELECT") == 0 || strcmp(name, "MODE") == 0) {
-      m->key = SDL_SCANCODE_BACKSPACE;
-      m->pad = SDL_GAMEPAD_BUTTON_BACK;
-    } else if (strcmp(name, "L") == 0 || strcmp(name, "L1") == 0) {
-      if (face_key < num_face_keys) m->key = FACE_KEYS[face_key++];
-      m->pad = SDL_GAMEPAD_BUTTON_LEFT_SHOULDER;
-    } else if (strcmp(name, "R") == 0 || strcmp(name, "R1") == 0) {
-      if (face_key < num_face_keys) m->key = FACE_KEYS[face_key++];
-      m->pad = SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER;
-    } else if (strcmp(name, "L2") == 0 || strcmp(name, "L_ANALOG") == 0) {
-      if (face_key < num_face_keys) m->key = FACE_KEYS[face_key++];
-      m->axis = SDL_GAMEPAD_AXIS_LEFT_TRIGGER;
-      m->axis_sign = 1;
-    } else if (strcmp(name, "R2") == 0 || strcmp(name, "R_ANALOG") == 0) {
-      if (face_key < num_face_keys) m->key = FACE_KEYS[face_key++];
-      m->axis = SDL_GAMEPAD_AXIS_RIGHT_TRIGGER;
-      m->axis_sign = 1;
-    } else if (strcmp(name, "L3") == 0) {
-      if (face_key < num_face_keys) m->key = FACE_KEYS[face_key++];
-      m->pad = SDL_GAMEPAD_BUTTON_LEFT_STICK;
-    } else if (strcmp(name, "R3") == 0) {
-      if (face_key < num_face_keys) m->key = FACE_KEYS[face_key++];
-      m->pad = SDL_GAMEPAD_BUTTON_RIGHT_STICK;
-    } else {
-      if (face_key < num_face_keys) m->key = FACE_KEYS[face_key++];
-      if (face_pad < num_face_pads) m->pad = FACE_PADS[face_pad++];
-    }
+static dp_system_theme dp_sys_theme_from_sdl(SDL_SystemTheme theme) {
+  switch (theme) {
+    case SDL_SYSTEM_THEME_LIGHT: return DP_SYSTEM_THEME_LIGHT;
+    case SDL_SYSTEM_THEME_DARK: return DP_SYSTEM_THEME_DARK;
+    case SDL_SYSTEM_THEME_UNKNOWN:
+    default: return DP_SYSTEM_THEME_UNKNOWN;
   }
 }
 
@@ -258,6 +280,38 @@ static int choose_scale(int w, int h, int requested) {
   return scale;
 }
 
+static int open_audio_stream(dp_host *host, double sound_rate, float volume, int muted, char *error_buf, size_t error_size) {
+  SDL_AudioSpec hw_spec;
+  SDL_zero(hw_spec);
+  int dev_rate = 48000;
+  if (SDL_GetAudioDeviceFormat(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &hw_spec, NULL) && hw_spec.freq > 0) {
+    dev_rate = hw_spec.freq;
+  }
+  host->sound_rate = sound_rate > 0.0 ? sound_rate : 48000.0;
+  host->output_rate = (double)dev_rate;
+  if (!dp_audio_init(&host->audio_ring, host->sound_rate, host->output_rate)) {
+    set_err(error_buf, error_size, "dp_audio_init failed", NULL);
+    return 0;
+  }
+  host->audio_ready = 1;
+  dp_audio_set_volume(&host->audio_ring, volume);
+  dp_audio_set_muted(&host->audio_ring, muted);
+
+  SDL_AudioSpec spec;
+  spec.format = SDL_AUDIO_F32;
+  spec.channels = 2;
+  spec.freq = dev_rate;
+  host->audio = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, sdl3_audio_callback, host);
+  if (!host->audio) {
+    set_err(error_buf, error_size, "SDL_OpenAudioDeviceStream failed", SDL_GetError());
+    dp_audio_free(&host->audio_ring);
+    host->audio_ready = 0;
+    return 0;
+  }
+  SDL_ResumeAudioStreamDevice(host->audio);
+  return 1;
+}
+
 dp_host *dp_host_open(const dp_host_config *config, char *error_buf, size_t error_size) {
   if (!config || config->screen_width <= 0 || config->screen_height <= 0) {
     set_err(error_buf, error_size, "invalid screen dimensions", NULL);
@@ -277,13 +331,14 @@ dp_host *dp_host_open(const dp_host_config *config, char *error_buf, size_t erro
 
   host->integer_scale = config->integer_scale ? 1 : 0;
   host->headless = config->headless ? 1 : 0;
-  host->sound_rate = config->sound_rate > 0.0 ? config->sound_rate : 48000.0;
   host->has_touch = config->has_touch ? 1 : 0;
   host->touch_x = config->touch_x;
   host->touch_y = config->touch_y;
   host->touch_w = config->touch_w > 0 ? config->touch_w : config->screen_width;
   host->touch_h = config->touch_h > 0 ? config->touch_h : config->screen_height;
-  init_button_map(host, config->buttons, config->button_count);
+  host->system_theme = dp_sys_theme_from_sdl(SDL_GetSystemTheme());
+  host->clear_rgba = config->clear_rgba ? config->clear_rgba : 0xFF000000u;
+  init_button_map(host, config);
 
   int scale = choose_scale(config->screen_width, config->screen_height, config->window_scale);
   SDL_WindowFlags win_flags = host->headless ? SDL_WINDOW_HIDDEN : SDL_WINDOW_RESIZABLE;
@@ -309,31 +364,10 @@ dp_host *dp_host_open(const dp_host_config *config, char *error_buf, size_t erro
     return NULL;
   }
 
-  SDL_AudioSpec hw_spec;
-  SDL_zero(hw_spec);
-  int dev_rate = 48000;
-  if (SDL_GetAudioDeviceFormat(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &hw_spec, NULL) && hw_spec.freq > 0) {
-    dev_rate = hw_spec.freq;
-  }
-  host->output_rate = (double)dev_rate;
-  if (!dp_audio_init(&host->audio_ring, host->sound_rate, host->output_rate)) {
-    set_err(error_buf, error_size, "dp_audio_init failed", NULL);
+  if (!open_audio_stream(host, config->sound_rate, 1.0f, 0, error_buf, error_size)) {
     dp_host_close(host);
     return NULL;
   }
-  host->audio_ready = 1;
-
-  SDL_AudioSpec spec;
-  spec.format = SDL_AUDIO_F32;
-  spec.channels = 2;
-  spec.freq = dev_rate;
-  host->audio = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, sdl3_audio_callback, host);
-  if (!host->audio) {
-    set_err(error_buf, error_size, "SDL_OpenAudioDeviceStream failed", SDL_GetError());
-    dp_host_close(host);
-    return NULL;
-  }
-  SDL_ResumeAudioStreamDevice(host->audio);
 
   open_first_gamepad(host);
 
@@ -347,6 +381,78 @@ dp_host *dp_host_open(const dp_host_config *config, char *error_buf, size_t erro
   }
   host->dialog_handoff = dh;
   return host;
+}
+
+void dp_host_clear_audio(dp_host *host) {
+  if (!host || !host->audio_ready) return;
+  if (host->audio) {
+    SDL_PauseAudioStreamDevice(host->audio);
+    SDL_ClearAudioStream(host->audio);
+  }
+  dp_audio_reset(&host->audio_ring);
+  if (host->audio) SDL_ResumeAudioStreamDevice(host->audio);
+}
+
+int dp_host_reconfigure(dp_host *host, const dp_host_config *config, char *error_buf, size_t error_size) {
+  if (!host || !config || config->screen_width <= 0 || config->screen_height <= 0) {
+    set_err(error_buf, error_size, "invalid host reconfigure arguments", NULL);
+    return 0;
+  }
+  const char *title = config->title && config->title[0] ? config->title : "Dreamports";
+  if (host->window) SDL_SetWindowTitle(host->window, title);
+
+  host->integer_scale = config->integer_scale ? 1 : 0;
+  host->has_touch = config->has_touch ? 1 : 0;
+  host->touch_x = config->touch_x;
+  host->touch_y = config->touch_y;
+  host->touch_w = config->touch_w > 0 ? config->touch_w : config->screen_width;
+  host->touch_h = config->touch_h > 0 ? config->touch_h : config->screen_height;
+  host->system_theme = dp_sys_theme_from_sdl(SDL_GetSystemTheme());
+  host->clear_rgba = config->clear_rgba ? config->clear_rgba : 0xFF000000u;
+  init_button_map(host, config);
+  host->prev_ui_keys = 0u;
+  host->prev_mouse_down = 0;
+  host->prev_guide_down = 0;
+
+  int dims_changed = (config->screen_width != host->tex_width || config->screen_height != host->tex_height);
+  if (dims_changed) {
+    if (!apply_presentation(host, config->screen_width, config->screen_height)) {
+      set_err(error_buf, error_size, "failed to resize SDL3 presentation", SDL_GetError());
+      return 0;
+    }
+    if (!host->headless && host->window) {
+      SDL_WindowFlags wf = SDL_GetWindowFlags(host->window);
+      if ((wf & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MAXIMIZED)) == 0) {
+        int scale = choose_scale(config->screen_width, config->screen_height, config->window_scale);
+        SDL_SetWindowSize(host->window, config->screen_width * scale, config->screen_height * scale);
+      }
+    }
+  } else {
+    SDL_RendererLogicalPresentation mode = host->integer_scale
+      ? SDL_LOGICAL_PRESENTATION_INTEGER_SCALE
+      : SDL_LOGICAL_PRESENTATION_LETTERBOX;
+    SDL_SetRenderLogicalPresentation(host->renderer, host->tex_width, host->tex_height, mode);
+  }
+
+  double target_rate = config->sound_rate > 0.0 ? config->sound_rate : 48000.0;
+  if (target_rate != host->sound_rate) {
+    dp_audio_stats st;
+    dp_host_audio_stats(host, &st);
+    if (host->audio) {
+      SDL_DestroyAudioStream(host->audio);
+      host->audio = NULL;
+    }
+    if (host->audio_ready) {
+      dp_audio_free(&host->audio_ring);
+      host->audio_ready = 0;
+    }
+    if (!open_audio_stream(host, target_rate, st.volume, st.muted, error_buf, error_size)) {
+      return 0;
+    }
+  } else {
+    dp_host_clear_audio(host);
+  }
+  return 1;
 }
 
 static void free_string_list(char **arr, int *cnt) {
@@ -395,8 +501,23 @@ static uint32_t ui_key_from_scancode(SDL_Scancode sc) {
     case SDL_SCANCODE_BACKSPACE:
     case SDL_SCANCODE_DELETE: return DP_UI_SECONDARY;
     case SDL_SCANCODE_P: return DP_UI_PLAY;
+    case SDL_SCANCODE_ESCAPE: return DP_UI_BACK;
+    case SDL_SCANCODE_TAB: return DP_UI_NEXT_PANE;
+    case SDL_SCANCODE_M: return DP_UI_THEME;
     default: return 0u;
   }
+}
+
+void dp_host_inject_key(dp_host *host, dp_key_code key, int down) {
+  if (!host || key <= DP_KEY_NONE || key >= DP_KEY_COUNT) return;
+  host->inj_keys[key] = down ? 1u : 0u;
+}
+
+void dp_host_inject_pad(dp_host *host, dp_pad_code pad, int down) {
+  if (!host || pad <= DP_PAD_NONE || pad >= DP_PAD_COUNT) return;
+  uint32_t bit = 1u << (uint32_t)pad;
+  if (down) host->inj_pad_mask |= bit;
+  else host->inj_pad_mask &= ~bit;
 }
 
 void dp_host_poll(dp_host *host, dp_host_events *out) {
@@ -411,8 +532,10 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
       out->quit = 1;
     } else if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat) {
       event_edges |= ui_key_from_scancode(ev.key.scancode);
+      dp_key_code cap = dp_key_from_sdl(ev.key.scancode);
+      if (cap != DP_KEY_NONE && out->captured_key == DP_KEY_NONE) out->captured_key = cap;
       if (ev.key.key == SDLK_ESCAPE) {
-        out->quit = 1;
+        out->escape_pressed = 1;
       } else if (ev.key.key == SDLK_F11) {
         host->integer_scale = !host->integer_scale;
         SDL_RendererLogicalPresentation mode = host->integer_scale
@@ -435,6 +558,9 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
       host->drag_hover = 0;
       host->drop_batch_active = 0;
       if (host->drop_count > 0) host->drop_ready = 1;
+    } else if (ev.type == SDL_EVENT_SYSTEM_THEME_CHANGED) {
+      host->system_theme = dp_sys_theme_from_sdl(SDL_GetSystemTheme());
+      out->system_theme_changed = 1;
     } else if (ev.type == SDL_EVENT_GAMEPAD_ADDED) {
       if (!host->gamepad) {
         host->gamepad = SDL_OpenGamepad(ev.gdevice.which);
@@ -466,6 +592,9 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
     if ((SDL_SCANCODE_BACKSPACE < numkeys && keys[SDL_SCANCODE_BACKSPACE]) ||
         (SDL_SCANCODE_DELETE < numkeys && keys[SDL_SCANCODE_DELETE])) held_ui |= DP_UI_SECONDARY;
     if (SDL_SCANCODE_P < numkeys && keys[SDL_SCANCODE_P]) held_ui |= DP_UI_PLAY;
+    if (SDL_SCANCODE_ESCAPE < numkeys && keys[SDL_SCANCODE_ESCAPE]) held_ui |= DP_UI_BACK;
+    if (SDL_SCANCODE_TAB < numkeys && keys[SDL_SCANCODE_TAB]) held_ui |= DP_UI_NEXT_PANE;
+    if (SDL_SCANCODE_M < numkeys && keys[SDL_SCANCODE_M]) held_ui |= DP_UI_THEME;
   }
 
   if (host->gamepad) {
@@ -490,7 +619,34 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
     if (SDL_GetGamepadButton(host->gamepad, SDL_GAMEPAD_BUTTON_WEST)) held_ui |= DP_UI_SECONDARY;
     if (SDL_GetGamepadButton(host->gamepad, SDL_GAMEPAD_BUTTON_START)) held_ui |= DP_UI_PLAY;
     if (SDL_GetGamepadButton(host->gamepad, SDL_GAMEPAD_BUTTON_EAST)) held_ui |= DP_UI_BACK;
+    if (SDL_GetGamepadButton(host->gamepad, SDL_GAMEPAD_BUTTON_BACK)) held_ui |= DP_UI_THEME;
+    if (SDL_GetGamepadButton(host->gamepad, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER) ||
+        SDL_GetGamepadButton(host->gamepad, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER)) held_ui |= DP_UI_NEXT_PANE;
+    int guide_down = SDL_GetGamepadButton(host->gamepad, SDL_GAMEPAD_BUTTON_GUIDE) ? 1 : 0;
+    if (guide_down && !host->prev_guide_down) out->escape_pressed = 1;
+    host->prev_guide_down = guide_down;
+  } else {
+    host->prev_guide_down = 0;
   }
+  for (int k = 1; k < DP_KEY_COUNT; k++) {
+    if (host->inj_keys[k] && !host->prev_inj_keys[k] && out->captured_key == DP_KEY_NONE) {
+      out->captured_key = (dp_key_code)k;
+    }
+    host->prev_inj_keys[k] = host->inj_keys[k];
+  }
+
+  uint32_t cur_pad_mask = host->inj_pad_mask | sample_sdl_pad_mask(host->gamepad, lx, ly, rx, ry, lt, rt);
+  uint32_t pad_edges = cur_pad_mask & ~host->prev_pad_mask;
+  host->prev_pad_mask = cur_pad_mask;
+  if (pad_edges != 0u) {
+    for (int p = 1; p < DP_PAD_COUNT; p++) {
+      if (pad_edges & (1u << (uint32_t)p)) {
+        out->captured_pad = (dp_pad_code)p;
+        break;
+      }
+    }
+  }
+
   out->ui_keys = (held_ui & ~host->prev_ui_keys) | event_edges;
   host->prev_ui_keys = held_ui;
 
@@ -499,22 +655,13 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
     const button_map *m = &host->buttons[i];
     int down = 0;
     if (keys && m->key != SDL_SCANCODE_UNKNOWN && (int)m->key < numkeys && keys[m->key]) down = 1;
-    if (!down && host->gamepad && m->pad != SDL_GAMEPAD_BUTTON_INVALID && SDL_GetGamepadButton(host->gamepad, m->pad)) down = 1;
-    if (!down && host->gamepad && m->axis != SDL_GAMEPAD_AXIS_INVALID) {
-      Sint16 v = SDL_GetGamepadAxis(host->gamepad, m->axis);
-      int thresh = (m->axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || m->axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER)
-        ? TRIGGER_THRESHOLD
-        : STICK_DEADZONE;
-      if (m->axis_sign < 0 && v < -thresh) down = 1;
-      else if (m->axis_sign > 0 && v > thresh) down = 1;
-    }
-    if (!down && host->gamepad && !host->has_stick_buttons &&
-        (m->key == SDL_SCANCODE_LEFT || m->key == SDL_SCANCODE_RIGHT ||
-         m->key == SDL_SCANCODE_UP || m->key == SDL_SCANCODE_DOWN)) {
-      if (m->key == SDL_SCANCODE_LEFT && lx < -STICK_DEADZONE) down = 1;
-      else if (m->key == SDL_SCANCODE_RIGHT && lx > STICK_DEADZONE) down = 1;
-      else if (m->key == SDL_SCANCODE_UP && ly < -STICK_DEADZONE) down = 1;
-      else if (m->key == SDL_SCANCODE_DOWN && ly > STICK_DEADZONE) down = 1;
+    if (!down && m->dp_key > DP_KEY_NONE && m->dp_key < DP_KEY_COUNT && host->inj_keys[m->dp_key]) down = 1;
+    if (!down && m->dp_pad > DP_PAD_NONE && m->dp_pad < DP_PAD_COUNT && (cur_pad_mask & (1u << (uint32_t)m->dp_pad))) down = 1;
+    if (!down && host->gamepad && !host->has_stick_buttons && m->is_dpad != 0) {
+      if (m->is_dpad == 1 && lx < -STICK_DEADZONE) down = 1;
+      else if (m->is_dpad == 2 && lx > STICK_DEADZONE) down = 1;
+      else if (m->is_dpad == 3 && ly < -STICK_DEADZONE) down = 1;
+      else if (m->is_dpad == 4 && ly > STICK_DEADZONE) down = 1;
     }
     if (down) mask |= (1u << i);
   }
@@ -545,6 +692,7 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
 
   out->drag_hover = host->drag_hover;
   out->drop_ready = host->drop_ready;
+  out->system_theme = host->system_theme;
 
   if (host->dialog_handoff) {
     SDL_LockMutex(host->dialog_handoff->mu);
@@ -572,11 +720,22 @@ int dp_host_present(dp_host *host, const dp_frame *frame) {
   }
   int stride = frame->stride_pixels > 0 ? frame->stride_pixels : frame->width;
   if (!SDL_UpdateTexture(host->texture, NULL, frame->pixels, stride * (int)sizeof(uint32_t))) return 0;
-  SDL_SetRenderDrawColor(host->renderer, 0, 0, 0, 255);
+  uint8_t cr = 0, cg = 0, cb = 0;
+  dp_theme_rgba_to_rgb(host->clear_rgba, &cr, &cg, &cb);
+  SDL_SetRenderDrawColor(host->renderer, cr, cg, cb, 255);
   SDL_RenderClear(host->renderer);
   SDL_RenderTexture(host->renderer, host->texture, NULL, NULL);
   SDL_RenderPresent(host->renderer);
   return 1;
+}
+
+dp_system_theme dp_host_system_theme(const dp_host *host) {
+  return host ? host->system_theme : DP_SYSTEM_THEME_UNKNOWN;
+}
+
+void dp_host_set_clear_color(dp_host *host, uint32_t rgba) {
+  if (!host) return;
+  host->clear_rgba = rgba ? rgba : 0xFF000000u;
 }
 
 int dp_host_push_audio(dp_host *host, const float *left, const float *right, int count) {
