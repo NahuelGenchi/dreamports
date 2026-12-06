@@ -3517,4 +3517,137 @@ test('touch controls, button opacity, headless portrait overlay, and android sig
   }
 });
 
+test('PR 1: dp_host_reconfigure suppresses held keys/mouse across transitions, captures sub-frame clicks, and paces UI without double-waiting', () => {
+  const sdl = sdl3Flags();
+  if (!sdl) return;
+  const work = join(LOCAL, 'tmp', `launcher-host-input-${process.pid}`);
+  rmSync(work, { recursive: true, force: true });
+  mkdirSync(work, { recursive: true });
+  try {
+    const out = join(work, process.platform === 'win32' ? 'test_host_input.exe' : 'test_host_input');
+    const src = join(work, 'test_host_input.c');
+    writeFileSync(src, `
+      #include "host/host.h"
+      #include <SDL3/SDL.h>
+      #include <assert.h>
+      #include <stdio.h>
+      #include <string.h>
+
+      int main(void) {
+        dp_host_config cfg;
+        memset(&cfg, 0, sizeof cfg);
+        cfg.title = "Test Host";
+        cfg.screen_width = 640;
+        cfg.screen_height = 400;
+        cfg.headless = 1;
+        cfg.headless_win_w = 640;
+        cfg.headless_win_h = 400;
+        cfg.sound_rate = 48000.0;
+
+        char err[256] = {0};
+        dp_host *host = dp_host_open(&cfg, err, sizeof err);
+        assert(host != NULL);
+
+        dp_host_events ev;
+        dp_host_inject_key(host, DP_KEY_ENTER, 1);
+        dp_host_poll(host, &ev);
+        assert((ev.ui_keys & DP_UI_ACTIVATE) != 0u);
+
+        dp_host_poll(host, &ev);
+        assert((ev.ui_keys & DP_UI_ACTIVATE) == 0u);
+
+        /* Reconfigure while Enter stays held: next poll must NOT synthesize a phantom edge */
+        cfg.screen_width = 240;
+        cfg.screen_height = 160;
+        assert(dp_host_reconfigure(host, &cfg, err, sizeof err) == 1);
+        dp_host_poll(host, &ev);
+        assert((ev.ui_keys & DP_UI_ACTIVATE) == 0u);
+
+        /* Release and press again -> edge fires cleanly */
+        dp_host_inject_key(host, DP_KEY_ENTER, 0);
+        dp_host_poll(host, &ev);
+        dp_host_inject_key(host, DP_KEY_ENTER, 1);
+        dp_host_poll(host, &ev);
+        assert((ev.ui_keys & DP_UI_ACTIVATE) != 0u);
+        dp_host_inject_key(host, DP_KEY_ENTER, 0);
+        dp_host_poll(host, &ev);
+
+        /* Sub-frame quick mouse down + up in one frame is still captured accurately */
+        SDL_Event dn;
+        memset(&dn, 0, sizeof dn);
+        dn.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+        dn.button.button = SDL_BUTTON_LEFT;
+        dn.button.x = 120.0f;
+        dn.button.y = 80.0f;
+        SDL_PushEvent(&dn);
+
+        SDL_Event up;
+        memset(&up, 0, sizeof up);
+        up.type = SDL_EVENT_MOUSE_BUTTON_UP;
+        up.button.button = SDL_BUTTON_LEFT;
+        up.button.x = 120.0f;
+        up.button.y = 80.0f;
+        SDL_PushEvent(&up);
+
+        SDL_Event wh;
+        memset(&wh, 0, sizeof wh);
+        wh.type = SDL_EVENT_MOUSE_WHEEL;
+        wh.wheel.y = -1.0f;
+        SDL_PushEvent(&wh);
+
+        dp_host_poll(host, &ev);
+        assert(ev.mouse_clicked == 1);
+        assert(ev.mouse_wheel_y == -1);
+
+        /* Queued click right before reconfigure is drained so it cannot leak into next screen */
+        SDL_PushEvent(&dn);
+        assert(dp_host_reconfigure(host, &cfg, err, sizeof err) == 1);
+        dp_host_poll(host, &ev);
+        assert(ev.mouse_clicked == 0);
+
+        uint64_t last_ns = 0ULL;
+        uint32_t dt_ms = 0u;
+        dp_host_pace_ui_frame(host, &last_ns, &dt_ms);
+        assert(dt_ms == 16u);
+
+        dp_host_close(host);
+        printf("host input pacing tests passed\\n");
+        return 0;
+      }
+    `);
+    const stackFlag = (process.platform !== 'darwin' && (/gcc/i.test(cc) || (process.platform === 'linux' && cc === 'cc')))
+      ? ['-Wstack-usage=32768']
+      : [];
+    runCompile([
+      '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
+      ...stackFlag,
+      '-I', LAUNCHER_DIR,
+      ...sdl.cflags,
+      '-o', out,
+      src,
+      join(LAUNCHER_DIR, 'host', 'sdl3.c'),
+      join(LAUNCHER_DIR, 'host', 'sdl3_gpu.c'),
+      join(LAUNCHER_DIR, 'host', 'gles2.c'),
+      join(LAUNCHER_DIR, 'gpu.c'),
+      join(LAUNCHER_DIR, 'audio.c'),
+      join(LAUNCHER_DIR, 'controls.c'),
+      join(LAUNCHER_DIR, 'theme.c'),
+      join(LAUNCHER_DIR, 'touch_ui.c'),
+      ...sdl.libs,
+      '-lm',
+    ]);
+    if (process.platform === 'win32' && sdl.dllPath && existsSync(sdl.dllPath)) {
+      copyFileSync(sdl.dllPath, join(work, 'SDL3.dll'));
+    }
+    const res = spawnSync(out, [], {
+      encoding: 'utf8',
+      env: { ...process.env, SDL_VIDEODRIVER: 'dummy', SDL_AUDIODRIVER: 'dummy' },
+    });
+    assert.equal(res.status, 0, `${out} failed:\n${res.stdout}\n${res.stderr}`);
+    assert.ok(res.stdout.includes('host input pacing tests passed'), res.stdout);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
 

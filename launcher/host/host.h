@@ -64,6 +64,7 @@ typedef struct dp_host_events {
   dp_pad_code captured_pad;
   int mouse_x;
   int mouse_y;
+  int mouse_down;
   int mouse_clicked;
   int mouse_wheel_y;
   int drag_hover;
@@ -190,11 +191,21 @@ int dp_host_open_url(dp_host *host, const char *url);
 /** Enables or disables OS text-input events (used while typing into catalog search). */
 void dp_host_set_text_input(dp_host *host, int enabled);
 
+/** Enables or disables renderer VSync on non-headless windows. */
+void dp_host_set_vsync(dp_host *host, int enabled);
+
 /** Monotonic clock in nanoseconds. */
 uint64_t dp_host_now_ns(void);
 
 /** Sleeps `ns` nanoseconds for interactive frame pacing. */
 void dp_host_delay_ns(uint64_t ns);
+
+/**
+ * Computes elapsed menu frame time in milliseconds (clamped to `[1, 100]` ms,
+ * or fixed `16` ms when headless) and sleeps only if VSync did not already pace
+ * the frame toward 60 FPS.
+ */
+void dp_host_pace_ui_frame(dp_host *host, uint64_t *io_last_frame_ns, uint32_t *out_dt_ms);
 
 /** Releases audio, renderer, window, gamepad, and backend resources cleanly. */
 void dp_host_close(dp_host *host);

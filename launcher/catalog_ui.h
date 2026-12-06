@@ -21,6 +21,30 @@ extern "C" {
 
 #define DP_CATALOG_WIDTH DP_SETUP_WIDTH
 #define DP_CATALOG_HEIGHT DP_SETUP_HEIGHT
+#define DP_CATALOG_THUMB_SLOTS 8
+#define DP_CATALOG_THUMB_MAX_W 192
+#define DP_CATALOG_THUMB_MAX_H 128
+#define DP_CATALOG_GLOW_SLOTS 2
+#define DP_CATALOG_GLOW_MAX_W 256
+#define DP_CATALOG_GLOW_MAX_H 192
+
+typedef struct dp_catalog_thumb_slot {
+  const uint32_t *src_pixels;
+  int src_w;
+  int src_h;
+  int dst_w;
+  int dst_h;
+  int corner_radius;
+  uint32_t last_used;
+  uint32_t pixels[DP_CATALOG_THUMB_MAX_W * DP_CATALOG_THUMB_MAX_H];
+} dp_catalog_thumb_slot;
+
+typedef struct dp_catalog_glow_slot {
+  int rx;
+  int ry;
+  int max_alpha;
+  uint8_t alpha[DP_CATALOG_GLOW_MAX_W * DP_CATALOG_GLOW_MAX_H];
+} dp_catalog_glow_slot;
 
 typedef enum dp_catalog_action {
   DP_CATALOG_ACT_NONE = 0,
@@ -66,6 +90,14 @@ typedef struct dp_catalog_ui {
   int card_rect_h;
   int prev_mouse_x;
   int prev_mouse_y;
+  int drag_active;
+  int drag_moved;
+  int drag_start_x;
+  int drag_last_x;
+  float drag_start_cam_x;
+  uint32_t cache_tick;
+  dp_catalog_thumb_slot thumb_cache[DP_CATALOG_THUMB_SLOTS];
+  dp_catalog_glow_slot glow_cache[DP_CATALOG_GLOW_SLOTS];
   char note[256];
   int note_is_error;
   dp_theme_pref theme_pref;
@@ -89,6 +121,19 @@ void dp_catalog_ui_set_look(
 
 /** Advances silent clip playback timing and smooth horizontal camera glide by `dt_ms`. */
 void dp_catalog_ui_tick(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t dt_ms);
+
+/** Scrolls the horizontal card row or inspect extras list using mouse wheel deltas. Returns 1 when changed. */
+int dp_catalog_ui_scroll_wheel(dp_catalog_ui *ui, const dp_catalog *cat, int wheel_y);
+
+/** Updates horizontal mouse-drag scrolling on the card row and sets `*out_suppress_click` after a drag release. */
+int dp_catalog_ui_drag(
+  dp_catalog_ui *ui,
+  const dp_catalog *cat,
+  int mouse_x,
+  int mouse_y,
+  int mouse_down,
+  int *out_suppress_click
+);
 
 /** Sets the footer status message shown on the catalog screen. */
 void dp_catalog_ui_set_note(dp_catalog_ui *ui, const char *note, int is_error);

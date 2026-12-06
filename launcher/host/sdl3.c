@@ -97,8 +97,14 @@ struct dp_host {
   uint32_t clear_rgba;
 
   uint32_t prev_ui_keys;
+  uint32_t prev_pad_ui_keys;
   int prev_mouse_down;
+  int suppress_mouse_until_up;
+  int mouse_has_pos;
+  float last_mouse_wx;
+  float last_mouse_wy;
   int prev_guide_down;
+  int vsync_enabled;
   int drag_hover;
   int drop_batch_active;
   int drop_ready;
@@ -336,6 +342,35 @@ static int choose_scale(int w, int h, int requested) {
   int scale = 1;
   while (scale < 4 && w * (scale + 1) <= 1280 && h * (scale + 1) <= 800) scale++;
   return scale;
+}
+
+static void choose_initial_window_size(const dp_host_config *config, int *out_w, int *out_h) {
+  if (config->headless) {
+    int scale = choose_scale(config->screen_width, config->screen_height, config->window_scale);
+    *out_w = config->headless_win_w > 0 ? config->headless_win_w : config->screen_width * scale;
+    *out_h = config->headless_win_h > 0 ? config->headless_win_h : config->screen_height * scale;
+    return;
+  }
+  if (config->window_scale > 0) {
+    int scale = choose_scale(config->screen_width, config->screen_height, config->window_scale);
+    *out_w = config->screen_width * scale;
+    *out_h = config->screen_height * scale;
+    return;
+  }
+  int w = 1280;
+  int h = 760;
+  SDL_Rect usable;
+  SDL_DisplayID primary = SDL_GetPrimaryDisplay();
+  if (primary && SDL_GetDisplayUsableBounds(primary, &usable)) {
+    int max_w = (usable.w * 85) / 100;
+    int max_h = (usable.h * 85) / 100;
+    if (max_w >= 640 && w > max_w) w = max_w;
+    if (max_h >= 400 && h > max_h) h = max_h;
+  }
+  if (w < 640) w = 640;
+  if (h < 400) h = 400;
+  *out_w = w;
+  *out_h = h;
 }
 
 static int open_audio_stream(dp_host *host, double sound_rate, float volume, int muted, char *error_buf, size_t error_size) {
@@ -666,6 +701,65 @@ const char *dp_host_android_native_lib_dir(void) {
 #endif
 }
 
+static uint32_t sample_gamepad_ui_keys(SDL_Gamepad *pad) {
+  if (!pad) return 0u;
+  int16_t lx = (int16_t)SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTX);
+  int16_t ly = (int16_t)SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTY);
+  uint32_t held = 0u;
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_UP) || ly < -STICK_DEADZONE) held |= DP_UI_UP;
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_DOWN) || ly > STICK_DEADZONE) held |= DP_UI_DOWN;
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_LEFT) || lx < -STICK_DEADZONE) held |= DP_UI_LEFT;
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_RIGHT) || lx > STICK_DEADZONE) held |= DP_UI_RIGHT;
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_SOUTH)) held |= DP_UI_ACTIVATE;
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_WEST)) held |= DP_UI_SECONDARY;
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_START)) held |= DP_UI_PLAY;
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_EAST)) held |= DP_UI_BACK;
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_BACK)) held |= DP_UI_THEME;
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_NORTH)) held |= DP_UI_TROPHIES;
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER)) held |= (DP_UI_NEXT_PANE | DP_UI_PREV_PART);
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER)) held |= (DP_UI_NEXT_PANE | DP_UI_NEXT_PART);
+  return held;
+}
+
+static void sync_held_input_state(dp_host *host) {
+  if (!host) return;
+  SDL_Event kept[16];
+  int kept_count = 0;
+  SDL_Event ev;
+  while (SDL_PollEvent(&ev)) {
+    int keep = (ev.type == SDL_EVENT_QUIT ||
+                ev.type == SDL_EVENT_SYSTEM_THEME_CHANGED ||
+                ev.type == SDL_EVENT_GAMEPAD_ADDED ||
+                ev.type == SDL_EVENT_GAMEPAD_REMOVED);
+    if (keep && kept_count < 16) kept[kept_count++] = ev;
+  }
+  for (int i = 0; i < kept_count; i++) SDL_PushEvent(&kept[i]);
+
+  for (int k = 1; k < DP_KEY_COUNT; k++) {
+    host->prev_inj_keys[k] = host->inj_keys[k];
+  }
+  if (host->gamepad) {
+    int16_t lx = (int16_t)SDL_GetGamepadAxis(host->gamepad, SDL_GAMEPAD_AXIS_LEFTX);
+    int16_t ly = (int16_t)SDL_GetGamepadAxis(host->gamepad, SDL_GAMEPAD_AXIS_LEFTY);
+    int16_t rx = (int16_t)SDL_GetGamepadAxis(host->gamepad, SDL_GAMEPAD_AXIS_RIGHTX);
+    int16_t ry = (int16_t)SDL_GetGamepadAxis(host->gamepad, SDL_GAMEPAD_AXIS_RIGHTY);
+    int16_t lt = (int16_t)SDL_GetGamepadAxis(host->gamepad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER);
+    int16_t rt = (int16_t)SDL_GetGamepadAxis(host->gamepad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER);
+    host->prev_pad_mask = host->inj_pad_mask | sample_sdl_pad_mask(host->gamepad, lx, ly, rx, ry, lt, rt);
+    host->prev_pad_ui_keys = sample_gamepad_ui_keys(host->gamepad);
+    host->prev_guide_down = SDL_GetGamepadButton(host->gamepad, SDL_GAMEPAD_BUTTON_GUIDE) ? 1 : 0;
+  } else {
+    host->prev_pad_mask = host->inj_pad_mask;
+    host->prev_pad_ui_keys = 0u;
+    host->prev_guide_down = 0;
+  }
+  host->prev_ui_keys = host->prev_pad_ui_keys;
+  SDL_MouseButtonFlags mb = SDL_GetMouseState(NULL, NULL);
+  int mouse_down = (mb & SDL_BUTTON_LMASK) ? 1 : 0;
+  host->prev_mouse_down = mouse_down;
+  host->suppress_mouse_until_up = mouse_down;
+}
+
 dp_host *dp_host_open(const dp_host_config *config, char *error_buf, size_t error_size) {
   if (!config || config->screen_width <= 0 || config->screen_height <= 0) {
     set_err(error_buf, error_size, "invalid screen dimensions", NULL);
@@ -704,9 +798,8 @@ dp_host *dp_host_open(const dp_host_config *config, char *error_buf, size_t erro
   host->clear_rgba = config->clear_rgba ? config->clear_rgba : 0xFF000000u;
   init_button_map(host, config);
 
-  int scale = choose_scale(config->screen_width, config->screen_height, config->window_scale);
-  int win_w = (host->headless && config->headless_win_w > 0) ? config->headless_win_w : config->screen_width * scale;
-  int win_h = (host->headless && config->headless_win_h > 0) ? config->headless_win_h : config->screen_height * scale;
+  int win_w = 0, win_h = 0;
+  choose_initial_window_size(config, &win_w, &win_h);
   SDL_WindowFlags win_flags = host->headless ? SDL_WINDOW_HIDDEN : SDL_WINDOW_RESIZABLE;
   const char *title = config->title && config->title[0] ? config->title : "Dreamports";
   if (!SDL_CreateWindowAndRenderer(
@@ -725,7 +818,7 @@ dp_host *dp_host_open(const dp_host_config *config, char *error_buf, size_t erro
   host->watch_fn = sdl_lifecycle_watch;
   SDL_AddEventWatch(host->watch_fn, host);
 
-  if (!host->headless) SDL_SetRenderVSync(host->renderer, 1);
+  host->vsync_enabled = (!host->headless && SDL_SetRenderVSync(host->renderer, 1)) ? 1 : 0;
 
   if (!apply_presentation(host, config->screen_width, config->screen_height)) {
     set_err(error_buf, error_size, "failed to create SDL3 framebuffer texture", SDL_GetError());
@@ -749,6 +842,7 @@ dp_host *dp_host_open(const dp_host_config *config, char *error_buf, size_t erro
     }
   }
   host->dialog_handoff = dh;
+  sync_held_input_state(host);
   return host;
 }
 
@@ -796,9 +890,7 @@ int dp_host_reconfigure(dp_host *host, const dp_host_config *config, char *error
   host->system_theme = dp_sys_theme_from_sdl(SDL_GetSystemTheme());
   host->clear_rgba = config->clear_rgba ? config->clear_rgba : 0xFF000000u;
   init_button_map(host, config);
-  host->prev_ui_keys = 0u;
-  host->prev_mouse_down = 0;
-  host->prev_guide_down = 0;
+  sync_held_input_state(host);
 
   if (host->headless && host->headless_win_w > 0 && host->headless_win_h > 0 && host->window) {
     SDL_SetWindowSize(host->window, host->headless_win_w, host->headless_win_h);
@@ -809,13 +901,6 @@ int dp_host_reconfigure(dp_host *host, const dp_host_config *config, char *error
     if (!apply_presentation(host, config->screen_width, config->screen_height)) {
       set_err(error_buf, error_size, "failed to resize SDL3 presentation", SDL_GetError());
       return 0;
-    }
-    if (!host->headless && host->window) {
-      SDL_WindowFlags wf = SDL_GetWindowFlags(host->window);
-      if ((wf & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MAXIMIZED)) == 0) {
-        int scale = choose_scale(config->screen_width, config->screen_height, config->window_scale);
-        SDL_SetWindowSize(host->window, config->screen_width * scale, config->screen_height * scale);
-      }
     }
   } else {
     SDL_RendererLogicalPresentation mode = host->integer_scale
@@ -928,33 +1013,70 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
   if (!host) return;
 
   uint32_t event_edges = 0u;
+  int click_this_frame = 0;
+  float click_wx = 0.0f;
+  float click_wy = 0.0f;
   SDL_Event ev;
   while (SDL_PollEvent(&ev)) {
     if (ev.type == SDL_EVENT_QUIT) {
       out->quit = 1;
-    } else if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat) {
-      event_edges |= ui_key_from_scancode(ev.key.scancode);
-      if (ev.key.scancode == SDL_SCANCODE_F && (ev.key.mod & SDL_KMOD_CTRL)) {
-        event_edges |= DP_UI_SEARCH;
+    } else if (ev.type == SDL_EVENT_KEY_DOWN) {
+      if (!ev.key.repeat) {
+        event_edges |= ui_key_from_scancode(ev.key.scancode);
+        if (ev.key.scancode == SDL_SCANCODE_F && (ev.key.mod & SDL_KMOD_CTRL)) {
+          event_edges |= DP_UI_SEARCH;
+        }
+        if (ev.key.scancode == SDL_SCANCODE_BACKSPACE) {
+          out->text_backspace = 1;
+        }
+        dp_key_code cap = dp_key_from_sdl(ev.key.scancode);
+        if (cap != DP_KEY_NONE && out->captured_key == DP_KEY_NONE) out->captured_key = cap;
+        if (ev.key.key == SDLK_ESCAPE) {
+          out->escape_pressed = 1;
+        } else if (ev.key.key == SDLK_F9) {
+          out->report_pressed = 1;
+        } else if (ev.key.key == SDLK_F10) {
+          out->viewer_pressed = 1;
+        } else if (ev.key.key == SDLK_F11) {
+          host->integer_scale = !host->integer_scale;
+          SDL_RendererLogicalPresentation mode = host->integer_scale
+            ? SDL_LOGICAL_PRESENTATION_INTEGER_SCALE
+            : SDL_LOGICAL_PRESENTATION_LETTERBOX;
+          SDL_SetRenderLogicalPresentation(host->renderer, host->tex_width, host->tex_height, mode);
+        }
+      } else {
+        if (ev.key.scancode == SDL_SCANCODE_UP ||
+            ev.key.scancode == SDL_SCANCODE_DOWN ||
+            ev.key.scancode == SDL_SCANCODE_LEFT ||
+            ev.key.scancode == SDL_SCANCODE_RIGHT) {
+          event_edges |= ui_key_from_scancode(ev.key.scancode);
+        }
+        if (ev.key.scancode == SDL_SCANCODE_BACKSPACE) {
+          out->text_backspace = 1;
+        }
       }
-      if (ev.key.scancode == SDL_SCANCODE_BACKSPACE) {
-        out->text_backspace = 1;
+    } else if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+      if (ev.button.button == SDL_BUTTON_LEFT) {
+        host->last_mouse_wx = ev.button.x;
+        host->last_mouse_wy = ev.button.y;
+        host->mouse_has_pos = 1;
+        if (!host->suppress_mouse_until_up && !click_this_frame) {
+          click_this_frame = 1;
+          click_wx = ev.button.x;
+          click_wy = ev.button.y;
+        }
       }
-      dp_key_code cap = dp_key_from_sdl(ev.key.scancode);
-      if (cap != DP_KEY_NONE && out->captured_key == DP_KEY_NONE) out->captured_key = cap;
-      if (ev.key.key == SDLK_ESCAPE) {
-        out->escape_pressed = 1;
-      } else if (ev.key.key == SDLK_F9) {
-        out->report_pressed = 1;
-      } else if (ev.key.key == SDLK_F10) {
-        out->viewer_pressed = 1;
-      } else if (ev.key.key == SDLK_F11) {
-        host->integer_scale = !host->integer_scale;
-        SDL_RendererLogicalPresentation mode = host->integer_scale
-          ? SDL_LOGICAL_PRESENTATION_INTEGER_SCALE
-          : SDL_LOGICAL_PRESENTATION_LETTERBOX;
-        SDL_SetRenderLogicalPresentation(host->renderer, host->tex_width, host->tex_height, mode);
+    } else if (ev.type == SDL_EVENT_MOUSE_BUTTON_UP) {
+      if (ev.button.button == SDL_BUTTON_LEFT) {
+        host->suppress_mouse_until_up = 0;
+        host->last_mouse_wx = ev.button.x;
+        host->last_mouse_wy = ev.button.y;
+        host->mouse_has_pos = 1;
       }
+    } else if (ev.type == SDL_EVENT_MOUSE_MOTION) {
+      host->last_mouse_wx = ev.motion.x;
+      host->last_mouse_wy = ev.motion.y;
+      host->mouse_has_pos = 1;
     } else if (ev.type == SDL_EVENT_TEXT_INPUT) {
       if (ev.text.text) {
         size_t cur = strlen(out->text_input);
@@ -1012,32 +1134,7 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
   const bool *keys = SDL_GetKeyboardState(&numkeys);
 
   int16_t lx = 0, ly = 0, rx = 0, ry = 0, lt = 0, rt = 0;
-  uint32_t held_ui = 0u;
-  if (keys) {
-    if (SDL_SCANCODE_UP < numkeys && keys[SDL_SCANCODE_UP]) held_ui |= DP_UI_UP;
-    if (SDL_SCANCODE_DOWN < numkeys && keys[SDL_SCANCODE_DOWN]) held_ui |= DP_UI_DOWN;
-    if (SDL_SCANCODE_LEFT < numkeys && keys[SDL_SCANCODE_LEFT]) held_ui |= DP_UI_LEFT;
-    if (SDL_SCANCODE_RIGHT < numkeys && keys[SDL_SCANCODE_RIGHT]) held_ui |= DP_UI_RIGHT;
-    if ((SDL_SCANCODE_RETURN < numkeys && keys[SDL_SCANCODE_RETURN]) ||
-        (SDL_SCANCODE_KP_ENTER < numkeys && keys[SDL_SCANCODE_KP_ENTER]) ||
-        (SDL_SCANCODE_SPACE < numkeys && keys[SDL_SCANCODE_SPACE])) held_ui |= DP_UI_ACTIVATE;
-    if ((SDL_SCANCODE_BACKSPACE < numkeys && keys[SDL_SCANCODE_BACKSPACE]) ||
-        (SDL_SCANCODE_DELETE < numkeys && keys[SDL_SCANCODE_DELETE])) held_ui |= DP_UI_SECONDARY;
-    if (SDL_SCANCODE_P < numkeys && keys[SDL_SCANCODE_P]) held_ui |= DP_UI_PLAY;
-    if (SDL_SCANCODE_ESCAPE < numkeys && keys[SDL_SCANCODE_ESCAPE]) held_ui |= DP_UI_BACK;
-    if (SDL_SCANCODE_TAB < numkeys && keys[SDL_SCANCODE_TAB]) held_ui |= DP_UI_NEXT_PANE;
-    if (SDL_SCANCODE_M < numkeys && keys[SDL_SCANCODE_M]) held_ui |= DP_UI_THEME;
-    if (SDL_SCANCODE_T < numkeys && keys[SDL_SCANCODE_T]) held_ui |= DP_UI_TROPHIES;
-    if (SDL_SCANCODE_S < numkeys && keys[SDL_SCANCODE_S]) held_ui |= DP_UI_SETTINGS;
-    if (SDL_SCANCODE_R < numkeys && keys[SDL_SCANCODE_R]) held_ui |= DP_UI_REPORT;
-    if (SDL_SCANCODE_V < numkeys && keys[SDL_SCANCODE_V]) held_ui |= DP_UI_VIEWER;
-    if (SDL_SCANCODE_Q < numkeys && keys[SDL_SCANCODE_Q]) held_ui |= DP_UI_PREV_PART;
-    if (SDL_SCANCODE_E < numkeys && keys[SDL_SCANCODE_E]) held_ui |= DP_UI_NEXT_PART;
-    if (SDL_SCANCODE_Z < numkeys && keys[SDL_SCANCODE_Z]) held_ui |= DP_UI_ZOOM;
-    if (SDL_SCANCODE_LEFTBRACKET < numkeys && keys[SDL_SCANCODE_LEFTBRACKET]) held_ui |= DP_UI_PAGE_PREV;
-    if (SDL_SCANCODE_RIGHTBRACKET < numkeys && keys[SDL_SCANCODE_RIGHTBRACKET]) held_ui |= DP_UI_PAGE_NEXT;
-    if (SDL_SCANCODE_G < numkeys && keys[SDL_SCANCODE_G]) held_ui |= DP_UI_GET_GAMES;
-  }
+  uint32_t pad_ui = 0u;
 
   if (host->gamepad) {
     lx = (int16_t)SDL_GetGamepadAxis(host->gamepad, SDL_GAMEPAD_AXIS_LEFTX);
@@ -1053,18 +1150,7 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
     out->input.trigger_l = lt > 0 ? (uint8_t)(lt >> 7) : 0u;
     out->input.trigger_r = rt > 0 ? (uint8_t)(rt >> 7) : 0u;
 
-    if (SDL_GetGamepadButton(host->gamepad, SDL_GAMEPAD_BUTTON_DPAD_UP) || ly < -STICK_DEADZONE) held_ui |= DP_UI_UP;
-    if (SDL_GetGamepadButton(host->gamepad, SDL_GAMEPAD_BUTTON_DPAD_DOWN) || ly > STICK_DEADZONE) held_ui |= DP_UI_DOWN;
-    if (SDL_GetGamepadButton(host->gamepad, SDL_GAMEPAD_BUTTON_DPAD_LEFT) || lx < -STICK_DEADZONE) held_ui |= DP_UI_LEFT;
-    if (SDL_GetGamepadButton(host->gamepad, SDL_GAMEPAD_BUTTON_DPAD_RIGHT) || lx > STICK_DEADZONE) held_ui |= DP_UI_RIGHT;
-    if (SDL_GetGamepadButton(host->gamepad, SDL_GAMEPAD_BUTTON_SOUTH)) held_ui |= DP_UI_ACTIVATE;
-    if (SDL_GetGamepadButton(host->gamepad, SDL_GAMEPAD_BUTTON_WEST)) held_ui |= DP_UI_SECONDARY;
-    if (SDL_GetGamepadButton(host->gamepad, SDL_GAMEPAD_BUTTON_START)) held_ui |= DP_UI_PLAY;
-    if (SDL_GetGamepadButton(host->gamepad, SDL_GAMEPAD_BUTTON_EAST)) held_ui |= DP_UI_BACK;
-    if (SDL_GetGamepadButton(host->gamepad, SDL_GAMEPAD_BUTTON_BACK)) held_ui |= DP_UI_THEME;
-    if (SDL_GetGamepadButton(host->gamepad, SDL_GAMEPAD_BUTTON_NORTH)) held_ui |= DP_UI_TROPHIES;
-    if (SDL_GetGamepadButton(host->gamepad, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER)) held_ui |= (DP_UI_NEXT_PANE | DP_UI_PREV_PART);
-    if (SDL_GetGamepadButton(host->gamepad, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER)) held_ui |= (DP_UI_NEXT_PANE | DP_UI_NEXT_PART);
+    pad_ui = sample_gamepad_ui_keys(host->gamepad);
     int guide_down = SDL_GetGamepadButton(host->gamepad, SDL_GAMEPAD_BUTTON_GUIDE) ? 1 : 0;
     if (guide_down && !host->prev_guide_down) out->escape_pressed = 1;
     host->prev_guide_down = guide_down;
@@ -1072,8 +1158,9 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
     host->prev_guide_down = 0;
   }
   for (int k = 1; k < DP_KEY_COUNT; k++) {
-    if (host->inj_keys[k] && !host->prev_inj_keys[k] && out->captured_key == DP_KEY_NONE) {
-      out->captured_key = (dp_key_code)k;
+    if (host->inj_keys[k] && !host->prev_inj_keys[k]) {
+      if (out->captured_key == DP_KEY_NONE) out->captured_key = (dp_key_code)k;
+      event_edges |= ui_key_from_scancode(sdl_scancode_from_dp((dp_key_code)k));
     }
     host->prev_inj_keys[k] = host->inj_keys[k];
   }
@@ -1090,8 +1177,10 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
     }
   }
 
-  out->ui_keys = (held_ui & ~host->prev_ui_keys) | event_edges;
-  host->prev_ui_keys = held_ui;
+  uint32_t pad_ui_edges = pad_ui & ~host->prev_pad_ui_keys;
+  host->prev_pad_ui_keys = pad_ui;
+  host->prev_ui_keys = pad_ui;
+  out->ui_keys = event_edges | pad_ui_edges;
 
   uint32_t mask = 0;
   for (uint32_t i = 0; i < host->button_count; i++) {
@@ -1127,32 +1216,46 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
     float wx = 0.0f, wy = 0.0f;
     SDL_MouseButtonFlags mb = SDL_GetMouseState(&wx, &wy);
     int down = (mb & SDL_BUTTON_LMASK) ? 1 : 0;
+    if (!down && !click_this_frame) host->suppress_mouse_until_up = 0;
+    if (!click_this_frame && down && !host->prev_mouse_down && !host->suppress_mouse_until_up) {
+      click_this_frame = 1;
+      click_wx = wx;
+      click_wy = wy;
+    }
+    if (host->mouse_has_pos && host->headless) {
+      wx = host->last_mouse_wx;
+      wy = host->last_mouse_wy;
+    }
+    float use_wx = click_this_frame ? click_wx : wx;
+    float use_wy = click_this_frame ? click_wy : wy;
+    out->mouse_down = (down && !host->suppress_mouse_until_up) ? 1 : 0;
+
     if (!host->touch_controls_active) {
       if (host->touch_menu_clicked || host->touch_menu_down) {
         float gx = 0.0f, gy = 0.0f;
         if (SDL_RenderCoordinatesFromWindow(host->renderer, host->touch_menu_wx, host->touch_menu_wy, &gx, &gy)) {
           out->mouse_x = (int)gx;
           out->mouse_y = (int)gy;
-          out->mouse_clicked = host->touch_menu_clicked ? 1 : 0;
+          out->mouse_clicked = (host->touch_menu_clicked && !host->suppress_mouse_until_up) ? 1 : 0;
         }
         host->touch_menu_clicked = 0;
       } else {
         float gx = 0.0f, gy = 0.0f;
-        if (SDL_RenderCoordinatesFromWindow(host->renderer, wx, wy, &gx, &gy)) {
+        if (SDL_RenderCoordinatesFromWindow(host->renderer, use_wx, use_wy, &gx, &gy)) {
           out->mouse_x = (int)gx;
           out->mouse_y = (int)gy;
-          out->mouse_clicked = (down && !host->prev_mouse_down) ? 1 : 0;
+          out->mouse_clicked = click_this_frame ? 1 : 0;
         }
       }
     } else if (touch_overlay_active(host)) {
       const dp_touch_rect *gr = &host->touch_layout.game_rect;
       if (gr->w > 0 && gr->h > 0 && host->tex_width > 0 && host->tex_height > 0) {
-        int ix = (int)(((wx - (float)gr->x) * (float)host->tex_width) / (float)gr->w);
-        int iy = (int)(((wy - (float)gr->y) * (float)host->tex_height) / (float)gr->h);
+        int ix = (int)(((use_wx - (float)gr->x) * (float)host->tex_width) / (float)gr->w);
+        int iy = (int)(((use_wy - (float)gr->y) * (float)host->tex_height) / (float)gr->h);
         out->mouse_x = ix;
         out->mouse_y = iy;
-        out->mouse_clicked = (down && !host->prev_mouse_down) ? 1 : 0;
-        if (down && !out->input.touch_down && host->has_touch) {
+        out->mouse_clicked = click_this_frame ? 1 : 0;
+        if (down && !host->suppress_mouse_until_up && !out->input.touch_down && host->has_touch) {
           if (ix >= host->touch_x && ix < host->touch_x + host->touch_w &&
               iy >= host->touch_y && iy < host->touch_y + host->touch_h) {
             out->input.touch_x = ix - host->touch_x;
@@ -1163,13 +1266,13 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
       }
     } else {
       float gx = 0.0f, gy = 0.0f;
-      if (SDL_RenderCoordinatesFromWindow(host->renderer, wx, wy, &gx, &gy)) {
+      if (SDL_RenderCoordinatesFromWindow(host->renderer, use_wx, use_wy, &gx, &gy)) {
         int ix = (int)gx;
         int iy = (int)gy;
         out->mouse_x = ix;
         out->mouse_y = iy;
-        out->mouse_clicked = (down && !host->prev_mouse_down) ? 1 : 0;
-        if (down && !out->input.touch_down && host->has_touch) {
+        out->mouse_clicked = click_this_frame ? 1 : 0;
+        if (down && !host->suppress_mouse_until_up && !out->input.touch_down && host->has_touch) {
           if (ix >= host->touch_x && ix < host->touch_x + host->touch_w &&
               iy >= host->touch_y && iy < host->touch_y + host->touch_h) {
             out->input.touch_x = ix - host->touch_x;
@@ -1611,8 +1714,41 @@ void dp_host_set_text_input(dp_host *host, int enabled) {
   else (void)SDL_StopTextInput(host->window);
 }
 
+void dp_host_set_vsync(dp_host *host, int enabled) {
+  if (!host || host->headless || !host->renderer) return;
+  int want = enabled ? 1 : 0;
+  if (want == host->vsync_enabled) return;
+  host->vsync_enabled = SDL_SetRenderVSync(host->renderer, want) ? want : 0;
+}
+
 uint64_t dp_host_now_ns(void) { return SDL_GetTicksNS(); }
 void dp_host_delay_ns(uint64_t ns) { SDL_DelayPrecise(ns); }
+
+void dp_host_pace_ui_frame(dp_host *host, uint64_t *io_last_frame_ns, uint32_t *out_dt_ms) {
+  if (host && host->headless) {
+    if (out_dt_ms) *out_dt_ms = 16u;
+    return;
+  }
+  const uint64_t target_ns = 16666667ULL;
+  uint64_t now = SDL_GetTicksNS();
+  uint64_t prev = io_last_frame_ns ? *io_last_frame_ns : 0ULL;
+  if (prev > 0ULL && now >= prev) {
+    uint64_t elapsed = now - prev;
+    if ((!host || !host->vsync_enabled || elapsed < 2000000ULL) && elapsed < target_ns) {
+      SDL_DelayPrecise(target_ns - elapsed);
+      now = SDL_GetTicksNS();
+    }
+  }
+  uint32_t dt_ms = 16u;
+  if (prev > 0ULL && now > prev) {
+    uint64_t ms = (now - prev) / 1000000ULL;
+    if (ms < 1ULL) ms = 1ULL;
+    if (ms > 100ULL) ms = 100ULL;
+    dt_ms = (uint32_t)ms;
+  }
+  if (io_last_frame_ns) *io_last_frame_ns = now;
+  if (out_dt_ms) *out_dt_ms = dt_ms;
+}
 
 void dp_host_set_touch_opacity(dp_host *host, int opacity_pct) {
   if (!host) return;
