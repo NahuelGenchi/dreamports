@@ -1160,6 +1160,7 @@ export function buildLauncher(out, { extraObjects = [], rpaths = null } = {}) {
     join(LAUNCHER_DIR, 'mark.c'),
     join(LAUNCHER_DIR, 'font.c'),
     join(LAUNCHER_DIR, 'ui_draw.c'),
+    join(LAUNCHER_DIR, 'labels_bg.c'),
     join(LAUNCHER_DIR, 'setup_ui.c'),
     join(LAUNCHER_DIR, 'settings_ui.c'),
     join(LAUNCHER_DIR, 'viewer.c'),

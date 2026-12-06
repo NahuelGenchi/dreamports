@@ -1,8 +1,9 @@
 /*
- * Interactive pixel-font Game Catalog screen for the Dreamports native launcher
- * (horizontal card row, glow halo, corner cursor, real capture stills/clips,
- * console filters, live search, nameplate, and Game Inspect Card).
- * Renders directly to 640x400 RGBA pixels with zero SDL3 dependencies.
+ * Native-resolution Game Catalog screen matching dreamports.net
+ * (drifting pixel-art labels background, 3-column 56px carousel top bar,
+ * two-level Systems -> Games stage row, radial game glow, 2px notched frames,
+ * Monocraft typography, WebP stills, corner cursor brackets, auto-width
+ * nameplate, and quiet bottom corner buttons). Zero SDL3 headers.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -11,9 +12,11 @@
 #define DREAMPORTS_LAUNCHER_CATALOG_UI_H
 
 #include "catalog.h"
+#include "labels_bg.h"
 #include "mark.h"
 #include "setup_ui.h"
 #include "theme.h"
+#include "ui_draw.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -22,11 +25,11 @@ extern "C" {
 #define DP_CATALOG_WIDTH DP_SETUP_WIDTH
 #define DP_CATALOG_HEIGHT DP_SETUP_HEIGHT
 #define DP_CATALOG_THUMB_SLOTS 8
-#define DP_CATALOG_THUMB_MAX_W 192
-#define DP_CATALOG_THUMB_MAX_H 128
+#define DP_CATALOG_THUMB_MAX_W 360
+#define DP_CATALOG_THUMB_MAX_H 240
 #define DP_CATALOG_GLOW_SLOTS 2
-#define DP_CATALOG_GLOW_MAX_W 256
-#define DP_CATALOG_GLOW_MAX_H 192
+#define DP_CATALOG_GLOW_MAX_W 640
+#define DP_CATALOG_GLOW_MAX_H 440
 
 typedef struct dp_catalog_thumb_slot {
   const uint32_t *src_pixels;
@@ -58,7 +61,8 @@ typedef enum dp_catalog_action {
   DP_CATALOG_ACT_SETTINGS = 8,
   DP_CATALOG_ACT_REPORT = 9,
   DP_CATALOG_ACT_VIEWER = 10,
-  DP_CATALOG_ACT_GET_GAMES = 11
+  DP_CATALOG_ACT_GET_GAMES = 11,
+  DP_CATALOG_ACT_TOGGLE_SOUND = 12
 } dp_catalog_action;
 
 typedef enum dp_catalog_view_mode {
@@ -102,10 +106,38 @@ typedef struct dp_catalog_ui {
   int note_is_error;
   dp_theme_pref theme_pref;
   dp_theme_mode theme_mode;
+
+  /* Native-resolution & web layout fields */
+  uint32_t *dyn_pixels;
+  int dyn_cap_px;
+  int canvas_w;
+  int canvas_h;
+  int managed_allocs;
+  int tab_idx;          /* 0 = Dreamports, 1 = All games */
+  float tab_anim_offset;
+  int in_system_view;   /* 1 when drilled into a specific console */
+  int sys_sel;          /* selected console index on Systems row */
+  int sound_on;
+  int pad_connected;
+  int hover_x;
+  int hover_y;
+  uint32_t wake_ms;
+  uint32_t note_ms;
+  dp_ui_bg_cache bg_cache;
+  dp_labels_bg *labels_bg;
 } dp_catalog_ui;
 
 /** Initializes catalog UI selection, row camera, and default look state cleanly. */
 void dp_catalog_ui_init(dp_catalog_ui *ui, const dp_catalog *cat);
+
+/** Releases dynamic native-resolution framebuffer and background caches owned by `ui`. */
+void dp_catalog_ui_free(dp_catalog_ui *ui);
+
+/** Configures native-resolution canvas dimensions (`320x240 .. 3840x2160`) and enables cached labels. */
+void dp_catalog_ui_set_size(dp_catalog_ui *ui, int width, int height);
+
+/** Updates top-bar status indicators (`sound_on` and controller icon visibility). */
+void dp_catalog_ui_set_status(dp_catalog_ui *ui, int sound_on, int pad_connected);
 
 /** Updates the active theme preference and resolved mode rendered on screen. */
 void dp_catalog_ui_set_theme(dp_catalog_ui *ui, dp_theme_pref pref, dp_theme_mode mode);
@@ -119,13 +151,13 @@ void dp_catalog_ui_set_look(
   dp_logo_colour colour
 );
 
-/** Advances silent clip playback timing and smooth horizontal camera glide by `dt_ms`. */
+/** Advances silent clip playback timing, wake scanline, and smooth camera glide by `dt_ms`. */
 void dp_catalog_ui_tick(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t dt_ms);
 
 /** Scrolls the horizontal card row or inspect extras list using mouse wheel deltas. Returns 1 when changed. */
 int dp_catalog_ui_scroll_wheel(dp_catalog_ui *ui, const dp_catalog *cat, int wheel_y);
 
-/** Updates horizontal mouse-drag scrolling on the card row and sets `*out_suppress_click` after a drag release. */
+/** Updates hover coordinates and horizontal mouse-drag scrolling; sets `*out_suppress_click` after drag release. */
 int dp_catalog_ui_drag(
   dp_catalog_ui *ui,
   const dp_catalog *cat,
@@ -135,7 +167,7 @@ int dp_catalog_ui_drag(
   int *out_suppress_click
 );
 
-/** Sets the footer status message shown on the catalog screen. */
+/** Sets a status notification pill shown cleanly on the catalog screen. */
 void dp_catalog_ui_set_note(dp_catalog_ui *ui, const char *note, int is_error);
 
 /** Processes live text input and backspace when search is open (safe no-op otherwise). */
@@ -146,7 +178,7 @@ void dp_catalog_ui_handle_text(
   int backspace
 );
 
-/** Renders the horizontal card row, nameplate, or Game Inspect Card at 640x400 RGBA. */
+/** Renders the native-resolution catalog row, systems row, nameplate, or Game Inspect Card. */
 void dp_catalog_ui_render(dp_catalog_ui *ui, const dp_catalog *cat, dp_frame *out_frame);
 
 /**

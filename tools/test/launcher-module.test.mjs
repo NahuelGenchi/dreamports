@@ -731,6 +731,9 @@ test('game catalog, entry.md frontmatter, C-only extras filtering, and multi-gam
       join(LAUNCHER_DIR, 'test_catalog.c'),
       join(LAUNCHER_DIR, 'catalog.c'),
       join(LAUNCHER_DIR, 'catalog_ui.c'),
+      join(LAUNCHER_DIR, 'labels_bg.c'),
+      join(LAUNCHER_DIR, 'font.c'),
+      join(LAUNCHER_DIR, 'ui_draw.c'),
       join(LAUNCHER_DIR, 'media.c'),
       join(LAUNCHER_DIR, 'mark.c'),
       join(LAUNCHER_DIR, 'loader.c'),
@@ -1153,6 +1156,9 @@ test('light and dark theme resolves system preference, updates UI screens, persi
       join(LAUNCHER_DIR, 'theme.c'),
       join(LAUNCHER_DIR, 'catalog.c'),
       join(LAUNCHER_DIR, 'catalog_ui.c'),
+      join(LAUNCHER_DIR, 'labels_bg.c'),
+      join(LAUNCHER_DIR, 'font.c'),
+      join(LAUNCHER_DIR, 'ui_draw.c'),
       join(LAUNCHER_DIR, 'media.c'),
       join(LAUNCHER_DIR, 'mark.c'),
       join(LAUNCHER_DIR, 'setup_ui.c'),
@@ -1246,6 +1252,8 @@ test('light and dark theme resolves system preference, updates UI screens, persi
     const envDummy = { ...process.env, SDL_VIDEODRIVER: 'dummy', SDL_AUDIODRIVER: 'dummy' };
     const PAGE_LIGHT = 0xFFFFFFFF; // #ffffff
     const PAGE_DARK = 0xFF240A05;  // #050a24
+    const isLightCatalogPx = px => (px & 0xFF) >= 220 && ((px >> 8) & 0xFF) >= 235 && ((px >> 16) & 0xFF) === 255;
+    const isDarkCatalogPx = px => (px & 0xFF) < 35 && ((px >> 8) & 0xFF) < 65 && ((px >> 16) & 0xFF) < 140;
 
     // 1. Default System follows OS light vs dark cleanly
     const dumpSysLight = join(work, 'sys-light.bin');
@@ -1254,7 +1262,7 @@ test('light and dark theme resolves system preference, updates UI screens, persi
       '--system-theme', 'light', '--dump-catalog', dumpSysLight, '--ui-keys', 'B',
     ], { encoding: 'utf8', env: envDummy });
     assert.equal(rSysL.status, 0, rSysL.stderr);
-    assert.equal(readFileSync(dumpSysLight).readUInt32LE(8), PAGE_LIGHT);
+    assert.ok(isLightCatalogPx(readFileSync(dumpSysLight).readUInt32LE(8)));
 
     const dumpSysDark = join(work, 'sys-dark.bin');
     const rSysD = spawnSync(launcher, [
@@ -1262,7 +1270,9 @@ test('light and dark theme resolves system preference, updates UI screens, persi
       '--system-theme', 'dark', '--dump-catalog', dumpSysDark, '--ui-keys', 'B',
     ], { encoding: 'utf8', env: envDummy });
     assert.equal(rSysD.status, 0, rSysD.stderr);
-    assert.equal(readFileSync(dumpSysDark).readUInt32LE(8), PAGE_DARK);
+    const sysDarkBuf = readFileSync(dumpSysDark);
+    assert.ok(isDarkCatalogPx(sysDarkBuf.readUInt32LE(8)));
+    assert.equal(sysDarkBuf.readUInt32LE(8 + (399 * 640) * 4), PAGE_DARK);
 
     // 2. Toggle theme in Catalog via 'M' (System -> Light -> Dark -> persists theme=dark in settings.tsv!)
     const dumpCycle = join(work, 'cycle.bin');
@@ -1273,8 +1283,8 @@ test('light and dark theme resolves system preference, updates UI screens, persi
     assert.equal(rCycle.status, 0, rCycle.stderr);
     const frameSize = 8 + 640 * 400 * 4;
     const cycleBuf = readFileSync(dumpCycle);
-    assert.equal(cycleBuf.readUInt32LE(8), PAGE_LIGHT);
-    assert.equal(cycleBuf.readUInt32LE(frameSize + 8), PAGE_DARK);
+    assert.ok(isLightCatalogPx(cycleBuf.readUInt32LE(8)));
+    assert.ok(isDarkCatalogPx(cycleBuf.readUInt32LE(frameSize + 8)));
     const settingsTsv = readFileSync(join(profDir, 'settings.tsv'), 'utf8');
     assert.ok(settingsTsv.includes('theme\tdark'), settingsTsv);
 
@@ -1285,7 +1295,7 @@ test('light and dark theme resolves system preference, updates UI screens, persi
       '--system-theme', 'light', '--dump-catalog', dumpSavedDark, '--ui-keys', 'B',
     ], { encoding: 'utf8', env: envDummy });
     assert.equal(rSaved.status, 0, rSaved.stderr);
-    assert.equal(readFileSync(dumpSavedDark).readUInt32LE(8), PAGE_DARK);
+    assert.ok(isDarkCatalogPx(readFileSync(dumpSavedDark).readUInt32LE(8)));
 
     // 4. --theme light CLI override renders Light without overwriting saved theme\tdark
     const dumpCliLight = join(work, 'cli-light.bin');
@@ -1294,7 +1304,7 @@ test('light and dark theme resolves system preference, updates UI screens, persi
       '--theme', 'light', '--dump-catalog', dumpCliLight, '--ui-keys', 'B',
     ], { encoding: 'utf8', env: envDummy });
     assert.equal(rCliL.status, 0, rCliL.stderr);
-    assert.equal(readFileSync(dumpCliLight).readUInt32LE(8), PAGE_LIGHT);
+    assert.ok(isLightCatalogPx(readFileSync(dumpCliLight).readUInt32LE(8)));
     assert.ok(readFileSync(join(profDir, 'settings.tsv'), 'utf8').includes('theme\tdark'));
 
     // 5. Copy Setup & Controls screens respect Dark vs Light themes
@@ -2572,6 +2582,9 @@ test('launcher look: PNG decoder, La Plata dolphin mark, cards, clips, search, l
       join(LAUNCHER_DIR, 'mark.c'),
       join(LAUNCHER_DIR, 'catalog.c'),
       join(LAUNCHER_DIR, 'catalog_ui.c'),
+      join(LAUNCHER_DIR, 'labels_bg.c'),
+      join(LAUNCHER_DIR, 'font.c'),
+      join(LAUNCHER_DIR, 'ui_draw.c'),
       join(LAUNCHER_DIR, 'settings_ui.c'),
       join(LAUNCHER_DIR, 'loader.c'),
       join(LAUNCHER_DIR, 'verify.c'),
@@ -3780,6 +3793,159 @@ test('launcher UI primitives, Monocraft font, baked icons, VP8L WebP stills, and
     });
     assert.equal(hres.status, 0, `${hostOut} failed:\n${hres.stdout}\n${hres.stderr}`);
     assert.ok(hres.stdout.includes('host native ui tests passed'), hres.stdout);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test('PR 3 web-matching 1280x760 catalog UI handles Systems -> Games drilldown, carousel tabs, search, corners, and frame budget', () => {
+  const work = join(LOCAL, 'tmp', `launcher-web-main-${process.pid}`);
+  rmSync(work, { recursive: true, force: true });
+  mkdirSync(work, { recursive: true });
+  try {
+    const src = join(work, 'test_web_main.c');
+    const out = join(work, process.platform === 'win32' ? 'test_web_main.exe' : 'test_web_main');
+    const dlLibs = process.platform === 'linux' ? ['-ldl'] : [];
+    const libs = [...dlLibs, '-lm', ...(process.platform === 'win32' ? ['-lbcrypt'] : [])];
+    const cc = process.env.CC || (process.platform === 'win32' ? 'gcc' : 'cc');
+    const stackFlag = (process.platform !== 'darwin' && (/gcc/i.test(cc) || (process.platform === 'linux' && cc === 'cc')))
+      ? ['-Wstack-usage=32768']
+      : [];
+
+    writeFileSync(src, `
+      #include "catalog_ui.h"
+      #include "media.h"
+      #include <assert.h>
+      #include <stdio.h>
+      #include <stdlib.h>
+      #include <string.h>
+      #include <time.h>
+
+      int main(int argc, char **argv) {
+        const char *media_dir = (argc > 1) ? argv[1] : "";
+        dp_catalog *cat = (dp_catalog *)calloc(1u, sizeof *cat);
+        dp_catalog_ui *ui = (dp_catalog_ui *)malloc(sizeof *ui);
+        assert(cat && ui);
+        dp_catalog_init(cat);
+        cat->games = (dp_catalog_game *)calloc(3u, sizeof *cat->games);
+        cat->capacity = 3u;
+        cat->count = 3u;
+
+        snprintf(cat->games[0].game_id, sizeof cat->games[0].game_id, "sonic-advance");
+        snprintf(cat->games[0].title, sizeof cat->games[0].title, "Sonic Advance");
+        snprintf(cat->games[0].console_id, sizeof cat->games[0].console_id, "gba");
+        snprintf(cat->games[0].platform, sizeof cat->games[0].platform, "Game Boy Advance");
+        snprintf(cat->games[0].year, sizeof cat->games[0].year, "2001");
+        cat->games[0].glow_rgba = 0xFFE07630u;
+        cat->games[0].has_glow = 1;
+        cat->games[0].achievement_count = 4u;
+        cat->games[0].achievements_earned = 2u;
+        if (media_dir[0]) {
+          (void)dp_media_load_preview("sonic-advance", NULL, NULL, media_dir, &cat->games[0].preview);
+        }
+
+        snprintf(cat->games[1].game_id, sizeof cat->games[1].game_id, "ghosts-n-goblins");
+        snprintf(cat->games[1].title, sizeof cat->games[1].title, "Ghosts'n Goblins");
+        snprintf(cat->games[1].console_id, sizeof cat->games[1].console_id, "nes");
+        snprintf(cat->games[1].platform, sizeof cat->games[1].platform, "NES");
+        snprintf(cat->games[1].year, sizeof cat->games[1].year, "1986");
+        if (media_dir[0]) {
+          (void)dp_media_load_preview("ghosts-n-goblins", NULL, NULL, media_dir, &cat->games[1].preview);
+        }
+
+        snprintf(cat->games[2].game_id, sizeof cat->games[2].game_id, "sonic-advance-2");
+        snprintf(cat->games[2].title, sizeof cat->games[2].title, "Sonic Advance 2");
+        snprintf(cat->games[2].console_id, sizeof cat->games[2].console_id, "gba");
+        snprintf(cat->games[2].platform, sizeof cat->games[2].platform, "Game Boy Advance");
+        snprintf(cat->games[2].year, sizeof cat->games[2].year, "2002");
+
+        dp_catalog_ui_init(ui, cat);
+        dp_catalog_ui_set_size(ui, 1280, 760);
+        dp_catalog_ui_set_status(ui, 1, 1);
+
+        /* Alphabetical consoles: GBA (sys_sel=0) then NES (sys_sel=1) */
+        dp_frame frame;
+        dp_catalog_ui_render(ui, cat, &frame);
+        assert(frame.width == 1280 && frame.height == 760 && frame.stride_pixels == 1280);
+        assert(ui->in_system_view == 0 && ui->sys_sel == 0);
+
+        /* Right moves to NES card, Enter drills into NES games row */
+        int gidx = -1;
+        assert(dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_RIGHT, -1, -1, 0, &gidx) == DP_CATALOG_ACT_NONE);
+        assert(ui->sys_sel == 1 && strcmp(cat->games[ui->selected].console_id, "nes") == 0);
+        assert(dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, &gidx) == DP_CATALOG_ACT_NONE);
+        assert(ui->in_system_view == 1 && strcmp(ui->filter_console, "nes") == 0);
+        assert(ui->pane == DP_CATALOG_VIEW_ROW);
+
+        /* Bottom-left [Esc <-] corner button at x=18..82 returns to Systems row */
+        dp_catalog_ui_render(ui, cat, &frame);
+        assert(dp_catalog_ui_step_input(ui, cat, NULL, 0u, 44, 726, 1, &gidx) == DP_CATALOG_ACT_NONE);
+        assert(ui->in_system_view == 0 && ui->filter_console[0] == '\\0');
+
+        /* [R] shoulder switches to All games carousel tab; [L] switches back to Dreamports */
+        assert(dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_NEXT_PART, -1, -1, 0, &gidx) == DP_CATALOG_ACT_NONE);
+        assert(ui->tab_idx == 1);
+        assert(dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_PREV_PART, -1, -1, 0, &gidx) == DP_CATALOG_ACT_NONE);
+        assert(ui->tab_idx == 0);
+
+        /* In-place top-bar search via bottom-right Search corner button & click close [Esc x] */
+        assert(dp_catalog_ui_step_input(ui, cat, NULL, 0u, 1236, 726, 1, &gidx) == DP_CATALOG_ACT_NONE);
+        assert(ui->search_active == 1);
+        dp_catalog_ui_handle_text(ui, cat, "ghosts", 0);
+        assert(strcmp(cat->games[ui->selected].game_id, "ghosts-n-goblins") == 0);
+        assert(dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_BACK, -1, -1, 0, &gidx) == DP_CATALOG_ACT_NONE);
+        assert(ui->search_active == 0 && ui->search_query[0] == '\\0');
+
+        /* Steady-state 1280x760 render benchmark with cached glow/thumbs/labels */
+        dp_catalog_ui_render(ui, cat, &frame);
+        clock_t t0 = clock();
+        for (int i = 0; i < 60; i++) {
+          dp_catalog_ui_tick(ui, cat, 16u);
+          dp_catalog_ui_render(ui, cat, &frame);
+        }
+        clock_t t1 = clock();
+        double ms_per_frame = ((double)(t1 - t0) * 1000.0 / (double)CLOCKS_PER_SEC) / 60.0;
+        printf("1280x760 render %.3f ms/frame\\n", ms_per_frame);
+        assert(ms_per_frame < 10.0);
+
+        dp_catalog_ui_free(ui);
+        dp_catalog_free(cat);
+        free(ui);
+        free(cat);
+        printf("web main screen tests passed\\n");
+        return 0;
+      }
+    `);
+
+    runCompile([
+      '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
+      ...stackFlag,
+      '-I', LAUNCHER_DIR,
+      '-o', out,
+      src,
+      join(LAUNCHER_DIR, 'catalog.c'),
+      join(LAUNCHER_DIR, 'catalog_ui.c'),
+      join(LAUNCHER_DIR, 'labels_bg.c'),
+      join(LAUNCHER_DIR, 'font.c'),
+      join(LAUNCHER_DIR, 'ui_draw.c'),
+      join(LAUNCHER_DIR, 'media.c'),
+      join(LAUNCHER_DIR, 'mark.c'),
+      join(LAUNCHER_DIR, 'loader.c'),
+      join(LAUNCHER_DIR, 'verify.c'),
+      join(LAUNCHER_DIR, 'ed25519.c'),
+      join(LAUNCHER_DIR, 'profile.c'),
+      join(LAUNCHER_DIR, 'copies.c'),
+      join(LAUNCHER_DIR, 'disc_hash.c'),
+      join(LAUNCHER_DIR, 'achievements.c'),
+      join(LAUNCHER_DIR, 'theme.c'),
+      ...libs,
+    ]);
+
+    const res = spawnSync(out, [join(REPO, 'public', 'media')], { encoding: 'utf8' });
+    assert.equal(res.status, 0, `${out} failed:\n${res.stdout}\n${res.stderr}`);
+    assert.ok(res.stdout.includes('web main screen tests passed'), res.stdout);
+    const catalogUiSrc = readFileSync(join(LAUNCHER_DIR, 'catalog_ui.c'), 'utf8');
+    assert.equal(catalogUiSrc.includes('FONT5X7'), false, 'catalog_ui.c must not use legacy 5x7 font');
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

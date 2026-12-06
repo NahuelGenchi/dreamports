@@ -1045,7 +1045,11 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
       out->quit = 1;
     } else if (ev.type == SDL_EVENT_KEY_DOWN) {
       if (!ev.key.repeat) {
-        event_edges |= ui_key_from_scancode(ev.key.scancode);
+        if (ev.key.scancode == SDL_SCANCODE_M) {
+          event_edges |= (ev.key.mod & SDL_KMOD_SHIFT) ? DP_UI_THEME : DP_UI_SOUND;
+        } else {
+          event_edges |= ui_key_from_scancode(ev.key.scancode);
+        }
         if (ev.key.scancode == SDL_SCANCODE_F && (ev.key.mod & SDL_KMOD_CTRL)) {
           event_edges |= DP_UI_SEARCH;
         }
@@ -1062,10 +1066,7 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
           out->viewer_pressed = 1;
         } else if (ev.key.key == SDLK_F11) {
           host->integer_scale = !host->integer_scale;
-          SDL_RendererLogicalPresentation mode = host->integer_scale
-            ? SDL_LOGICAL_PRESENTATION_INTEGER_SCALE
-            : SDL_LOGICAL_PRESENTATION_LETTERBOX;
-          SDL_SetRenderLogicalPresentation(host->renderer, host->tex_width, host->tex_height, mode);
+          (void)update_logical_presentation(host);
         }
       } else {
         if (ev.key.scancode == SDL_SCANCODE_UP ||
@@ -1561,6 +1562,10 @@ const char *dp_host_gpu_backend_name(const dp_host *host) {
 
 dp_system_theme dp_host_system_theme(const dp_host *host) {
   return host ? host->system_theme : DP_SYSTEM_THEME_UNKNOWN;
+}
+
+int dp_host_gamepad_connected(const dp_host *host) {
+  return (host && host->gamepad != NULL) ? 1 : 0;
 }
 
 void dp_host_set_clear_color(dp_host *host, uint32_t rgba) {
