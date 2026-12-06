@@ -96,6 +96,13 @@ struct dp_host {
   dp_dialog_handoff *dialog_handoff;
   char *dialog_paths[MAX_PICKED_FILES];
   int dialog_count;
+
+  SDL_Texture *overlay_texture;
+  int overlay_width;
+  int overlay_height;
+  int overlay_margin_x;
+  int overlay_margin_y;
+  int overlay_active;
 };
 
 static void SDLCALL sdl3_audio_callback(void *userdata, SDL_AudioStream *stream, int additional_amount, int total_amount) {
@@ -598,6 +605,7 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
     if (SDL_SCANCODE_ESCAPE < numkeys && keys[SDL_SCANCODE_ESCAPE]) held_ui |= DP_UI_BACK;
     if (SDL_SCANCODE_TAB < numkeys && keys[SDL_SCANCODE_TAB]) held_ui |= DP_UI_NEXT_PANE;
     if (SDL_SCANCODE_M < numkeys && keys[SDL_SCANCODE_M]) held_ui |= DP_UI_THEME;
+    if (SDL_SCANCODE_T < numkeys && keys[SDL_SCANCODE_T]) held_ui |= DP_UI_TROPHIES;
   }
 
   if (host->gamepad) {
@@ -623,6 +631,7 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
     if (SDL_GetGamepadButton(host->gamepad, SDL_GAMEPAD_BUTTON_START)) held_ui |= DP_UI_PLAY;
     if (SDL_GetGamepadButton(host->gamepad, SDL_GAMEPAD_BUTTON_EAST)) held_ui |= DP_UI_BACK;
     if (SDL_GetGamepadButton(host->gamepad, SDL_GAMEPAD_BUTTON_BACK)) held_ui |= DP_UI_THEME;
+    if (SDL_GetGamepadButton(host->gamepad, SDL_GAMEPAD_BUTTON_NORTH)) held_ui |= DP_UI_TROPHIES;
     if (SDL_GetGamepadButton(host->gamepad, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER) ||
         SDL_GetGamepadButton(host->gamepad, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER)) held_ui |= DP_UI_NEXT_PANE;
     int guide_down = SDL_GetGamepadButton(host->gamepad, SDL_GAMEPAD_BUTTON_GUIDE) ? 1 : 0;
@@ -716,6 +725,42 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
   }
 }
 
+int dp_host_set_overlay(dp_host *host, const dp_frame *overlay, int margin_x, int margin_y) {
+  if (!host) return 0;
+  if (!overlay || !overlay->pixels || overlay->width <= 0 || overlay->height <= 0) {
+    host->overlay_active = 0;
+    return 1;
+  }
+  host->overlay_margin_x = margin_x >= 0 ? margin_x : 8;
+  host->overlay_margin_y = margin_y >= 0 ? margin_y : 8;
+  host->overlay_active = 1;
+  if (host->headless || !host->renderer) {
+    host->overlay_width = overlay->width;
+    host->overlay_height = overlay->height;
+    return 1;
+  }
+  if (!host->overlay_texture || host->overlay_width != overlay->width || host->overlay_height != overlay->height) {
+    if (host->overlay_texture) {
+      SDL_DestroyTexture(host->overlay_texture);
+      host->overlay_texture = NULL;
+    }
+    host->overlay_texture = SDL_CreateTexture(
+      host->renderer,
+      SDL_PIXELFORMAT_ABGR8888,
+      SDL_TEXTUREACCESS_STREAMING,
+      overlay->width,
+      overlay->height
+    );
+    if (!host->overlay_texture) return 0;
+    SDL_SetTextureScaleMode(host->overlay_texture, SDL_SCALEMODE_NEAREST);
+    SDL_SetTextureBlendMode(host->overlay_texture, SDL_BLENDMODE_BLEND);
+    host->overlay_width = overlay->width;
+    host->overlay_height = overlay->height;
+  }
+  int stride = overlay->stride_pixels > 0 ? overlay->stride_pixels : overlay->width;
+  return SDL_UpdateTexture(host->overlay_texture, NULL, overlay->pixels, stride * (int)sizeof(uint32_t)) ? 1 : 0;
+}
+
 int dp_host_present(dp_host *host, const dp_frame *frame) {
   if (!host || !frame || !frame->pixels || frame->width <= 0 || frame->height <= 0) return 0;
   if (frame->width != host->tex_width || frame->height != host->tex_height) {
@@ -728,6 +773,21 @@ int dp_host_present(dp_host *host, const dp_frame *frame) {
   SDL_SetRenderDrawColor(host->renderer, cr, cg, cb, 255);
   SDL_RenderClear(host->renderer);
   SDL_RenderTexture(host->renderer, host->texture, NULL, NULL);
+  if (host->overlay_active && host->overlay_texture && host->overlay_width > 0 && host->overlay_height > 0) {
+    int max_w = host->tex_width > 24 ? host->tex_width - 16 : host->tex_width;
+    float draw_w = (float)host->overlay_width;
+    float draw_h = (float)host->overlay_height;
+    if (draw_w > (float)max_w && max_w > 0) {
+      float scale = (float)max_w / draw_w;
+      draw_w = (float)max_w;
+      draw_h *= scale;
+    }
+    float ox = (float)host->tex_width - draw_w - (float)host->overlay_margin_x;
+    if (ox < (float)host->overlay_margin_x) ox = (float)host->overlay_margin_x;
+    float oy = (float)host->overlay_margin_y;
+    SDL_FRect dst = { ox, oy, draw_w, draw_h };
+    SDL_RenderTexture(host->renderer, host->overlay_texture, NULL, &dst);
+  }
   SDL_RenderPresent(host->renderer);
   return 1;
 }
@@ -882,6 +942,7 @@ void dp_host_close(dp_host *host) {
     if (host->gamepad) SDL_CloseGamepad(host->gamepad);
     if (host->audio) SDL_DestroyAudioStream(host->audio);
     if (host->audio_ready) dp_audio_free(&host->audio_ring);
+    if (host->overlay_texture) SDL_DestroyTexture(host->overlay_texture);
     if (host->texture) SDL_DestroyTexture(host->texture);
     if (host->renderer) SDL_DestroyRenderer(host->renderer);
     if (host->window) SDL_DestroyWindow(host->window);

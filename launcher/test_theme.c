@@ -162,7 +162,7 @@ static void test_ui_screens_render_and_toggle(void) {
   };
   static const dp_module_info INFO = {
     "theme-game", "Theme Game", "gba", "Game Boy Advance", "direct",
-    64, 48, 1, 60, 44100.0, 0, 0, NULL, 0, SLOTS, 1, NULL, 0
+    64, 48, 1, 60, 44100.0, 0, 0, NULL, 0, SLOTS, 1, NULL, 0, NULL, 0
   };
   dp_copies_state copies;
   dp_copies_init(&copies, &INFO, NULL);

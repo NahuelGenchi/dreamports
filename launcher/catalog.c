@@ -660,7 +660,13 @@ void dp_catalog_init(dp_catalog *cat) {
 
 void dp_catalog_free(dp_catalog *cat) {
   if (!cat) return;
-  free(cat->games);
+  if (cat->games) {
+    for (uint32_t i = 0u; i < cat->count; i++) {
+      free(cat->games[i].achievements);
+      free(cat->games[i].module_achievements);
+    }
+    free(cat->games);
+  }
   if (cat->warnings) {
     for (uint32_t i = 0u; i < cat->warning_count; i++) free(cat->warnings[i]);
     free(cat->warnings);
@@ -902,9 +908,65 @@ static void inspect_module_file(
     ce->default_on = ex->default_on ? 1 : 0;
   }
 
+  uint32_t acount = info->achievements ? info->achievement_count : 0u;
+  if (acount > DP_ACHIEVEMENTS_MAX_PER_GAME) acount = DP_ACHIEVEMENTS_MAX_PER_GAME;
+  if (acount > 0u) {
+    g->achievements = (dp_catalog_achievement *)calloc(acount, sizeof *g->achievements);
+    g->module_achievements = (dp_achievement_desc *)calloc(acount, sizeof *g->module_achievements);
+    if (g->achievements && g->module_achievements) {
+      g->achievement_count = acount;
+      for (uint32_t i = 0u; i < acount; i++) {
+        const dp_achievement_desc *src = &info->achievements[i];
+        dp_catalog_achievement *dst = &g->achievements[i];
+        copy_str(dst->id, sizeof dst->id, src->id);
+        copy_str(dst->title, sizeof dst->title, (src->title && src->title[0]) ? src->title : src->id);
+        copy_str(dst->description, sizeof dst->description, src->description);
+        dst->beaten = src->beaten ? 1 : 0;
+        g->module_achievements[i].id = dst->id;
+        g->module_achievements[i].title = dst->title;
+        g->module_achievements[i].description = dst->description;
+        g->module_achievements[i].beaten = dst->beaten;
+      }
+    } else {
+      free(g->achievements);
+      free(g->module_achievements);
+      g->achievements = NULL;
+      g->module_achievements = NULL;
+      g->achievement_count = 0u;
+    }
+  }
+
   dp_catalog_sync_game_from_copies(g, copies, profile);
   free(copies);
   dp_loader_close(&mod);
+}
+
+void dp_catalog_sync_achievements(dp_catalog *cat, const dp_achievements_store *store) {
+  if (!cat) return;
+  for (uint32_t gi = 0u; gi < cat->count; gi++) {
+    dp_catalog_game *g = &cat->games[gi];
+    if (g->achievement_count == 0u || !g->achievements || !g->module_achievements) {
+      g->achievements_earned = 0u;
+      g->achievement_status = DP_GAME_STATUS_NONE;
+      continue;
+    }
+    uint32_t earned = 0u;
+    for (uint32_t ai = 0u; ai < g->achievement_count; ai++) {
+      int64_t ts = 0;
+      if (store && dp_achievements_earned_at(store, g->game_id, g->achievements[ai].id, &ts)) {
+        g->achievements[ai].earned = 1;
+        g->achievements[ai].timestamp_ms = ts;
+        earned++;
+      } else {
+        g->achievements[ai].earned = 0;
+        g->achievements[ai].timestamp_ms = 0;
+      }
+    }
+    g->achievements_earned = earned;
+    g->achievement_status = store
+      ? dp_achievements_game_status(store, g->game_id, g->module_achievements, g->achievement_count)
+      : DP_GAME_STATUS_NONE;
+  }
 }
 
 static int compare_names_ci(const void *a, const void *b) {

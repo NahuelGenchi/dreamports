@@ -110,6 +110,11 @@ void kit_module_save_write(uint32_t at, uint32_t size) {
   if ((uint64_t)at + size > memory->size) wasm_rt_trap(WASM_RT_TRAP_OOB);
   host_save_write(memory->data + at, size);
 }
+void kit_module_unlock(uint32_t at, uint32_t size) {
+  wasm_rt_memory_t *memory = MODULE_MEMORY(&game);
+  if ((uint64_t)at > memory->size || size > memory->size - at) wasm_rt_trap(WASM_RT_TRAP_OOB);
+  host_unlock((const char *)(memory->data + at), size);
+}
 
 // --- what the page calls, each into the module, or saying the module has no such function ----------------------------
 

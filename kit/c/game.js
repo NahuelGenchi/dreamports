@@ -41,6 +41,25 @@ export async function openGame(url, bytes, { save = null, query = globalThis.loc
         if (saved) new Uint8Array(memory.buffer, at, size).set(saved.subarray(0, size));
       },
       save_write(at, size) { kept?.write(new Uint8Array(memory.buffer, at, size).slice()); },
+      unlock(at, size) {
+        if (proof || !size || size > 64) return;
+        const id = new TextDecoder().decode(new Uint8Array(memory.buffer, at, size));
+        if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(id)) return;
+        const game = /^\/play\/([a-z0-9-]+)\//.exec(globalThis.location?.pathname ?? '')?.[1] ?? null;
+        if (game) {
+          const key = game === 'sonic-advance' ? 'onsoku.achievements' : `${game}.achievements`;
+          try {
+            const raw = localStorage.getItem(key);
+            const keptMap = raw ? JSON.parse(raw) : {};
+            const map = keptMap && typeof keptMap === 'object' && !Array.isArray(keptMap) ? keptMap : {};
+            if (!Number.isFinite(map[id])) {
+              map[id] = Date.now();
+              localStorage.setItem(key, JSON.stringify(map));
+            }
+          } catch {}
+        }
+        try { globalThis.dreamports?.unlock?.(id); } catch {}
+      },
     },
   };
   const response = await fetch(url);

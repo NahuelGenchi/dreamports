@@ -22,6 +22,7 @@ void dp_step(uint32_t buttons);
 uint32_t *dp_draw(void);
 void host_save_read(uint8_t *bytes, uint32_t size) { (void)bytes; (void)size; }
 void host_save_write(const uint8_t *bytes, uint32_t size) { (void)bytes; (void)size; }
+void host_unlock(const char *id, uint32_t size) { (void)id; (void)size; }
 
 // the dump's version and the size of the GS's state in it, all of it 0 here but its version and Q, as the GS starts
 #define DUMP_VERSION 9

@@ -8,7 +8,7 @@ Code in `launcher/` is under the [MIT License](LICENSE), matching the Dreamports
 
 | File | Purpose |
 | :--- | :--- |
-| [`module.h`](module.h) | Versioned C ABI (`DP_MODULE_ABI_VERSION`, currently `1`) shared by direct C modules and `wasm2c`-compiled modules |
+| [`module.h`](module.h) | Versioned C ABI (`DP_MODULE_ABI_VERSION`, currently `2`) shared by direct C modules and `wasm2c`-compiled modules |
 | [`loader.h`](loader.h), [`loader.c`](loader.c) | Cross-platform dynamic loader (`dlopen`/`dlsym`/`dlclose` on POSIX, `LoadLibraryA`/`GetProcAddress`/`FreeLibrary` on Windows) with strict ABI version and handshake validation |
 | [`host/host.h`](host/host.h), [`host/sdl3.c`](host/sdl3.c) | Isolated platform host interface and SDL3 backend (window, nearest-pixel scaling, pull-based audio stream, drag-and-drop, file dialogs, keyboard, Xbox-layout gamepad, and mouse touch) |
 | [`audio.h`](audio.h), [`audio.c`](audio.c) | Standalone lock-free SPSC ring buffer, linear resampler, bounded +/-0.5% dynamic rate controller (~50 ms target, ~200 ms overrun cap), smooth underrun fade/recovery, and gain/mute controls |
@@ -19,10 +19,12 @@ Code in `launcher/` is under the [MIT License](LICENSE), matching the Dreamports
 | [`theme.h`](theme.h), [`theme.c`](theme.c) | Dreamports Light and Dark RGBA palettes matching `src/styles/global.css` and `System`/`Light`/`Dark` resolution against the OS preference |
 | [`controls_ui.h`](controls_ui.h), [`controls_ui.c`](controls_ui.c) | Pixel-font interactive Controls screen with per-button Keyboard and Controller columns, live input capture, Reset defaults, and Back |
 | [`catalog.h`](catalog.h), [`catalog.c`](catalog.c) | Shared-library directory discovery, safe `entry.md` YAML frontmatter parser, ABI-mismatch warning isolation, and strict C-module extras filtering (no JavaScript-only extras) |
-| [`catalog_ui.h`](catalog_ui.h), [`catalog_ui.c`](catalog_ui.c) | Pixel-font interactive Game Catalog screen with game details, copy status badges, C-module extra switches, and Copies/Controls/Play actions |
+| [`catalog_ui.h`](catalog_ui.h), [`catalog_ui.c`](catalog_ui.c) | Pixel-font interactive Game Catalog screen with game details, copy status badges, trophy counts/badges, C-module extra switches, and Copies/Controls/Trophies/Play actions |
+| [`achievements.h`](achievements.h), [`achievements.c`](achievements.c) | Append-only `<profile>/achievements.jsonl` unlock log with strict ID checks, earliest-timestamp deduplication, corrupt/truncated line resilience, and `Beaten`/`Mastered` status |
+| [`achievements_ui.h`](achievements_ui.h), [`achievements_ui.c`](achievements_ui.c) | Pixel-font Trophies screen with earned dates and badges plus non-destructive unlock toast banner |
 | [`setup_ui.h`](setup_ui.h), [`setup_ui.c`](setup_ui.c) | Pixel-font interactive copy setup screen supporting keyboard, gamepad, mouse, drag-and-drop, file picker, Remember, Forget saved, Controls, and extras switches |
 | [`main.c`](main.c), [`build.mjs`](build.mjs), [`sdl3.mjs`](sdl3.mjs) | CLI and catalog launcher executable, build helper (`buildLauncher`, `--module <game>`, `--all-modules`), and SHA-256-pinned SDL3 provisioner (`.dreamports/sdl3/`) |
-| [`test_loader.c`](test_loader.c), [`test_audio.c`](test_audio.c), [`test_copies.c`](test_copies.c), [`test_profile.c`](test_profile.c), [`test_theme.c`](test_theme.c), [`test_controls.c`](test_controls.c), [`test_catalog.c`](test_catalog.c) | Headless tests for ABI handshake/execution/saves, pull-based audio resampling/soaks, copy/disc verification and setup UI, profile persistence, light/dark themes, remappable controls, and catalog discovery/frontmatter parsing |
+| [`test_loader.c`](test_loader.c), [`test_audio.c`](test_audio.c), [`test_copies.c`](test_copies.c), [`test_profile.c`](test_profile.c), [`test_theme.c`](test_theme.c), [`test_controls.c`](test_controls.c), [`test_catalog.c`](test_catalog.c), [`test_achievements.c`](test_achievements.c) | Headless tests for ABI handshake/execution/saves, pull-based audio resampling/soaks, copy/disc verification and setup UI, profile persistence, light/dark themes, remappable controls, catalog discovery/frontmatter parsing, and append-only achievements + UI |
 
 ## Building and running
 
@@ -33,7 +35,7 @@ node launcher/sdl3.mjs
 node launcher/build.mjs
 node launcher/build.mjs --module <game>
 .dreamports/launcher/dreamports-launcher [--modules-dir <dir>] [--entries-dir <dir>] [--profile <dir>] [--theme system|light|dark]
-.dreamports/launcher/dreamports-launcher <module> [<copy>...] [--profile <dir>] [--save <path>] [--copies-store <path>] [--setup] [--controls] [--theme system|light|dark] [--remember | --no-remember] [--forget-copies] [--start-point <words>] [--optional <slot>=<path>] [--extra <id>=0|1] [--integer-scale] [--volume <0..2>] [--mute]
+.dreamports/launcher/dreamports-launcher <module> [<copy>...] [--profile <dir>] [--save <path>] [--copies-store <path>] [--achievements-store <path>] [--setup] [--controls] [--achievements] [--theme system|light|dark] [--remember | --no-remember] [--forget-copies] [--start-point <words>] [--optional <slot>=<path>] [--extra <id>=0|1] [--integer-scale] [--volume <0..2>] [--mute]
 ```
 
 Cross-platform builds share the same commands on Linux (`x86_64`, `arm64`), macOS (`arm64` Apple Clang), and Windows (`x64` MinGW GCC via `w64devkit`, copying `SDL3.dll` beside the executable): `buildLauncher` checks `SDL3_PREFIX`, `.dreamports/sdl3/`, and `pkg-config sdl3` in order, and `buildModule` emits `.so`, `.dylib`, or `.dll` shared libraries.
