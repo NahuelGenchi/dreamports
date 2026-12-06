@@ -12,6 +12,7 @@
 #include <stdint.h>
 #include "audio.h"
 #include "controls.h"
+#include "gpu.h"
 #include "module.h"
 #include "setup_ui.h"
 #include "theme.h"
@@ -40,6 +41,7 @@ typedef struct dp_host_config {
   uint32_t button_count;
   const dp_console_controls *controls;
   uint32_t clear_rgba;
+  dp_gpu_mode gpu_mode;
 } dp_host_config;
 
 /** Input and window state produced once per frame by dp_host_poll(). */
@@ -93,6 +95,20 @@ void dp_host_inject_pad(dp_host *host, dp_pad_code pad, int down);
 
 /** Uploads and presents one RGBA framebuffer (pixel-art nearest scaling). */
 int dp_host_present(dp_host *host, const dp_frame *frame);
+
+/** Renders one 3D `dp_gpu_frame` using the configured GPU backend (SDL3 GPU, GLES2, or software). */
+int dp_host_render_3d(
+  dp_host *host,
+  const dp_gpu_frame *frame,
+  uint32_t *out_rgba,
+  int width,
+  int height,
+  char *err,
+  size_t err_size
+);
+
+/** Returns the active 3D GPU backend name (or `"none"` before first 3D frame). */
+const char *dp_host_gpu_backend_name(const dp_host *host);
 
 /** Sets or clears a transient top-right RGBA overlay drawn on the window only (never mutating `frame->pixels`). */
 int dp_host_set_overlay(dp_host *host, const dp_frame *overlay, int margin_x, int margin_y);

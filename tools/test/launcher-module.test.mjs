@@ -3098,3 +3098,256 @@ __attribute__((constructor)) static void on_load(void) {
     rmSync(work, { recursive: true, force: true });
   }
 });
+
+test('Step 30 3D GPU pipeline unit tests (PS2 GS decoder, software rasterizer, GLES2 mock, SDL3 GPU)', () => {
+  const sdl = sdl3Flags();
+  assert.ok(sdl, 'SDL3 must be available for Step 30 GPU tests');
+  const work = join(LOCAL, 'tmp', `launcher-gpu-unit-${process.pid}`);
+  rmSync(work, { recursive: true, force: true });
+  mkdirSync(work, { recursive: true });
+  try {
+    const out = join(work, process.platform === 'win32' ? 'test_gpu.exe' : 'test_gpu');
+    const stackFlag = (process.platform !== 'darwin' && (/gcc/i.test(cc) || (process.platform === 'linux' && cc === 'cc')))
+      ? ['-Wstack-usage=32768']
+      : [];
+    runCompile([
+      '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
+      ...stackFlag,
+      '-I', LAUNCHER_DIR,
+      ...sdl.cflags,
+      '-o', out,
+      join(LAUNCHER_DIR, 'test_gpu.c'),
+      join(LAUNCHER_DIR, 'gpu.c'),
+      join(LAUNCHER_DIR, 'host', 'gles2.c'),
+      join(LAUNCHER_DIR, 'host', 'sdl3_gpu.c'),
+      ...sdl.libs,
+      '-lm',
+    ]);
+
+    const dummyRun = spawnSync(out, [], {
+      encoding: 'utf8',
+      env: { ...process.env, SDL_VIDEODRIVER: 'dummy', SDL_AUDIODRIVER: 'dummy' },
+    });
+    assert.equal(dummyRun.status, 0, `test_gpu (dummy) failed:\n${dummyRun.stdout}\n${dummyRun.stderr}`);
+    assert.ok(dummyRun.stdout.includes('test_gpu passed'));
+
+    if (process.platform === 'linux') {
+      const offRun = spawnSync(out, [], {
+        encoding: 'utf8',
+        env: { ...process.env, SDL_VIDEODRIVER: 'offscreen', SDL_AUDIODRIVER: 'dummy' },
+      });
+      assert.equal(offRun.status, 0, `test_gpu (offscreen) failed:\n${offRun.stdout}\n${offRun.stderr}`);
+      assert.ok(offRun.stdout.includes('test_gpu passed'));
+    }
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test('Step 30 signed 3D module renders dp_module_draw_list through dreamports-launcher --gpu modes', async () => {
+  const work = join(LOCAL, 'tmp', `launcher-gpu-e2e-${process.pid}`);
+  rmSync(work, { recursive: true, force: true });
+  mkdirSync(work, { recursive: true });
+  try {
+    const launcher = buildLauncher(join(work, process.platform === 'win32' ? 'dreamports-launcher.exe' : 'dreamports-launcher'));
+    const signTool = join(LAUNCHER_DIR, 'sign.mjs');
+    const keyDir = join(work, 'keys');
+    const keygenRes = spawnSync(process.execPath, [signTool, '--keygen', keyDir], { encoding: 'utf8' });
+    assert.equal(keygenRes.status, 0, keygenRes.stderr || keygenRes.stdout);
+    const privKeyPath = join(keyDir, 'dreamports-release.key');
+    const pubKeyHex = readFileSync(join(keyDir, 'dreamports-release.pub'), 'utf8').trim();
+
+    const targetTriple = `${process.platform}-${process.arch}`;
+    const shared = process.platform === 'win32'
+      ? ['-shared']
+      : process.platform === 'darwin'
+        ? ['-dynamiclib', '-fPIC', '-fvisibility=hidden']
+        : ['-shared', '-fPIC', '-fvisibility=hidden'];
+
+    const modSrc = join(work, 'demo_3d.c');
+    writeFileSync(modSrc, `
+#include "module.h"
+#include <stdint.h>
+#include <string.h>
+
+static uint32_t fb_2d[64 * 48];
+static dp_frame frame_2d = { fb_2d, 64, 48, 64 };
+static uint8_t gs_buf[512];
+static uint32_t gs_len;
+static const char *BTNS[] = { "Cross", "Circle" };
+static const dp_module_info INFO = {
+  .game_id = "demo-3d",
+  .title = "Demo 3D Game",
+  .console_id = "ps2",
+  .console_name = "PlayStation 2",
+  .build_way = "direct",
+  .screen_width = 64,
+  .screen_height = 48,
+  .frame_ticks = 1,
+  .frame_clock = 60,
+  .sound_rate = 44100.0,
+  .buttons = BTNS,
+  .button_count = 2u,
+};
+
+static void put_r(uint8_t reg, uint64_t val) {
+  gs_buf[gs_len++] = 'R';
+  gs_buf[gs_len++] = reg;
+  for (int i = 0; i < 8; i++) gs_buf[gs_len++] = (uint8_t)((val >> (i * 8)) & 0xFFu);
+}
+
+static uint64_t xyz(int x, int y, uint32_t z) {
+  return (uint64_t)(uint16_t)(x << 4) |
+         ((uint64_t)(uint16_t)(y << 4) << 16) |
+         ((uint64_t)(z & 0xFFFFFFu) << 32) |
+         (0xFFull << 56);
+}
+
+static uint64_t rgbaq(uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+  return (uint64_t)((uint32_t)r | ((uint32_t)g << 8) | ((uint32_t)b << 16) | ((uint32_t)a << 24)) |
+         (0x3F800000ull << 32);
+}
+
+static const dp_module_info *m_info(void) { return &INFO; }
+static int m_save_path(const char *p) { (void)p; return 1; }
+static void m_save_notify(dp_save_notify_fn h, void *u) { (void)h; (void)u; }
+static void m_unlock_notify(dp_unlock_notify_fn h, void *u) { (void)h; (void)u; }
+static uint32_t m_saves_w(void) { return 0u; }
+static uint32_t m_saves_f(void) { return 0u; }
+static void m_start_pt(const char *w) { (void)w; }
+static int m_attach(const char *s, const char *p) { (void)s; (void)p; return 1; }
+static int m_attached(const char *s) { (void)s; return 1; }
+static int m_ex_av(const char *e) { (void)e; return 0; }
+static int m_ex_get(const char *e) { (void)e; return 0; }
+static int m_ex_set(const char *e, int v) { (void)e; (void)v; return 1; }
+static void m_rate(int r, int raw) { (void)r; (void)raw; }
+
+static int m_start(void) {
+  for (int i = 0; i < 64 * 48; i++) fb_2d[i] = 0xFF000000u;
+  return 1;
+}
+
+static int m_step(const dp_input *in) {
+  (void)in;
+  gs_len = 0u;
+  /* ZBUF PSMZ24, TEST ZTE=1 GEQUAL */
+  put_r(0x4Eu, (0x31ull << 24));
+  put_r(0x47u, (1ull << 16) | (2ull << 17));
+  /* Scissor [0..63] x [0..47] */
+  put_r(0x40u, 0ull | (63ull << 16) | (0ull << 32) | (47ull << 48));
+  /* Back red triangle z=0x400000: (8,8), (56,8), (8,42) */
+  put_r(0x00u, 3ull);
+  put_r(0x01u, rgbaq(255u, 0u, 0u, 0x80u));
+  put_r(0x05u, xyz(8, 8, 0x400000u));
+  put_r(0x05u, xyz(56, 8, 0x400000u));
+  put_r(0x05u, xyz(8, 42, 0x400000u));
+  /* Front green sprite z=0xA00000: (24,14) to (44,32) */
+  put_r(0x00u, 6ull);
+  put_r(0x01u, rgbaq(0u, 255u, 0u, 0x80u));
+  put_r(0x05u, xyz(24, 14, 0xA00000u));
+  put_r(0x05u, xyz(44, 32, 0xA00000u));
+  gs_buf[gs_len++] = 'F';
+  return 1;
+}
+
+static int m_draw(dp_frame *out) { *out = frame_2d; return 1; }
+static int m_sound(float *l, float *r, int n) {
+  for (int i = 0; i < n; i++) { l[i] = 0.0f; r[i] = 0.0f; }
+  return 1;
+}
+static int m_stopped(void) { return 0; }
+static const char *m_err(void) { return NULL; }
+static void m_clear(void) {}
+static void m_shutdown(void) {}
+
+static const dp_module_api API = {
+  .abi_version = DP_MODULE_ABI_VERSION,
+  .struct_size = (uint32_t)sizeof(dp_module_api),
+  .info = m_info, .set_save_path = m_save_path, .set_save_notify = m_save_notify,
+  .set_unlock_notify = m_unlock_notify, .saves_written = m_saves_w, .saves_failed = m_saves_f,
+  .set_start_point = m_start_pt, .attach_copy = m_attach, .copy_attached = m_attached,
+  .extra_available = m_ex_av, .extra_get = m_ex_get, .extra_set = m_ex_set,
+  .sound_set_rate = m_rate, .start = m_start, .step = m_step, .draw = m_draw,
+  .sound_render = m_sound, .stopped = m_stopped, .last_error = m_err,
+  .clear_error = m_clear, .shutdown = m_shutdown,
+};
+
+DP_MODULE_API int dp_module_describe(uint32_t host, uint32_t *mod, const dp_module_api **api) {
+  if (mod) *mod = DP_MODULE_ABI_VERSION;
+  if (api) *api = (host == DP_MODULE_ABI_VERSION) ? &API : NULL;
+  return host == DP_MODULE_ABI_VERSION ? 1 : 0;
+}
+
+DP_MODULE_API int dp_module_draw_list(dp_draw_list_view *out) {
+  if (!out || gs_len == 0u) return 0;
+  memset(out, 0, sizeof *out);
+  out->struct_size = (uint32_t)sizeof(*out);
+  out->format = DP_DRAW_LIST_PS2_GS;
+  out->bytes = gs_buf;
+  out->byte_size = gs_len;
+  out->width = 64;
+  out->height = 48;
+  return 1;
+}
+`);
+    const modPath = join(work, `demo-3d${ext}`);
+    runCompile([
+      '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
+      '-DDP_MODULE_BUILDING', ...shared, '-I', LAUNCHER_DIR, '-o', modPath, modSrc,
+    ]);
+    const signRes = spawnSync(process.execPath, [
+      signTool, '--module', modPath, '--target', targetTriple, '--key', privKeyPath,
+    ], { encoding: 'utf8' });
+    assert.equal(signRes.status, 0, signRes.stderr || signRes.stdout);
+
+    // Invalid --gpu mode exits non-zero cleanly
+    const badGpu = spawnSync(launcher, ['--gpu', 'bogus'], {
+      encoding: 'utf8',
+      env: { ...process.env, SDL_VIDEODRIVER: 'dummy', SDL_AUDIODRIVER: 'dummy' },
+    });
+    assert.notEqual(badGpu.status, 0);
+
+    // Explicit --gpu software run on signed 3D module
+    const swDump = join(work, '3d-sw.bin');
+    const swRes = spawnSync(launcher, [
+      modPath, '--trust-pubkey', pubKeyHex, '--headless', '--gpu', 'software',
+      '--frames', '3', '--dump', swDump, '--save', join(work, '3d-sw.sav'),
+    ], {
+      encoding: 'utf8',
+      env: { ...process.env, SDL_VIDEODRIVER: 'dummy', SDL_AUDIODRIVER: 'dummy' },
+    });
+    assert.equal(swRes.status, 0, `3D software failed:\n${swRes.stdout}\n${swRes.stderr}`);
+    assert.match(swRes.stdout, /frames=3 .*gpu=software/);
+
+    const swBytes = readFileSync(swDump);
+    const frameStride = 8 + 64 * 48 * 4;
+    assert.equal(swBytes.length, 3 * frameStride);
+    assert.equal(swBytes.readUInt32LE(0), 64);
+    assert.equal(swBytes.readUInt32LE(4), 48);
+    const px = (x, y) => swBytes.readUInt32LE(8 + (y * 64 + x) * 4);
+    assert.equal(px(2, 2), 0xFF000000);   // clear black
+    assert.equal(px(14, 12), 0xFF0000FF); // red back triangle
+    assert.equal(px(30, 20), 0xFF00FF00); // green front sprite occluding red triangle
+
+    // Auto mode under dummy falls back cleanly to software, and under Linux offscreen exercises SDL3 GPU if available
+    const autoEnv = process.platform === 'linux'
+      ? { ...process.env, SDL_VIDEODRIVER: 'offscreen', SDL_AUDIODRIVER: 'dummy' }
+      : { ...process.env, SDL_VIDEODRIVER: 'dummy', SDL_AUDIODRIVER: 'dummy' };
+    const autoDump = join(work, '3d-auto.bin');
+    const autoRes = spawnSync(launcher, [
+      modPath, '--trust-pubkey', pubKeyHex, '--headless', '--gpu', 'auto',
+      '--frames', '2', '--dump', autoDump, '--save', join(work, '3d-auto.sav'),
+    ], { encoding: 'utf8', env: autoEnv });
+    assert.equal(autoRes.status, 0, `3D auto failed:\n${autoRes.stdout}\n${autoRes.stderr}`);
+    assert.match(autoRes.stdout, /frames=2 .*gpu=(software|sdl3)/);
+    const autoBytes = readFileSync(autoDump);
+    assert.equal(autoBytes.length, 2 * frameStride);
+    const apx = (x, y) => autoBytes.readUInt32LE(8 + (y * 64 + x) * 4);
+    assert.equal(apx(2, 2), 0xFF000000);
+    assert.equal(apx(14, 12), 0xFF0000FF);
+    assert.equal(apx(30, 20), 0xFF00FF00);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+

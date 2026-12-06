@@ -9,6 +9,8 @@
 #define SDL_MAIN_HANDLED
 #endif
 #include "host.h"
+#include "gles2.h"
+#include "sdl3_gpu.h"
 
 #include <SDL3/SDL.h>
 #include <stdio.h>
@@ -62,6 +64,8 @@ struct dp_host {
   int tex_height;
   int integer_scale;
   int headless;
+  dp_gpu_mode gpu_mode;
+  dp_gpu_backend *gpu;
   double sound_rate;
   double output_rate;
 
@@ -343,6 +347,7 @@ dp_host *dp_host_open(const dp_host_config *config, char *error_buf, size_t erro
 
   host->integer_scale = config->integer_scale ? 1 : 0;
   host->headless = config->headless ? 1 : 0;
+  host->gpu_mode = config->gpu_mode;
   host->has_touch = config->has_touch ? 1 : 0;
   host->touch_x = config->touch_x;
   host->touch_y = config->touch_y;
@@ -414,6 +419,11 @@ int dp_host_reconfigure(dp_host *host, const dp_host_config *config, char *error
   if (host->window) SDL_SetWindowTitle(host->window, title);
 
   host->integer_scale = config->integer_scale ? 1 : 0;
+  if (host->gpu_mode != config->gpu_mode) {
+    dp_gpu_backend_destroy(host->gpu);
+    host->gpu = NULL;
+    host->gpu_mode = config->gpu_mode;
+  }
   host->has_touch = config->has_touch ? 1 : 0;
   host->touch_x = config->touch_x;
   host->touch_y = config->touch_y;
@@ -836,6 +846,60 @@ int dp_host_present(dp_host *host, const dp_frame *frame) {
   return 1;
 }
 
+static void *sdl_gl_get_proc(const char *name) {
+  SDL_FunctionPointer fn = SDL_GL_GetProcAddress(name);
+  void *out = NULL;
+  memcpy(&out, &fn, sizeof out);
+  return out;
+}
+
+int dp_host_render_3d(
+  dp_host *host,
+  const dp_gpu_frame *frame,
+  uint32_t *out_rgba,
+  int width,
+  int height,
+  char *err,
+  size_t err_size
+) {
+  if (!host || !frame || !out_rgba || width <= 0 || height <= 0) {
+    set_err(err, err_size, "invalid 3D render arguments", NULL);
+    return 0;
+  }
+  if (!host->gpu) {
+    if (host->gpu_mode == DP_GPU_MODE_SOFTWARE) {
+      host->gpu = dp_gpu_software_create(err, err_size);
+    } else if (host->gpu_mode == DP_GPU_MODE_SDL3) {
+      host->gpu = dp_gpu_sdl3_create(host->window, err, err_size);
+    } else if (host->gpu_mode == DP_GPU_MODE_GLES2) {
+      if (!SDL_GL_GetCurrentContext()) {
+        set_err(err, err_size, "no OpenGL ES 2 context is active", NULL);
+        return 0;
+      }
+      dp_gles2_procs procs;
+      if (!dp_gles2_load_procs(&procs, sdl_gl_get_proc)) {
+        set_err(err, err_size, "incomplete OpenGL ES 2 entrypoints", NULL);
+        return 0;
+      }
+      host->gpu = dp_gpu_gles2_create(&procs, err, err_size);
+    } else {
+      char gpu_err[256];
+      gpu_err[0] = '\0';
+      host->gpu = dp_gpu_sdl3_create(host->window, gpu_err, sizeof gpu_err);
+      if (!host->gpu) {
+        host->gpu = dp_gpu_software_create(err, err_size);
+      }
+    }
+    if (!host->gpu) return 0;
+  }
+  return host->gpu->render(host->gpu, frame, out_rgba, width, height, err, err_size);
+}
+
+const char *dp_host_gpu_backend_name(const dp_host *host) {
+  if (!host || !host->gpu || !host->gpu->name) return "none";
+  return host->gpu->name;
+}
+
 dp_system_theme dp_host_system_theme(const dp_host *host) {
   return host ? host->system_theme : DP_SYSTEM_THEME_UNKNOWN;
 }
@@ -1035,6 +1099,8 @@ void dp_host_close(dp_host *host) {
       host->dialog_handoff = NULL;
     }
     if (host->gamepad) SDL_CloseGamepad(host->gamepad);
+    dp_gpu_backend_destroy(host->gpu);
+    host->gpu = NULL;
     if (host->audio) SDL_DestroyAudioStream(host->audio);
     if (host->audio_ready) dp_audio_free(&host->audio_ring);
     if (host->overlay_texture) SDL_DestroyTexture(host->overlay_texture);

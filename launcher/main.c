@@ -14,6 +14,7 @@
 #include "copies.h"
 #include "downloads.h"
 #include "downloads_ui.h"
+#include "gpu.h"
 #include "host/host.h"
 #include "loader.h"
 #include "mark.h"
@@ -128,6 +129,7 @@ typedef struct launcher_opts {
   dp_system_theme sys_theme;
   int sys_theme_set;
   int headless;
+  dp_gpu_mode gpu_mode;
   long long max_frames;
   kv_arg optionals[MAX_OPTIONALS];
   int optional_count;
@@ -226,6 +228,7 @@ static void usage(const char *prog) {
     "          [--dump-viewer <path>]\n"
     "          [--hold-key <id>] [--hold-pad <id>] [--scale <n>] [--integer-scale]\n"
     "          [--theme system|light|dark] [--system-theme light|dark]\n"
+    "          [--gpu auto|sdl3|gles2|software]\n"
     "          [--volume <0..2>] [--mute] [--headless] [--frames <n>]\n"
     "          [--buttons <path>] [--dump <path>] [--dump-sound <path>]\n",
     prog ? prog : "dreamports-launcher"
@@ -644,6 +647,7 @@ static void fill_game_host_config(
   out->button_count = info->button_count;
   out->controls = controls;
   out->clear_rgba = setup_mode && theme ? dp_theme_palette_for(theme->mode)->page : 0xFF000000u;
+  out->gpu_mode = opts->gpu_mode;
 }
 
 static int run_achievements_screen(
@@ -1826,6 +1830,11 @@ static int run_game_module(
   int owns_host = 0;
   dp_host *host = NULL;
   uint32_t *toast_pixels = NULL;
+  dp_gpu_frame_buf gpu_frame_buf;
+  dp_gpu_frame_buf_init(&gpu_frame_buf);
+  uint32_t *gpu_pixels = NULL;
+  size_t gpu_pixel_cap = 0u;
+  int used_3d = 0;
   dp_report_session *rec = (dp_report_session *)calloc(1u, sizeof *rec);
   if (!rec) {
     free(copies);
@@ -2314,7 +2323,53 @@ static int run_game_module(
     }
 
     dp_frame frame;
-    if (!api->draw(&frame) || api->stopped()) {
+    int drew_3d = 0;
+    if (mod.draw_list_fn) {
+      dp_draw_list_view dl;
+      memset(&dl, 0, sizeof dl);
+      if (mod.draw_list_fn(&dl) && dl.struct_size == (uint32_t)sizeof(dl) && dl.format != DP_DRAW_LIST_NONE) {
+        const dp_gpu_frame *gframe = NULL;
+        dp_gpu_frame decoded;
+        if (dl.format == DP_DRAW_LIST_PS2_GS && dl.bytes && dl.byte_size > 0u && dl.byte_size != 0xFFFFFFFFu) {
+          int gw = dl.width > 0 ? dl.width : (info->screen_width > 0 ? info->screen_width : 640);
+          int gh = dl.height > 0 ? dl.height : (info->screen_height > 0 ? info->screen_height : 448);
+          if (!dp_gpu_decode_ps2_gs(dl.bytes, dl.byte_size, gw, gh, &gpu_frame_buf, err, sizeof err)) {
+            fprintf(stderr, "%s\n", err[0] ? err : "failed to decode PS2 GS draw list");
+            exit_code = 1;
+            break;
+          }
+          decoded = dp_gpu_frame_buf_view(&gpu_frame_buf);
+          gframe = &decoded;
+        } else if (dl.format == DP_DRAW_LIST_GPU_CMDS && dl.gpu_frame) {
+          gframe = (const dp_gpu_frame *)dl.gpu_frame;
+        }
+        if (gframe && gframe->width > 0 && gframe->height > 0) {
+          size_t need = (size_t)gframe->width * (size_t)gframe->height;
+          if (need > gpu_pixel_cap) {
+            uint32_t *np = (uint32_t *)realloc(gpu_pixels, need * sizeof(uint32_t));
+            if (!np) {
+              fprintf(stderr, "out of memory for 3D framebuffer\n");
+              exit_code = 1;
+              break;
+            }
+            gpu_pixels = np;
+            gpu_pixel_cap = need;
+          }
+          if (!dp_host_render_3d(host, gframe, gpu_pixels, gframe->width, gframe->height, err, sizeof err)) {
+            fprintf(stderr, "%s\n", err[0] ? err : "3D GPU render failed");
+            exit_code = 1;
+            break;
+          }
+          frame.pixels = gpu_pixels;
+          frame.width = gframe->width;
+          frame.height = gframe->height;
+          frame.stride_pixels = gframe->width;
+          drew_3d = 1;
+          used_3d = 1;
+        }
+      }
+    }
+    if (!drew_3d && (!api->draw(&frame) || api->stopped())) {
       fprintf(stderr, "%s\n", api->last_error() ? api->last_error() : "game draw failed");
       exit_code = 1;
       break;
@@ -2400,8 +2455,14 @@ static int run_game_module(
     printf("report_sent=%d saved=%s\n", (int)sres.status, sres.saved_json_path);
   }
   if (print_summary && exit_code == 0 && (opts->headless || opts->max_frames >= 0)) {
-    printf("frames=%lld saves=%u failed=%u unlocks=%u\n",
-           frame_no, (unsigned)api->saves_written(), (unsigned)api->saves_failed(), (unsigned)unlock_ctx.unlocks);
+    if (used_3d) {
+      printf("frames=%lld saves=%u failed=%u unlocks=%u gpu=%s\n",
+             frame_no, (unsigned)api->saves_written(), (unsigned)api->saves_failed(),
+             (unsigned)unlock_ctx.unlocks, dp_host_gpu_backend_name(host));
+    } else {
+      printf("frames=%lld saves=%u failed=%u unlocks=%u\n",
+             frame_no, (unsigned)api->saves_written(), (unsigned)api->saves_failed(), (unsigned)unlock_ctx.unlocks);
+    }
   }
   if (out_last_session) {
     dp_report_session_free(*out_last_session);
@@ -2417,6 +2478,8 @@ cleanup:
   }
   if (api && api->set_unlock_notify) api->set_unlock_notify(NULL, NULL);
   if (host) (void)dp_host_set_overlay(host, NULL, 0, 0);
+  free(gpu_pixels);
+  dp_gpu_frame_buf_free(&gpu_frame_buf);
   free(toast_pixels);
   for (int hk = 0; hk < opts->hold_key_count; hk++) {
     if (host) dp_host_inject_key(host, opts->hold_keys[hk], 0);
@@ -3461,6 +3524,12 @@ int main(int argc, char **argv) {
         goto done;
       }
       opts->sys_theme_set = 1;
+    } else if (strcmp(argv[i], "--gpu") == 0 && i + 1 < argc) {
+      if (!dp_gpu_parse_mode(argv[++i], &opts->gpu_mode)) {
+        fprintf(stderr, "invalid --gpu mode (expected auto, sdl3, gles2, or software)\n");
+        rc = 2;
+        goto done;
+      }
     } else if (strcmp(argv[i], "--headless") == 0) {
       opts->headless = 1;
     } else if (strcmp(argv[i], "--frames") == 0 && i + 1 < argc) {

@@ -24,6 +24,9 @@ extern "C" {
 /** Optional entrypoint symbol for game-decoded asset viewer bundles. */
 #define DP_MODULE_ASSETS_SYMBOL "dp_module_assets"
 
+/** Optional entrypoint symbol returning the latest frame's 3D draw list. */
+#define DP_MODULE_DRAW_LIST_SYMBOL "dp_module_draw_list"
+
 #if defined(_WIN32)
 #ifdef DP_MODULE_BUILDING
 #define DP_MODULE_API __declspec(dllexport)
@@ -230,6 +233,34 @@ typedef const dp_asset_bundle *(*dp_module_assets_fn)(const char *main_copy_path
  * decoded pictures, facts, or sounds from the player's attached copy.
  */
 DP_MODULE_API const dp_asset_bundle *dp_module_assets(const char *main_copy_path);
+
+/** Wire/command format returned by dp_module_draw_list. */
+typedef enum dp_draw_list_format {
+  DP_DRAW_LIST_NONE = 0,
+  DP_DRAW_LIST_PS2_GS = 1,
+  DP_DRAW_LIST_GPU_CMDS = 2
+} dp_draw_list_format;
+
+/** Optional 3D draw-list view exported for the latest stepped frame. */
+typedef struct dp_draw_list_view {
+  uint32_t struct_size;
+  uint32_t format;
+  const uint8_t *bytes;
+  uint32_t byte_size;
+  uint32_t hash;
+  uint32_t count;
+  const void *gpu_frame;
+  int width;
+  int height;
+} dp_draw_list_view;
+
+typedef int (*dp_module_draw_list_fn)(dp_draw_list_view *out_view);
+
+/**
+ * Optional 3D draw-list entrypoint exported by modules whose console emits a
+ * GPU draw list. Returns 1 and populates out_view when available, or 0.
+ */
+DP_MODULE_API int dp_module_draw_list(dp_draw_list_view *out_view);
 
 #ifdef __cplusplus
 }
