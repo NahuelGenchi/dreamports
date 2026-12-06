@@ -135,6 +135,10 @@ static void launcher_set_save_notify(dp_save_notify_fn hook, void *userdata) {
   kit_host_on_save(hook, userdata);
 }
 
+static void launcher_set_unlock_notify(dp_unlock_notify_fn hook, void *userdata) {
+  kit_host_on_unlock(hook, userdata);
+}
+
 static uint32_t launcher_saves_written(void) { return kit_host_saves(); }
 static uint32_t launcher_saves_failed(void) { return kit_host_saves_lost(); }
 
@@ -329,6 +333,7 @@ static void launcher_clear_error(void) { kit_host_forget(); }
 
 static void launcher_shutdown(void) {
   kit_host_on_save(NULL, NULL);
+  kit_host_on_unlock(NULL, NULL);
 #ifdef KIT_DISC
   if (disc_open) {
     kit_host_disc_close();
@@ -352,6 +357,7 @@ static const dp_module_api module_api = {
   .info = launcher_info,
   .set_save_path = launcher_set_save_path,
   .set_save_notify = launcher_set_save_notify,
+  .set_unlock_notify = launcher_set_unlock_notify,
   .saves_written = launcher_saves_written,
   .saves_failed = launcher_saves_failed,
   .set_start_point = launcher_set_start_point,

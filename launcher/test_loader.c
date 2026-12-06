@@ -89,6 +89,11 @@ static int cmd_inspect(int argc, char **argv) {
       api->extra_available(e->id), api->extra_get(e->id)
     );
   }
+  printf("achievement_count=%u\n", (unsigned)info->achievement_count);
+  for (uint32_t i = 0; i < info->achievement_count; i++) {
+    const dp_achievement_desc *a = &info->achievements[i];
+    printf("achievement=%s:%d:%s\n", a->id ? a->id : "", a->beaten, a->title ? a->title : "");
+  }
   for (int i = 3; i < argc; i++) {
     if (strcmp(argv[i], "--attach") == 0 && i + 1 < argc) {
       char slot[128], path[4096];

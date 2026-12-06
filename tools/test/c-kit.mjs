@@ -188,7 +188,7 @@ console.log('\nThe C kit\'s sound');
 const soundModule = new WebAssembly.Module(readFileSync(await buildWasm([join(HERE, 'sound.c'), ...KIT_SOURCES], join(work, 'sound.wasm'), GBA)));
 const withCopy = bytes => {
   const nothing = () => {};
-  const { exports } = new WebAssembly.Instance(soundModule, { dreamports: { save_read: nothing, save_write: nothing } });
+  const { exports } = new WebAssembly.Instance(soundModule, { dreamports: { save_read: nothing, save_write: nothing, unlock: nothing } });
   // room for the copy first, as making it grows the memory, which leaves an earlier view of it empty
   const at = exports.dp_rom(bytes.length);
   new Uint8Array(exports.memory.buffer, at, bytes.length).set(bytes);

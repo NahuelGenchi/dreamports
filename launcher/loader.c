@@ -34,11 +34,12 @@ static void close_handle(void *handle) {
 
 static int valid_api(const dp_module_api *api) {
   return api->info && api->set_save_path && api->set_save_notify &&
-    api->saves_written && api->saves_failed && api->set_start_point &&
-    api->attach_copy && api->copy_attached && api->extra_available &&
-    api->extra_get && api->extra_set && api->sound_set_rate &&
-    api->start && api->step && api->draw && api->sound_render &&
-    api->stopped && api->last_error && api->clear_error && api->shutdown;
+    api->set_unlock_notify && api->saves_written && api->saves_failed &&
+    api->set_start_point && api->attach_copy && api->copy_attached &&
+    api->extra_available && api->extra_get && api->extra_set &&
+    api->sound_set_rate && api->start && api->step && api->draw &&
+    api->sound_render && api->stopped && api->last_error &&
+    api->clear_error && api->shutdown;
 }
 
 int dp_loader_open(const char *path, dp_loaded_module *out, char *error_buf, size_t error_size) {

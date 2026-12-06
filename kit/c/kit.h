@@ -20,6 +20,8 @@ extern uint32_t kit_copy_size;
 uint8_t *kit_save(uint32_t size);
 /** Keeps the save memory's bytes, as the original writes them. */
 void kit_save_write(void);
+/** Unlocks an achievement by id (`^[a-z0-9][a-z0-9-]{0,63}$`) on the page or native launcher. */
+void kit_unlock(const char *id);
 
 /**
  * The words the page's address gives the game, such as unlocked=1 in ?proof&unlocked=1, which is how the proof tools

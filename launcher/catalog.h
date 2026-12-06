@@ -10,6 +10,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include "achievements.h"
 #include "copies.h"
 #include "profile.h"
 
@@ -54,6 +55,15 @@ typedef struct dp_catalog_extra {
   int available;
 } dp_catalog_extra;
 
+typedef struct dp_catalog_achievement {
+  char id[DP_ACHIEVEMENT_ID_MAX + 1u];
+  char title[128];
+  char description[256];
+  int beaten;
+  int earned;
+  int64_t timestamp_ms;
+} dp_catalog_achievement;
+
 typedef struct dp_catalog_game {
   char game_id[128];
   char title[256];
@@ -77,6 +87,11 @@ typedef struct dp_catalog_game {
   char disabled_extras[256];
   dp_catalog_extra extras[DP_CATALOG_MAX_EXTRAS];
   uint32_t extra_count;
+  dp_achievement_desc *module_achievements;
+  dp_catalog_achievement *achievements;
+  uint32_t achievement_count;
+  uint32_t achievements_earned;
+  dp_game_status achievement_status;
 } dp_catalog_game;
 
 typedef struct dp_catalog {
@@ -142,6 +157,9 @@ void dp_catalog_sync_game_from_copies(
   const dp_copies_state *copies,
   const dp_profile *profile
 );
+
+/** Synchronizes earned trophy counts and Beaten/Mastered badges from `store` across `cat`. */
+void dp_catalog_sync_achievements(dp_catalog *cat, const dp_achievements_store *store);
 
 /**
  * Toggles extra `extra_index` on `game`, refusing locked extras (explaining the missing

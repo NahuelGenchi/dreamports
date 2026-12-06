@@ -26,7 +26,7 @@ const check = (ok, what) => {
 mkdirSync(WORK, { recursive: true });
 const kit = cKit('gba'), out = join(WORK, 'game.wasm');
 await buildWasm([join(HERE, 'game.c'), ...kit.sources], out, kit);
-const imports = { env: new Proxy({}, { get: (_, name) => () => { throw new Error(`called ${String(name)}`); } }), dreamports: { save_read() {}, save_write() {} } };
+const imports = { env: new Proxy({}, { get: (_, name) => () => { throw new Error(`called ${String(name)}`); } }), dreamports: { save_read() {}, save_write() {}, unlock() {} } };
 const { instance } = await WebAssembly.instantiate(readFileSync(out), imports);
 const game = instance.exports, { rom } = madeUpGame({ size: 0x1000 });
 new Uint8Array(game.memory.buffer, game.dp_rom(rom.length), rom.length).set(rom);

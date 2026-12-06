@@ -16,7 +16,7 @@ extern "C" {
 #endif
 
 /** Current ABI version spoken by both this header and compliant game modules. */
-#define DP_MODULE_ABI_VERSION 1u
+#define DP_MODULE_ABI_VERSION 2u
 
 /** Entrypoint symbol exported by every Dreamports game module library. */
 #define DP_MODULE_SYMBOL "dp_module_describe"
@@ -69,6 +69,14 @@ typedef struct dp_extra_desc {
   int default_on;
 } dp_extra_desc;
 
+/** A static achievement declared in the compiled game module package. */
+typedef struct dp_achievement_desc {
+  const char *id;
+  const char *title;
+  const char *description;
+  int beaten;
+} dp_achievement_desc;
+
 /** Per-frame player input handed to step(). */
 typedef struct dp_input {
   uint32_t buttons;
@@ -113,10 +121,15 @@ typedef struct dp_module_info {
   uint32_t copy_count;
   const dp_extra_desc *extras;
   uint32_t extra_count;
+  const dp_achievement_desc *achievements;
+  uint32_t achievement_count;
 } dp_module_info;
 
 /** Optional host callback fired after each atomic save write commits. */
 typedef void (*dp_save_notify_fn)(const uint8_t *bytes, uint32_t size, void *userdata);
+
+/** Optional host callback fired whenever the game unlocks an achievement id. */
+typedef void (*dp_unlock_notify_fn)(const char *id, void *userdata);
 
 /** Function table returned by dp_module_describe once the ABI handshake succeeds. */
 typedef struct dp_module_api {
@@ -127,6 +140,7 @@ typedef struct dp_module_api {
 
   int (*set_save_path)(const char *path);
   void (*set_save_notify)(dp_save_notify_fn hook, void *userdata);
+  void (*set_unlock_notify)(dp_unlock_notify_fn hook, void *userdata);
   uint32_t (*saves_written)(void);
   uint32_t (*saves_failed)(void);
 

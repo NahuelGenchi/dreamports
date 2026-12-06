@@ -202,7 +202,8 @@ int dp_profile_init(dp_profile *profile, const char *profile_dir, int create_dir
   if (!join_two(profile->saves_dir, sizeof profile->saves_dir, profile->dir, sep, "saves") ||
       !join_two(profile->copies_path, sizeof profile->copies_path, profile->dir, sep, "copies.tsv") ||
       !join_two(profile->settings_path, sizeof profile->settings_path, profile->dir, sep, "settings.tsv") ||
-      !join_two(profile->controls_path, sizeof profile->controls_path, profile->dir, sep, "controls.tsv")) {
+      !join_two(profile->controls_path, sizeof profile->controls_path, profile->dir, sep, "controls.tsv") ||
+      !join_two(profile->achievements_path, sizeof profile->achievements_path, profile->dir, sep, "achievements.jsonl")) {
     set_err(err, err_size, "Profile subpath too long.");
     return 0;
   }
