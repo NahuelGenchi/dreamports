@@ -47,6 +47,7 @@ typedef struct dp_host_events {
   int quit;
   int escape_pressed;
   int report_pressed;
+  int viewer_pressed;
   dp_input input;
   uint32_t ui_keys;
   dp_key_code captured_key;
@@ -54,6 +55,7 @@ typedef struct dp_host_events {
   int mouse_x;
   int mouse_y;
   int mouse_clicked;
+  int mouse_wheel_y;
   int drag_hover;
   int drop_ready;
   int dialog_done;

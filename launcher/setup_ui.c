@@ -19,7 +19,8 @@ enum {
   ITEM_FORGET = 5,
   ITEM_CONTROLS = 6,
   ITEM_PLAY = 7,
-  ITEM_THEME = 8
+  ITEM_THEME = 8,
+  ITEM_VIEWER = 9
 };
 
 /* Standard public-domain 5x7 column-encoded bitmap font for printable ASCII (32..126). */
@@ -128,6 +129,7 @@ static void build_layout(dp_setup_ui *ui, const dp_copies_state *copies) {
   }
   add_item(ui, 366, 343, 104, 24, ITEM_CONTROLS, 0);
   add_item(ui, 480, 342, 136, 26, ITEM_PLAY, 0);
+  add_item(ui, 368, 14, 86, 26, ITEM_VIEWER, 0);
   add_item(ui, 462, 14, 160, 26, ITEM_THEME, 0);
 
   if (ui->focus >= ui->item_count) ui->focus = ui->item_count > 0 ? ui->item_count - 1 : 0;
@@ -283,6 +285,10 @@ void dp_setup_ui_render(dp_setup_ui *ui, const dp_copies_state *copies, int drag
       fill_rect(ui->pixels, r->x, r->y, r->w, r->h, can_play ? pal->act : pal->card_dim);
       stroke_rect(ui->pixels, r->x, r->y, r->w, r->h, foc ? 2 : 1, foc ? pal->focus : (can_play ? pal->ok : pal->line));
       draw_text_clipped(ui->pixels, r->x + 48, r->y + 9, "Play", 1, can_play ? pal->on_act : pal->dim, 10);
+    } else if (r->kind == ITEM_VIEWER) {
+      fill_rect(ui->pixels, r->x, r->y, r->w, r->h, pal->chip);
+      stroke_rect(ui->pixels, r->x, r->y, r->w, r->h, foc ? 2 : 1, foc ? pal->focus : pal->line);
+      draw_text_clipped(ui->pixels, r->x + 22, r->y + 9, "Assets", 1, pal->on_chip, 10);
     } else if (r->kind == ITEM_THEME) {
       char tlbl[32];
       snprintf(tlbl, sizeof tlbl, "Theme: %s", dp_theme_pref_label(ui->theme_pref));
@@ -339,6 +345,7 @@ int dp_setup_ui_step_input(
 
   if (ui_keys & DP_UI_BACK) return DP_SETUP_ACT_QUIT;
   if (ui_keys & DP_UI_THEME) return DP_SETUP_ACT_THEME;
+  if (ui_keys & DP_UI_VIEWER) return DP_SETUP_ACT_VIEWER;
 
   if (ui_keys & DP_UI_PLAY) {
     if (dp_copies_ready(copies)) return DP_SETUP_ACT_PLAY;
@@ -415,6 +422,9 @@ int dp_setup_ui_step_input(
   }
   if (sel->kind == ITEM_CONTROLS) {
     return DP_SETUP_ACT_CONTROLS;
+  }
+  if (sel->kind == ITEM_VIEWER) {
+    return DP_SETUP_ACT_VIEWER;
   }
   if (sel->kind == ITEM_THEME) {
     return DP_SETUP_ACT_THEME;

@@ -1544,136 +1544,184 @@ static int hash_cue_files(const char *cue_path, FILE *cue_file, uint64_t cue_siz
   return 1;
 }
 
-/* --- CSO / ZSO hashing ---------------------------------------------------------------------- */
+/* --- CSO / ZSO hashing & window reading ----------------------------------------------------- */
 
-static int hash_cso(FILE *f, const uint8_t head[24], uint64_t file_size, uint64_t max_bytes, dp_hash_result *out, char *err, size_t err_sz) {
-  int is_zso = head[0] == 'Z';
+typedef struct cso_state {
+  FILE *file;
+  uint64_t file_size;
+  uint64_t total_size;
+  uint32_t block_size;
+  uint8_t version;
+  uint8_t align;
+  int is_zso;
+  size_t blocks;
+  uint32_t *index;
+  uint8_t *in_buf;
+  size_t in_cap;
+  uint8_t *out_buf;
+} cso_state;
+
+static void cso_free_state(cso_state *cs) {
+  if (!cs) return;
+  free(cs->index);
+  free(cs->in_buf);
+  free(cs->out_buf);
+  memset(cs, 0, sizeof *cs);
+}
+
+static int cso_open_state(
+  FILE *f,
+  const uint8_t head[24],
+  uint64_t file_size,
+  uint64_t max_bytes,
+  cso_state *cs,
+  char *err,
+  size_t err_sz
+) {
+  memset(cs, 0, sizeof *cs);
+  cs->file = f;
+  cs->file_size = file_size;
+  cs->is_zso = head[0] == 'Z';
   uint32_t hdr_size = u32le(head + 4);
   if (hdr_size == 0) hdr_size = 24u;
-  uint64_t total_size = u64le(head + 8);
-  uint32_t block_size = u32le(head + 16);
-  uint8_t version = head[20];
-  uint8_t align = head[21];
+  cs->total_size = u64le(head + 8);
+  cs->block_size = u32le(head + 16);
+  cs->version = head[20];
+  cs->align = head[21];
 
-  if (block_size == 0 || (block_size & (block_size - 1u)) != 0 || block_size > 4u * 1024u * 1024u) {
+  if (cs->block_size == 0 || (cs->block_size & (cs->block_size - 1u)) != 0 || cs->block_size > 4u * 1024u * 1024u) {
     set_err(err, err_sz, "Invalid CSO block size.");
     return 0;
   }
-  if (!is_zso && version > 2) {
+  if (!cs->is_zso && cs->version > 2) {
     set_err(err, err_sz, "Unsupported CSO version.");
     return 0;
   }
-  if (total_size == 0 || align > 16u) {
+  if (cs->total_size == 0 || cs->align > 16u) {
     set_err(err, err_sz, "Invalid CSO image header.");
     return 0;
   }
-  if (max_bytes > 0 && total_size > max_bytes) {
+  if (max_bytes > 0 && cs->total_size > max_bytes) {
     set_err(err, err_sz, "CSO disc exceeds maximum slot size.");
     return 0;
   }
 
-  uint64_t blocks_u64 = (total_size + block_size - 1u) / block_size;
+  uint64_t blocks_u64 = (cs->total_size + cs->block_size - 1u) / cs->block_size;
   if (blocks_u64 == 0 || blocks_u64 > 16777216u || hdr_size + (blocks_u64 + 1u) * 4u > file_size) {
     set_err(err, err_sz, "Corrupt CSO block index table.");
     return 0;
   }
 
-  size_t blocks = (size_t)blocks_u64;
-  uint32_t *index = (uint32_t *)malloc((blocks + 1u) * sizeof(uint32_t));
-  uint8_t *raw_idx = (uint8_t *)malloc((blocks + 1u) * 4u);
-  size_t in_cap = (size_t)block_size * 2u + ((size_t)1u << align);
-  uint8_t *in_buf = (uint8_t *)malloc(in_cap);
-  uint8_t *out_buf = (uint8_t *)malloc(block_size);
-  if (!index || !raw_idx || !in_buf || !out_buf) {
-    free(index);
+  cs->blocks = (size_t)blocks_u64;
+  cs->index = (uint32_t *)malloc((cs->blocks + 1u) * sizeof(uint32_t));
+  uint8_t *raw_idx = (uint8_t *)malloc((cs->blocks + 1u) * 4u);
+  cs->in_cap = (size_t)cs->block_size * 2u + ((size_t)1u << cs->align);
+  cs->in_buf = (uint8_t *)malloc(cs->in_cap);
+  cs->out_buf = (uint8_t *)malloc(cs->block_size);
+  if (!cs->index || !raw_idx || !cs->in_buf || !cs->out_buf) {
     free(raw_idx);
-    free(in_buf);
-    free(out_buf);
+    cso_free_state(cs);
     set_err(err, err_sz, "Out of memory reading CSO.");
     return 0;
   }
-  if (!read_exact_at(f, hdr_size, raw_idx, (blocks + 1u) * 4u)) {
-    free(index);
+  if (!read_exact_at(f, hdr_size, raw_idx, (cs->blocks + 1u) * 4u)) {
     free(raw_idx);
-    free(in_buf);
-    free(out_buf);
+    cso_free_state(cs);
     set_err(err, err_sz, "Can't read CSO index table.");
     return 0;
   }
-  for (size_t i = 0; i <= blocks; i++) index[i] = u32le(raw_idx + i * 4u);
+  for (size_t i = 0; i <= cs->blocks; i++) cs->index[i] = u32le(raw_idx + i * 4u);
   free(raw_idx);
+  return 1;
+}
+
+static int cso_read_block(
+  cso_state *cs,
+  size_t n,
+  const uint8_t **out_ptr,
+  size_t *out_want,
+  char *err,
+  size_t err_sz
+) {
+  uint32_t val = cs->index[n];
+  uint64_t start = (uint64_t)(val & 0x7FFFFFFFu) << cs->align;
+  uint64_t next = (uint64_t)(cs->index[n + 1] & 0x7FFFFFFFu) << cs->align;
+  if (next < start || start > cs->file_size || next > cs->file_size) {
+    set_err(err, err_sz, "CSO block offset out of bounds.");
+    return 0;
+  }
+  uint64_t stored = next - start;
+  if (stored > cs->in_cap) stored = cs->in_cap;
+  size_t want = (size_t)(cs->total_size - (uint64_t)n * cs->block_size < cs->block_size
+    ? cs->total_size - (uint64_t)n * cs->block_size
+    : cs->block_size);
+  if (stored > 0 && !read_exact_at(cs->file, start, cs->in_buf, (size_t)stored)) {
+    set_err(err, err_sz, "Can't read CSO data block.");
+    return 0;
+  }
+  int flag = (val & 0x80000000u) != 0;
+  const uint8_t *blk_out = cs->out_buf;
+  if (cs->is_zso) {
+    if (flag) {
+      if (stored < want) {
+        set_err(err, err_sz, "Truncated uncompressed ZSO block.");
+        return 0;
+      }
+      blk_out = cs->in_buf;
+    } else if (!lz4_decode_block(cs->in_buf, (size_t)stored, cs->out_buf, want, err, err_sz)) {
+      return 0;
+    }
+  } else if (cs->version == 2) {
+    if (flag) {
+      if (!lz4_decode_block(cs->in_buf, (size_t)stored, cs->out_buf, want, err, err_sz)) return 0;
+    } else if (stored >= cs->block_size) {
+      if (stored < want) {
+        set_err(err, err_sz, "Truncated uncompressed CSO v2 block.");
+        return 0;
+      }
+      blk_out = cs->in_buf;
+    } else if (!inflate_raw_buf(cs->in_buf, (size_t)stored, cs->out_buf, want, err, err_sz)) {
+      return 0;
+    }
+  } else {
+    if (flag) {
+      if (stored < want) {
+        set_err(err, err_sz, "Truncated uncompressed CSO block.");
+        return 0;
+      }
+      blk_out = cs->in_buf;
+    } else if (!inflate_raw_buf(cs->in_buf, (size_t)stored, cs->out_buf, want, err, err_sz)) {
+      return 0;
+    }
+  }
+  *out_ptr = blk_out;
+  *out_want = want;
+  return 1;
+}
+
+static int hash_cso(FILE *f, const uint8_t head[24], uint64_t file_size, uint64_t max_bytes, dp_hash_result *out, char *err, size_t err_sz) {
+  cso_state cs;
+  if (!cso_open_state(f, head, file_size, max_bytes, &cs, err, err_sz)) return 0;
 
   dp_sha1_ctx sha;
   dp_sha1_init(&sha);
-
-  for (size_t n = 0; n < blocks; n++) {
-    uint32_t val = index[n];
-    uint64_t start = (uint64_t)(val & 0x7FFFFFFFu) << align;
-    uint64_t next = (uint64_t)(index[n + 1] & 0x7FFFFFFFu) << align;
-    if (next < start || start > file_size || next > file_size) {
-      set_err(err, err_sz, "CSO block offset out of bounds.");
-      goto fail;
-    }
-    uint64_t stored = next - start;
-    if (stored > in_cap) stored = in_cap;
-    size_t want = (size_t)(total_size - (uint64_t)n * block_size < block_size ? total_size - (uint64_t)n * block_size : block_size);
-    if (stored > 0 && !read_exact_at(f, start, in_buf, (size_t)stored)) {
-      set_err(err, err_sz, "Can't read CSO data block.");
-      goto fail;
-    }
-    int flag = (val & 0x80000000u) != 0;
-    const uint8_t *blk_out = out_buf;
-    if (is_zso) {
-      if (flag) {
-        if (stored < want) {
-          set_err(err, err_sz, "Truncated uncompressed ZSO block.");
-          goto fail;
-        }
-        blk_out = in_buf;
-      } else if (!lz4_decode_block(in_buf, (size_t)stored, out_buf, want, err, err_sz)) {
-        goto fail;
-      }
-    } else if (version == 2) {
-      if (flag) {
-        if (!lz4_decode_block(in_buf, (size_t)stored, out_buf, want, err, err_sz)) goto fail;
-      } else if (stored >= block_size) {
-        if (stored < want) {
-          set_err(err, err_sz, "Truncated uncompressed CSO v2 block.");
-          goto fail;
-        }
-        blk_out = in_buf;
-      } else if (!inflate_raw_buf(in_buf, (size_t)stored, out_buf, want, err, err_sz)) {
-        goto fail;
-      }
-    } else {
-      if (flag) {
-        if (stored < want) {
-          set_err(err, err_sz, "Truncated uncompressed CSO block.");
-          goto fail;
-        }
-        blk_out = in_buf;
-      } else if (!inflate_raw_buf(in_buf, (size_t)stored, out_buf, want, err, err_sz)) {
-        goto fail;
-      }
+  for (size_t n = 0; n < cs.blocks; n++) {
+    const uint8_t *blk_out = NULL;
+    size_t want = 0;
+    if (!cso_read_block(&cs, n, &blk_out, &want, err, err_sz)) {
+      cso_free_state(&cs);
+      return 0;
     }
     dp_sha1_update(&sha, blk_out, want);
   }
 
-  free(index);
-  free(in_buf);
-  free(out_buf);
   dp_sha1_final_hex(&sha, out->sha1);
-  out->size_bytes = total_size;
+  out->size_bytes = cs.total_size;
   out->is_disc = 1;
-  snprintf(out->format, sizeof out->format, "%s", is_zso ? "zso" : "cso");
+  snprintf(out->format, sizeof out->format, "%s", cs.is_zso ? "zso" : "cso");
   out->detail[0] = '\0';
+  cso_free_state(&cs);
   return 1;
-
-fail:
-  free(index);
-  free(in_buf);
-  free(out_buf);
-  return 0;
 }
 
 /* --- CHD v3/v4/v5 hashing ------------------------------------------------------------------- */
@@ -2054,85 +2102,95 @@ static int parse_chd_tracks(chd_state *st, uint64_t meta_off, chd_track *tracks,
   return 1;
 }
 
-static int hash_chd(FILE *f, const uint8_t head[124], uint64_t file_size, uint64_t max_bytes, dp_hash_result *out, char *err, size_t err_sz) {
-  chd_state st;
-  memset(&st, 0, sizeof st);
-  st.file = f;
-  st.file_size = file_size;
-  st.version = u32be(head + 12);
+static int chd_open_all(
+  FILE *f,
+  const uint8_t head[124],
+  uint64_t file_size,
+  uint64_t max_bytes,
+  chd_state *st,
+  chd_track cd_tracks[99],
+  int *out_ntracks,
+  uint64_t *out_total_bytes,
+  char *err,
+  size_t err_sz
+) {
+  memset(st, 0, sizeof *st);
+  st->file = f;
+  st->file_size = file_size;
+  st->version = u32be(head + 12);
 
   uint64_t map_off = 0, meta_off = 0;
-  if (st.version == 5u) {
-    for (int i = 0; i < 4; i++) st.codecs[i] = u32be(head + 16 + i * 4);
-    st.logical_bytes = u64be(head + 32);
+  if (st->version == 5u) {
+    for (int i = 0; i < 4; i++) st->codecs[i] = u32be(head + 16 + i * 4);
+    st->logical_bytes = u64be(head + 32);
     map_off = u64be(head + 40);
     meta_off = u64be(head + 48);
-    st.hunk_bytes = u32be(head + 56);
-    st.unit_bytes = u32be(head + 60);
+    st->hunk_bytes = u32be(head + 56);
+    st->unit_bytes = u32be(head + 60);
     for (int i = 0; i < 20; i++) {
       if (head[104 + i] != 0u) {
         set_err(err, err_sz, "This CHD needs a parent CHD and cannot be read alone.");
         return 0;
       }
     }
-    if (st.hunk_bytes == 0u) {
+    if (st->hunk_bytes == 0u) {
       set_err(err, err_sz, "CHD has zero hunk size.");
       return 0;
     }
-    uint64_t hc = (st.logical_bytes + st.hunk_bytes - 1u) / st.hunk_bytes;
+    uint64_t hc = (st->logical_bytes + st->hunk_bytes - 1u) / st->hunk_bytes;
     if (hc > 16777216u) {
       set_err(err, err_sz, "CHD hunk count exceeds supported limit.");
       return 0;
     }
-    st.hunks = (uint32_t)hc;
-  } else if (st.version == 3u || st.version == 4u) {
+    st->hunks = (uint32_t)hc;
+  } else if (st->version == 3u || st->version == 4u) {
     uint32_t flags = u32be(head + 16);
     if (flags & 1u) {
       set_err(err, err_sz, "This CHD needs a parent CHD and cannot be read alone.");
       return 0;
     }
-    st.compression = u32be(head + 20);
-    st.hunks = u32be(head + 24);
-    st.logical_bytes = u64be(head + 28);
+    st->compression = u32be(head + 20);
+    st->hunks = u32be(head + 24);
+    st->logical_bytes = u64be(head + 28);
     meta_off = u64be(head + 36);
-    st.hunk_bytes = st.version == 3u ? u32be(head + 76) : u32be(head + 44);
-    st.unit_bytes = st.hunk_bytes;
-    map_off = st.version == 3u ? 120u : 108u;
+    st->hunk_bytes = st->version == 3u ? u32be(head + 76) : u32be(head + 44);
+    st->unit_bytes = st->hunk_bytes;
+    map_off = st->version == 3u ? 120u : 108u;
   } else {
     set_err(err, err_sz, "Unsupported CHD version (only versions 3, 4, and 5 are supported).");
     return 0;
   }
 
-  if (st.hunk_bytes == 0u || st.hunk_bytes > 4u * 1024u * 1024u || st.hunks == 0u) {
+  if (st->hunk_bytes == 0u || st->hunk_bytes > 4u * 1024u * 1024u || st->hunks == 0u) {
     set_err(err, err_sz, "Invalid CHD geometry.");
     return 0;
   }
 
-  st.map_type = (uint8_t *)calloc(st.hunks, sizeof(uint8_t));
-  st.map_offset = (uint64_t *)calloc(st.hunks, sizeof(uint64_t));
-  st.map_length = (uint32_t *)calloc(st.hunks, sizeof(uint32_t));
-  st.map_crc = (uint16_t *)calloc(st.hunks, sizeof(uint16_t));
-  if (!st.map_type || !st.map_offset || !st.map_length || !st.map_crc) {
-    chd_free_state(&st);
+  st->map_type = (uint8_t *)calloc(st->hunks, sizeof(uint8_t));
+  st->map_offset = (uint64_t *)calloc(st->hunks, sizeof(uint64_t));
+  st->map_length = (uint32_t *)calloc(st->hunks, sizeof(uint32_t));
+  st->map_crc = (uint16_t *)calloc(st->hunks, sizeof(uint16_t));
+  if (!st->map_type || !st->map_offset || !st->map_length || !st->map_crc) {
+    chd_free_state(st);
     set_err(err, err_sz, "Out of memory allocating CHD map.");
     return 0;
   }
 
-  if (st.version == 5u) {
-    if (st.codecs[0] == 0u) {
-      uint8_t *raw = (uint8_t *)malloc((size_t)st.hunks * 4u);
-      if (!raw || !read_exact_at(f, map_off, raw, (size_t)st.hunks * 4u)) {
+  if (st->version == 5u) {
+    if (st->codecs[0] == 0u) {
+      uint8_t *raw = (uint8_t *)malloc((size_t)st->hunks * 4u);
+      if (!raw || !read_exact_at(f, map_off, raw, (size_t)st->hunks * 4u)) {
         free(raw);
-        chd_free_state(&st);
+        chd_free_state(st);
         set_err(err, err_sz, "Can't read uncompressed CHD v5 map.");
         return 0;
       }
-      for (uint32_t n = 0; n < st.hunks; n++) st.map_offset[n] = (uint64_t)u32be(raw + (size_t)n * 4u) * st.hunk_bytes;
+      for (uint32_t n = 0; n < st->hunks; n++) st->map_offset[n] = (uint64_t)u32be(raw + (size_t)n * 4u) * st->hunk_bytes;
       free(raw);
     } else {
       uint8_t top[16];
       if (!read_exact_at(f, map_off, top, 16)) {
-        chd_free_state(&st);
+        chd_free_state(st);
         set_err(err, err_sz, "Can't read CHD v5 map header.");
         return 0;
       }
@@ -2143,18 +2201,18 @@ static int hash_chd(FILE *f, const uint8_t head[124], uint64_t file_size, uint64
       uint8_t self_bits = top[13];
       uint8_t parent_bits = top[14];
       if (len_bits > 32u || self_bits > 32u || parent_bits > 32u || map_bytes > 32u * 1024u * 1024u) {
-        chd_free_state(&st);
+        chd_free_state(st);
         set_err(err, err_sz, "Invalid CHD v5 map parameters.");
         return 0;
       }
       uint8_t *mbuf = (uint8_t *)malloc(map_bytes);
-      uint8_t *raw = (uint8_t *)malloc((size_t)st.hunks * 12u);
+      uint8_t *raw = (uint8_t *)malloc((size_t)st->hunks * 12u);
       chd_huff *kinds = (chd_huff *)calloc(1, sizeof *kinds);
       if (!mbuf || !raw || !kinds || !read_exact_at(f, map_off + 16u, mbuf, map_bytes)) {
         free(mbuf);
         free(raw);
         free(kinds);
-        chd_free_state(&st);
+        chd_free_state(st);
         set_err(err, err_sz, "Can't read CHD v5 compressed map.");
         return 0;
       }
@@ -2163,48 +2221,48 @@ static int hash_chd(FILE *f, const uint8_t head[124], uint64_t file_size, uint64
         free(mbuf);
         free(raw);
         free(kinds);
-        chd_free_state(&st);
+        chd_free_state(st);
         set_err(err, err_sz, "Corrupt CHD v5 map Huffman tree.");
         return 0;
       }
       int repeat = 0;
       uint8_t last = 0;
-      for (uint32_t n = 0; n < st.hunks; n++) {
+      for (uint32_t n = 0; n < st->hunks; n++) {
         if (repeat > 0) {
-          st.map_type[n] = last;
+          st->map_type[n] = last;
           repeat--;
           continue;
         }
         uint32_t kind = chd_huff_decode(kinds, &bits);
         if (bits.over) break;
         if (kind == 7u) {
-          st.map_type[n] = last;
+          st->map_type[n] = last;
           repeat = 2 + (int)chd_huff_decode(kinds, &bits);
         } else if (kind == 8u) {
-          st.map_type[n] = last;
+          st->map_type[n] = last;
           uint32_t hi = chd_huff_decode(kinds, &bits);
           uint32_t lo = chd_huff_decode(kinds, &bits);
           repeat = 2 + 16 + (int)((hi << 4) | lo);
         } else {
           last = (uint8_t)kind;
-          st.map_type[n] = last;
+          st->map_type[n] = last;
         }
       }
       free(kinds);
       uint64_t at = first, last_self = 0, last_parent = 0;
-      uint64_t units_per_hunk = st.unit_bytes ? st.hunk_bytes / st.unit_bytes : 1u;
-      for (uint32_t n = 0; n < st.hunks && !bits.over; n++) {
+      uint64_t units_per_hunk = st->unit_bytes ? st->hunk_bytes / st->unit_bytes : 1u;
+      for (uint32_t n = 0; n < st->hunks && !bits.over; n++) {
         uint64_t offset = at;
         uint32_t length = 0;
         uint16_t crc = 0;
-        switch (st.map_type[n]) {
+        switch (st->map_type[n]) {
           case 0: case 1: case 2: case 3:
             length = chd_read(&bits, len_bits);
             at += length;
             crc = (uint16_t)chd_read(&bits, 16);
             break;
           case 4:
-            length = st.hunk_bytes;
+            length = st->hunk_bytes;
             at += length;
             crc = (uint16_t)chd_read(&bits, 16);
             break;
@@ -2218,29 +2276,29 @@ static int hash_chd(FILE *f, const uint8_t head[124], uint64_t file_size, uint64
             last_self++;
             /* fallthrough */
           case 9:
-            st.map_type[n] = 5u;
+            st->map_type[n] = 5u;
             offset = last_self;
             break;
           case 11:
-            st.map_type[n] = 6u;
+            st->map_type[n] = 6u;
             offset = last_parent = (uint64_t)n * units_per_hunk;
             break;
           case 13:
             last_parent += units_per_hunk;
             /* fallthrough */
           case 12:
-            st.map_type[n] = 6u;
+            st->map_type[n] = 6u;
             offset = last_parent;
             break;
           default:
             bits.over = 1;
             break;
         }
-        st.map_offset[n] = offset;
-        st.map_length[n] = length;
-        st.map_crc[n] = crc;
+        st->map_offset[n] = offset;
+        st->map_length[n] = length;
+        st->map_crc[n] = crc;
         uint8_t *e = raw + (size_t)n * 12u;
-        e[0] = st.map_type[n];
+        e[0] = st->map_type[n];
         e[1] = (uint8_t)(length >> 16);
         e[2] = (uint8_t)(length >> 8);
         e[3] = (uint8_t)length;
@@ -2248,34 +2306,33 @@ static int hash_chd(FILE *f, const uint8_t head[124], uint64_t file_size, uint64
         e[10] = (uint8_t)(crc >> 8);
         e[11] = (uint8_t)crc;
       }
-      int bad_map = bits.over || (chd_crc16(raw, (size_t)st.hunks * 12u) != map_crc);
+      int bad_map = bits.over || (chd_crc16(raw, (size_t)st->hunks * 12u) != map_crc);
       free(mbuf);
       free(raw);
       if (bad_map) {
-        chd_free_state(&st);
+        chd_free_state(st);
         set_err(err, err_sz, "Corrupt CHD v5 map checksum.");
         return 0;
       }
     }
   } else {
-    st.map_v4_raw = (uint8_t *)malloc((size_t)st.hunks * 16u);
-    if (!st.map_v4_raw || !read_exact_at(f, map_off, st.map_v4_raw, (size_t)st.hunks * 16u)) {
-      chd_free_state(&st);
+    st->map_v4_raw = (uint8_t *)malloc((size_t)st->hunks * 16u);
+    if (!st->map_v4_raw || !read_exact_at(f, map_off, st->map_v4_raw, (size_t)st->hunks * 16u)) {
+      chd_free_state(st);
       set_err(err, err_sz, "Can't read CHD v3/v4 map.");
       return 0;
     }
-    for (uint32_t n = 0; n < st.hunks; n++) {
-      const uint8_t *e = st.map_v4_raw + (size_t)n * 16u;
-      st.map_offset[n] = u64be(e);
-      st.map_length[n] = (uint32_t)u16be(e + 12) | ((uint32_t)e[14] << 16);
-      st.map_type[n] = e[15] & 15u;
+    for (uint32_t n = 0; n < st->hunks; n++) {
+      const uint8_t *e = st->map_v4_raw + (size_t)n * 16u;
+      st->map_offset[n] = u64be(e);
+      st->map_length[n] = (uint32_t)u16be(e + 12) | ((uint32_t)e[14] << 16);
+      st->map_type[n] = e[15] & 15u;
     }
   }
 
-  chd_track cd_tracks[99];
   int ntracks = 0;
-  if (!parse_chd_tracks(&st, meta_off, cd_tracks, 99, &ntracks, err, err_sz)) {
-    chd_free_state(&st);
+  if (!parse_chd_tracks(st, meta_off, cd_tracks, 99, &ntracks, err, err_sz)) {
+    chd_free_state(st);
     return 0;
   }
 
@@ -2283,11 +2340,29 @@ static int hash_chd(FILE *f, const uint8_t head[124], uint64_t file_size, uint64
   if (ntracks > 0) {
     for (int i = 0; i < ntracks; i++) total_image_bytes += (uint64_t)cd_tracks[i].frames * cd_tracks[i].data_size;
   } else {
-    total_image_bytes = st.logical_bytes;
+    total_image_bytes = st->logical_bytes;
   }
   if (max_bytes > 0 && total_image_bytes > max_bytes) {
-    chd_free_state(&st);
+    chd_free_state(st);
     set_err(err, err_sz, "CHD disc image is larger than the slot allows.");
+    return 0;
+  }
+  *out_ntracks = ntracks;
+  *out_total_bytes = total_image_bytes;
+  return 1;
+}
+
+static int hash_chd(FILE *f, const uint8_t head[124], uint64_t file_size, uint64_t max_bytes, dp_hash_result *out, char *err, size_t err_sz) {
+  chd_state st;
+  chd_track *cd_tracks = (chd_track *)calloc(99, sizeof *cd_tracks);
+  if (!cd_tracks) {
+    set_err(err, err_sz, "Out of memory.");
+    return 0;
+  }
+  int ntracks = 0;
+  uint64_t total_image_bytes = 0;
+  if (!chd_open_all(f, head, file_size, max_bytes, &st, cd_tracks, &ntracks, &total_image_bytes, err, err_sz)) {
+    free(cd_tracks);
     return 0;
   }
 
@@ -2317,6 +2392,7 @@ static int hash_chd(FILE *f, const uint8_t head[124], uint64_t file_size, uint64
         const uint8_t *hdata = chd_get_hunk(&st, hunk_n, 0, err, err_sz);
         if (!hdata) {
           free(swap_buf);
+          free(cd_tracks);
           chd_free_state(&st);
           return 0;
         }
@@ -2339,6 +2415,7 @@ static int hash_chd(FILE *f, const uint8_t head[124], uint64_t file_size, uint64
     for (uint32_t n = 0; n < st.hunks && rem > 0; n++) {
       const uint8_t *hdata = chd_get_hunk(&st, n, 0, err, err_sz);
       if (!hdata) {
+        free(cd_tracks);
         chd_free_state(&st);
         return 0;
       }
@@ -2348,6 +2425,7 @@ static int hash_chd(FILE *f, const uint8_t head[124], uint64_t file_size, uint64
     }
   }
 
+  free(cd_tracks);
   chd_free_state(&st);
   dp_sha1_final_hex(&sha, out->sha1);
   out->size_bytes = total_image_bytes;
@@ -2431,4 +2509,455 @@ int dp_hash_file_image(const char *path, int is_disc, uint64_t max_bytes, dp_has
   snprintf(out->format, sizeof out->format, "%s", is_disc ? "disc" : "rom");
   out->detail[0] = '\0';
   return 1;
+}
+
+/* --- Bounded In-Memory Window & CD Audio Preview Readers ------------------------------------ */
+
+static uint32_t detect_raw_sector_size(const uint8_t *buf, size_t len) {
+  static const uint8_t CD_SYNC[12] = { 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00 };
+  if (buf && len >= 2364u && memcmp(buf, CD_SYNC, 12u) == 0 && memcmp(buf + 2352u, CD_SYNC, 12u) == 0) {
+    return 2352u;
+  }
+  return 2048u;
+}
+
+static int window_cso(
+  FILE *f,
+  const uint8_t head[24],
+  uint64_t file_size,
+  uint64_t offset,
+  uint8_t *dst,
+  size_t want_len,
+  dp_disc_window_info *out_info,
+  char *err,
+  size_t err_sz
+) {
+  cso_state cs;
+  if (!cso_open_state(f, head, file_size, 0u, &cs, err, err_sz)) return 0;
+
+  uint32_t copied = 0u;
+  if (offset < cs.total_size && want_len > 0u) {
+    size_t start_blk = (size_t)(offset / cs.block_size);
+    size_t blk_off = (size_t)(offset % cs.block_size);
+    for (size_t n = start_blk; n < cs.blocks && (size_t)copied < want_len; n++) {
+      const uint8_t *blk_out = NULL;
+      size_t bw = 0u;
+      if (!cso_read_block(&cs, n, &blk_out, &bw, err, err_sz)) {
+        cso_free_state(&cs);
+        return 0;
+      }
+      if (blk_off < bw) {
+        size_t take = bw - blk_off;
+        if (take > want_len - (size_t)copied) take = want_len - (size_t)copied;
+        memcpy(dst + copied, blk_out + blk_off, take);
+        copied += (uint32_t)take;
+      }
+      blk_off = 0u;
+    }
+  }
+
+  if (out_info) {
+    out_info->image_size = cs.total_size;
+    out_info->bytes_read = copied;
+    out_info->is_disc = 1;
+    snprintf(out_info->format, sizeof out_info->format, "%s", cs.is_zso ? "zso" : "cso");
+    out_info->track_count = 1;
+    out_info->has_audio_track = 0;
+    out_info->data_sector_size = detect_raw_sector_size(dst, copied);
+  }
+  cso_free_state(&cs);
+  return 1;
+}
+
+static int window_chd(
+  FILE *f,
+  const uint8_t head[124],
+  uint64_t file_size,
+  uint64_t offset,
+  uint8_t *dst,
+  size_t want_len,
+  dp_disc_window_info *out_info,
+  char *err,
+  size_t err_sz
+) {
+  chd_state st;
+  chd_track *cd_tracks = (chd_track *)calloc(99, sizeof *cd_tracks);
+  if (!cd_tracks) {
+    set_err(err, err_sz, "Out of memory.");
+    return 0;
+  }
+  int ntracks = 0;
+  uint64_t total_image_bytes = 0;
+  if (!chd_open_all(f, head, file_size, 0u, &st, cd_tracks, &ntracks, &total_image_bytes, err, err_sz)) {
+    free(cd_tracks);
+    return 0;
+  }
+
+  uint32_t copied = 0u;
+  int has_audio = 0;
+  uint32_t sec_sz = 2048u;
+
+  if (ntracks > 0) {
+    if ((st.hunk_bytes % CHD_FRAME) != 0u) {
+      free(cd_tracks);
+      chd_free_state(&st);
+      set_err(err, err_sz, "CD CHD hunk size does not align to CD frames.");
+      return 0;
+    }
+    for (int i = 0; i < ntracks; i++) {
+      if (cd_tracks[i].is_audio) has_audio = 1;
+    }
+    sec_sz = cd_tracks[0].data_size;
+    uint32_t frames_per_hunk = st.hunk_bytes / CHD_FRAME;
+    uint64_t chd_frame = 0u;
+    uint64_t img_pos = 0u;
+
+    for (int ti = 0; ti < ntracks && (size_t)copied < want_len; ti++) {
+      const chd_track *t = &cd_tracks[ti];
+      uint64_t track_bytes = (uint64_t)t->frames * t->data_size;
+      if (img_pos + track_bytes <= offset) {
+        img_pos += track_bytes;
+        chd_frame += ((uint64_t)t->frames + 3u) & ~UINT64_C(3);
+        continue;
+      }
+      uint32_t start_fr = 0u;
+      if (offset > img_pos) {
+        start_fr = (uint32_t)((offset - img_pos) / t->data_size);
+        img_pos += (uint64_t)start_fr * t->data_size;
+      }
+      for (uint32_t fr = start_fr; fr < t->frames && (size_t)copied < want_len; fr++) {
+        uint64_t abs_frame = chd_frame + fr;
+        uint32_t hunk_n = (uint32_t)(abs_frame / frames_per_hunk);
+        uint32_t within = (uint32_t)(abs_frame % frames_per_hunk);
+        const uint8_t *hdata = chd_get_hunk(&st, hunk_n, 0, err, err_sz);
+        if (!hdata) {
+          free(cd_tracks);
+          chd_free_state(&st);
+          return 0;
+        }
+        const uint8_t *sec = hdata + (size_t)within * CHD_FRAME;
+        size_t in_sec_off = offset > img_pos ? (size_t)(offset - img_pos) : 0u;
+        if (in_sec_off < t->data_size) {
+          size_t take = t->data_size - in_sec_off;
+          if (take > want_len - (size_t)copied) take = want_len - (size_t)copied;
+          if (t->is_audio) {
+            for (size_t b = 0u; b < take; b++) {
+              size_t sb = in_sec_off + b;
+              dst[copied + b] = sec[(sb ^ 1u) < t->data_size ? (sb ^ 1u) : sb];
+            }
+          } else {
+            memcpy(dst + copied, sec + in_sec_off, take);
+          }
+          copied += (uint32_t)take;
+        }
+        img_pos += t->data_size;
+      }
+      chd_frame += ((uint64_t)t->frames + 3u) & ~UINT64_C(3);
+    }
+  } else if (offset < st.logical_bytes && want_len > 0u) {
+    uint32_t hunk_n = (uint32_t)(offset / st.hunk_bytes);
+    size_t hunk_off = (size_t)(offset % st.hunk_bytes);
+    uint64_t pos = offset;
+    for (; hunk_n < st.hunks && pos < st.logical_bytes && (size_t)copied < want_len; hunk_n++) {
+      const uint8_t *hdata = chd_get_hunk(&st, hunk_n, 0, err, err_sz);
+      if (!hdata) {
+        free(cd_tracks);
+        chd_free_state(&st);
+        return 0;
+      }
+      uint64_t rem_img = st.logical_bytes - pos;
+      size_t avail = st.hunk_bytes - hunk_off;
+      if ((uint64_t)avail > rem_img) avail = (size_t)rem_img;
+      size_t take = avail;
+      if (take > want_len - (size_t)copied) take = want_len - (size_t)copied;
+      memcpy(dst + copied, hdata + hunk_off, take);
+      copied += (uint32_t)take;
+      pos += take;
+      hunk_off = 0u;
+    }
+    sec_sz = detect_raw_sector_size(dst, copied);
+  }
+
+  if (out_info) {
+    out_info->image_size = total_image_bytes;
+    out_info->bytes_read = copied;
+    out_info->is_disc = 1;
+    snprintf(out_info->format, sizeof out_info->format, "chd");
+    out_info->track_count = ntracks > 0 ? ntracks : 1;
+    out_info->has_audio_track = has_audio;
+    out_info->data_sector_size = sec_sz;
+  }
+  free(cd_tracks);
+  chd_free_state(&st);
+  return 1;
+}
+
+int dp_copy_read_window(
+  const char *path,
+  int is_disc,
+  uint64_t offset,
+  uint8_t *dst,
+  size_t want_len,
+  dp_disc_window_info *out_info,
+  char *error_buf,
+  size_t error_size
+) {
+  if (out_info) memset(out_info, 0, sizeof *out_info);
+  if (want_len > (16u * 1024u * 1024u)) want_len = (16u * 1024u * 1024u);
+  if (want_len > 0u && !dst) {
+    set_err(error_buf, error_size, "Internal error: NULL read buffer.");
+    return 0;
+  }
+
+  uint64_t fsize = 0;
+  if (!file_stat_regular(path, &fsize, error_buf, error_size)) return 0;
+
+  FILE *f = fopen(path, "rb");
+  if (!f) {
+    set_err(error_buf, error_size, "Can't open copy file.");
+    return 0;
+  }
+  if (fsize == 0u) {
+    fclose(f);
+    if (out_info) {
+      out_info->image_size = 0u;
+      out_info->bytes_read = 0u;
+      out_info->is_disc = is_disc ? 1 : 0;
+      snprintf(out_info->format, sizeof out_info->format, "%s", is_disc ? "disc" : "rom");
+    }
+    return 1;
+  }
+
+  uint8_t head[4096];
+  memset(head, 0, sizeof head);
+  size_t hlen = fread(head, 1u, fsize < sizeof head ? (size_t)fsize : sizeof head, f);
+  if (hlen == 0u) {
+    fclose(f);
+    set_err(error_buf, error_size, "Can't read copy file.");
+    return 0;
+  }
+
+  if (is_disc) {
+    if (hlen >= 8u && memcmp(head, "MComprHD", 8) == 0) {
+      if (fsize < 108u) {
+        fclose(f);
+        set_err(error_buf, error_size, "Truncated CHD file header.");
+        return 0;
+      }
+      int ok = window_chd(f, head, fsize, offset, dst, want_len, out_info, error_buf, error_size);
+      fclose(f);
+      return ok;
+    }
+    if (hlen >= 4u && (memcmp(head, "CISO", 4) == 0 || memcmp(head, "ZISO", 4) == 0)) {
+      if (fsize < 24u) {
+        fclose(f);
+        set_err(error_buf, error_size, "Truncated CSO header.");
+        return 0;
+      }
+      int ok = window_cso(f, head, fsize, offset, dst, want_len, out_info, error_buf, error_size);
+      fclose(f);
+      return ok;
+    }
+    if (looks_like_cue_bytes(head, hlen)) {
+      char (*tracks)[4096] = (char (*)[4096])calloc(99u, sizeof *tracks);
+      if (!tracks) {
+        fclose(f);
+        set_err(error_buf, error_size, "Out of memory.");
+        return 0;
+      }
+      int ntracks = 0;
+      int ok = parse_cue_sheet(path, f, fsize, tracks, 99, &ntracks, error_buf, error_size);
+      fclose(f);
+      if (!ok) {
+        free(tracks);
+        return 0;
+      }
+      uint64_t total = 0u;
+      uint64_t t0_size = 0u;
+      for (int i = 0; i < ntracks; i++) {
+        uint64_t sz = 0u;
+        if (!file_stat_regular(tracks[i], &sz, error_buf, error_size)) {
+          free(tracks);
+          return 0;
+        }
+        if (i == 0) t0_size = sz;
+        total += sz;
+      }
+      uint32_t copied = 0u;
+      if (offset < t0_size && want_len > 0u) {
+        FILE *tf = fopen(tracks[0], "rb");
+        if (!tf) {
+          free(tracks);
+          set_err(error_buf, error_size, "Can't open .cue track file.");
+          return 0;
+        }
+        uint64_t rem = t0_size - offset;
+        size_t rd = (size_t)(rem < want_len ? rem : want_len);
+        if (dp_fseek64(tf, offset) == 0 && fread(dst, 1u, rd, tf) == rd) {
+          copied = (uint32_t)rd;
+        } else {
+          fclose(tf);
+          free(tracks);
+          set_err(error_buf, error_size, "Can't read .cue track data.");
+          return 0;
+        }
+        fclose(tf);
+      }
+      free(tracks);
+      if (out_info) {
+        out_info->image_size = total;
+        out_info->bytes_read = copied;
+        out_info->is_disc = 1;
+        snprintf(out_info->format, sizeof out_info->format, "cue");
+        out_info->track_count = ntracks;
+        out_info->has_audio_track = ntracks > 1 ? 1 : 0;
+        out_info->data_sector_size = detect_raw_sector_size(dst, copied);
+      }
+      return 1;
+    }
+  }
+
+  uint32_t copied = 0u;
+  if (offset < fsize && want_len > 0u) {
+    uint64_t rem = fsize - offset;
+    size_t rd = (size_t)(rem < want_len ? rem : want_len);
+    if (dp_fseek64(f, offset) != 0 || fread(dst, 1u, rd, f) != rd) {
+      fclose(f);
+      set_err(error_buf, error_size, "Can't read copy bytes.");
+      return 0;
+    }
+    copied = (uint32_t)rd;
+  }
+  fclose(f);
+
+  if (out_info) {
+    out_info->image_size = fsize;
+    out_info->bytes_read = copied;
+    out_info->is_disc = is_disc ? 1 : 0;
+    snprintf(out_info->format, sizeof out_info->format, "%s", is_disc ? "iso" : "rom");
+    out_info->track_count = 1;
+    out_info->has_audio_track = 0;
+    out_info->data_sector_size = is_disc ? detect_raw_sector_size(dst, copied) : 0u;
+  }
+  return 1;
+}
+
+int dp_disc_read_audio_preview(
+  const char *path,
+  uint32_t max_frames,
+  int16_t **out_pcm_stereo,
+  uint32_t *out_frames,
+  char *error_buf,
+  size_t error_size
+) {
+  if (out_pcm_stereo) *out_pcm_stereo = NULL;
+  if (out_frames) *out_frames = 0u;
+  if (!path || !out_pcm_stereo || !out_frames || max_frames == 0u) return 0;
+  if (max_frames > 44100u * 5u) max_frames = 44100u * 5u;
+
+  uint64_t fsize = 0u;
+  if (!file_stat_regular(path, &fsize, error_buf, error_size) || fsize == 0u) return 0;
+  FILE *f = fopen(path, "rb");
+  if (!f) return 0;
+
+  uint8_t head[4096];
+  memset(head, 0, sizeof head);
+  size_t hlen = fread(head, 1u, fsize < sizeof head ? (size_t)fsize : sizeof head, f);
+  if (hlen == 0u) {
+    fclose(f);
+    return 0;
+  }
+
+  if (hlen >= 8u && memcmp(head, "MComprHD", 8) == 0 && fsize >= 108u) {
+    chd_state st;
+    chd_track *cd_tracks = (chd_track *)calloc(99, sizeof *cd_tracks);
+    int ntracks = 0;
+    uint64_t total_bytes = 0u;
+    if (!cd_tracks || !chd_open_all(f, head, fsize, 0u, &st, cd_tracks, &ntracks, &total_bytes, error_buf, error_size)) {
+      free(cd_tracks);
+      fclose(f);
+      return 0;
+    }
+    int ok = 0;
+    if (ntracks > 0 && (st.hunk_bytes % CHD_FRAME) == 0u) {
+      uint32_t frames_per_hunk = st.hunk_bytes / CHD_FRAME;
+      uint64_t chd_frame = 0u;
+      for (int ti = 0; ti < ntracks; ti++) {
+        const chd_track *t = &cd_tracks[ti];
+        if (t->is_audio && t->frames > 0u) {
+          uint64_t avail_frames = ((uint64_t)t->frames * t->data_size) / 4u;
+          uint32_t want_frames = avail_frames < max_frames ? (uint32_t)avail_frames : max_frames;
+          int16_t *pcm = (int16_t *)malloc((size_t)want_frames * 2u * sizeof(int16_t));
+          if (pcm) {
+            uint32_t written = 0u;
+            uint32_t skip_sec = t->frames > 150u ? 150u : 0u;
+            for (uint32_t fr = skip_sec; fr < t->frames && written < want_frames; fr++) {
+              uint64_t abs_frame = chd_frame + fr;
+              const uint8_t *hdata = chd_get_hunk(&st, (uint32_t)(abs_frame / frames_per_hunk), 0, error_buf, error_size);
+              if (!hdata) break;
+              const uint8_t *sec = hdata + (size_t)(abs_frame % frames_per_hunk) * CHD_FRAME;
+              for (uint32_t b = 0u; b + 3u < t->data_size && written < want_frames; b += 4u) {
+                /* CD-DA in CHD is big-endian 16-bit stereo L/R. */
+                pcm[written * 2u + 0u] = (int16_t)(((int16_t)(int8_t)sec[b] << 8) | sec[b + 1u]);
+                pcm[written * 2u + 1u] = (int16_t)(((int16_t)(int8_t)sec[b + 2u] << 8) | sec[b + 3u]);
+                written++;
+              }
+            }
+            if (written > 0u) {
+              *out_pcm_stereo = pcm;
+              *out_frames = written;
+              ok = 1;
+            } else {
+              free(pcm);
+            }
+          }
+          break;
+        }
+        chd_frame += ((uint64_t)t->frames + 3u) & ~UINT64_C(3);
+      }
+    }
+    free(cd_tracks);
+    chd_free_state(&st);
+    fclose(f);
+    return ok;
+  }
+
+  if (looks_like_cue_bytes(head, hlen)) {
+    char (*tracks)[4096] = (char (*)[4096])calloc(99u, sizeof *tracks);
+    int ntracks = 0;
+    if (tracks && parse_cue_sheet(path, f, fsize, tracks, 99, &ntracks, error_buf, error_size) && ntracks > 1) {
+      fclose(f);
+      uint64_t tsz = 0u;
+      int ok = 0;
+      if (file_stat_regular(tracks[1], &tsz, error_buf, error_size) && tsz >= 4u) {
+        FILE *af = fopen(tracks[1], "rb");
+        if (af) {
+          uint64_t avail = tsz / 4u;
+          uint32_t want_frames = avail < max_frames ? (uint32_t)avail : max_frames;
+          size_t bytes = (size_t)want_frames * 4u;
+          uint8_t *raw = (uint8_t *)malloc(bytes);
+          int16_t *pcm = raw ? (int16_t *)malloc((size_t)want_frames * 2u * sizeof(int16_t)) : NULL;
+          if (raw && pcm && fread(raw, 1u, bytes, af) == bytes) {
+            for (uint32_t i = 0u; i < want_frames; i++) {
+              pcm[i * 2u + 0u] = (int16_t)(raw[i * 4u + 0u] | ((uint16_t)raw[i * 4u + 1u] << 8));
+              pcm[i * 2u + 1u] = (int16_t)(raw[i * 4u + 2u] | ((uint16_t)raw[i * 4u + 3u] << 8));
+            }
+            *out_pcm_stereo = pcm;
+            *out_frames = want_frames;
+            ok = 1;
+          } else {
+            free(pcm);
+          }
+          free(raw);
+          fclose(af);
+        }
+      }
+      free(tracks);
+      return ok;
+    }
+    free(tracks);
+  }
+
+  fclose(f);
+  return 0;
 }
