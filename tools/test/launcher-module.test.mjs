@@ -3320,6 +3320,43 @@ test('Step 30 3D GPU pipeline unit tests (PS2 GS decoder, software rasterizer, G
   }
 });
 
+test("The host's cover lies over a running game, and each transition's half over the game draws through it", () => {
+  const sdl = sdl3Flags();
+  if (!sdl) return;
+  const work = join(LOCAL, 'tmp', `launcher-cover-${process.pid}`);
+  rmSync(work, { recursive: true, force: true });
+  mkdirSync(work, { recursive: true });
+  try {
+    const out = join(work, process.platform === 'win32' ? 'test_cover.exe' : 'test_cover');
+    const built = spawnSync(cc, [
+      '-std=c11', '-O2', '-Wall', '-Wextra', '-Wno-unused-parameter',
+      '-I', LAUNCHER_DIR,
+      ...sdl.cflags,
+      '-o', out,
+      ...['test_cover.c', 'host/sdl3.c', 'host/sdl3_gpu.c', 'host/gles2.c', 'gpu.c', 'mark.c', 'media.c', 'audio.c', 'controls.c', 'theme.c', 'touch_ui.c']
+        .map(file => join(LAUNCHER_DIR, ...file.split('/'))),
+      ...sdl.libs,
+      '-lm',
+      ...(process.platform === 'linux' ? ['-ldl'] : []),
+      ...launcherNetLibs(),
+    ], { encoding: 'utf8', maxBuffer: 1 << 24 });
+    assert.equal(built.status, 0, `${cc} failed:\n${built.stderr}`);
+    if (process.platform === 'win32' && sdl?.dllPath && existsSync(sdl.dllPath)) {
+      copyFileSync(sdl.dllPath, join(work, 'SDL3.dll'));
+    }
+    // a hidden window on SDL's own made-up screen: nothing opens on the desktop
+    const run = spawnSync(out, [], {
+      encoding: 'utf8',
+      timeout: 60_000,
+      env: { ...process.env, SDL_VIDEODRIVER: 'dummy', SDL_AUDIODRIVER: 'dummy', SDL_RENDER_DRIVER: 'software' },
+    });
+    assert.equal(run.status, 0, `test_cover failed:\n${run.stdout}\n${run.stderr}`);
+    assert.ok(run.stdout.includes('test_cover passed'));
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
 test('Step 30 signed 3D module renders dp_module_draw_list through dreamports-launcher --gpu modes', async () => {
   if (!sdl3Flags()) return;
   const work = join(LOCAL, 'tmp', `launcher-gpu-e2e-${process.pid}`);

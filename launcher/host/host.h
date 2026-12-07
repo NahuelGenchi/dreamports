@@ -108,6 +108,21 @@ void dp_host_inject_pad(dp_host *host, dp_pad_code pad, int down);
 /** Uploads and presents one RGBA framebuffer (pixel-art nearest scaling). */
 int dp_host_present(dp_host *host, const dp_frame *frame);
 
+/** Presents the last framebuffer again, as when only what lies over it has changed. */
+int dp_host_present_again(dp_host *host);
+
+/**
+ * Sets or clears a cover: an RGBA picture with alpha, stretched over the whole window and drawn over the game
+ * and its bars from the next present on, as a launch transition's night is (never mutating `frame->pixels`).
+ */
+int dp_host_set_cover(dp_host *host, const dp_frame *cover);
+
+/**
+ * Draws the last framebuffer again with all that lies over it and hands back what the window then shows, as
+ * RGBA the caller frees, for tests: a hidden window is read as well as a shown one. Returns 1 on success.
+ */
+int dp_host_snapshot(dp_host *host, uint32_t **out_pixels, int *out_w, int *out_h);
+
 /** Renders one 3D `dp_gpu_frame` using the configured GPU backend (SDL3 GPU, GLES2, or software). */
 int dp_host_render_3d(
   dp_host *host,
