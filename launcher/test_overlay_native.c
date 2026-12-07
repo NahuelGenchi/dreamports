@@ -367,8 +367,10 @@ static void test_catalog_inspect_viewbar_native(void) {
   dp_catalog_ui_init(ui, cat);
   dp_catalog_ui_set_size(ui, 1280, 760);
 
-  /* Open Inspect pane via Activate */
+  /* Into the one system, then open Inspect pane via Activate */
   int gidx = -1;
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, &gidx);
+  CHECK(ui->pane == DP_CATALOG_VIEW_ROW && ui->in_system_view == 1, "entered the system");
   dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, &gidx);
   CHECK(ui->pane == DP_CATALOG_VIEW_INSPECT, "entered Inspect pane");
 

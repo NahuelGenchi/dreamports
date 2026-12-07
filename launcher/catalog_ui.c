@@ -123,16 +123,44 @@ static const char *canonical_console_name(const char *id, const char *fallback) 
   return (id && id[0]) ? id : "Console";
 }
 
+/* Whether a game has a place in the row shown: in Make, every Dreamport being made, and in Dreamports, all of them but
+ * the early ones, until Settings show those (`shown` and the Make row in the site's launcher). */
+static int game_in_row(const dp_catalog_ui *ui, const dp_catalog_game *g) {
+  if (ui->tab_idx == 1) return g->is_making;
+  return !g->is_early || ui->early_dreamports;
+}
+
+/* whether the row leaves Dreamports out (leftOut) */
+static int row_leaves_out(const dp_catalog_ui *ui, const dp_catalog *cat) {
+  if (!cat || ui->tab_idx != 0) return 0;
+  for (uint32_t i = 0u; i < cat->count; i++) {
+    if (!game_in_row(ui, &cat->games[i])) return 1;
+  }
+  return 0;
+}
+
+/* What an empty row says, and a second line under it, as the site's does (settleRow). */
+static const char *empty_row_note(const dp_catalog_ui *ui, const dp_catalog *cat, const char **help) {
+  if (help) *help = "";
+  if (!cat || cat->count == 0u) return "Get Dreamports";
+  if (ui->search_query[0]) return "Nothing matches";
+  if (row_leaves_out(ui, cat)) {
+    if (help) *help = "Settings can show the early ones.";
+    return "No Dreamport is far enough along yet";
+  }
+  return "Nothing here yet";
+}
+
 static int collect_systems(
+  const dp_catalog_ui *ui,
   const dp_catalog *cat,
-  int early_on,
   console_entry out[MAX_FILTER_CONSOLES]
 ) {
   int n = 0;
   if (!cat) return 0;
   for (uint32_t i = 0u; i < cat->count; i++) {
     const dp_catalog_game *g = &cat->games[i];
-    if (g->is_early && !early_on) continue;
+    if (!game_in_row(ui, g)) continue;
     const char *cid = g->console_id[0] ? g->console_id : g->platform;
     if (!cid || !cid[0]) cid = "other";
 
@@ -187,8 +215,8 @@ static int collect_visible_games(
   int n = 0;
   for (uint32_t i = 0u; i < cat->count && n < max_indices; i++) {
     const dp_catalog_game *g = &cat->games[i];
-    if (g->is_early && !ui->early_dreamports) continue;
-    if (ui->tab_idx == 0 && !ui->search_query[0] && ui->filter_console[0] &&
+    if (!game_in_row(ui, g)) continue;
+    if (!ui->search_query[0] && ui->filter_console[0] &&
         !ci_eq_s(ui->filter_console, "All")) {
       const char *cid = g->console_id[0] ? g->console_id : g->platform;
       if (!ci_eq_s(cid, ui->filter_console)) continue;
@@ -212,12 +240,12 @@ static int is_at_systems_level(
   console_entry systems[MAX_FILTER_CONSOLES],
   int *out_sys_count
 ) {
-  int sc = collect_systems(cat, ui->early_dreamports, systems);
+  int sc = collect_systems(ui, cat, systems);
   if (out_sys_count) *out_sys_count = sc;
+  /* a row starts with its systems, even with only one, as the site's does (#1168) */
   return ui->pane == DP_CATALOG_VIEW_ROW &&
-         ui->tab_idx == 0 &&
          !ui->in_system_view &&
-         sc >= 2 &&
+         sc >= 1 &&
          !ui->search_active &&
          !ui->search_query[0] &&
          !ui->filter_console[0];
@@ -254,7 +282,9 @@ static void format_nameplate_text(
     return;
   }
   if (vis_count <= 0 || !cat) {
-    snprintf(l1, l1_sz, "%s", (!cat || cat->count == 0u) ? "Get Dreamports" : "No matches");
+    const char *help = "";
+    snprintf(l1, l1_sz, "%s", empty_row_note(ui, cat, &help));
+    snprintf(l2, l2_sz, "%s", help);
     return;
   }
   int vpos = find_visible_pos(vis, vis_count, ui->selected);
@@ -384,7 +414,7 @@ static void compute_layout(
   lay->btn_r_y = lay->btn_l_y;
 
   int t0_w = dp_font_measure(DP_FONT_13_5_BOLD, "Dreamports") + 14;
-  int t1_w = dp_font_measure(DP_FONT_13_5_BOLD, "All games") + 14;
+  int t1_w = dp_font_measure(DP_FONT_13_5_BOLD, "Make") + 14;
   float slide = ui->tab_anim_offset;
   int shift = (int)(((float)(-ui->tab_idx) + slide) * (float)lay->tabs_step);
   lay->tab0_w = t0_w;
@@ -470,7 +500,7 @@ static void compute_layout(
   lay->corner_h = 38;
   lay->corner_y = h - lay->bot_h + (lay->bot_h - lay->corner_h) / 2;
   lay->show_back = (ui->pane == DP_CATALOG_VIEW_INSPECT) ||
-    (ui->pane == DP_CATALOG_VIEW_ROW && ui->tab_idx == 0 && sys_count >= 2 && ui->filter_console[0] != '\0' && !ui->search_active);
+    (ui->pane == DP_CATALOG_VIEW_ROW && sys_count >= 1 && ui->filter_console[0] != '\0' && !ui->search_active);
   int lx = 18;
   if (lay->show_back) {
     lay->btn_back_x = lx;
@@ -675,7 +705,7 @@ static void slot_place(const catalog_layout *lay, int i, float cam_x, slot_box *
 
 static void clamp_state(dp_catalog_ui *ui, const dp_catalog *cat) {
   console_entry systems[MAX_FILTER_CONSOLES];
-  int sys_count = collect_systems(cat, ui->early_dreamports, systems);
+  int sys_count = collect_systems(ui, cat, systems);
   if (ui->sys_sel < 0) ui->sys_sel = 0;
   if (sys_count > 0 && ui->sys_sel >= sys_count) ui->sys_sel = 0;
 
@@ -1081,7 +1111,7 @@ static void render_topbar(
       int blink = (ui->motion == DP_MOTION_CALM) || (((ui->anim_ms / 500u) & 1u) == 0u);
       snprintf(qbuf, sizeof qbuf, "%s%s", ui->search_query, blink ? "|" : "");
     } else {
-      snprintf(qbuf, sizeof qbuf, "Search %s", ui->tab_idx == 1 ? "All games" : "Dreamports");
+      snprintf(qbuf, sizeof qbuf, "Search %s", ui->tab_idx == 1 ? "Make" : "Dreamports");
     }
     int ty = lay->search_y + (lay->search_h - dp_font_line_height(DP_FONT_13_5)) / 2;
     int qx = lay->search_x + 2 + 10 + 13 + 8;
@@ -1121,7 +1151,7 @@ static void render_topbar(
                  lay->btn_r_y + (lay->btn_r_h - 12) / 2 + dp_font_line_top(DP_FONT_12_BOLD, 12),
                  DP_FONT_12_BOLD, r_hov ? DP_NAVY_INK : pal->on_chip, "R");
 
-    static const char *const TAB_NAMES[2] = { "Dreamports", "All games" };
+    static const char *const TAB_NAMES[2] = { "Dreamports", "Make" };
     int tx[2] = { lay->tab0_x, lay->tab1_x };
     int tw_arr[2] = { lay->tab0_w, lay->tab1_w };
     int ty_arr[2] = { lay->tab0_y, lay->tab1_y };
@@ -2530,11 +2560,14 @@ static void render_scene(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t *fb,
     int cy = lay.row_y - lay.rise - lay.card_h / 2;
     dp_ui_blend_rect(fb, W, H, cx, cy, lay.card_w, lay.card_h, pal->hollow);
     dp_ui_draw_dashed_rect(fb, W, H, cx, cy, lay.card_w, lay.card_h, 2, 6, pal->line);
-    const char *msg = (!cat || cat->count == 0u) ? "No Dreamports yet" : "No matches";
-    int mtw = dp_font_measure(DP_FONT_MD, msg);
-    dp_font_draw(fb, W, H, cx + (lay.card_w - mtw) / 2,
-                 cy + (lay.card_h - dp_font_line_height(DP_FONT_MD)) / 2,
-                 DP_FONT_MD, pal->dim, msg);
+    /* the place is hollow, and the label under it says why (emptyPlace); with no game at all it says so itself */
+    if (!cat || cat->count == 0u) {
+      const char *msg = "No Dreamports yet";
+      int mtw = dp_font_measure(DP_FONT_MD, msg);
+      dp_font_draw(fb, W, H, cx + (lay.card_w - mtw) / 2,
+                   cy + (lay.card_h - dp_font_line_height(DP_FONT_MD)) / 2,
+                   DP_FONT_MD, pal->dim, msg);
+    }
     ui->card_rect_x = cx;
     ui->card_rect_y = cy;
     ui->card_rect_w = lay.card_w;
@@ -2545,7 +2578,7 @@ static void render_scene(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t *fb,
       ui->cam_x = (float)vpos * (float)lay.card_step;
     }
 
-    if (ui->tab_idx == 0 && !ui->search_query[0]) {
+    if (!ui->search_query[0]) {
       const char *hdr_cid = ui->filter_console[0] ? ui->filter_console
         : (sys_count > 0 ? systems[0].id : cat->games[vis[vpos]].console_id);
       const char *hdr_name = canonical_console_name(hdr_cid, cat->games[vis[vpos]].platform);
@@ -2889,14 +2922,13 @@ static void switch_carousel_tab(dp_catalog_ui *ui, const dp_catalog *cat, int ne
 
 static void cycle_tab_or_console(dp_catalog_ui *ui, const dp_catalog *cat) {
   console_entry systems[MAX_FILTER_CONSOLES];
-  int sc = collect_systems(cat, ui->early_dreamports, systems);
+  int sc = collect_systems(ui, cat, systems);
   if (sc <= 0) {
     ui->filter_idx = 0;
     ui->in_system_view = 0;
     ui->filter_console[0] = '\0';
     return;
   }
-  ui->tab_idx = 0;
   ui->filter_idx = (ui->filter_idx + 1) % (sc + 1);
   if (ui->filter_idx == 0) {
     ui->in_system_view = 0;
@@ -3322,7 +3354,7 @@ int dp_catalog_ui_step_input(
     }
 
     if (ui_keys & DP_UI_BACK) {
-      if (ui->tab_idx == 0 && ui->in_system_view && sys_count >= 2) {
+      if (ui->in_system_view && sys_count >= 1) {
         ui->in_system_view = 0;
         ui->filter_console[0] = '\0';
         ui->filter_idx = 0;
