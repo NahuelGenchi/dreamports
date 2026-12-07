@@ -136,6 +136,28 @@ static int test_url_normalization_and_pkce(void) {
   CHECK(!dp_profile_normalize_server_url("http://example.com:8787", out, sizeof out), "reject other http");
   CHECK(!dp_profile_normalize_server_url("https://user@dreamports.net", out, sizeof out), "reject userinfo");
   CHECK(!dp_profile_normalize_server_url("https://dreamports.net/api", out, sizeof out), "reject path");
+
+  /* a source of releases: a release address as before, or a folder's full path */
+  char src[DP_PROFILE_SOURCE_MAX];
+  CHECK(dp_profile_normalize_source(" https://Example.ORG/releases/ ", src, sizeof src), "source: https");
+  CHECK(strcmp(src, "https://example.org/releases") == 0, "source: https normalized");
+  CHECK(dp_profile_source_is_web(src), "source: https is the web");
+  CHECK(!dp_profile_normalize_source("http://example.org/releases", src, sizeof src), "source: reject remote http");
+  CHECK(dp_profile_normalize_source("/media/usb/dreamports/", src, sizeof src), "source: a folder");
+  CHECK(strcmp(src, "/media/usb/dreamports") == 0, "source: a folder loses its last slash");
+  CHECK(!dp_profile_source_is_web(src), "source: a folder is not the web");
+  CHECK(dp_profile_normalize_source("file:///media/usb/My Games", src, sizeof src), "source: file address");
+  CHECK(strcmp(src, "/media/usb/My Games") == 0, "source: file address is its path");
+  CHECK(dp_profile_normalize_source("file:///C:/Games/Dreamports/", src, sizeof src), "source: file address of a drive");
+  CHECK(strcmp(src, "C:/Games/Dreamports") == 0, "source: a drive's path");
+  CHECK(dp_profile_normalize_source("D:\\Releases\\", src, sizeof src), "source: a drive with backslashes");
+  CHECK(strcmp(src, "D:\\Releases") == 0, "source: a drive's folder loses its last backslash");
+  CHECK(dp_profile_normalize_source("/", src, sizeof src) && strcmp(src, "/") == 0, "source: the root stays");
+  CHECK(!dp_profile_normalize_source("releases", src, sizeof src), "source: reject a path that is not full");
+  CHECK(!dp_profile_normalize_source("../releases", src, sizeof src), "source: reject a path from here");
+  CHECK(!dp_profile_normalize_source("ftp://example.org/releases", src, sizeof src), "source: reject other schemes");
+  CHECK(!dp_profile_normalize_source("/media/usb\n/etc", src, sizeof src), "source: reject a line break");
+  CHECK(!dp_profile_normalize_source("", src, sizeof src), "source: reject nothing");
   CHECK(!dp_profile_normalize_server_url("https://dreamports.net?x=1", out, sizeof out), "reject query");
   CHECK(!dp_profile_normalize_server_url("https://dreamports.net#frag", out, sizeof out), "reject fragment");
   CHECK(!dp_profile_normalize_server_url("ftp://dreamports.net", out, sizeof out), "reject ftp");

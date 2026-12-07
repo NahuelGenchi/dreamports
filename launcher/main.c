@@ -112,6 +112,10 @@ typedef struct launcher_opts {
   int trust_pubkey_set;
   char releases_url_arg[256];
   int releases_url_set;
+  /* --source, once for each: the sources to look for games in, one to a line, in the order given */
+  char sources_arg[DP_PROFILE_MAX_SOURCES * DP_PROFILE_SOURCE_MAX];
+  int sources_count;
+  int sources_reset; /* --source default: forget the player's list and try the built-in sources again */
   int show_get_games;
   const char *install_game_id;
   const char *dump_downloads_path;
@@ -226,7 +230,7 @@ static void usage(const char *prog) {
     "          [--remember | --no-remember] [--forget-copies] [--achievements-store <path>]\n"
     "          [--export-profile <file>] [--import-profile <file>]\n"
     "          [--server-url <url>] [--sync] [--sign-out] [--sync-enable | --sync-disable]\n"
-    "          [--get-games] [--install-game <id>] [--releases-url <url>] [--dump-downloads <path>]\n"
+    "          [--get-games] [--install-game <id>] [--source <url-or-folder>]... [--releases-url <url>] [--dump-downloads <path>]\n"
     "          [--allow-unsigned] [--trust-pubkey <64-hex>]\n"
     "          [--save-report <reason> <path>] [--send-report <reason>]\n"
     "          [--drop <path>] [--ui-keys <seq>] [--capture-keys <list>]\n"
@@ -2861,6 +2865,44 @@ static void resolve_primary_modules_dir(
   }
 }
 
+/*
+ * The sources to look for games in, one to a line, in order: those given with --source or --releases-url,
+ * else the profile's own list, else its one releases address. The default address, or none, leaves the
+ * downloader to try its built-in sources.
+ */
+static const char *sources_spec(const launcher_opts *opts, const dp_profile *profile, int use_profile) {
+  /* the launcher's one thread asks for it, uses it and asks again */
+  static char buf[DP_PROFILE_MAX_SOURCES * DP_PROFILE_SOURCE_MAX];
+  const size_t buf_size = sizeof buf;
+  if (opts->sources_count > 0) return opts->sources_arg;
+  if (opts->releases_url_set) return opts->releases_url_arg;
+  if (opts->sources_reset) return DP_PROFILE_DEFAULT_RELEASES;
+  if (!use_profile || !profile) return DP_PROFILE_DEFAULT_RELEASES;
+  const dp_profile_settings *st = &profile->settings;
+  if (st->source_count == 0u) return st->releases_url;
+  size_t used = 0u;
+  buf[0] = '\0';
+  for (uint32_t i = 0u; i < st->source_count && i < DP_PROFILE_MAX_SOURCES; i++) {
+    int n = snprintf(buf + used, buf_size - used, "%s%s", used ? "\n" : "", st->sources[i]);
+    if (n <= 0 || (size_t)n >= buf_size - used) break;
+    used += (size_t)n;
+  }
+  return buf;
+}
+
+/* What Get games says once a list is read: how many, where from, and any source passed over on the way. */
+static void downloads_ready_note(const dp_download_list *list, const dp_verify_policy *pol, int refreshed,
+                                 char *note, size_t note_size) {
+  if (list->warning[0]) {
+    snprintf(note, note_size, "%s", list->warning);
+  } else if (refreshed) {
+    snprintf(note, note_size, "Refreshed (%u available)", (unsigned)list->count);
+  } else {
+    snprintf(note, note_size, "%u signed Dreamport%s ready for %s",
+             (unsigned)list->count, list->count == 1u ? "" : "s", pol->target_triple);
+  }
+}
+
 static int run_downloads_screen(
   dp_host *host,
   const char *releases_url,
@@ -2898,9 +2940,8 @@ static int run_downloads_screen(
   if (dp_downloads_fetch_manifest(releases_url, pol, list, err, sizeof err)) {
     dp_downloads_compare_installed(list, modules_dir);
     char note[256];
-    snprintf(note, sizeof note, "%u signed Dreamport%s ready for %s",
-             (unsigned)list->count, list->count == 1u ? "" : "s", pol->target_triple);
-    dp_downloads_ui_set_note(ui, note, 0);
+    downloads_ready_note(list, pol, 0, note, sizeof note);
+    dp_downloads_ui_set_note(ui, note, list->warning[0] ? 1 : 0);
   } else {
     dp_downloads_ui_set_note(ui, err[0] ? err : "Could not reach release mirror.", 1);
   }
@@ -2950,8 +2991,8 @@ static int run_downloads_screen(
       if (dp_downloads_fetch_manifest(releases_url, pol, list, err, sizeof err)) {
         dp_downloads_compare_installed(list, modules_dir);
         char note[256];
-        snprintf(note, sizeof note, "Refreshed (%u available)", (unsigned)list->count);
-        dp_downloads_ui_set_note(ui, note, 0);
+        downloads_ready_note(list, pol, 1, note, sizeof note);
+        dp_downloads_ui_set_note(ui, note, list->warning[0] ? 1 : 0);
       } else {
         dp_downloads_ui_set_note(ui, err[0] ? err : "Refresh failed.", 1);
       }
@@ -3289,9 +3330,7 @@ static int run_catalog_mode(
     if (act == DP_CATALOG_ACT_GET_GAMES) {
       char mod_target_dir[4096];
       resolve_primary_modules_dir(opts, profile, use_profile, mod_target_dir, sizeof mod_target_dir);
-      const char *rurl = opts->releases_url_set
-        ? opts->releases_url_arg
-        : (use_profile ? profile->settings.releases_url : DP_PROFILE_DEFAULT_RELEASES);
+      const char *rurl = sources_spec(opts, profile, use_profile);
       int closed = 0;
       int installed_any = 0;
       int dres = run_downloads_screen(
@@ -3608,6 +3647,26 @@ static int dp_launcher_main(int argc, char **argv) {
         goto done;
       }
       opts->releases_url_set = 1;
+    } else if (strcmp(argv[i], "--source") == 0 && i + 1 < argc && strcmp(argv[i + 1], "default") == 0) {
+      i++;
+      opts->sources_reset = 1;
+      opts->sources_count = 0;
+      opts->sources_arg[0] = '\0';
+    } else if (strcmp(argv[i], "--source") == 0 && i + 1 < argc) {
+      char norm[DP_PROFILE_SOURCE_MAX];
+      if (!dp_profile_normalize_source(argv[++i], norm, sizeof norm)) {
+        fprintf(stderr, "invalid --source (use https://..., http://127.0.0.1/localhost, a folder's full path, or default)\n");
+        rc = 2;
+        goto done;
+      }
+      if (opts->sources_count >= (int)DP_PROFILE_MAX_SOURCES) {
+        fprintf(stderr, "too many --source (at most %u)\n", (unsigned)DP_PROFILE_MAX_SOURCES);
+        rc = 2;
+        goto done;
+      }
+      size_t used = strlen(opts->sources_arg);
+      snprintf(opts->sources_arg + used, sizeof opts->sources_arg - used, "%s%s", used ? "\n" : "", norm);
+      opts->sources_count++;
     } else if (strcmp(argv[i], "--get-games") == 0) {
       opts->show_get_games = 1;
     } else if (strcmp(argv[i], "--install-game") == 0 && i + 1 < argc) {
@@ -3851,6 +3910,25 @@ static int dp_launcher_main(int argc, char **argv) {
         snprintf(profile->settings.releases_url, sizeof profile->settings.releases_url, "%s", opts->releases_url_arg);
         settings_dirty = 1;
       }
+      /* the sources given are the player's list from now on, in the order given */
+      if (opts->sources_count > 0 || opts->sources_reset) {
+        dp_profile_settings *st = &profile->settings;
+        uint32_t n = 0u;
+        for (const char *p = opts->sources_arg; *p && n < DP_PROFILE_MAX_SOURCES;) {
+          const char *nl = strchr(p, '\n');
+          size_t len = nl ? (size_t)(nl - p) : strlen(p);
+          if (len > 0u && len < DP_PROFILE_SOURCE_MAX) {
+            memcpy(st->sources[n], p, len);
+            st->sources[n][len] = '\0';
+            n++;
+          }
+          p = nl ? nl + 1 : p + len;
+        }
+        st->source_count = n;
+        if (!dp_profile_save_sources(profile, err, sizeof err)) {
+          fprintf(stderr, "warning: %s\n", err);
+        }
+      }
       if (opts->sync_enable_cmd && !profile->settings.sync_enabled) {
         profile->settings.sync_enabled = 1;
         settings_dirty = 1;
@@ -3979,9 +4057,7 @@ static int dp_launcher_main(int argc, char **argv) {
   if (!opts->module_path && opts->install_game_id) {
     char mod_target_dir[4096];
     resolve_primary_modules_dir(opts, profile, use_profile, mod_target_dir, sizeof mod_target_dir);
-    const char *rurl = opts->releases_url_set
-      ? opts->releases_url_arg
-      : (use_profile ? profile->settings.releases_url : DP_PROFILE_DEFAULT_RELEASES);
+    const char *rurl = sources_spec(opts, profile, use_profile);
     dp_download_list *dlist = (dp_download_list *)calloc(1u, sizeof *dlist);
     if (!dlist) {
       rc = 1;
@@ -3993,6 +4069,7 @@ static int dp_launcher_main(int argc, char **argv) {
       rc = 1;
       goto done;
     }
+    if (dlist->warning[0]) fprintf(stderr, "%s\n", dlist->warning);
     const dp_download_item *match = NULL;
     for (uint32_t di = 0u; di < dlist->count; di++) {
       if (strcmp(dlist->items[di].game_id, opts->install_game_id) == 0) {
@@ -4013,8 +4090,8 @@ static int dp_launcher_main(int argc, char **argv) {
       rc = 1;
       goto done;
     }
-    printf("Installed %s into %s/%s (Ed25519 verified)\n",
-           match->game_id, mod_target_dir, match->filename);
+    printf("Installed %s into %s/%s (Ed25519 verified) from %s\n",
+           match->game_id, mod_target_dir, match->filename, dlist->source_url);
     free(dlist);
     rc = 0;
     goto done;
@@ -4023,9 +4100,7 @@ static int dp_launcher_main(int argc, char **argv) {
   if (!opts->module_path && opts->show_get_games) {
     char mod_target_dir[4096];
     resolve_primary_modules_dir(opts, profile, use_profile, mod_target_dir, sizeof mod_target_dir);
-    const char *rurl = opts->releases_url_set
-      ? opts->releases_url_arg
-      : (use_profile ? profile->settings.releases_url : DP_PROFILE_DEFAULT_RELEASES);
+    const char *rurl = sources_spec(opts, profile, use_profile);
     dp_host_config mcfg;
     menu_host_config(opts, &theme, "Get Dreamports", &mcfg);
     dp_host *host = dp_host_open(&mcfg, err, sizeof err);

@@ -534,6 +534,48 @@ int dp_profile_normalize_releases_url(const char *raw, char *out, size_t out_siz
   return normalize_url_common(raw, 1, out, out_size);
 }
 
+int dp_profile_source_is_web(const char *source) {
+  if (!source) return 0;
+  static const char *const SCHEMES[2] = { "https://", "http://" };
+  for (int k = 0; k < 2; k++) {
+    const char *p = SCHEMES[k];
+    const char *q = source;
+    while (*p && tolower((unsigned char)*q) == *p) { p++; q++; }
+    if (!*p) return 1;
+  }
+  return 0;
+}
+
+int dp_profile_normalize_source(const char *raw, char *out, size_t out_size) {
+  if (!raw || !out || out_size == 0u) return 0;
+  out[0] = '\0';
+  while (*raw == ' ' || *raw == '\t') raw++;
+  if (dp_profile_source_is_web(raw)) return dp_profile_normalize_releases_url(raw, out, out_size);
+
+  const char *p = raw;
+  if ((p[0] == 'f' || p[0] == 'F') && (p[1] == 'i' || p[1] == 'I') && (p[2] == 'l' || p[2] == 'L') &&
+      (p[3] == 'e' || p[3] == 'E') && p[4] == ':' && p[5] == '/' && p[6] == '/') {
+    p += 7;
+    /* file:///C:/folder names a drive after its third slash */
+    if (p[0] == '/' && isalpha((unsigned char)p[1]) && p[2] == ':') p++;
+  }
+  int drive = isalpha((unsigned char)p[0]) && p[1] == ':' && (p[2] == '/' || p[2] == '\\');
+  int share = p[0] == '\\' && p[1] == '\\';
+  if (p[0] != '/' && !drive && !share) return 0;
+
+  size_t len = strlen(p);
+  while (len > 0u && (p[len - 1u] == ' ' || p[len - 1u] == '\t')) len--;
+  size_t root = drive ? 3u : 1u;
+  while (len > root && (p[len - 1u] == '/' || p[len - 1u] == '\\')) len--;
+  if (len == 0u || len >= out_size || len >= DP_PROFILE_SOURCE_MAX) return 0;
+  for (size_t i = 0u; i < len; i++) {
+    if ((unsigned char)p[i] < 0x20u || p[i] == 0x7f) return 0;
+  }
+  memcpy(out, p, len);
+  out[len] = '\0';
+  return 1;
+}
+
 static int parse_settings_line(dp_profile_settings *s, char *line) {
   size_t len = strlen(line);
   while (len > 0u && (line[len - 1u] == '\n' || line[len - 1u] == '\r')) line[--len] = '\0';
@@ -641,9 +683,65 @@ int dp_profile_parse_settings_text(dp_profile_settings *out, const char *text, s
   return 1;
 }
 
+/*
+ * The player's sources are kept beside the settings in sources.tsv, not in them: a folder's path names places
+ * on this computer, as copies.tsv does, so it stays out of a profile's export, which carries settings.tsv.
+ */
+static int sources_path_of(const dp_profile *profile, char *out, size_t out_size) {
+  static const char FROM[] = "settings.tsv";
+  size_t len = strlen(profile->settings_path);
+  size_t tail = sizeof FROM - 1u;
+  if (len < tail || strcmp(profile->settings_path + len - tail, FROM) != 0) return 0;
+  int n = snprintf(out, out_size, "%.*ssources.tsv", (int)(len - tail), profile->settings_path);
+  return n > 0 && (size_t)n < out_size;
+}
+
+static void load_sources(dp_profile *profile) {
+  dp_profile_settings *s = &profile->settings;
+  s->source_count = 0u;
+  char path[DP_PROFILE_PATH_MAX + 8u];
+  if (!sources_path_of(profile, path, sizeof path)) return;
+  FILE *f = fopen(path, "r");
+  if (!f) return;
+  char line[DP_PROFILE_SOURCE_MAX + 64u];
+  while (fgets(line, sizeof line, f)) {
+    size_t len = strlen(line);
+    while (len > 0u && (line[len - 1u] == '\n' || line[len - 1u] == '\r')) line[--len] = '\0';
+    if (len == 0u || line[0] == '#' || strcmp(line, "dp-sources-v1") == 0) continue;
+    char norm[DP_PROFILE_SOURCE_MAX];
+    if (s->source_count < DP_PROFILE_MAX_SOURCES && dp_profile_normalize_source(line, norm, sizeof norm)) {
+      snprintf(s->sources[s->source_count++], DP_PROFILE_SOURCE_MAX, "%s", norm);
+    }
+  }
+  fclose(f);
+}
+
+static int save_sources(const dp_profile *profile) {
+  const dp_profile_settings *s = &profile->settings;
+  char path[DP_PROFILE_PATH_MAX + 8u];
+  char tmp[DP_PROFILE_PATH_MAX + 16u];
+  if (!sources_path_of(profile, path, sizeof path)) return 0;
+  if (s->source_count == 0u) {
+    return remove(path) == 0 || errno == ENOENT;
+  }
+  snprintf(tmp, sizeof tmp, "%s.tmp", path);
+  FILE *f = fopen(tmp, "wb");
+  if (!f) return 0;
+  fputs("dp-sources-v1\n", f);
+  for (uint32_t i = 0; i < s->source_count && i < DP_PROFILE_MAX_SOURCES; i++) {
+    if (s->sources[i][0]) fprintf(f, "%s\n", s->sources[i]);
+  }
+  int ok = on_disk(f);
+  if (fclose(f) != 0) ok = 0;
+  if (ok && !atomic_replace_file(tmp, path)) ok = 0;
+  if (!ok) remove(tmp);
+  return ok;
+}
+
 int dp_profile_load_settings(dp_profile *profile, char *err, size_t err_size) {
   if (!profile || !profile->settings_path[0]) return 0;
   defaults_of(&profile->settings);
+  load_sources(profile);
 
   FILE *f = fopen(profile->settings_path, "r");
   if (!f) {
@@ -732,6 +830,16 @@ int dp_profile_save_settings(const dp_profile *profile, char *err, size_t err_si
   if (!ok) {
     remove(tmp);
     set_err(err, err_size, "Failed saving profile settings.");
+    return 0;
+  }
+  return 1;
+}
+
+int dp_profile_save_sources(const dp_profile *profile, char *err, size_t err_size) {
+  if (!profile || !profile->settings_path[0]) return 0;
+  if (!dp_profile_ensure_dirs(profile->dir, err, err_size)) return 0;
+  if (!save_sources(profile)) {
+    set_err(err, err_size, "Failed saving the profile's sources.");
     return 0;
   }
   return 1;
