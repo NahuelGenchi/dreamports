@@ -32,11 +32,21 @@ const CODEPOINTS = (() => {
   return list;
 })();
 
+// The first four are the sizes every screen began with, each letter a whole number of pixels wide. Those after them
+// are the sizes the main screen's rules give (launcher/catalog_ui.c), each letter's width kept to a 64th of a pixel,
+// so a line is as long as its rule makes it. New sizes go at the end: the order is the order of dp_font_style.
 const STYLES = [
-  { enumName: 'DP_FONT_SM', prefix: 'sm', family: 'MonocraftReg', weight: 400, size: 12 },
-  { enumName: 'DP_FONT_MD', prefix: 'md', family: 'MonocraftReg', weight: 400, size: 14 },
-  { enumName: 'DP_FONT_MD_BOLD', prefix: 'md_bold', family: 'MonocraftBold', weight: 700, size: 14 },
-  { enumName: 'DP_FONT_LG_BOLD', prefix: 'lg_bold', family: 'MonocraftBold', weight: 700, size: 20 },
+  { enumName: 'DP_FONT_SM', prefix: 'sm', family: 'MonocraftReg', weight: 400, size: 12, whole: true },
+  { enumName: 'DP_FONT_MD', prefix: 'md', family: 'MonocraftReg', weight: 400, size: 14, whole: true },
+  { enumName: 'DP_FONT_MD_BOLD', prefix: 'md_bold', family: 'MonocraftBold', weight: 700, size: 14, whole: true },
+  { enumName: 'DP_FONT_LG_BOLD', prefix: 'lg_bold', family: 'MonocraftBold', weight: 700, size: 20, whole: true },
+  { enumName: 'DP_FONT_11', prefix: 's11', family: 'MonocraftReg', weight: 400, size: 11 },
+  { enumName: 'DP_FONT_11_5', prefix: 's11_5', family: 'MonocraftReg', weight: 400, size: 11.5 },
+  { enumName: 'DP_FONT_12_BOLD', prefix: 's12_bold', family: 'MonocraftBold', weight: 700, size: 12 },
+  { enumName: 'DP_FONT_13_5', prefix: 's13_5', family: 'MonocraftReg', weight: 400, size: 13.5 },
+  { enumName: 'DP_FONT_13_5_BOLD', prefix: 's13_5_bold', family: 'MonocraftBold', weight: 700, size: 13.5 },
+  { enumName: 'DP_FONT_14', prefix: 's14', family: 'MonocraftReg', weight: 400, size: 14 },
+  { enumName: 'DP_FONT_14_BOLD', prefix: 's14_bold', family: 'MonocraftBold', weight: 700, size: 14 },
 ];
 
 const SYSTEM_IDS = [
@@ -120,7 +130,7 @@ async function rasterizeFonts() {
               }
             }
           }
-          const adv = Math.max(1, Math.round(metrics.width));
+          const adv = st.whole ? Math.max(1, Math.round(metrics.width)) * 64 : Math.max(1, Math.round(metrics.width * 64));
           if (maxX >= minX) {
             const above = BY - minY;
             const below = (maxY + 1) - BY;
@@ -140,7 +150,7 @@ async function rasterizeFonts() {
           }
         }
         const span = maxAbove + maxBelow;
-        const lineHeight = Math.max(st.size, span);
+        const lineHeight = Math.max(Math.round(st.size), span);
         const baseline = maxAbove + Math.floor((lineHeight - span) / 2);
         const topCanvasY = BY - baseline;
         const glyphs = rawGlyphs.map(g => ({
@@ -149,7 +159,7 @@ async function rasterizeFonts() {
           h: g.gh,
           x_off: g.gw > 0 ? (g.minX - OX) : 0,
           y_off: g.gw > 0 ? (g.minY - topCanvasY) : 0,
-          x_adv: g.adv,
+          x_adv_q6: g.adv,
           alpha: g.alpha,
         }));
         results.push({ enumName: st.enumName, prefix: st.prefix, size: st.size, weight: st.weight, lineHeight, glyphs });
@@ -180,7 +190,7 @@ function writeFontHeader(fontStyles) {
       const off = alphaBytes.length;
       for (const a of g.alpha) alphaBytes.push(a);
       rows.push(
-        `  { ${g.cp}u, ${g.w}u, ${g.h}u, ${g.x_off}, ${g.y_off}, ${g.x_adv}, ${off}u },`
+        `  { ${g.cp}u, ${g.w}u, ${g.h}u, ${g.x_off}, ${g.y_off}, ${g.x_adv_q6}, ${off}u },`
       );
     }
     glyphTables.push(
@@ -218,7 +228,7 @@ function writeFontHeader(fontStyles) {
     '  uint16_t height;',
     '  int16_t x_off;',
     '  int16_t y_off;',
-    '  int16_t x_adv;',
+    '  int16_t x_adv_q6; /* how far the pen moves on, in 64ths of a pixel */',
     '  uint32_t data_off;',
     '} dp_monocraft_glyph;',
     '',

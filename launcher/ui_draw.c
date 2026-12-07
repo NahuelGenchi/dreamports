@@ -207,7 +207,8 @@ int dp_ui_draw_keycap(
 ) {
   if (!pal) return 0;
   const char *text = label ? label : "";
-  int tw = dp_font_measure(DP_FONT_SM, text);
+  /* .key in the site's styles: 11px letters with 4px each side, at least 20 wide, 18 high, in a 2px margin */
+  int tw = dp_font_measure(DP_FONT_11, text);
   int w = tw + 8;
   if (w < 20) w = 20;
   int h = 18;
@@ -216,10 +217,11 @@ int dp_ui_draw_keycap(
 
   /* Outer border occupies [x-2, x+w+2), so place inner box at x+2, y+2. */
   dp_ui_draw_notched_box(fb, fb_w, fb_h, x + 2, y + 2, w, h, bg, bg, 2);
-  int lh = dp_font_line_height(DP_FONT_SM);
+  int lh = dp_font_line_height(DP_FONT_11);
   int tx = x + 2 + (w - tw) / 2;
-  int ty = y + 2 + (h - lh) / 2;
-  dp_font_draw(fb, fb_w, fb_h, tx, ty, DP_FONT_SM, fg, text);
+  /* an 11px line in 18px starts three and a half pixels down, which the site's letters show as four */
+  int ty = y + 2 + (h - lh + 1) / 2;
+  dp_font_draw(fb, fb_w, fb_h, tx, ty, DP_FONT_11, fg, text);
   return w + 4;
 }
 
@@ -338,6 +340,13 @@ static const pixel_rect ICON_LOCK_R[] = {
   {2,0,4,1}, {1,1,1,2}, {6,1,1,2}, {0,3,8,1}, {0,4,3,2}, {5,4,3,2}, {0,6,8,1}
 };
 
+static const pixel_rect ICON_GET_R[] = {
+  {3,0,3,5}, {1,4,7,1}, {2,5,5,1}, {3,6,3,1}, {4,7,1,1}, {0,8,9,1}
+};
+static const pixel_rect ICON_TROPHY_R[] = {
+  {2,0,6,1}, {0,1,9,2}, {1,3,8,1}, {2,4,6,1}, {4,5,2,2}, {3,7,4,1}, {2,8,6,1}
+};
+
 static const pixel_icon_def PIXEL_ICONS[DP_ICON_COUNT] = {
   /* BACK      */ {  9, 9, 7, 0, ICON_BACK_R, NULL },
   /* SETTINGS  */ {  9, 9, 6, 0, ICON_SETTINGS_R, NULL },
@@ -348,7 +357,9 @@ static const pixel_icon_def PIXEL_ICONS[DP_ICON_COUNT] = {
   /* SOUND_ON  */ { 11, 9, 6, 0, ICON_SOUND_ON_R, NULL },
   /* SOUND_OFF */ { 11, 9, 13, 0, ICON_SOUND_OFF_R, NULL },
   /* PAD       */ { 13, 8, 7, 5, ICON_PAD_R, ICON_PAD_NEG },
-  /* LOCK      */ {  8, 7, 7, 0, ICON_LOCK_R, NULL }
+  /* LOCK      */ {  8, 7, 7, 0, ICON_LOCK_R, NULL },
+  /* GET       */ {  9, 9, 6, 0, ICON_GET_R, NULL },
+  /* TROPHY    */ {  9, 9, 7, 0, ICON_TROPHY_R, NULL }
 };
 
 void dp_ui_pixel_icon_size(dp_ui_icon_id icon, int *out_w, int *out_h) {
@@ -362,28 +373,12 @@ void dp_ui_pixel_icon_size(dp_ui_icon_id icon, int *out_w, int *out_h) {
   if (out_h) *out_h = PIXEL_ICONS[idx].h;
 }
 
-void dp_ui_draw_pixel_icon(
-  uint32_t *fb,
-  int fb_w,
-  int fb_h,
-  int x,
-  int y,
-  int scale,
-  dp_ui_icon_id icon,
-  uint32_t rgba
-) {
+/* The icon's drawing on a small grid, so overlapping parts and holes are drawn once. */
+static const pixel_icon_def *pixel_icon_mask(dp_ui_icon_id icon, uint8_t mask[16][16]) {
   int idx = (int)icon;
-  if (!fb || scale <= 0 || idx < 0 || idx >= (int)DP_ICON_COUNT) return;
+  if (idx < 0 || idx >= (int)DP_ICON_COUNT) return NULL;
   const pixel_icon_def *def = &PIXEL_ICONS[idx];
-  uint32_t a = (rgba >> 24) & 0xFFu;
-  if (a == 0u) return;
-  uint32_t fg_r = rgba & 0xFFu;
-  uint32_t fg_g = (rgba >> 8) & 0xFFu;
-  uint32_t fg_b = (rgba >> 16) & 0xFFu;
-
-  /* Draw on tiny 16x16 bitmap mask so overlapping rects & holes blend exactly once. */
-  uint8_t mask[16][16];
-  memset(mask, 0, sizeof mask);
+  memset(mask, 0, 16u * 16u);
   for (uint8_t i = 0u; i < def->count; i++) {
     const pixel_rect *r = &def->rects[i];
     for (int py = r->y; py < (int)r->y + (int)r->h && py < 16; py++) {
@@ -400,14 +395,53 @@ void dp_ui_draw_pixel_icon(
       }
     }
   }
+  return def;
+}
 
-  for (int gy = 0; gy < (int)def->h; gy++) {
-    for (int gx = 0; gx < (int)def->w; gx++) {
+void dp_ui_draw_pixel_icon(
+  uint32_t *fb,
+  int fb_w,
+  int fb_h,
+  int x,
+  int y,
+  int scale,
+  dp_ui_icon_id icon,
+  uint32_t rgba
+) {
+  if (scale <= 0) return;
+  int gw = 0, gh = 0;
+  dp_ui_pixel_icon_size(icon, &gw, &gh);
+  dp_ui_draw_pixel_icon_fit(fb, fb_w, fb_h, x, y, gw * scale, gh * scale, icon, rgba);
+}
+
+void dp_ui_draw_pixel_icon_fit(
+  uint32_t *fb,
+  int fb_w,
+  int fb_h,
+  int x,
+  int y,
+  int w,
+  int h,
+  dp_ui_icon_id icon,
+  uint32_t rgba
+) {
+  if (!fb || w <= 0 || h <= 0 || ((rgba >> 24) & 0xFFu) == 0u) return;
+  uint8_t mask[16][16];
+  const pixel_icon_def *def = pixel_icon_mask(icon, mask);
+  if (!def) return;
+  int gw = (int)def->w;
+  int gh = (int)def->h;
+  /* each square of the drawing ends on the nearest whole pixel, as a browser draws it with crisp edges */
+  for (int gy = 0; gy < gh; gy++) {
+    int y0 = (gy * h * 2 + gh) / (gh * 2);
+    int y1 = ((gy + 1) * h * 2 + gh) / (gh * 2);
+    if (y1 <= y0) continue;
+    for (int gx = 0; gx < gw; gx++) {
       if (!mask[gy][gx]) continue;
-      int rx0 = x + gx * scale;
-      int ry0 = y + gy * scale;
-      dp_ui_blend_rect(fb, fb_w, fb_h, rx0, ry0, scale, scale,
-                       (a << 24) | (fg_b << 16) | (fg_g << 8) | fg_r);
+      int x0 = (gx * w * 2 + gw) / (gw * 2);
+      int x1 = ((gx + 1) * w * 2 + gw) / (gw * 2);
+      if (x1 <= x0) continue;
+      dp_ui_blend_rect(fb, fb_w, fb_h, x + x0, y + y0, x1 - x0, y1 - y0, rgba);
     }
   }
 }

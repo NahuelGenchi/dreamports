@@ -30,7 +30,9 @@ typedef enum dp_ui_icon_id {
   DP_ICON_SOUND_OFF = 7,
   DP_ICON_PAD = 8,
   DP_ICON_LOCK = 9,
-  DP_ICON_COUNT = 10
+  DP_ICON_GET = 10,
+  DP_ICON_TROPHY = 11,
+  DP_ICON_COUNT = 12
 } dp_ui_icon_id;
 
 typedef struct dp_ui_bg_cache {
@@ -126,6 +128,22 @@ void dp_ui_draw_pixel_icon(
   int x,
   int y,
   int scale,
+  dp_ui_icon_id icon,
+  uint32_t rgba
+);
+
+/**
+ * Draws the same pixel icon to fit `w` by `h` at `(x, y)`, each square of its drawing ending on the nearest
+ * whole pixel: the site draws a 9 by 9 icon at 15, and a square is then 1 or 2 pixels.
+ */
+void dp_ui_draw_pixel_icon_fit(
+  uint32_t *fb,
+  int fb_w,
+  int fb_h,
+  int x,
+  int y,
+  int w,
+  int h,
   dp_ui_icon_id icon,
   uint32_t rgba
 );

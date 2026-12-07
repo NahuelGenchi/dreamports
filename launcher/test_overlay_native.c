@@ -393,6 +393,25 @@ static void test_catalog_row_measures(void) {
   CHECK(ui->card_rect_w == 435 && ui->card_rect_h == 281, "card is 435 by 281 in a window 1280 wide");
   CHECK(ui->card_rect_x == 422 && ui->card_rect_y == 219, "card stands at 422, 219");
 
+  /*
+   * The label under it (.nameplate): its box starts 16 under the cursor, which is 13 under the card. Its two
+   * lines, 18 and 14 high and 1 apart, with 5 over and under, make it 43 high, in a frame 2 wide all round.
+   * Read down the middle of the window.
+   */
+  {
+    const dp_theme_palette *pal = dp_theme_palette_for(ui->theme_mode);
+    const uint32_t *col = f.pixels + 640;
+    int top = 219 + 281 + 13 + 16;
+    CHECK(col[(size_t)(top - 3) * 1280u] != pal->line, "nothing of the label over its frame");
+    CHECK(col[(size_t)(top - 2) * 1280u] == pal->line && col[(size_t)(top - 1) * 1280u] == pal->line,
+          "the label's frame is 2 over its box");
+    CHECK(col[(size_t)top * 1280u] == pal->paper, "the label's box starts 29 under the card");
+    CHECK(col[(size_t)(top + 42) * 1280u] == pal->paper, "the label's box is 43 high");
+    CHECK(col[(size_t)(top + 43) * 1280u] == pal->line && col[(size_t)(top + 44) * 1280u] == pal->line,
+          "the label's frame is 2 under its box");
+    CHECK(col[(size_t)(top + 45) * 1280u] != pal->line, "nothing of the label under its frame");
+  }
+
   /* a window of 2560 by 1440: the card stops at 560 wide */
   dp_catalog_ui_set_size(ui, 2560, 1440);
   dp_catalog_ui_render(ui, cat, &f);
