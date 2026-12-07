@@ -460,14 +460,12 @@
     "sa2__Task_8053A38": "0801D651",
     "CreatePreBossCameraPan": "08017490",
     "CreateScreenShake": "0804CBE0",
-    "__floatsisf": "0809B0D8",
-    "__subsf3": "0809AB98",
-    "__fixsfsi": "0809B138",
+    "__lshrdi3": "0809B208",
+    "__thenan_sf": "03000458",
     "sub_80168F0": "080168A4",
     "sub_8017540": "080174F4",
     "CreateNutsAndBoltsTask": "08017650",
     "TaskDestructor_NutsAndBolts": "080177A1",
-    "CreatePostBossEggMobile": "08015C10",
     "CreateBossCapsule": "08015FB0"
   }
 }

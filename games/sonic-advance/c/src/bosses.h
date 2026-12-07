@@ -30,4 +30,10 @@ void Task_EHTArm(void);
 void TaskDestructor_EHTArm(struct Task *t);
 void TaskDestructor_EHTHammer(struct Task *t);
 
+// egg_mobile.c
+void CreatePostBossEggMobile(s16 worldX, s16 worldY);
+void Task_EggMobileAscent(void);
+void Task_EggMobileTurnAround(void);
+void Task_EggMobileEscape(void);
+
 #endif
