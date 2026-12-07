@@ -120,7 +120,11 @@ export const SCREENS = [
   { name: 'games-light', theme: 'light', dump: 'catalog', keys: `A${'.'.repeat(44)}` },
   // a system's row coming in, about 70 ms after the systems' row has gone: part faded, part way in from the right
   { name: 'games-entering-light', theme: 'light', dump: 'catalog', keys: '.A..............' },
-  { name: 'inspect-light', theme: 'light', dump: 'catalog', keys: 'AA......' },
+  // a game's page once it has come in, then part way in and part way out: its picture in the air between its card
+  // and its place, its words and Play on their way, and the menu fading under them
+  { name: 'inspect-light', theme: 'light', dump: 'catalog', keys: `A${'.'.repeat(44)}A${'.'.repeat(50)}` },
+  { name: 'inspect-opening-light', theme: 'light', dump: 'catalog', keys: `A${'.'.repeat(44)}A.......` },
+  { name: 'inspect-closing-light', theme: 'light', dump: 'catalog', keys: `A${'.'.repeat(44)}A${'.'.repeat(50)}B.....` },
   // a step along the row, 96 ms in: the row on its way, the cursor's corners pinched in, the nameplate between sizes
   { name: 'games-moving-light', theme: 'light', dump: 'catalog', keys: `A${'.'.repeat(44)}R.....` },
   // and the row's end, 96 ms into its bump
