@@ -4063,6 +4063,22 @@ test('PR 3 web-matching 1280x760 catalog UI handles Systems -> Games drilldown, 
         assert(ui->in_system_view == 1 && strcmp(ui->filter_console, "nes") == 0);
         assert(ui->pane == DP_CATALOG_VIEW_ROW);
 
+        /* The systems' row gives way to the system's: out to the left for 170 ms, drawn as it was, then the new
+           one in from the right for 450; Calm cuts */
+        dp_catalog_ui_tick(ui, cat, 16u);
+        assert(ui->swap_phase == 1 && ui->swap_dir == 1 && ui->swap_ms == 0u);
+        assert(ui->row_old.in_system_view == 0 && ui->row_old.sys_sel == 1);
+        dp_catalog_ui_render(ui, cat, &frame);
+        assert(ui->in_system_view == 1 && strcmp(ui->filter_console, "nes") == 0); /* drawing the old row leaves the new one be */
+        for (int i = 0; i < 10; i++) dp_catalog_ui_tick(ui, cat, 16u);
+        assert(ui->swap_phase == 1);
+        dp_catalog_ui_tick(ui, cat, 16u);
+        assert(ui->swap_phase == 2 && ui->swap_ms == 6u);
+        for (int i = 0; i < 27; i++) dp_catalog_ui_tick(ui, cat, 16u);
+        assert(ui->swap_phase == 2);
+        dp_catalog_ui_tick(ui, cat, 16u);
+        assert(ui->swap_phase == 0);
+
         /* Bottom-left [Esc <-] corner button at x=18..82 returns to Systems row */
         dp_catalog_ui_render(ui, cat, &frame);
         assert(dp_catalog_ui_step_input(ui, cat, NULL, 0u, 44, 726, 1, &gidx) == DP_CATALOG_ACT_NONE);

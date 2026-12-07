@@ -506,6 +506,9 @@ static void compute_layout(
 #define MOVE_TAB_MS 400u      /* the tabs' ring */
 #define MOVE_PLATE_MS 300u    /* updatePlate()'s glide */
 #define MOVE_PLATE_TEXT_MS 240u
+#define MOVE_SWAP_OUT_MS 170u /* .row.out-l */
+#define MOVE_SWAP_IN_MS 450u  /* .row's translate */
+#define MOVE_SWAP_FADE_MS 300u /* .row's opacity */
 
 /* cubic-bezier(x1, y1, x2, y2) at `t` of the way through, as CSS has it */
 static double ease_bezier(double x1, double y1, double x2, double y2, double t) {
@@ -523,6 +526,7 @@ static double ease_bezier(double x1, double y1, double x2, double y2, double t) 
 static double ease_glide(double t) { return ease_bezier(0.22, 1.0, 0.36, 1.0, t); } /* --glide */
 static double ease_css(double t) { return ease_bezier(0.25, 0.1, 0.25, 1.0, t); }   /* ease */
 static double ease_out(double t) { return ease_bezier(0.0, 0.0, 0.58, 1.0, t); }    /* ease-out */
+static double ease_in(double t) { return ease_bezier(0.42, 0.0, 1.0, 1.0, t); }     /* ease-in */
 
 /* how strong the chosen card's light is, of 256: dark for 80 ms, then fading in over 450 */
 static int glow_level(const dp_catalog_ui *ui) {
@@ -544,6 +548,45 @@ static int bump_shift(const dp_catalog_ui *ui, const catalog_layout *lay) {
   double p = ease_bezier(0.3, 0.7, 0.3, 1.0, (double)(ui->bump_ms - 1u) / (double)MOVE_BUMP_MS);
   double there = p < 0.5 ? p * 2.0 : 2.0 - p * 2.0;
   return js_round(-(double)ui->bump_dir * (double)lay->card_w * 0.07 * there);
+}
+
+/* what decides which row shows, taken from `ui` and put back into it */
+static void row_state_take(const dp_catalog_ui *ui, dp_catalog_row_state *s) {
+  s->tab_idx = ui->tab_idx;
+  s->in_system_view = ui->in_system_view;
+  s->search_active = ui->search_active;
+  s->selected = ui->selected;
+  s->sys_sel = ui->sys_sel;
+  s->cam_x = ui->cam_x;
+  memcpy(s->filter_console, ui->filter_console, sizeof s->filter_console);
+  memcpy(s->search_query, ui->search_query, sizeof s->search_query);
+}
+
+static void row_state_put(dp_catalog_ui *ui, const dp_catalog_row_state *s) {
+  ui->tab_idx = s->tab_idx;
+  ui->in_system_view = s->in_system_view;
+  ui->search_active = s->search_active;
+  ui->selected = s->selected;
+  ui->sys_sel = s->sys_sel;
+  ui->cam_x = s->cam_x;
+  memcpy(ui->filter_console, s->filter_console, sizeof ui->filter_console);
+  memcpy(ui->search_query, s->search_query, sizeof ui->search_query);
+}
+
+/* how strong the row shows, of 255, and how far to the side it stands, while it gives way to another: out to one
+   side and gone in 170 ms, then the new one in from the other side, 7% of the screen (.row.out-l, .row.in-r) */
+static void swap_place(const dp_catalog_ui *ui, int w, int *opacity, int *dx) {
+  *opacity = 255;
+  *dx = 0;
+  double far = (double)w * 0.07;
+  if (ui->swap_phase == 1) {
+    double t = ease_in((double)ui->swap_ms / (double)MOVE_SWAP_OUT_MS);
+    *opacity = (int)(255.0 * (1.0 - t) + 0.5);
+    *dx = js_round(-(double)ui->swap_dir * far * t);
+  } else if (ui->swap_phase == 2) {
+    *opacity = (int)(255.0 * ease_css((double)ui->swap_ms / (double)MOVE_SWAP_FADE_MS) + 0.5);
+    *dx = js_round((double)ui->swap_dir * far * (1.0 - ease_glide((double)ui->swap_ms / (double)MOVE_SWAP_IN_MS)));
+  }
 }
 
 /* the end of the row: it bumps, and nothing else moves (bump()) */
@@ -2191,7 +2234,34 @@ void dp_catalog_ui_tick(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t dt_ms
     ui->move_row = row + 1;
   }
 
+  /* another row altogether, a system entered or left or the tab turned: the one that was showing leaves first */
+  if (ui->swap_phase == 1) {
+    ui->swap_ms += dt_ms;
+    if (ui->swap_ms >= MOVE_SWAP_OUT_MS) {
+      ui->swap_phase = 2;
+      ui->swap_ms -= MOVE_SWAP_OUT_MS;
+    }
+  } else if (ui->swap_phase == 2) {
+    ui->swap_ms += dt_ms;
+    if (ui->swap_ms >= MOVE_SWAP_IN_MS) ui->swap_phase = 0;
+  }
+  int level = (at_sys ? 1 : 0) | (ui->tab_idx << 1);
+  if (ui->swap_level != level + 1) {
+    if (ui->swap_level != 0 && ui->motion != DP_MOTION_CALM && ui->pane == DP_CATALOG_VIEW_ROW) {
+      int was_tab = (ui->swap_level - 1) >> 1;
+      ui->row_old = ui->row_now;
+      ui->swap_dir = ui->tab_idx != was_tab ? (ui->tab_idx > was_tab ? 1 : -1) : (at_sys ? -1 : 1);
+      ui->swap_phase = 1;
+      ui->swap_ms = 0u;
+    } else {
+      ui->swap_phase = 0;
+    }
+    ui->swap_level = level + 1;
+  }
+  if (ui->motion == DP_MOTION_CALM) ui->swap_phase = 0;
+
   if (ui->drag_active && ui->drag_moved) {
+    row_state_take(ui, &ui->row_now);
     ui->cam_last = ui->cam_x;
     ui->cam_from = ui->cam_to = ui->cam_x;
     return;
@@ -2218,6 +2288,7 @@ void dp_catalog_ui_tick(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t dt_ms
       : ui->cam_from + (ui->cam_to - ui->cam_from) * (float)ease_glide((double)ui->cam_ms / (double)MOVE_ROW_MS);
   }
   ui->cam_last = ui->cam_x;
+  row_state_take(ui, &ui->row_now);
 }
 
 void dp_catalog_ui_set_note(dp_catalog_ui *ui, const char *note, int is_error) {
@@ -2276,6 +2347,19 @@ void dp_catalog_ui_render(dp_catalog_ui *ui, const dp_catalog *cat, dp_frame *ou
   int ins_wide = (lay.w > 640 && lay.h > 500);
   if (!ins_open || ins_wide) render_topbar(ui, &lay, pal, fb);
 
+  /* while the old row leaves, it and what stands with it, its nameplate and its system's name, are still the old
+     ones: the new row's arrive with it (swapRow()'s build) */
+  const catalog_layout lay_now = lay;
+  dp_catalog_row_state row_real;
+  int row_opacity = 255, row_dx = 0;
+  int row_is_old = (!ins_open && ui->swap_phase == 1);
+  if (!ins_open) swap_place(ui, W, &row_opacity, &row_dx);
+  if (row_is_old) {
+    row_state_take(ui, &row_real);
+    row_state_put(ui, &ui->row_old);
+    compute_layout(ui, cat, &lay);
+  }
+
   console_entry systems[MAX_FILTER_CONSOLES];
   int sys_count = 0;
   int at_sys = is_at_systems_level(ui, cat, systems, &sys_count);
@@ -2294,9 +2378,9 @@ void dp_catalog_ui_render(dp_catalog_ui *ui, const dp_catalog *cat, dp_frame *ou
         if ((pass == 0 && is_foc) || (pass == 1 && !is_foc)) continue;
         slot_box box;
         slot_place(&lay, si, ui->cam_x, &box);
-        box.x += bump_shift(ui, &lay);
+        box.x += bump_shift(ui, &lay) + row_dx;
         if (box.x + box.w < -32 || box.x > W + 32) continue;
-        int op = is_foc ? 255 : edge_opacity(box.x + box.w / 2, W, 140);
+        int op = (is_foc ? 255 : edge_opacity(box.x + box.w / 2, W, 140)) * row_opacity / 255;
         if (op <= 0) continue;
         draw_system_tile(fb, &lay, pal, &systems[si], &box, op);
         if (is_foc) {
@@ -2354,11 +2438,11 @@ void dp_catalog_ui_render(dp_catalog_ui *ui, const dp_catalog *cat, dp_frame *ou
         const dp_catalog_game *g = &cat->games[vis[vi]];
         slot_box box;
         slot_place(&lay, vi, ui->cam_x, &box);
-        box.x += bump_shift(ui, &lay);
+        box.x += bump_shift(ui, &lay) + row_dx;
         if (box.x + box.w < -32 || box.x > W + 32) continue;
-        int op = is_foc ? 255 : edge_opacity(box.x + box.w / 2, W, 140);
+        int op = (is_foc ? 255 : edge_opacity(box.x + box.w / 2, W, 140)) * row_opacity / 255;
         if (op <= 0) continue;
-        int light = is_foc ? glow_level(ui) : (vi == ui->glow_old ? glow_old_level(ui) : 0);
+        int light = (is_foc ? glow_level(ui) : (vi == ui->glow_old ? glow_old_level(ui) : 0)) * row_opacity / 255;
         draw_game_tile(ui, fb, &lay, pal, g, &box, is_foc, op, light);
         if (is_foc) {
           ui->card_rect_x = box.x;
@@ -2436,6 +2520,11 @@ void dp_catalog_ui_render(dp_catalog_ui *ui, const dp_catalog *cat, dp_frame *ou
       dp_font_draw_clipped(fb, W, H, tx, ty + dp_font_line_top(DP_FONT_11_5, NP_DETAIL_LINE), max_np_tw,
                            DP_FONT_11_5, np_blue, l3);
     }
+  }
+
+  if (row_is_old) {
+    row_state_put(ui, &row_real);
+    lay = lay_now;
   }
 
   /* Quiet centered status note pill near top bar if active; a game's page says it under Play */
