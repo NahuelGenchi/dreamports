@@ -32,8 +32,31 @@ typedef enum dp_ui_icon_id {
   DP_ICON_LOCK = 9,
   DP_ICON_GET = 10,
   DP_ICON_TROPHY = 11,
-  DP_ICON_COUNT = 12
+  DP_ICON_PAD_MENU = 12,
+  DP_ICON_PAD_SELECT = 13,
+  DP_ICON_COUNT = 14
 } dp_ui_icon_id;
+
+/** Which device the player last used: matches the site's data-input ('keys', 'pad', 'touch'). */
+typedef enum dp_ui_input_mode {
+  DP_UI_INPUT_KEYS = 0,
+  DP_UI_INPUT_PAD = 1,
+  DP_UI_INPUT_TOUCH = 2
+} dp_ui_input_mode;
+
+/** Button hints that switch between keyboard keys, controller buttons, and hidden on touch (Key.astro). */
+typedef enum dp_ui_hint_id {
+  DP_HINT_BACK = 0,
+  DP_HINT_ACTIVATE = 1,
+  DP_HINT_SOUND = 2,
+  DP_HINT_SETTINGS = 3,
+  DP_HINT_SEARCH = 4,
+  DP_HINT_ABOUT = 5,
+  DP_HINT_PROFILE = 6,
+  DP_HINT_GET = 7,
+  DP_HINT_TROPHIES = 8,
+  DP_HINT_COUNT = 9
+} dp_ui_hint_id;
 
 typedef struct dp_ui_bg_cache {
   uint32_t *pixels;
@@ -188,8 +211,32 @@ int dp_ui_draw_system_icon_opacity(
 /** A key's width with its 2px margin each side (.key): 11px letters, 4px of padding each side, at least 20 wide. */
 int dp_ui_key_width(const char *key);
 
+/** Width of `hint` in `mode`: keycap in keys mode, 20px circle or 24px icon box in pad mode, 0 on touch. */
+int dp_ui_hint_width(dp_ui_hint_id hint, dp_ui_input_mode mode);
+
+/**
+ * Draws `hint` vertically centered in `[y, y + box_h)` at `x` for `mode` and returns its width.
+ * Keys mode draws a notched keycap; pad mode draws a 20x20 pixel circle (.key.round) or 10x8 icon box;
+ * touch mode (and hints with no pad button) draws nothing and returns 0.
+ */
+int dp_ui_draw_hint(
+  uint32_t *fb,
+  int fb_w,
+  int fb_h,
+  int x,
+  int y,
+  int box_h,
+  dp_ui_hint_id hint,
+  dp_ui_input_mode mode,
+  const dp_theme_palette *pal,
+  int active
+);
+
 /** A corner button's width (.corner): a 2px margin, 6px of padding, its key, an 8px gap and a 15px icon. */
 int dp_ui_corner_width(const char *key);
+
+/** Corner button width for `hint` in `mode` (switches to 10px side padding around the 15px icon when hint is hidden). */
+int dp_ui_corner_width_for(dp_ui_hint_id hint, dp_ui_input_mode mode);
 
 /** A corner button `w` by `h` at `x`,`y` (its margin included): its key and its icon, on the hover colour when `hover`. */
 void dp_ui_draw_corner(
@@ -206,6 +253,27 @@ void dp_ui_draw_corner(
   const dp_theme_palette *pal
 );
 
+/**
+ * Corner button with input-mode hint (`hint`, `mode`), 15px `icon` tinted `icon_rgba` (or `pal->ink` when 0),
+ * and frame `border_rgba` (or `pal->line` when 0).
+ */
+void dp_ui_draw_corner_for(
+  uint32_t *fb,
+  int fb_w,
+  int fb_h,
+  int x,
+  int y,
+  int w,
+  int h,
+  dp_ui_hint_id hint,
+  dp_ui_input_mode mode,
+  dp_ui_icon_id icon,
+  uint32_t icon_rgba,
+  int hover,
+  uint32_t border_rgba,
+  const dp_theme_palette *pal
+);
+
 /** Where the top bar's sound button and controller icon go (.status), for a window `w` wide whose top bar is `top_h`. */
 typedef struct dp_ui_status_box {
   int x, y, w, h;
@@ -216,6 +284,9 @@ typedef struct dp_ui_status_box {
 
 void dp_ui_status_layout(int w, int top_h, int pad_connected, dp_ui_status_box *out);
 
+/** Same as dp_ui_status_layout, sizing the sound hint for `mode` (M key, RS circle, or hidden on touch). */
+void dp_ui_status_layout_for(int w, int top_h, int pad_connected, dp_ui_input_mode mode, dp_ui_status_box *out);
+
 /** Draws the sound's button (its key and its icon) and the controller's icon, laid out by dp_ui_status_layout. */
 void dp_ui_draw_status(
   uint32_t *fb,
@@ -225,6 +296,19 @@ void dp_ui_draw_status(
   int top_h,
   int sound_on,
   int hover,
+  const dp_theme_palette *pal
+);
+
+/** Same as dp_ui_draw_status, drawing the sound hint for `mode`. */
+void dp_ui_draw_status_for(
+  uint32_t *fb,
+  int fb_w,
+  int fb_h,
+  const dp_ui_status_box *box,
+  int top_h,
+  int sound_on,
+  int hover,
+  dp_ui_input_mode mode,
   const dp_theme_palette *pal
 );
 
@@ -246,6 +330,16 @@ void dp_ui_draw_px_icon(uint32_t *fb, int fb_w, int fb_h, int x, int y, int size
 
 /** Draws that trophy with squares `scale` pixels wide, gray until `earned` and gold from then on, as the site does. */
 void dp_ui_draw_trophy(uint32_t *fb, int fb_w, int fb_h, int x, int y, int scale, int earned);
+
+/** The Dreamports star for games without a recording (public/images/star.png), 20 by 22 pixels. */
+#define DP_UI_STAR_W 20
+#define DP_UI_STAR_H 22
+
+/** Draws the 20 by 22 Dreamports pixel star fitted crisply into `w` by `h` at `(x, y)` at `opacity` of 255. */
+void dp_ui_draw_star(uint32_t *fb, int fb_w, int fb_h, int x, int y, int w, int h, int opacity);
+
+/** Draws Start a Dreamport's plus (.st-plus, 16x16 grid with 2px arms inset by 2) fitted into `size` by `size`. */
+void dp_ui_draw_start_plus(uint32_t *fb, int fb_w, int fb_h, int x, int y, int size, uint32_t rgba);
 
 #ifdef __cplusplus
 }

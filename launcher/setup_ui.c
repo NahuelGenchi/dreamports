@@ -98,7 +98,7 @@ static void compute_metrics(const dp_setup_ui *ui, setup_metrics *m) {
   m->corner_h = (h >= 520) ? 38 : 30;
   m->corner_y = h - m->bot_h + (m->bot_h - m->corner_h) / 2;
   m->back_x = 18;
-  m->back_w = 64;
+  m->back_w = dp_ui_corner_width_for(DP_HINT_BACK, ui ? ui->input_mode : DP_UI_INPUT_KEYS);
   m->content_top = (h >= 520) ? 56 : 40;
   m->content_bot = h - m->bot_h - 6;
   m->slot_h = (h >= 520) ? 64 : 50;
@@ -232,6 +232,11 @@ void dp_setup_ui_set_theme(dp_setup_ui *ui, dp_theme_pref pref, dp_theme_mode mo
   if (!ui) return;
   ui->theme_pref = pref;
   ui->theme_mode = mode;
+}
+
+void dp_setup_ui_set_input_mode(dp_setup_ui *ui, dp_ui_input_mode mode) {
+  if (!ui) return;
+  ui->input_mode = mode;
 }
 
 void dp_setup_ui_set_note(dp_setup_ui *ui, const char *note, int is_error) {
@@ -436,10 +441,9 @@ void dp_setup_ui_render(dp_setup_ui *ui, const dp_copies_state *copies, int drag
       draw_notched_btn(ui, &m, pal, fb, r, foc, pal->paper, pal->line, pal->ink, tlbl, DP_FONT_SM);
     } else if (r->kind == ITEM_BACK) {
       int hov = point_in_box(ui->hover_x, ui->hover_y, r->x, r->y, r->w, r->h);
-      dp_ui_draw_notched_box(fb, W, H, r->x + 2, r->y + 2, r->w - 4, r->h - 4,
-                             hov ? pal->hover : pal->paper, foc ? pal->focus : pal->line, 2);
-      int kw = dp_ui_draw_keycap(fb, W, H, r->x + 6, r->y + (r->h - 22) / 2, "Esc", pal, 0);
-      dp_ui_draw_pixel_icon(fb, W, H, r->x + 6 + kw + 6, r->y + (r->h - 9) / 2, 1, DP_ICON_BACK, pal->ink);
+      dp_ui_draw_corner_for(fb, W, H, r->x, r->y, r->w, r->h,
+                            DP_HINT_BACK, ui->input_mode, DP_ICON_BACK, pal->ink, hov,
+                            foc ? pal->focus : pal->line, pal);
     }
   }
 

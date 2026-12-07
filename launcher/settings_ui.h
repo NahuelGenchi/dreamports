@@ -78,6 +78,7 @@ typedef struct dp_settings_view {
   const char *flow_url;
   /* whether a controller is connected, for its icon beside the sound's in the top corner */
   int pad_connected;
+  dp_ui_input_mode input_mode;
 } dp_settings_view;
 
 typedef struct dp_settings_ui {
@@ -94,6 +95,7 @@ typedef struct dp_settings_ui {
   int keyed;
   /* whether the last view drawn had a controller connected, for where the top corner's buttons go */
   int last_pad;
+  dp_ui_input_mode input_mode;
   int flow_active;
   int prev_mouse_x;
   int prev_mouse_y;

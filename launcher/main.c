@@ -141,6 +141,8 @@ typedef struct launcher_opts {
   int headless_win_w;
   int headless_win_h;
   int ui_native;
+  dp_ui_input_mode input_mode;
+  int input_mode_set;
   long long max_frames;
   kv_arg optionals[MAX_OPTIONALS];
   int optional_count;
@@ -241,6 +243,7 @@ static void usage(const char *prog) {
     "          [--theme system|light|dark] [--system-theme light|dark]\n"
     "          [--gpu auto|sdl3|gles2|software] [--touch-controls auto|on|off]\n"
     "          [--touch-opacity <20..100>] [--window-size <WxH>] [--ui-size <WxH>]\n"
+    "          [--input-mode keys|pad|touch]\n"
     "          [--volume <0..2>] [--mute] [--headless] [--frames <n>]\n"
     "          [--buttons <path>] [--dump <path>] [--dump-sound <path>]\n",
     prog ? prog : "dreamports-launcher"
@@ -376,6 +379,7 @@ static int run_setup_screen(
     dp_host_poll(host, &ev);
     theme_state_sync_from_host(theme, host, &ev);
     if (theme) dp_setup_ui_set_theme(ui, theme->pref, theme->mode);
+    dp_setup_ui_set_input_mode(ui, dp_host_input_mode(host));
     if (ev.quit) {
       if (out_window_closed) *out_window_closed = 1;
       result = 0;
@@ -609,6 +613,7 @@ static int run_controls_screen(
     dp_host_poll(host, &ev);
     theme_state_sync_from_host(theme, host, &ev);
     if (theme) dp_controls_ui_set_theme(ui, theme->pref, theme->mode);
+    dp_controls_ui_set_input_mode(ui, dp_host_input_mode(host));
 
     if (injected_now) {
       if (injected.key != DP_KEY_NONE) dp_host_inject_key(host, injected.key, 0);
@@ -744,6 +749,7 @@ static int run_achievements_screen(
     dp_host_poll(host, &ev);
     theme_state_sync_from_host(theme, host, &ev);
     if (theme) dp_achievements_ui_set_theme(ui, theme->pref, theme->mode);
+    dp_achievements_ui_set_input_mode(ui, dp_host_input_mode(host));
     if (ev.quit) {
       if (out_window_closed) *out_window_closed = 1;
       result = 0;
@@ -893,6 +899,7 @@ static int run_viewer_screen(
     dp_host_poll(host, &ev);
     theme_state_sync_from_host(theme, host, &ev);
     if (theme) dp_viewer_ui_set_theme(ui, theme->pref, theme->mode);
+    dp_viewer_ui_set_input_mode(ui, dp_host_input_mode(host));
     if (ev.quit) {
       if (out_window_closed) *out_window_closed = 1;
       result = 0;
@@ -1102,6 +1109,7 @@ static int run_report_screen(
     dp_host_poll(host, &ev);
     theme_state_sync_from_host(theme, host, &ev);
     if (theme) dp_report_ui_set_theme(ui, theme->pref, theme->mode);
+    dp_report_ui_set_input_mode(ui, dp_host_input_mode(host));
     if (ev.quit) {
       if (out_window_closed) *out_window_closed = 1;
       result = 0;
@@ -1868,6 +1876,7 @@ static int run_settings_screen(
     view.touch_opacity = dp_touch_clamp_opacity(opts->touch_opacity);
     view.drag_hover = ev.drag_hover;
     view.pad_connected = dp_host_gamepad_connected(host);
+    view.input_mode = dp_host_input_mode(host);
     if (use_profile) {
       dp_profile_archive_stats(profile, &view.save_count, &view.achievement_count);
       view.sync_enabled = profile->settings.sync_enabled;
@@ -2131,6 +2140,7 @@ static int run_game_module(
     }
     dp_host_set_volume(*host_inout, opts->volume);
     dp_host_set_muted(*host_inout, opts->muted);
+    if (opts->input_mode_set) dp_host_set_input_mode(*host_inout, opts->input_mode);
     owns_host = 1;
   } else {
     if (!dp_host_reconfigure(*host_inout, &hcfg, err, sizeof err)) {
@@ -3041,6 +3051,7 @@ static int run_downloads_screen(
     dp_host_poll(host, &ev);
     theme_state_sync_from_host(theme, host, &ev);
     if (theme) dp_downloads_ui_set_theme(ui, theme->pref, theme->mode);
+    dp_downloads_ui_set_input_mode(ui, dp_host_input_mode(host));
     if (ev.quit) {
       if (out_window_closed) *out_window_closed = 1;
       result = 0;
@@ -3207,6 +3218,7 @@ static int run_catalog_mode(
   }
   dp_host_set_volume(host, opts->volume);
   dp_host_set_muted(host, opts->muted);
+  if (opts->input_mode_set) dp_host_set_input_mode(host, opts->input_mode);
   theme_state_sync_from_host(theme, host, NULL);
 
   dp_catalog_ui *ui = (dp_catalog_ui *)malloc(sizeof *ui);
@@ -3223,6 +3235,7 @@ static int run_catalog_mode(
   }
   int local_menu_sounds = (use_profile && profile) ? (profile->settings.menu_sounds ? 1 : 0) : 0;
   dp_catalog_ui_set_status(ui, local_menu_sounds, dp_host_gamepad_connected(host));
+  dp_catalog_ui_set_input_mode(ui, dp_host_input_mode(host));
   if (theme) dp_catalog_ui_set_theme(ui, theme->pref, theme->mode);
   sync_catalog_ui_look(ui, profile, use_profile);
   if (cat.warning_count > 0u) {
@@ -3340,6 +3353,7 @@ static int run_catalog_mode(
       dp_catalog_ui_set_size(ui, ww, wh);
     }
     dp_catalog_ui_set_status(ui, local_menu_sounds, dp_host_gamepad_connected(host));
+  dp_catalog_ui_set_input_mode(ui, dp_host_input_mode(host));
 
     int suppress_click = 0;
     (void)dp_catalog_ui_drag(ui, &cat, ev.mouse_x, ev.mouse_y, ev.mouse_down, &suppress_click);
@@ -3367,6 +3381,7 @@ static int run_catalog_mode(
         (void)dp_profile_save_settings(profile, serr, sizeof serr);
       }
       dp_catalog_ui_set_status(ui, local_menu_sounds, dp_host_gamepad_connected(host));
+  dp_catalog_ui_set_input_mode(ui, dp_host_input_mode(host));
       dp_catalog_ui_set_note(ui, local_menu_sounds ? "Menu sounds: On" : "Menu sounds: Off", 0);
     }
     if (ui->last_sound >= 0) {
@@ -3924,6 +3939,17 @@ static int dp_launcher_main(int argc, char **argv) {
       }
       opts->headless = 1;
       opts->ui_native = 1;
+    } else if (strcmp(argv[i], "--input-mode") == 0 && i + 1 < argc) {
+      const char *im = argv[++i];
+      if (strcmp(im, "keys") == 0) opts->input_mode = DP_UI_INPUT_KEYS;
+      else if (strcmp(im, "pad") == 0) opts->input_mode = DP_UI_INPUT_PAD;
+      else if (strcmp(im, "touch") == 0) opts->input_mode = DP_UI_INPUT_TOUCH;
+      else {
+        fprintf(stderr, "invalid --input-mode (expected keys, pad, or touch)\n");
+        rc = 2;
+        goto done;
+      }
+      opts->input_mode_set = 1;
     } else if (strcmp(argv[i], "--headless") == 0) {
       opts->headless = 1;
     } else if (strcmp(argv[i], "--frames") == 0 && i + 1 < argc) {
@@ -4197,6 +4223,7 @@ static int dp_launcher_main(int argc, char **argv) {
     }
     dp_host_set_volume(host, opts->volume);
     dp_host_set_muted(host, opts->muted);
+    if (opts->input_mode_set) dp_host_set_input_mode(host, opts->input_mode);
     theme_state_sync_from_host(&theme, host, NULL);
     size_t spos = 0u;
     FILE *ddump = opts->dump_downloads_path ? fopen(opts->dump_downloads_path, "wb") : NULL;
@@ -4218,6 +4245,7 @@ static int dp_launcher_main(int argc, char **argv) {
     }
     dp_host_set_volume(host, opts->volume);
     dp_host_set_muted(host, opts->muted);
+    if (opts->input_mode_set) dp_host_set_input_mode(host, opts->input_mode);
     theme_state_sync_from_host(&theme, host, NULL);
     size_t spos = 0u;
     capture_step caps[MAX_CAPTURES];
@@ -4249,6 +4277,7 @@ static int dp_launcher_main(int argc, char **argv) {
     }
     dp_host_set_volume(host, opts->volume);
     dp_host_set_muted(host, opts->muted);
+    if (opts->input_mode_set) dp_host_set_input_mode(host, opts->input_mode);
     theme_state_sync_from_host(&theme, host, NULL);
     size_t spos = 0u;
     capture_step caps[MAX_CAPTURES];

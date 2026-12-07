@@ -46,6 +46,7 @@ typedef struct dp_report_ui {
   int note_is_error;
   dp_theme_pref theme_pref;
   dp_theme_mode theme_mode;
+  dp_ui_input_mode input_mode;
 } dp_report_ui;
 
 /** Initializes Report UI screen state cleanly. */
@@ -59,6 +60,9 @@ void dp_report_ui_set_viewport(dp_report_ui *ui, int w, int h);
 
 /** Updates the active theme preference and resolved mode rendered on screen. */
 void dp_report_ui_set_theme(dp_report_ui *ui, dp_theme_pref pref, dp_theme_mode mode);
+
+/** Updates the active input hint mode (keys, controller, or touch). */
+void dp_report_ui_set_input_mode(dp_report_ui *ui, dp_ui_input_mode mode);
 
 /** Sets the status or error message shown near the bottom of the screen. */
 void dp_report_ui_set_note(dp_report_ui *ui, const char *note, int is_error);

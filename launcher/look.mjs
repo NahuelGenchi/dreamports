@@ -118,6 +118,8 @@ export const SCREENS = [
   { name: 'systems-light', theme: 'light', dump: 'catalog', keys: '........' },
   { name: 'systems-dark', theme: 'dark', dump: 'catalog', keys: '........' },
   { name: 'games-light', theme: 'light', dump: 'catalog', keys: `A${'.'.repeat(44)}` },
+  // the games row with controller hints (round A/B/Y/RS buttons and Menu/Select icons)
+  { name: 'games-pad-light', theme: 'light', dump: 'catalog', keys: `A${'.'.repeat(44)}`, words: ['--input-mode', 'pad'] },
   // a system's row coming in, about 70 ms after the systems' row has gone: part faded, part way in from the right
   { name: 'games-entering-light', theme: 'light', dump: 'catalog', keys: '.A..............' },
   // a game's page once it has come in, then part way in and part way out: its picture in the air between its card

@@ -246,8 +246,9 @@ static void compute_layout(const dp_settings_ui *ui, settings_layout *lay) {
   lay->corner_h = 38;
   lay->corner_y = h - lay->bot_h + (lay->bot_h - lay->corner_h) / 2;
   lay->back_x = 18;
-  lay->back_w = dp_ui_corner_width("Esc");
-  dp_ui_status_layout(w, lay->top_h, ui ? ui->last_pad : 0, &lay->status);
+  dp_ui_input_mode imode = ui ? ui->input_mode : DP_UI_INPUT_KEYS;
+  lay->back_w = dp_ui_corner_width_for(DP_HINT_BACK, imode);
+  dp_ui_status_layout_for(w, lay->top_h, ui ? ui->last_pad : 0, imode, &lay->status);
 
   /* a sign-in's card, in the box's place */
   lay->flow_h = (h >= 520) ? 260 : 226;
@@ -711,6 +712,7 @@ void dp_settings_ui_render(
   const dp_settings_view *v = view ? view : &def_view;
   ui->flow_active = (v->flow_kind != 0) ? 1 : 0;
   ui->last_pad = v->pad_connected ? 1 : 0;
+  ui->input_mode = v->input_mode;
 
   settings_layout lay;
   compute_layout(ui, &lay);
@@ -828,14 +830,15 @@ void dp_settings_ui_render(
 
   /* the top bar's corners: the logo, and the sound's button */
   dp_mark_draw(fb, W, H, 20, (lay.top_h - 26) / 2, 26, v->logo_pose, v->logo_colour, ui->theme_mode, 1);
-  dp_ui_draw_status(fb, W, H, &lay.status, lay.top_h, v->menu_sounds,
-                    point_in_box(ui->hover_x, ui->hover_y, lay.status.x, lay.status.y, lay.status.w, lay.status.h), pal);
+  dp_ui_draw_status_for(fb, W, H, &lay.status, lay.top_h, v->menu_sounds,
+                        point_in_box(ui->hover_x, ui->hover_y, lay.status.x, lay.status.y, lay.status.w, lay.status.h),
+                        ui->input_mode, pal);
 
   /* Back, in the bar along the bottom */
   if (!ui->flow_active) {
     int back_hov = point_in_box(ui->hover_x, ui->hover_y, lay.back_x, lay.corner_y, lay.back_w, lay.corner_h);
-    dp_ui_draw_corner(fb, W, H, lay.back_x, lay.corner_y, lay.back_w, lay.corner_h, "Esc", DP_ICON_BACK, back_hov,
-                      pal);
+    dp_ui_draw_corner_for(fb, W, H, lay.back_x, lay.corner_y, lay.back_w, lay.corner_h,
+                          DP_HINT_BACK, ui->input_mode, DP_ICON_BACK, pal->ink, back_hov, pal->line, pal);
     if (show_focus_ring && ui->focus == ROW_BACK) {
       dp_ui_draw_outline(fb, W, H, lay.back_x + 2, lay.corner_y + 2, lay.back_w - 4, lay.corner_h - 4, 4, 2, focus_col);
     }

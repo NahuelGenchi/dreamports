@@ -131,6 +131,7 @@ typedef struct dp_catalog_ui {
   int sys_sel;          /* selected console index on Systems row */
   int sound_on;
   int pad_connected;
+  dp_ui_input_mode input_mode;
   int hover_x;
   int hover_y;
   uint32_t wake_ms;
@@ -183,6 +184,9 @@ void dp_catalog_ui_set_size(dp_catalog_ui *ui, int width, int height);
 
 /** Updates top-bar status indicators (`sound_on` and controller icon visibility). */
 void dp_catalog_ui_set_status(dp_catalog_ui *ui, int sound_on, int pad_connected);
+
+/** Updates the active input hint mode (keys, controller, or touch). */
+void dp_catalog_ui_set_input_mode(dp_catalog_ui *ui, dp_ui_input_mode mode);
 
 /** Updates the active theme preference and resolved mode rendered on screen. */
 void dp_catalog_ui_set_theme(dp_catalog_ui *ui, dp_theme_pref pref, dp_theme_mode mode);
