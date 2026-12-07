@@ -2498,7 +2498,7 @@ static void render_scene(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t *fb,
     ui->labels_bg = dp_labels_bg_create();
   }
   if (ui->managed_allocs) {
-    dp_labels_bg_draw(ui->labels_bg, fb, W, H, lay.card_w, pal, ui->theme_mode,
+    dp_labels_bg_draw(ui->labels_bg, fb, W, H, lay.card_w, lay.row_y, pal, ui->theme_mode,
                       ui->motion, ui->anim_ms, 1, &ui->bg_cache);
   } else {
     dp_ui_draw_page_bg(fb, W, H, pal, ui->theme_mode, NULL);

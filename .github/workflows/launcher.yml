@@ -145,6 +145,7 @@ jobs:
       - run: node launcher/build.mjs
       - run: node launcher/build.mjs --module ghosts-n-goblins
       - run: node --test tools/test/launcher-module.test.mjs
+      - run: node --test tools/test/launcher-label-scenes.test.mjs
       # a screen that differs from its reference picture is kept, beside a picture of where
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -227,6 +228,7 @@ jobs:
       - run: node launcher/build.mjs
       - run: node launcher/build.mjs --module ghosts-n-goblins
       - run: node --test tools/test/launcher-module.test.mjs
+      - run: node --test tools/test/launcher-label-scenes.test.mjs
       # a screen that differs from its reference picture is kept, beside a picture of where
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -296,6 +298,7 @@ jobs:
       - run: node launcher/build.mjs
       - run: node launcher/build.mjs --module ghosts-n-goblins
       - run: node --test tools/test/launcher-module.test.mjs
+      - run: node --test tools/test/launcher-label-scenes.test.mjs
       # a screen that differs from its reference picture is kept, beside a picture of where
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

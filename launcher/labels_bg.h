@@ -26,7 +26,8 @@ void dp_labels_bg_destroy(dp_labels_bg *bg);
 
 /**
  * Draws the radial page-glow background and (when `show_rows != 0`) the cached
- * drifting 60px pixel-art label rows with the center radial clearing mask.
+ * drifting 60px rows of the site's own scenes (label_scenes.c), cleared around the game: the clearing is
+ * `card_w` * 1.6 wide and centred on the game's row, `row_y` from the top.
  */
 void dp_labels_bg_draw(
   dp_labels_bg *bg,
@@ -34,6 +35,7 @@ void dp_labels_bg_draw(
   int w,
   int h,
   int card_w,
+  int row_y,
   const dp_theme_palette *pal,
   dp_theme_mode mode,
   dp_motion_pref motion,
