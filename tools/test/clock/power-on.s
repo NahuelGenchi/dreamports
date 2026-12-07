@@ -2,7 +2,8 @@
 @ console busy across its first frames' ends as a game's power-on does: the cartridge's wait states and prefetch set,
 @ the sound's FIFO fed by DMA 1 at timer 0's rate, a long DMA fill of video memory, a loop of multiplies and stores
 @ to the slow work memory, each of the BIOS's four kinds of CpuSet and four of its divisions, each a different
-@ number of the quotient's bits, one with nothing to find and one of a negative number, then a loop that waits for nothing, long
+@ number of the quotient's bits, one with nothing to find and one of a negative number, its run-length unpacking into
+@ the slow work memory and into video memory, which the emulator does at once, then a loop that waits for nothing, long
 @ enough for the test to leave a frame of it untimed. After it come the interrupts: a handler of the program's own,
 @ which the BIOS reaches through ARM instructions the test puts in the cartridge (../clock.mjs), as a dispatcher; the
 @ V-blank's interrupt taken out of the BIOS's VBlankIntrWait; repeating H-blank DMA 0 and V-blank DMA 2 started;
@@ -78,6 +79,18 @@ main:
 	ldr r0, .Lnumerator
 	mov r1, #1
 	swi 6
+	ldr r0, .Lpacked_at
+	ldr r1, .Lpacked_0
+	str r1, [r0]
+	ldr r1, .Lpacked_1
+	str r1, [r0, #4]
+	ldr r1, .Lpacked_2
+	str r1, [r0, #8]
+	ldr r1, .Lunpacked
+	swi 20
+	ldr r0, .Lpacked_at
+	ldr r1, .Lunpacked_vram
+	swi 21
 	ldr r0, .Lidle
 .Lwait:
 	sub r0, #1
@@ -191,3 +204,10 @@ interrupt:
 .Ldma2: .word 0x040000C8
 .Ldma2_dest: .word 0x02030000
 .Ldma2_control: .word 0x97600010
+.Lunpacked: .word 0x02018000
+.Lunpacked_vram: .word 0x06014000
+@ eight bytes packed by runs, put in the fast work memory: five of 0xAA, then 0x11, 0x22 and 0x33 as they are
+.Lpacked_at: .word 0x03001000
+.Lpacked_0: .word 0x00000830
+.Lpacked_1: .word 0x1102AA82
+.Lpacked_2: .word 0x00003322
