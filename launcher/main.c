@@ -136,6 +136,7 @@ typedef struct launcher_opts {
   int touch_opacity_set;
   int headless_win_w;
   int headless_win_h;
+  int ui_native;
   long long max_frames;
   kv_arg optionals[MAX_OPTIONALS];
   int optional_count;
@@ -235,7 +236,7 @@ static void usage(const char *prog) {
     "          [--hold-key <id>] [--hold-pad <id>] [--scale <n>] [--integer-scale]\n"
     "          [--theme system|light|dark] [--system-theme light|dark]\n"
     "          [--gpu auto|sdl3|gles2|software] [--touch-controls auto|on|off]\n"
-    "          [--touch-opacity <20..100>] [--window-size <WxH>]\n"
+    "          [--touch-opacity <20..100>] [--window-size <WxH>] [--ui-size <WxH>]\n"
     "          [--volume <0..2>] [--mute] [--headless] [--frames <n>]\n"
     "          [--buttons <path>] [--dump <path>] [--dump-sound <path>]\n",
     prog ? prog : "dreamports-launcher"
@@ -516,6 +517,17 @@ static int opts_has_ui_dump(const launcher_opts *opts) {
           opts->dump_viewer_path || opts->dump_downloads_path) ? 1 : 0;
 }
 
+/*
+ * Whether the launcher's own screens draw at the window's full size. A window does; a headless run or
+ * a dump keeps the 640x400 fallback the older tests read, unless --ui-size asks for the full-size
+ * drawing of a window of that size with no window opened.
+ */
+static int opts_native_ui(const launcher_opts *opts, int has_dump) {
+  if (!opts) return 0;
+  if (opts->ui_native) return 1;
+  return (!opts->headless && !has_dump) ? 1 : 0;
+}
+
 static void menu_host_config(
   const launcher_opts *opts,
   const launcher_theme_state *theme,
@@ -532,7 +544,7 @@ static void menu_host_config(
   out->headless = opts->headless;
   out->headless_win_w = opts->headless_win_w;
   out->headless_win_h = opts->headless_win_h;
-  out->native_ui = (opts && !opts->headless && !opts_has_ui_dump(opts)) ? 1 : 0;
+  out->native_ui = opts_native_ui(opts, opts_has_ui_dump(opts));
   out->clear_rgba = theme ? dp_theme_palette_for(theme->mode)->page : dp_theme_palette_for(DP_THEME_MODE_LIGHT)->page;
 }
 
@@ -677,7 +689,7 @@ static void fill_game_host_config(
   out->touch_controls_active = setup_mode ? 0 : 1;
   out->headless_win_w = opts->headless_win_w;
   out->headless_win_h = opts->headless_win_h;
-  out->native_ui = (setup_mode && opts && !opts->headless && !opts_has_ui_dump(opts)) ? 1 : 0;
+  out->native_ui = setup_mode ? opts_native_ui(opts, opts_has_ui_dump(opts)) : 0;
   out->has_touch = info->has_touch;
   if (info->console_id && strcmp(info->console_id, "nds") == 0) {
     out->touch_x = 0;
@@ -2634,7 +2646,7 @@ static void catalog_host_config(const launcher_opts *opts, const launcher_theme_
   out->headless = opts->headless;
   out->headless_win_w = opts->headless_win_w;
   out->headless_win_h = opts->headless_win_h;
-  out->native_ui = (!opts->headless && !opts->dump_catalog_path) ? 1 : 0;
+  out->native_ui = opts_native_ui(opts, opts->dump_catalog_path != NULL);
   out->clear_rgba = theme ? dp_theme_palette_for(theme->mode)->page : dp_theme_palette_for(DP_THEME_MODE_LIGHT)->page;
 }
 
@@ -3759,6 +3771,14 @@ static int dp_launcher_main(int argc, char **argv) {
         rc = 2;
         goto done;
       }
+    } else if (strcmp(argv[i], "--ui-size") == 0 && i + 1 < argc) {
+      if (!parse_window_size_arg(argv[++i], &opts->headless_win_w, &opts->headless_win_h)) {
+        fprintf(stderr, "invalid --ui-size (expected WxH between 1 and 8192)\n");
+        rc = 2;
+        goto done;
+      }
+      opts->headless = 1;
+      opts->ui_native = 1;
     } else if (strcmp(argv[i], "--headless") == 0) {
       opts->headless = 1;
     } else if (strcmp(argv[i], "--frames") == 0 && i + 1 < argc) {
