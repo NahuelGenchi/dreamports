@@ -456,9 +456,16 @@
     "Task_AnimalJumping": "08054859",
     "Task_801E034": "0801E005",
     "sa2__Task_8053A38": "0801D651",
-    "UnusedTransform": "08003A2C",
     "CreatePreBossCameraPan": "08017490",
-    "Task_802611C": "080260ED",
-    "Task_EHTHammer": "0802747D"
+    "CreateScreenShake": "0804CBE0",
+    "__floatsisf": "0809B0D8",
+    "__subsf3": "0809AB98",
+    "__fixsfsi": "0809B138",
+    "sub_80168F0": "080168A4",
+    "sub_8017540": "080174F4",
+    "CreateNutsAndBoltsTask": "08017650",
+    "TaskDestructor_NutsAndBolts": "080177A1",
+    "CreatePostBossEggMobile": "08015C10",
+    "CreateBossCapsule": "08015FB0"
   }
 }
