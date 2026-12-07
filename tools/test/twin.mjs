@@ -42,7 +42,7 @@ import { typesOfFile } from '../gba/twin-shapes.mjs';
 import { IMAGE, inImage } from '../gba/twin-memory.mjs';
 import { callsFolder, keepCall, readCall } from '../lib/twin-calls.mjs';
 import { memoriesKey, openMemories, takeMemories } from '../gba/twin-memories.mjs';
-import { AIMED, BIOS, cartridge, CHAIN, compiler, DIVIDES, FUNCTIONS, GIVES, INSIDE, KEPT, LINKED, LINKED_LENGTH, NAMED, PEEK, PEEK_LENGTH, PLAYED, REGISTER, SETTLED, SPILL_LENGTH, STACK_ARGS, TABLE, THROUGH, TURN, TURN_LENGTH, TWICE, TWICE_PIECES, VIA, VIDEO, withAimed, withChain, withDivision, withGives, withInside, withKept, withLinked, withPeek, withPlay, withRegister, withSettled, withStackArgs, withTable, withThrough, withTurn, withTwice, withVideo, withWrapped, WRAPPED, withStamped, STAMPED, withAnswered, ANSWERED, withShown, SHOWN } from './twin/cartridge.mjs';
+import { AIMED, BIOS, cartridge, CHAIN, compiler, DIVIDES, FUNCTIONS, GIVES, INSIDE, KEPT, LINKED, LINKED_LENGTH, NAMED, PEEK, PEEK_LENGTH, PLAYED, REGISTER, SETTLED, SPILL_LENGTH, STACK_ARGS, TABLE, THROUGH, TURN, TURN_LENGTH, TWICE, TWICE_PIECES, VIA, VIDEO, withAimed, withChain, withDivision, withGives, withInside, withKept, withLinked, withPeek, withPlay, withRegister, withSettled, withStackArgs, withTable, withThrough, withTurn, withTwice, withVideo, withWrapped, WRAPPED, withStamped, STAMPED, withAnswered, ANSWERED, withShown, SHOWN, withMultiplied, MULTIPLIED } from './twin/cartridge.mjs';
 
 const HERE = fileURLToPath(new URL('./twin/', import.meta.url));
 const work = join(LOCAL, 'tmp', 'twin-test');
@@ -165,8 +165,14 @@ const chained = await matchFile({
   sizeOf: () => null, original: (address, bytes) => ({ bytes: Buffer.alloc(bytes) }),
 });
 check(!chained.error && ['Span', 'Walk'].every(name => chained.functions.find(f => f.name === name)?.length <= 0x80), `the functions that check cancelled sums and four-element pointer chains build with ${compiler.name} and fit their places${chained.error ? `: ${chained.error}` : ''}`);
+// and a function that tests a value worked out by multiplying values it reads, from a file of its own
+const multiplying = await matchFile({
+  file: join(HERE, 'multiplied.c'), compiler, work: join(work, 'built', 'multiplied'), addressOf: name => addressOf(name) ?? null,
+  sizeOf: () => null, original: (address, bytes) => ({ bytes: Buffer.alloc(bytes) }),
+});
+check(!multiplying.error && multiplying.functions.find(f => f.name === 'Slope')?.length <= 0x80 && /\tmul\t/.test(readFileSync(join(work, 'built', 'multiplied.s'), 'utf8')), `the function that tests a product builds with ${compiler.name}, multiplies and fits its place${multiplying.error ? `: ${multiplying.error}` : ''}`);
 const copy = join(work, 'cartridge.gba');
-writeFileSync(copy, withChain(withStackArgs(withShown(withAnswered(withStamped(withWrapped(withSettled(withKept(withLinked(withInside(withTable(withThrough(withPeek(withTwice(withTurn(withAimed(withRegister(withVideo(withGives(withDivision(cartridge(assembly), readFileSync(join(work, 'built', 'bios.s'), 'utf8')), readFileSync(join(work, 'built', 'gives.s'), 'utf8')), readFileSync(join(work, 'built', 'video.s'), 'utf8')), readFileSync(join(work, 'built', 'register.s'), 'utf8')), readFileSync(join(work, 'built', 'aim.s'), 'utf8'))))), readFileSync(join(work, 'built', 'through.s'), 'utf8')), readFileSync(join(work, 'built', 'table.s'), 'utf8')), readFileSync(join(work, 'built', 'inside.s'), 'utf8'))), readFileSync(join(work, 'built', 'kept.s'), 'utf8')), readFileSync(join(work, 'built', 'settled.s'), 'utf8')), readFileSync(join(work, 'built', 'wrapped.s'), 'utf8')), readFileSync(join(work, 'built', 'stamped.s'), 'utf8')), readFileSync(join(work, 'built', 'answered.s'), 'utf8')), readFileSync(join(work, 'built', 'shown.s'), 'utf8')), readFileSync(join(work, 'built', 'stacked.s'), 'utf8')), readFileSync(join(work, 'built', 'chain.s'), 'utf8')));
+writeFileSync(copy, withMultiplied(withChain(withStackArgs(withShown(withAnswered(withStamped(withWrapped(withSettled(withKept(withLinked(withInside(withTable(withThrough(withPeek(withTwice(withTurn(withAimed(withRegister(withVideo(withGives(withDivision(cartridge(assembly), readFileSync(join(work, 'built', 'bios.s'), 'utf8')), readFileSync(join(work, 'built', 'gives.s'), 'utf8')), readFileSync(join(work, 'built', 'video.s'), 'utf8')), readFileSync(join(work, 'built', 'register.s'), 'utf8')), readFileSync(join(work, 'built', 'aim.s'), 'utf8'))))), readFileSync(join(work, 'built', 'through.s'), 'utf8')), readFileSync(join(work, 'built', 'table.s'), 'utf8')), readFileSync(join(work, 'built', 'inside.s'), 'utf8'))), readFileSync(join(work, 'built', 'kept.s'), 'utf8')), readFileSync(join(work, 'built', 'settled.s'), 'utf8')), readFileSync(join(work, 'built', 'wrapped.s'), 'utf8')), readFileSync(join(work, 'built', 'stamped.s'), 'utf8')), readFileSync(join(work, 'built', 'answered.s'), 'utf8')), readFileSync(join(work, 'built', 'shown.s'), 'utf8')), readFileSync(join(work, 'built', 'stacked.s'), 'utf8')), readFileSync(join(work, 'built', 'chain.s'), 'utf8')), readFileSync(join(work, 'built', 'multiplied.s'), 'utf8')));
 
 // what git says has changed in the repository, to see that nothing the check keeps is among it
 const changed = () => execFileSync('git', ['status', '--porcelain', '--untracked-files=all'], { cwd: REPO, encoding: 'utf8' });
@@ -189,7 +195,7 @@ const program = (...replaced) => {
   return join(folder, 'program.c');
 };
 // how long the cartridge's functions are, as a game's code map says it
-const lengths = new Map([...chained.functions.filter(f => CHAIN[f.name]).map(f => [CHAIN[f.name], f.length]), ...stackArgs.functions.filter(f => STACK_ARGS[f.name]).map(f => [STACK_ARGS[f.name], f.length]), ...showing.functions.filter(f => SHOWN[f.name]).map(f => [SHOWN[f.name], f.length]), ...answering.functions.filter(f => ANSWERED[f.name]).map(f => [ANSWERED[f.name], f.length]), ...stamping.functions.filter(f => STAMPED[f.name]).map(f => [STAMPED[f.name], f.length]), ...wrapping.functions.filter(f => WRAPPED[f.name]).map(f => [WRAPPED[f.name], f.length]), ...settling.functions.filter(f => SETTLED[f.name]).map(f => [SETTLED[f.name], f.length]), ...stashing.functions.filter(f => KEPT[f.name]).map(f => [KEPT[f.name], f.length]), ...spilled.functions.filter(f => INSIDE[f.name]).map(f => [INSIDE[f.name], f.length]), ...listed.functions.filter(f => THROUGH[f.name]).map(f => [THROUGH[f.name], f.length]), ...tabled.functions.filter(f => TABLE[f.name]).map(f => [TABLE[f.name], f.length]), ...rare.functions.filter(f => AIMED[f.name]).map(f => [AIMED[f.name], f.length]), ...first.functions.map(f => [FUNCTIONS[f.name], f.length]), ...divides.functions.filter(f => DIVIDES[f.name]).map(f => [DIVIDES[f.name], f.length]), ...gives.functions.filter(f => GIVES[f.name]).map(f => [GIVES[f.name], f.length]), ...looks.functions.filter(f => VIDEO[f.name]).map(f => [VIDEO[f.name], f.length]), ...shifts.functions.filter(f => REGISTER[f.name]).map(f => [REGISTER[f.name], f.length])]);
+const lengths = new Map([...multiplying.functions.filter(f => MULTIPLIED[f.name]).map(f => [MULTIPLIED[f.name], f.length]), ...chained.functions.filter(f => CHAIN[f.name]).map(f => [CHAIN[f.name], f.length]), ...stackArgs.functions.filter(f => STACK_ARGS[f.name]).map(f => [STACK_ARGS[f.name], f.length]), ...showing.functions.filter(f => SHOWN[f.name]).map(f => [SHOWN[f.name], f.length]), ...answering.functions.filter(f => ANSWERED[f.name]).map(f => [ANSWERED[f.name], f.length]), ...stamping.functions.filter(f => STAMPED[f.name]).map(f => [STAMPED[f.name], f.length]), ...wrapping.functions.filter(f => WRAPPED[f.name]).map(f => [WRAPPED[f.name], f.length]), ...settling.functions.filter(f => SETTLED[f.name]).map(f => [SETTLED[f.name], f.length]), ...stashing.functions.filter(f => KEPT[f.name]).map(f => [KEPT[f.name], f.length]), ...spilled.functions.filter(f => INSIDE[f.name]).map(f => [INSIDE[f.name], f.length]), ...listed.functions.filter(f => THROUGH[f.name]).map(f => [THROUGH[f.name], f.length]), ...tabled.functions.filter(f => TABLE[f.name]).map(f => [TABLE[f.name], f.length]), ...rare.functions.filter(f => AIMED[f.name]).map(f => [AIMED[f.name], f.length]), ...first.functions.map(f => [FUNCTIONS[f.name], f.length]), ...divides.functions.filter(f => DIVIDES[f.name]).map(f => [DIVIDES[f.name], f.length]), ...gives.functions.filter(f => GIVES[f.name]).map(f => [GIVES[f.name], f.length]), ...looks.functions.filter(f => VIDEO[f.name]).map(f => [VIDEO[f.name], f.length]), ...shifts.functions.filter(f => REGISTER[f.name]).map(f => [REGISTER[f.name], f.length])]);
 const sizeOf = address => lengths.get(address) ?? null;
 const checking = async (file, options = {}, more = {}) => {
   const result = await checkFile({
@@ -482,6 +488,17 @@ try {
   writeFileSync(join(offStamp, 'stamped.c'), readFileSync(join(HERE, 'stamped.c'), 'utf8').replace('gBall.hits = 47;', 'gBall.hits = 48;'));
   const rebitten = await checking(join(offStamp, 'stamped.c'));
   check(rebitten.by.Stamp?.kind === 'differs' && /at 0x0300010[67], in the work memory/.test(rebitten.by.Stamp.line), `and a twin wrong on that way alone is found: ${rebitten.by.Stamp?.line ?? rebitten.error}`);
+  // Slope tests a product of three words, one turned round, shifted down, so its inner way needs a word worked back
+  // through two multiplications (#2379)
+  const unslid = await checking(join(HERE, 'multiplied.c'), { aim: false });
+  check(unslid.by.Slope?.kind === 'same' && unslid.by.Slope.whole === false && /left out/.test(unslid.by.Slope.line), `without aiming, the product is left out: ${unslid.by.Slope?.line ?? unslid.error}`);
+  const slid = await checking(join(HERE, 'multiplied.c'));
+  check(slid.by.Slope?.kind === 'same' && slid.by.Slope.whole === true && /aimed at a branch way/.test(slid.by.Slope.line), `aimed through the multiplications, its calls take every path, and it's proven: ${slid.by.Slope?.line ?? slid.error}`);
+  const offSlope = join(work, `changed-${++variants}`);
+  cpSync(HERE, offSlope, { recursive: true });
+  writeFileSync(join(offSlope, 'multiplied.c'), readFileSync(join(HERE, 'multiplied.c'), 'utf8').replace('gBall.hits = 51;', 'gBall.hits = 52;'));
+  const reslid = await checking(join(offSlope, 'multiplied.c'));
+  check(reslid.by.Slope?.kind === 'differs' && /at 0x0300010[67], in the work memory/.test(reslid.by.Slope.line), `and a twin wrong on that way alone is found: ${reslid.by.Slope?.line ?? reslid.error}`);
   // Ask goes by what Judge gives back, which only two values that fit each other give, so its inner way needs Judge's own
   // comparisons aimed at from outside it, one after another (#2185)
   const unasked = await checking(join(HERE, 'answered.c'), { calls: 2000, aim: false });
@@ -532,6 +549,12 @@ try {
   // a word compared in whole pixels after a shift, as a position kept in 256ths is, is aimed at through the shift
   const pixels = sourceFor(0x1000, 4, 0x10, [[1, 16], [4, 8]], value => (value | 0) > 480, 480);
   check(pixels === 0x1E0F0 && (pixels + 16) >> 8 === 481, `a word compared after a shift is aimed at through it: 0x${pixels?.toString(16)}`);
+  // and one compared after a multiplication and a shift, as a speed times a slope kept in 16ths is, through the
+  // multiplication: the quotient rounded toward 0 comes out a step short, and the one above it gives the number (#2379)
+  const sloped = [[9, 3], [4, 4]], slopedTo = sourceFor(7, 4, throughSteps(7, sloped), sloped, value => value === 100, 100);
+  check(slopedTo === 534 && throughSteps(slopedTo, sloped) === 100, `a word compared after a multiplication is aimed at through it, a step past the quotient: ${slopedTo}`);
+  check(throughSteps(0xFFFFFFFF, [[9, 0xFFFFFFFF]]) === 1 && sourceFor(5, 4, 0, [[9, 0]], value => value === 1, 1) === null,
+    'a multiplication wraps round in 32 bits, as the processor\'s does, and nothing is aimed through one by 0, which every value comes out of at 0');
   // three tests, as the right hook rail makes them: a flag, what holds a thing against what it should, and the flag
   // again, each with its branch, in made-up code: cmp r0, #0 / beq, cmp r0, r1 / bne, cmp r0, #0 / beq
   const code = Buffer.alloc(12);

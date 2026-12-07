@@ -838,7 +838,8 @@ function branchesLeft(f, bytesOf) {
   return branches;
 }
 
-// A value through the steps call.c saw it take since it was read: numbers added, shifts, masks, and bits set or turned round.
+// A value through the steps call.c saw it take since it was read: numbers added, shifts, masks, bits set or turned round,
+// and multiplications, in 32 bits as the processor's mul keeps them (#2379).
 export function throughSteps(value, steps) {
   let v = value >>> 0;
   for (const [kind, by] of steps) {
@@ -850,6 +851,7 @@ export function throughSteps(value, steps) {
     else if (kind === 6) v = (0 - v) >>> 0;
     else if (kind === 7) v = (v | by) >>> 0;
     else if (kind === 8) v = (v ^ by) >>> 0;
+    else if (kind === 9) v = Math.imul(v, by) >>> 0;
   }
   return v;
 }
@@ -887,18 +889,32 @@ export function sourceFor(held, bytes, now, steps, wanted, other, seen = [], ano
   // as a position kept in 256ths is compared in whole pixels (#2170), and kept only where the steps give it back
   for (const want of CANDIDATES(now, other)) {
     if (!wanted(want)) continue;
-    let value = want >>> 0;
+    let values = [want >>> 0];
     for (const [kind, by] of [...steps].reverse()) {
-      if (kind === 1) value = (value - by) >>> 0;
-      else if (kind === 6) value = (0 - value) >>> 0;
-      else if (kind === 2) value = by >= 32 ? held : value >>> by;
-      else if (kind === 3 || kind === 4) value = by >= 32 ? held : (value << by) >>> 0;
-      else if (kind === 5) value = ((value & by) | (held & ~by)) >>> 0;
-      // bits set are there whatever the value held, so it keeps its own, and bits turned round are turned back (#2183)
-      else if (kind === 7) value = ((value & ~by) | (held & by)) >>> 0;
-      else if (kind === 8) value = (value ^ by) >>> 0;
+      // a product divided by what it was multiplied by: the quotient, rounded toward 0, and the numbers either side of
+      // it, as a product shifted down and compared loses what was below, and what the word held where that was 0, as
+      // every value gives 0 then (#2379), the quotients first and a few of them at most
+      if (kind === 9) {
+        values = [...new Set(values.flatMap(value => {
+          if (by === 0) return [held];
+          const quotient = Math.trunc((value | 0) / (by | 0));
+          return [quotient, quotient + 1, quotient - 1].map(each => each >>> 0);
+        }))].slice(0, QUOTIENTS);
+        continue;
+      }
+      values = values.map(value => {
+        if (kind === 1) value = (value - by) >>> 0;
+        else if (kind === 6) value = (0 - value) >>> 0;
+        else if (kind === 2) value = by >= 32 ? held : value >>> by;
+        else if (kind === 3 || kind === 4) value = by >= 32 ? held : (value << by) >>> 0;
+        else if (kind === 5) value = ((value & by) | (held & ~by)) >>> 0;
+        // bits set are there whatever the value held, so it keeps its own, and bits turned round are turned back (#2183)
+        else if (kind === 7) value = ((value & ~by) | (held & by)) >>> 0;
+        else if (kind === 8) value = (value ^ by) >>> 0;
+        return value;
+      });
     }
-    if (wanted(throughSteps(read(value), steps))) return value >>> 0;
+    for (const value of values) if (wanted(throughSteps(read(value), steps))) return value >>> 0;
   }
   return null;
 }
@@ -922,6 +938,8 @@ function sourceRead(read, held, bits, mask, steps, wanted, another) {
   return null;
 }
 const CANDIDATES = (now, other) => [other, other + 1, other - 1, other + 2, other - 2, other ^ 0x80000000, 0, 1, 0xFFFFFFFF, 0x7FFFFFFF, 0x80000000, now + 1, now - 1, ~now].map(value => value >>> 0);
+// how many values a word worked back through multiplications is tried at, as each gives three: four multiplications' worth
+const QUOTIENTS = 81;
 
 // The call a witness was, with a byte or a halfword a comparison read set to the value whose result, through the steps it
 // took, comes out nearest what it's compared with of all those that send the branch the way `wanted` says: a place on
