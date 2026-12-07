@@ -4028,10 +4028,37 @@ test('PR 3 web-matching 1280x760 catalog UI handles Systems -> Games drilldown, 
         assert(frame.width == 1280 && frame.height == 760 && frame.stride_pixels == 1280);
         assert(ui->in_system_view == 0 && ui->sys_sel == 0);
 
-        /* Right moves to NES card, Enter drills into NES games row */
+        /* The row stops at its first card and bumps there for 360 ms, as the site's does, and nothing is chosen anew */
         int gidx = -1;
+        dp_catalog_ui_tick(ui, cat, 16u);
+        assert(dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_LEFT, -1, -1, 0, &gidx) == DP_CATALOG_ACT_NONE);
+        assert(ui->sys_sel == 0 && ui->bump_ms == 1u && ui->bump_dir == -1 && ui->cam_x == 0.0f);
+        for (int i = 0; i < 22; i++) dp_catalog_ui_tick(ui, cat, 16u);
+        assert(ui->bump_ms > 0u);
+        dp_catalog_ui_tick(ui, cat, 16u);
+        assert(ui->bump_ms == 0u);
+
+        /* Right moves to NES card: the row glides there in 420 ms, fastest at first, the cursor takes hold for 380 */
         assert(dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_RIGHT, -1, -1, 0, &gidx) == DP_CATALOG_ACT_NONE);
         assert(ui->sys_sel == 1 && strcmp(cat->games[ui->selected].console_id, "nes") == 0);
+        dp_catalog_ui_tick(ui, cat, 16u);
+        assert(ui->cam_to > 0.0f && ui->cam_x > 0.0f && ui->cam_x < ui->cam_to && ui->grab_ms > 0u);
+        for (int i = 0; i < 12; i++) dp_catalog_ui_tick(ui, cat, 16u);
+        assert(ui->cam_x > ui->cam_to * 0.9f && ui->cam_x < ui->cam_to); /* half the time, nearly all the way */
+        for (int i = 0; i < 12; i++) dp_catalog_ui_tick(ui, cat, 16u);
+        assert(ui->cam_x < ui->cam_to && ui->grab_ms == 0u);
+        dp_catalog_ui_tick(ui, cat, 16u);
+        dp_catalog_ui_tick(ui, cat, 16u);
+        assert(ui->cam_x == ui->cam_to);
+
+        /* and at its last card it stops and bumps the other way; Calm keeps it still */
+        assert(dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_RIGHT, -1, -1, 0, &gidx) == DP_CATALOG_ACT_NONE);
+        assert(ui->sys_sel == 1 && ui->bump_ms == 1u && ui->bump_dir == 1);
+        ui->bump_ms = 0u;
+        ui->motion = DP_MOTION_CALM;
+        assert(dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_RIGHT, -1, -1, 0, &gidx) == DP_CATALOG_ACT_NONE);
+        assert(ui->sys_sel == 1 && ui->bump_ms == 0u);
+        ui->motion = DP_MOTION_FULL;
         assert(dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, &gidx) == DP_CATALOG_ACT_NONE);
         assert(ui->in_system_view == 1 && strcmp(ui->filter_console, "nes") == 0);
         assert(ui->pane == DP_CATALOG_VIEW_ROW);

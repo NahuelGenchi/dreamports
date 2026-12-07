@@ -119,6 +119,10 @@ export const SCREENS = [
   { name: 'systems-dark', theme: 'dark', dump: 'catalog', keys: '........' },
   { name: 'games-light', theme: 'light', dump: 'catalog', keys: 'A.......' },
   { name: 'inspect-light', theme: 'light', dump: 'catalog', keys: 'AA......' },
+  // a step along the row, 96 ms in: the row on its way, the cursor's corners pinched in, the nameplate between sizes
+  { name: 'games-moving-light', theme: 'light', dump: 'catalog', keys: `A${'.'.repeat(44)}R.....` },
+  // and the row's end, 96 ms into its bump
+  { name: 'games-bump-light', theme: 'light', dump: 'catalog', keys: `A${'.'.repeat(44)}L.....` },
   { name: 'settings-light', theme: 'light', dump: 'settings', keys: '........', words: ['--settings'] },
   { name: 'settings-dark', theme: 'dark', dump: 'settings', keys: '........', words: ['--settings'] },
   // the bottom of Settings, its launcher's own rows and Forget my choices with focus on it
