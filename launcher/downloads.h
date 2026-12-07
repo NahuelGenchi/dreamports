@@ -36,8 +36,12 @@ typedef struct dp_download_item {
   char target[32];
   uint32_t abi_version;
   char filename[128];
+  /* where the file and its signature are, at the source that served the list: an address, or a path in a folder */
   char url[512];
   char sig_url[512];
+  /* where the signed list itself says they are, tried when a web source does not have them */
+  char alt_url[512];
+  char alt_sig_url[512];
   uint64_t size_bytes;
   char sha256[65];
   dp_dl_state state;
@@ -46,8 +50,18 @@ typedef struct dp_download_item {
 typedef struct dp_download_list {
   dp_download_item items[DP_DOWNLOADS_MAX];
   uint32_t count;
-  char source_url[256];
+  /* the source that served the list: a web address or a folder */
+  char source_url[512];
+  /* a source passed over on the way, and why; empty when none was */
+  char warning[256];
 } dp_download_list;
+
+/* How many sources one search tries, and the built-in ones tried when the player has given none. */
+#define DP_DOWNLOADS_MAX_SOURCES 8
+#define DP_DOWNLOADS_DEFAULT_SOURCES \
+  "https://github.com/NahuelGenchi/dreamports/releases/latest/download\n" \
+  "https://codeberg.org/dreamports/dreamports/releases/latest/download\n" \
+  "https://dreamports.net/releases"
 
 /** Validates `game_id` (`^[a-z0-9][a-z0-9-]{0,63}$`). */
 int dp_downloads_valid_game_id(const char *s);
@@ -56,13 +70,19 @@ int dp_downloads_valid_game_id(const char *s);
 int dp_downloads_valid_filename(const char *s);
 
 /**
- * Fetches `modules-manifest.json` + `.sig` without any account/cookies/tokens,
- * verifies the Ed25519 signature BEFORE parsing JSON, validates every entry,
+ * Reads `modules-manifest.json` + `.sig` without any account/cookies/tokens from the first source that has
+ * a list signed by the release key, verifies the Ed25519 signature BEFORE parsing JSON, validates every entry,
  * and populates `out` with games matching `policy->target_triple` and `DP_MODULE_ABI_VERSION`.
- * Falls back across Dreamports mirrors when `releases_url_opt` is NULL or default.
+ *
+ * `sources_opt` is the player's sources, one to a line, in the order to try them: each a release base URL or
+ * a folder holding the same files (`dp_profile_normalize_source`). NULL, empty or the old default address
+ * tries `DP_DOWNLOADS_DEFAULT_SOURCES`. No source counts for more than another: a source that can't be
+ * reached, has no list, or has one that is not signed by the release key is passed over for the next, and the
+ * last kind is named in `out->warning`. Each game's `url` and `sig_url` are set to the source that served the
+ * list, with the addresses inside the list kept as `alt_url` and `alt_sig_url`.
  */
 int dp_downloads_fetch_manifest(
-  const char *releases_url_opt,
+  const char *sources_opt,
   const dp_verify_policy *policy,
   dp_download_list *out,
   char *err,
@@ -76,7 +96,9 @@ int dp_downloads_fetch_manifest(
 void dp_downloads_compare_installed(dp_download_list *list, const char *modules_dir);
 
 /**
- * Downloads `<item->url>` + `<item->sig_url>` into `<modules_dir>/.staging/`,
+ * Reads `<item->url>` + `<item->sig_url>`, from a folder or over the web, and from `alt_url` and
+ * `alt_sig_url` when `url` is a web address that does not have the file as the signed list describes it,
+ * into `<modules_dir>/.staging/`,
  * verifies exact byte length, SHA-256, and Ed25519 signature against `policy->pubkey`,
  * cleans `.staging/` on any mismatch, and atomically moves `.sig`, optional `.entry.md`,
  * and module binary into `<modules_dir>/`. Returns 1 on success.

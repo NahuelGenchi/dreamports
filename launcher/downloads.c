@@ -458,6 +458,76 @@ static int fetch_url_bytes(
   return ok;
 }
 
+/*
+ * A file of a source that is a folder, read as a web answer is: 200 with its bytes, or 404 when it is not
+ * there. A file over `max_bytes` is refused, as an answer that long is.
+ */
+static int read_local_file(const char *path, size_t max_bytes, dp_http_res *out, char *err, size_t err_size) {
+  memset(out, 0, sizeof *out);
+  FILE *f = fopen(path, "rb");
+  if (!f) {
+    out->status_code = 404;
+    return 1;
+  }
+  size_t cap = max_bytes > 0u ? max_bytes : DP_NET_MAX_RESPONSE_BYTES;
+  size_t have = 0u;
+  size_t room = 65536u < cap + 1u ? 65536u : cap + 1u;
+  char *buf = (char *)malloc(room + 1u);
+  if (!buf) {
+    fclose(f);
+    set_err(err, err_size, "Out of memory reading a release file.");
+    return 0;
+  }
+  for (;;) {
+    size_t got = fread(buf + have, 1u, room - have, f);
+    have += got;
+    if (have > cap) {
+      free(buf);
+      fclose(f);
+      set_err(err, err_size, "A release file in that folder is larger than a release file may be.");
+      return 0;
+    }
+    if (got == 0u) break;
+    if (have == room) {
+      size_t more = room * 2u < cap + 1u ? room * 2u : cap + 1u;
+      char *grown = (char *)realloc(buf, more + 1u);
+      if (!grown) {
+        free(buf);
+        fclose(f);
+        set_err(err, err_size, "Out of memory reading a release file.");
+        return 0;
+      }
+      buf = grown;
+      room = more;
+    }
+  }
+  int bad = ferror(f);
+  fclose(f);
+  if (bad) {
+    free(buf);
+    set_err(err, err_size, "Could not read a release file in that folder.");
+    return 0;
+  }
+  buf[have] = '\0';
+  out->status_code = 200;
+  out->body = buf;
+  out->body_len = have;
+  return 1;
+}
+
+/* A release file from wherever it is: over the web, or in a folder. */
+static int fetch_location(
+  const char *location,
+  const char *accept,
+  size_t max_bytes,
+  dp_http_res *out,
+  char *err,
+  size_t err_size
+) {
+  if (dp_profile_source_is_web(location)) return fetch_url_bytes(location, accept, max_bytes, out, err, err_size);
+  return read_local_file(location, max_bytes, out, err, err_size);
+}
+
 static int try_fetch_from_base(
   const char *base_url,
   const dp_verify_policy *pol,
@@ -481,7 +551,8 @@ static int try_fetch_from_base(
   memset(&man_res, 0, sizeof man_res);
   memset(&sig_res, 0, sizeof sig_res);
 
-  if (!fetch_url_bytes(man_url, "application/json", DP_NET_MAX_RESPONSE_BYTES, &man_res, err, err_size)) {
+  int web = dp_profile_source_is_web(base_url);
+  if (!fetch_location(man_url, "application/json", DP_NET_MAX_RESPONSE_BYTES, &man_res, err, err_size)) {
     free(man_url); free(sig_url);
     return 0;
   }
@@ -490,12 +561,13 @@ static int try_fetch_from_base(
     dp_http_res_free(&man_res);
     free(man_url); free(sig_url);
     if (err && err_size > 0u) {
-      snprintf(err, err_size, "Release server returned HTTP %d for manifest.", code);
+      if (web) snprintf(err, err_size, "Release server returned HTTP %d for manifest.", code);
+      else snprintf(err, err_size, "That folder has no modules-manifest.json in it.");
     }
     return 0;
   }
 
-  if (!fetch_url_bytes(sig_url, "text/plain", DP_VERIFY_MAX_SIG_FILE_BYTES, &sig_res, err, err_size)) {
+  if (!fetch_location(sig_url, "text/plain", DP_VERIFY_MAX_SIG_FILE_BYTES, &sig_res, err, err_size)) {
     dp_http_res_free(&man_res);
     free(man_url); free(sig_url);
     return 0;
@@ -507,7 +579,8 @@ static int try_fetch_from_base(
     if (out_sig_failed) *out_sig_failed = 1;
     dp_http_res_free(&man_res);
     dp_http_res_free(&sig_res);
-    set_err(err, err_size, "Release manifest signature file is missing from server.");
+    set_err(err, err_size, web ? "Release manifest signature file is missing from server."
+                               : "That folder has no modules-manifest.json.sig in it.");
     return 0;
   }
 
@@ -529,11 +602,27 @@ static int try_fetch_from_base(
     return 0;
   }
   snprintf(out->source_url, sizeof out->source_url, "%s", base_url);
+  /*
+   * Each game's file is read from the source that served the list, whose signature says what the file must
+   * be. The addresses inside the list are kept as a second place to look.
+   */
+  for (uint32_t i = 0u; i < out->count; i++) {
+    dp_download_item *it = &out->items[i];
+    snprintf(it->alt_url, sizeof it->alt_url, "%s", it->url);
+    snprintf(it->alt_sig_url, sizeof it->alt_sig_url, "%s", it->sig_url);
+    int n1 = snprintf(it->url, sizeof it->url, "%s/%s", base_url, it->filename);
+    int n2 = snprintf(it->sig_url, sizeof it->sig_url, "%s/%s.sig", base_url, it->filename);
+    if (n1 <= 0 || n2 <= 0 || (size_t)n1 >= sizeof it->url || (size_t)n2 >= sizeof it->sig_url) {
+      /* a source too long to name its files: keep to the list's own addresses */
+      snprintf(it->url, sizeof it->url, "%s", it->alt_url);
+      snprintf(it->sig_url, sizeof it->sig_url, "%s", it->alt_sig_url);
+    }
+  }
   return 1;
 }
 
 int dp_downloads_fetch_manifest(
-  const char *releases_url_opt,
+  const char *sources_opt,
   const dp_verify_policy *policy,
   dp_download_list *out,
   char *err,
@@ -543,30 +632,65 @@ int dp_downloads_fetch_manifest(
   memset(out, 0, sizeof *out);
   const dp_verify_policy *pol = policy ? policy : dp_verify_global_policy();
 
-  char norm_custom[256];
-  const char *cands[3];
+  /* The sources to try, in order: the player's, or the built-in ones when there are none. */
+  const char *spec = (sources_opt && sources_opt[0] && strcmp(sources_opt, DP_PROFILE_DEFAULT_RELEASES) != 0)
+    ? sources_opt : DP_DOWNLOADS_DEFAULT_SOURCES;
+  char (*cands)[DP_PROFILE_SOURCE_MAX] = calloc((size_t)DP_DOWNLOADS_MAX_SOURCES, sizeof *cands);
+  if (!cands) {
+    set_err(err, err_size, "Out of memory listing the sources.");
+    return 0;
+  }
   int n_cands = 0;
-
-  if (releases_url_opt && releases_url_opt[0] &&
-      strcmp(releases_url_opt, DP_PROFILE_DEFAULT_RELEASES) != 0) {
-    if (!dp_profile_normalize_releases_url(releases_url_opt, norm_custom, sizeof norm_custom)) {
-      set_err(err, err_size, "Releases URL must use https:// (or http://127.0.0.1 / localhost).");
-      return 0;
+  for (const char *p = spec; *p && n_cands < DP_DOWNLOADS_MAX_SOURCES;) {
+    const char *nl = strchr(p, '\n');
+    size_t len = nl ? (size_t)(nl - p) : strlen(p);
+    char raw[DP_PROFILE_SOURCE_MAX];
+    if (len > 0u && len < sizeof raw) {
+      memcpy(raw, p, len);
+      raw[len] = '\0';
+      if (!dp_profile_normalize_source(raw, cands[n_cands], sizeof cands[n_cands])) {
+        free(cands);
+        set_err(err, err_size,
+                "A source must be https://... (or http://127.0.0.1 / localhost) or a folder's full path.");
+        return 0;
+      }
+      n_cands++;
     }
-    cands[n_cands++] = norm_custom;
-  } else {
-    cands[n_cands++] = DP_PROFILE_DEFAULT_RELEASES;
-    cands[n_cands++] = "https://github.com/NahuelGenchi/dreamports/releases/latest/download";
-    cands[n_cands++] = "https://codeberg.org/dreamports/dreamports/releases/latest/download";
+    p = nl ? nl + 1 : p + len;
+  }
+  if (n_cands == 0) {
+    free(cands);
+    set_err(err, err_size, "There is no source to look for games in.");
+    return 0;
   }
 
-  for (int i = 0; i < n_cands; i++) {
+  /*
+   * No source counts for more than another. One whose list is not signed by the release key is passed over
+   * and named, never trusted and never quietly hidden: if none has a good list, that is what is reported.
+   */
+  char sig_err[256];
+  char warning[sizeof out->warning];
+  sig_err[0] = '\0';
+  warning[0] = '\0';
+  int found = 0;
+  for (int i = 0; i < n_cands && !found; i++) {
     int sig_fail = 0;
     out->count = 0u;
-    if (try_fetch_from_base(cands[i], pol, out, &sig_fail, err, err_size)) return 1;
-    /* Never mask a tampered/invalid manifest signature by falling back cleanly without error. */
-    if (sig_fail) return 0;
+    if (try_fetch_from_base(cands[i], pol, out, &sig_fail, err, err_size)) {
+      found = 1;
+    } else if (sig_fail && !warning[0]) {
+      snprintf(sig_err, sizeof sig_err, "%s", (err && err[0]) ? err : "Its list is not signed by the release key.");
+      snprintf(warning, sizeof warning, "Passed over %.150s: its list of games is not signed by the release key.",
+               cands[i]);
+    }
   }
+  free(cands);
+  if (found) {
+    snprintf(out->warning, sizeof out->warning, "%s", warning);
+    return 1;
+  }
+  out->count = 0u;
+  if (sig_err[0]) set_err(err, err_size, sig_err);
   return 0;
 }
 
@@ -627,6 +751,42 @@ static int write_exact_file(const char *path, const void *data, size_t len) {
   return ok;
 }
 
+/* A game's file from one place, kept only when its size and SHA-256 are the signed list's. */
+static int fetch_module_checked(
+  const dp_download_item *item,
+  const char *location,
+  dp_http_res *res,
+  char *err,
+  size_t err_size
+) {
+  if (!fetch_location(location, "application/octet-stream", DP_VERIFY_MAX_MODULE_BYTES, res, err, err_size)) {
+    return 0;
+  }
+  if (res->status_code != 200) {
+    if (err && err_size > 0u) {
+      if (dp_profile_source_is_web(location)) {
+        snprintf(err, err_size, "Server returned HTTP %d downloading %s.", res->status_code, item->filename);
+      } else {
+        snprintf(err, err_size, "That folder has no %s in it.", item->filename);
+      }
+    }
+    return 0;
+  }
+  if ((uint64_t)res->body_len != item->size_bytes) {
+    set_err(err, err_size, "Downloaded module byte size did not match signed manifest.");
+    return 0;
+  }
+  uint8_t digest[32];
+  char hex[65];
+  dp_net_sha256(res->body, res->body_len, digest);
+  dp_ed25519_bytes_to_hex(digest, sizeof digest, hex);
+  if (strcmp(hex, item->sha256) != 0) {
+    set_err(err, err_size, "Downloaded module SHA-256 did not match signed manifest.");
+    return 0;
+  }
+  return 1;
+}
+
 int dp_downloads_install_game(
   const dp_download_item *item,
   const char *modules_dir,
@@ -684,36 +844,30 @@ int dp_downloads_install_game(
   memset(&sig_res, 0, sizeof sig_res);
   int ok = 0;
 
-  if (!fetch_url_bytes(item->url, "application/octet-stream", DP_VERIFY_MAX_MODULE_BYTES, &bin_res, err, err_size)) {
-    goto cleanup;
+  /*
+   * The file from the source that served the list, and from the address inside the list when that source is
+   * a web address that does not have it as the list describes it. A folder is never left for the web.
+   */
+  const char *sig_from = item->sig_url;
+  int got = fetch_module_checked(item, item->url, &bin_res, err, err_size);
+  if (!got && item->alt_url[0] && dp_profile_source_is_web(item->url) && strcmp(item->alt_url, item->url) != 0) {
+    dp_http_res_free(&bin_res);
+    memset(&bin_res, 0, sizeof bin_res);
+    got = fetch_module_checked(item, item->alt_url, &bin_res, err, err_size);
+    if (got && item->alt_sig_url[0]) sig_from = item->alt_sig_url;
   }
-  if (bin_res.status_code != 200) {
-    if (err && err_size > 0u) {
-      snprintf(err, err_size, "Server returned HTTP %d downloading %s.", bin_res.status_code, item->filename);
-    }
-    goto cleanup;
-  }
-  if ((uint64_t)bin_res.body_len != item->size_bytes) {
-    set_err(err, err_size, "Downloaded module byte size did not match signed manifest.");
-    goto cleanup;
-  }
-  {
-    uint8_t digest[32];
-    char hex[65];
-    dp_net_sha256(bin_res.body, bin_res.body_len, digest);
-    dp_ed25519_bytes_to_hex(digest, sizeof digest, hex);
-    if (strcmp(hex, item->sha256) != 0) {
-      set_err(err, err_size, "Downloaded module SHA-256 did not match signed manifest.");
-      goto cleanup;
-    }
-  }
+  if (!got) goto cleanup;
 
-  if (!fetch_url_bytes(item->sig_url, "text/plain", DP_VERIFY_MAX_SIG_FILE_BYTES, &sig_res, err, err_size)) {
+  if (!fetch_location(sig_from, "text/plain", DP_VERIFY_MAX_SIG_FILE_BYTES, &sig_res, err, err_size)) {
     goto cleanup;
   }
   if (sig_res.status_code != 200) {
     if (err && err_size > 0u) {
-      snprintf(err, err_size, "Server returned HTTP %d downloading %s.sig.", sig_res.status_code, item->filename);
+      if (dp_profile_source_is_web(sig_from)) {
+        snprintf(err, err_size, "Server returned HTTP %d downloading %s.sig.", sig_res.status_code, item->filename);
+      } else {
+        snprintf(err, err_size, "That folder has no %s.sig in it.", item->filename);
+      }
     }
     goto cleanup;
   }
