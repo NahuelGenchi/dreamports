@@ -234,6 +234,19 @@ void dp_ui_draw_status(
  */
 void dp_ui_draw_outline(uint32_t *fb, int fb_w, int fb_h, int x, int y, int w, int h, int offset, int thick, uint32_t rgba);
 
+/** Which of the site's pixel icons (src/lib/icons.ts, baked in pixel_icons.h) is called `name`, or -1. */
+int dp_ui_px_icon_find(const char *name);
+
+/** Draws the site's pixel icon `index` at `size` (24 or 48) by `size`, a square of its 24 by 24 grid each size/24. */
+void dp_ui_draw_px_icon(uint32_t *fb, int fb_w, int fb_h, int x, int y, int size, int index, uint32_t rgba);
+
+/** The trophy every Dreamport's achievements show (kit/gba/achievements/pixels.js), 12 by 10 squares. */
+#define DP_UI_TROPHY_W 12
+#define DP_UI_TROPHY_H 10
+
+/** Draws that trophy with squares `scale` pixels wide, gray until `earned` and gold from then on, as the site does. */
+void dp_ui_draw_trophy(uint32_t *fb, int fb_w, int fb_h, int x, int y, int scale, int earned);
+
 #ifdef __cplusplus
 }
 #endif

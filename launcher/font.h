@@ -27,7 +27,12 @@ typedef enum dp_font_style {
   /* Settings' names and title */
   DP_FONT_15 = 11,
   DP_FONT_24 = 12,
-  DP_FONT_STYLE_COUNT = 13
+  /* a game's page: its name, its name on a phone, its boxes' headings, and what an extra needs */
+  DP_FONT_30 = 13,
+  DP_FONT_22 = 14,
+  DP_FONT_16 = 15,
+  DP_FONT_12_5 = 16,
+  DP_FONT_STYLE_COUNT = 17
 } dp_font_style;
 
 int dp_font_line_height(dp_font_style style);
@@ -38,6 +43,8 @@ int dp_font_line_height(dp_font_style style);
  */
 int dp_font_line_top(dp_font_style style, int line);
 int dp_font_measure(dp_font_style style, const char *utf8);
+/* How far below the `y` a line of `style` is drawn at its letters stand on: add it to that `y` for the baseline. */
+int dp_font_baseline(dp_font_style style);
 int dp_font_measure_n(dp_font_style style, const char *utf8, size_t max_bytes);
 
 /* The width of one letter of `style` in pixels, which the site's rules call 1ch. */

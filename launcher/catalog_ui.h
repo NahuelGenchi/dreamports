@@ -28,8 +28,9 @@ extern "C" {
 #define DP_CATALOG_THUMB_MAX_W 528
 #define DP_CATALOG_THUMB_MAX_H 330
 #define DP_CATALOG_GLOW_SLOTS 2
-#define DP_CATALOG_GLOW_MAX_W 640
-#define DP_CATALOG_GLOW_MAX_H 440
+/* as big as the light round a game's picture on its page, 1.64 by 1.96 of a picture up to 540 wide */
+#define DP_CATALOG_GLOW_MAX_W 900
+#define DP_CATALOG_GLOW_MAX_H 700
 
 typedef struct dp_catalog_thumb_slot {
   const uint32_t *src_pixels;
@@ -75,8 +76,10 @@ typedef struct dp_catalog_ui {
   int selected;
   int list_scroll;
   int pane;
-  int detail_item;
-  int extra_scroll;
+  int detail_item;  /* on a game's page: which of what a key or a controller's button can land on has focus */
+  int extra_sel;    /* on a game's page: the extra whose words show under the squares */
+  int ins_scroll;   /* on a game's page: how far its words (a phone's whole page) have moved up, in pixels */
+  int keyed;        /* a key or a controller's button has been pressed, so focus shows (the site's .keyed) */
   int filter_idx;
   char filter_console[24];
   int search_active;
