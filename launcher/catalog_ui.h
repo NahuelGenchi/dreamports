@@ -126,6 +126,22 @@ typedef struct dp_catalog_ui {
   int hover_y;
   uint32_t wake_ms;
   uint32_t note_ms;
+  /* how the main screen moves, each told by the clock as the site's are (src/scripts/launcher.ts) */
+  float cam_from, cam_to, cam_last; /* the row's glide from one place to the next, 420 ms */
+  uint32_t cam_ms;
+  int move_key, move_row;           /* what was chosen and in which row when last looked at */
+  uint32_t grab_ms;                 /* the cursor's corners pinching in, 380 ms; 0 when at rest */
+  uint32_t glow_ms;                 /* how long the chosen card has had its light: 80 ms dark, then 450 ms fading in */
+  int glow_old;                     /* the card whose light is fading out, or -1 */
+  uint32_t glow_old_ms;
+  int glow_old_from;                /* that light's strength when it was left, of 256 */
+  uint32_t bump_ms;                 /* the row bumping at its end, 360 ms; 0 when at rest */
+  int bump_dir;
+  uint32_t tab_ms;                  /* the tabs' ring gliding to the next tab, 400 ms */
+  float tab_dir;
+  uint32_t np_key;                  /* the nameplate's words, to tell when they change */
+  uint32_t np_ms;                   /* the nameplate gliding to its new size, 300 ms; 0 when at rest */
+  int np_from_w, np_from_h, np_shown_w, np_shown_h;
   dp_ui_bg_cache bg_cache;
   dp_labels_bg *labels_bg;
 } dp_catalog_ui;

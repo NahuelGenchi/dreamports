@@ -496,6 +496,64 @@ static void compute_layout(
   }
 }
 
+/* ---------- How things move: the site's lengths and curves, told by the clock ---------- */
+
+#define MOVE_ROW_MS 420u      /* .slot's transform, on --glide */
+#define MOVE_GRAB_MS 380u     /* grab() */
+#define MOVE_GLOW_WAIT_MS 80u /* .slot.is-sel .glow's delay */
+#define MOVE_GLOW_MS 450u     /* .glow's opacity */
+#define MOVE_BUMP_MS 360u     /* bump() */
+#define MOVE_TAB_MS 400u      /* the tabs' ring */
+#define MOVE_PLATE_MS 300u    /* updatePlate()'s glide */
+#define MOVE_PLATE_TEXT_MS 240u
+
+/* cubic-bezier(x1, y1, x2, y2) at `t` of the way through, as CSS has it */
+static double ease_bezier(double x1, double y1, double x2, double y2, double t) {
+  if (t <= 0.0) return 0.0;
+  if (t >= 1.0) return 1.0;
+  double lo = 0.0, hi = 1.0, s = t;
+  for (int i = 0; i < 24; i++) {
+    double x = 3.0 * (1.0 - s) * (1.0 - s) * s * x1 + 3.0 * (1.0 - s) * s * s * x2 + s * s * s;
+    if (x < t) lo = s; else hi = s;
+    s = (lo + hi) / 2.0;
+  }
+  return 3.0 * (1.0 - s) * (1.0 - s) * s * y1 + 3.0 * (1.0 - s) * s * s * y2 + s * s * s;
+}
+
+static double ease_glide(double t) { return ease_bezier(0.22, 1.0, 0.36, 1.0, t); } /* --glide */
+static double ease_css(double t) { return ease_bezier(0.25, 0.1, 0.25, 1.0, t); }   /* ease */
+static double ease_out(double t) { return ease_bezier(0.0, 0.0, 0.58, 1.0, t); }    /* ease-out */
+
+/* how strong the chosen card's light is, of 256: dark for 80 ms, then fading in over 450 */
+static int glow_level(const dp_catalog_ui *ui) {
+  if (ui->motion == DP_MOTION_CALM) return 256;
+  if (ui->glow_ms <= MOVE_GLOW_WAIT_MS) return 0;
+  return (int)(ease_css((double)(ui->glow_ms - MOVE_GLOW_WAIT_MS) / (double)MOVE_GLOW_MS) * 256.0 + 0.5);
+}
+
+/* how strong the light of the card just left still is, of 256 */
+static int glow_old_level(const dp_catalog_ui *ui) {
+  if (ui->glow_old < 0 || ui->motion == DP_MOTION_CALM) return 0;
+  double left = 1.0 - ease_css((double)ui->glow_old_ms / (double)MOVE_GLOW_MS);
+  return (int)((double)ui->glow_old_from * left + 0.5);
+}
+
+/* how far the row stands from its place while it bumps at an end: out and back, 0.07 of a card */
+static int bump_shift(const dp_catalog_ui *ui, const catalog_layout *lay) {
+  if (ui->bump_ms == 0u) return 0;
+  double p = ease_bezier(0.3, 0.7, 0.3, 1.0, (double)(ui->bump_ms - 1u) / (double)MOVE_BUMP_MS);
+  double there = p < 0.5 ? p * 2.0 : 2.0 - p * 2.0;
+  return js_round(-(double)ui->bump_dir * (double)lay->card_w * 0.07 * there);
+}
+
+/* the end of the row: it bumps, and nothing else moves (bump()) */
+static void bump_row(dp_catalog_ui *ui, int dir) {
+  ui->last_sound = DP_UI_SND_BACK;
+  if (ui->motion == DP_MOTION_CALM) return;
+  ui->bump_ms = 1u;
+  ui->bump_dir = dir;
+}
+
 /*
  * Where slot `i` of a row is and how big, with the row's place at `cam_x`: place() and slotX() of the
  * site's launcher. The chosen one is whole and raised; a neighbour shrinks to SLOT_K as it leaves the middle.
@@ -595,9 +653,11 @@ static void draw_glow_halo(
   int rx,
   int ry,
   uint32_t glow_col,
-  int max_alpha
+  int max_alpha,
+  int level /* how far its light has faded in, of 256 */
 ) {
-  if (rx <= 0 || ry <= 0 || max_alpha <= 0) return;
+  if (rx <= 0 || ry <= 0 || max_alpha <= 0 || level <= 0) return;
+  if (level > 256) level = 256;
   if (rx * 2 + 1 > DP_CATALOG_GLOW_MAX_W) rx = (DP_CATALOG_GLOW_MAX_W - 1) / 2;
   if (ry * 2 + 1 > DP_CATALOG_GLOW_MAX_H) ry = (DP_CATALOG_GLOW_MAX_H - 1) / 2;
   int gw = rx * 2 + 1;
@@ -643,7 +703,7 @@ static void draw_glow_halo(
     const uint8_t *arow = slot->alpha + (size_t)(y - (cy - ry)) * (size_t)gw;
     uint32_t *row = fb + (size_t)y * (size_t)w;
     for (int x = x0; x <= x1; x++) {
-      uint8_t a = arow[x - (cx - rx)];
+      uint8_t a = (uint8_t)(((int)arow[x - (cx - rx)] * level) >> 8);
       if (a > 0u) row[x] = blend_over(row[x], glow_col, a);
     }
   }
@@ -774,18 +834,19 @@ static void draw_game_tile(
   const dp_catalog_game *g,
   const slot_box *box,
   int is_focused,
-  int opacity
+  int opacity,
+  int light /* its light's strength, of 256 */
 ) {
   int cx = box->x;
   int cy = box->y;
-  if (is_focused) {
+  if (light > 0) {
     uint32_t accent = g->has_glow ? g->glow_rgba : pal->sky;
     int max_a = (int)(pal->glow_o * 255.0f + 0.5f);
     /* .glow: 32% past the card each side and 48% above and below, so half of that box is 0.82 and 0.98 of it */
     draw_glow_halo(ui, fb, lay->w, lay->h,
                    cx + box->w / 2, cy + box->h / 2,
                    js_round(box->w * 0.82), js_round(box->h * 0.98),
-                   accent, max_a);
+                   accent, max_a, light);
   }
 
   /* a neighbour is seen through, as the site's is: what is behind it shows */
@@ -858,10 +919,18 @@ static void draw_corner_cursor(
   const catalog_layout *lay,
   const dp_theme_palette *pal,
   dp_motion_pref motion,
-  uint64_t anim_ms
+  uint64_t anim_ms,
+  uint32_t grab_ms
 ) {
   int gap = lay->cg;
   if (motion == DP_MOTION_FULL && ((anim_ms / 1000u) & 1u)) gap += 2;
+  if (motion == DP_MOTION_FULL && grab_ms > 0u) {
+    /* its corners pinch in by 0.035 of a card and spring back out past their place (grab()) */
+    int k = js_round((double)lay->card_w * 0.035);
+    if (k < 4) k = 4;
+    double back = ease_bezier(0.25, 1.6, 0.5, 1.0, (double)(grab_ms - 1u) / (double)MOVE_GRAB_MS);
+    gap -= js_round((double)k * (1.0 - back));
+  }
   int cx0 = lay->center_x - gap;
   int cy0 = (lay->row_y - lay->rise - lay->card_h / 2) - gap;
   int cw = lay->card_w + gap * 2;
@@ -1827,7 +1896,7 @@ static void ins_draw_show(dp_catalog_ui *ui, const dp_catalog_game *g, const ins
   uint32_t accent = g->has_glow ? g->glow_rgba : pal->sky;
   int max_a = (int)(pal->glow_o * 255.0f + 0.5f);
   draw_glow_halo(ui, cb, W, CH, js_round(L->tile_x + L->tile_s / 2.0), js_round(L->tile_y + L->tile_h / 2.0 + oy),
-                 js_round(L->tile_s * 0.82), js_round(L->tile_h * 0.98), accent, max_a);
+                 js_round(L->tile_s * 0.82), js_round(L->tile_h * 0.98), accent, max_a, 256);
 
   ins_box_px(L->tile_x, L->tile_y + oy, L->tile_s, L->tile_h, &x0, &y0, &w0, &h0);
   dp_ui_draw_notched_box(cb, W, CH, x0, y0, w0, h0, pal->paper, pal->line, 2);
@@ -1969,6 +2038,8 @@ static void render_inspect_view(
 void dp_catalog_ui_init(dp_catalog_ui *ui, const dp_catalog *cat) {
   if (!ui) return;
   memset(ui, 0, sizeof *ui);
+  ui->glow_old = -1;
+  ui->glow_ms = MOVE_GLOW_WAIT_MS + MOVE_GLOW_MS; /* the first card's light is already on */
   ui->prev_mouse_x = -1;
   ui->prev_mouse_y = -1;
   ui->hover_x = -1;
@@ -2073,14 +2144,18 @@ void dp_catalog_ui_tick(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t dt_ms
     if (ui->motion == DP_MOTION_CALM) {
       ui->tab_anim_offset = 0.0f;
     } else {
-      float decay = 1.0f - (float)(dt_ms > 0u ? dt_ms : 16u) * 0.015f;
-      if (decay < 0.0f) decay = 0.0f;
-      ui->tab_anim_offset *= decay;
-      if (ui->tab_anim_offset > -0.01f && ui->tab_anim_offset < 0.01f) ui->tab_anim_offset = 0.0f;
+      /* the ring glides to the next tab in 400 ms on the site's curve */
+      ui->tab_ms += dt_ms;
+      ui->tab_anim_offset = ui->tab_ms >= MOVE_TAB_MS
+        ? 0.0f : ui->tab_dir * (float)(1.0 - ease_glide((double)ui->tab_ms / (double)MOVE_TAB_MS));
     }
   }
 
-  if (ui->drag_active && ui->drag_moved) return;
+  if (ui->grab_ms > 0u && (ui->grab_ms += dt_ms) > MOVE_GRAB_MS) ui->grab_ms = 0u;
+  if (ui->bump_ms > 0u && (ui->bump_ms += dt_ms) > MOVE_BUMP_MS) ui->bump_ms = 0u;
+  if (ui->np_ms > 0u && (ui->np_ms += dt_ms) > MOVE_PLATE_MS) ui->np_ms = 0u;
+  if (ui->glow_ms < MOVE_GLOW_WAIT_MS + MOVE_GLOW_MS) ui->glow_ms += dt_ms;
+  if (ui->glow_old >= 0 && (ui->glow_old_ms += dt_ms) >= MOVE_GLOW_MS) ui->glow_old = -1;
 
   catalog_layout lay;
   compute_layout(ui, cat, &lay);
@@ -2096,20 +2171,53 @@ void dp_catalog_ui_tick(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t dt_ms
     vpos = find_visible_pos(vis, vis_count, ui->selected);
     if (vpos < 0) vpos = 0;
   }
-  float target = (float)vpos * (float)lay.card_step;
-  if (ui->motion == DP_MOTION_CALM) {
-    ui->cam_x = target;
-  } else {
-    float diff = target - ui->cam_x;
-    if (diff > -0.5f && diff < 0.5f) {
-      ui->cam_x = target;
+
+  /* another card chosen in the same row: the cursor takes hold of it, its light fades in and the last one's out;
+     another row, or the first look, starts with everything at rest but the light */
+  int row = (at_sys ? 1 : 0) | (ui->tab_idx << 1) | (ui->search_active ? 4 : 0) | (ui->in_system_view ? 8 : 0);
+  if (ui->move_key != vpos + 1 || ui->move_row != row + 1) {
+    int first = (ui->move_key == 0);
+    int same_row = (ui->move_row == row + 1);
+    if (same_row && ui->motion != DP_MOTION_CALM) {
+      ui->glow_old_from = glow_level(ui);
+      ui->glow_old = ui->glow_old_from > 0 ? ui->move_key - 1 : -1;
+      ui->glow_old_ms = 0u;
+      ui->grab_ms = 1u;
     } else {
-      float k = (float)(dt_ms > 0u ? dt_ms : 16u) * (0.35f / 16.0f);
-      if (k < 0.05f) k = 0.05f;
-      if (k > 0.85f) k = 0.85f;
-      ui->cam_x += diff * k;
+      ui->glow_old = -1;
     }
+    ui->glow_ms = first ? MOVE_GLOW_WAIT_MS + MOVE_GLOW_MS : 0u;
+    ui->move_key = vpos + 1;
+    ui->move_row = row + 1;
   }
+
+  if (ui->drag_active && ui->drag_moved) {
+    ui->cam_last = ui->cam_x;
+    ui->cam_from = ui->cam_to = ui->cam_x;
+    return;
+  }
+
+  /* the row glides to the chosen card in 420 ms on the site's curve, from wherever it is; a place set from
+     outside, as entering a system sets it, is where it rests */
+  float target = (float)vpos * (float)lay.card_step;
+  if (ui->cam_x != ui->cam_last) {
+    ui->cam_from = ui->cam_to = ui->cam_x;
+    ui->cam_ms = MOVE_ROW_MS;
+  }
+  if (ui->motion == DP_MOTION_CALM) {
+    ui->cam_x = ui->cam_from = ui->cam_to = target;
+  } else {
+    if (target != ui->cam_to) {
+      ui->cam_from = ui->cam_x;
+      ui->cam_to = target;
+      ui->cam_ms = 0u;
+    }
+    if (ui->cam_ms < MOVE_ROW_MS) ui->cam_ms += dt_ms;
+    ui->cam_x = ui->cam_ms >= MOVE_ROW_MS
+      ? ui->cam_to
+      : ui->cam_from + (ui->cam_to - ui->cam_from) * (float)ease_glide((double)ui->cam_ms / (double)MOVE_ROW_MS);
+  }
+  ui->cam_last = ui->cam_x;
 }
 
 void dp_catalog_ui_set_note(dp_catalog_ui *ui, const char *note, int is_error) {
@@ -2186,6 +2294,7 @@ void dp_catalog_ui_render(dp_catalog_ui *ui, const dp_catalog *cat, dp_frame *ou
         if ((pass == 0 && is_foc) || (pass == 1 && !is_foc)) continue;
         slot_box box;
         slot_place(&lay, si, ui->cam_x, &box);
+        box.x += bump_shift(ui, &lay);
         if (box.x + box.w < -32 || box.x > W + 32) continue;
         int op = is_foc ? 255 : edge_opacity(box.x + box.w / 2, W, 140);
         if (op <= 0) continue;
@@ -2195,7 +2304,7 @@ void dp_catalog_ui_render(dp_catalog_ui *ui, const dp_catalog *cat, dp_frame *ou
           ui->card_rect_y = box.y;
           ui->card_rect_w = box.w;
           ui->card_rect_h = box.h;
-          draw_corner_cursor(fb, W, H, &lay, pal, ui->motion, ui->anim_ms);
+          draw_corner_cursor(fb, W, H, &lay, pal, ui->motion, ui->anim_ms, ui->grab_ms);
         }
       }
     }
@@ -2245,16 +2354,18 @@ void dp_catalog_ui_render(dp_catalog_ui *ui, const dp_catalog *cat, dp_frame *ou
         const dp_catalog_game *g = &cat->games[vis[vi]];
         slot_box box;
         slot_place(&lay, vi, ui->cam_x, &box);
+        box.x += bump_shift(ui, &lay);
         if (box.x + box.w < -32 || box.x > W + 32) continue;
         int op = is_foc ? 255 : edge_opacity(box.x + box.w / 2, W, 140);
         if (op <= 0) continue;
-        draw_game_tile(ui, fb, &lay, pal, g, &box, is_foc, op);
+        int light = is_foc ? glow_level(ui) : (vi == ui->glow_old ? glow_old_level(ui) : 0);
+        draw_game_tile(ui, fb, &lay, pal, g, &box, is_foc, op, light);
         if (is_foc) {
           ui->card_rect_x = box.x;
           ui->card_rect_y = box.y;
           ui->card_rect_w = box.w;
           ui->card_rect_h = box.h;
-          draw_corner_cursor(fb, W, H, &lay, pal, ui->motion, ui->anim_ms);
+          draw_corner_cursor(fb, W, H, &lay, pal, ui->motion, ui->anim_ms, ui->grab_ms);
         }
       }
     }
@@ -2266,28 +2377,64 @@ void dp_catalog_ui_render(dp_catalog_ui *ui, const dp_catalog *cat, dp_frame *ou
     format_nameplate_text(ui, cat, systems, sys_count, at_sys, vis, vis_count,
                           l1, sizeof l1, l2, sizeof l2, l3, sizeof l3);
     int hov = point_in_box(ui->hover_x, ui->hover_y, lay.np_x, lay.np_y, lay.np_w, lay.np_h);
-    dp_ui_draw_notched_box(fb, W, H, lay.np_x + 2, lay.np_y + 2, lay.np_w - 4, lay.np_h - 4,
+    /* new words: the box glides from the size it had to the new one in 300 ms, and the words fade in
+       over 240, rising 6 (updatePlate()) */
+    uint32_t key = 2166136261u;
+    for (const char *s = l1; *s; s++) key = (key ^ (uint8_t)*s) * 16777619u;
+    key = (key ^ 0x1fu) * 16777619u;
+    for (const char *s = l2; *s; s++) key = (key ^ (uint8_t)*s) * 16777619u;
+    key = (key ^ 0x1fu) * 16777619u;
+    for (const char *s = l3; *s; s++) key = (key ^ (uint8_t)*s) * 16777619u;
+    if (key == 0u) key = 1u;
+    if (key != ui->np_key) {
+      if (ui->np_key != 0u && ui->motion != DP_MOTION_CALM) {
+        ui->np_from_w = ui->np_shown_w;
+        ui->np_from_h = ui->np_shown_h;
+        ui->np_ms = 1u;
+      } else {
+        ui->np_ms = 0u;
+      }
+      ui->np_key = key;
+    }
+    int pw = lay.np_w, ph = lay.np_h, rise = 0, ta = 255;
+    if (ui->np_ms > 0u && ui->motion != DP_MOTION_CALM) {
+      double g = ease_glide((double)(ui->np_ms - 1u) / (double)MOVE_PLATE_MS);
+      double t = ease_out((double)(ui->np_ms - 1u) / (double)MOVE_PLATE_TEXT_MS);
+      pw = ui->np_from_w + js_round((double)(lay.np_w - ui->np_from_w) * g);
+      ph = ui->np_from_h + js_round((double)(lay.np_h - ui->np_from_h) * g);
+      rise = js_round(6.0 * (1.0 - t));
+      ta = (int)(255.0 * t + 0.5);
+    }
+    ui->np_shown_w = pw;
+    ui->np_shown_h = ph;
+    int px = lay.np_x + (lay.np_w - pw) / 2;
+    dp_ui_draw_notched_box(fb, W, H, px + 2, lay.np_y + 2, pw - 4, ph - 4,
                            hov ? pal->hover : pal->paper, pal->line, 2);
-    if (lay.np_key_w > 0) {
-      dp_ui_draw_keycap(fb, W, H, lay.np_x + 2 + 8, lay.np_y + (lay.np_h - 22) / 2, "Enter", pal, 0);
+    if (lay.np_key_w > 0 && pw >= lay.np_key_w + 24) {
+      dp_ui_draw_keycap(fb, W, H, px + 2 + 8, lay.np_y + (ph - 22) / 2, "Enter", pal, 0);
     }
     /* each line's letters stand in the middle of its line's height */
-    int tx = lay.np_text_x;
-    int ty = lay.np_text_y;
-    int max_np_tw = lay.np_text_w;
+    int tx = lay.np_text_x - lay.np_x + px;
+    int ty = lay.np_text_y + (ph - lay.np_h) / 2 + rise;
+    int max_np_tw = lay.np_text_w - (lay.np_w - pw);
+    if (max_np_tw > lay.np_text_w) max_np_tw = lay.np_text_w;
+    if (max_np_tw < 0) max_np_tw = 0;
+    uint32_t np_ink = rgba_with_alpha(pal->ink, (uint8_t)ta);
+    uint32_t np_dim = rgba_with_alpha(pal->dim, (uint8_t)ta);
+    uint32_t np_blue = rgba_with_alpha(pal->blue, (uint8_t)ta);
     if (l1[0]) {
       dp_font_draw_clipped(fb, W, H, tx, ty + dp_font_line_top(DP_FONT_14, NP_NAME_LINE), max_np_tw,
-                           DP_FONT_14, lay.np_key_w > 0 ? pal->ink : pal->dim, l1);
+                           DP_FONT_14, lay.np_key_w > 0 ? np_ink : np_dim, l1);
       ty += NP_NAME_LINE + 1;
     }
     if (l2[0]) {
       dp_font_draw_clipped(fb, W, H, tx, ty + dp_font_line_top(DP_FONT_11_5, NP_DETAIL_LINE), max_np_tw,
-                           DP_FONT_11_5, pal->dim, l2);
+                           DP_FONT_11_5, np_dim, l2);
       ty += NP_DETAIL_LINE + 1;
     }
     if (l3[0]) {
       dp_font_draw_clipped(fb, W, H, tx, ty + dp_font_line_top(DP_FONT_11_5, NP_DETAIL_LINE), max_np_tw,
-                           DP_FONT_11_5, pal->blue, l3);
+                           DP_FONT_11_5, np_blue, l3);
     }
   }
 
@@ -2347,6 +2494,8 @@ static void switch_carousel_tab(dp_catalog_ui *ui, const dp_catalog *cat, int ne
   int old = ui->tab_idx;
   ui->tab_idx = next_tab ? 1 : 0;
   ui->tab_anim_offset = (next_tab > old) ? 1.0f : -1.0f;
+  ui->tab_dir = ui->tab_anim_offset;
+  ui->tab_ms = 0u;
   ui->filter_idx = ui->tab_idx;
   ui->in_system_view = 0;
   ui->filter_console[0] = '\0';
@@ -2543,12 +2692,11 @@ int dp_catalog_ui_step_input(
   if (ui->search_active) {
     if (vis_count > 0) {
       int vpos = find_visible_pos(vis, vis_count, ui->selected);
-      if (ui_keys & (DP_UI_LEFT | DP_UI_UP)) {
-        vpos = (vpos + vis_count - 1) % vis_count;
-        ui->selected = vis[vpos];
-        ui->last_sound = DP_UI_SND_MOVE;
-      } else if (ui_keys & (DP_UI_RIGHT | DP_UI_DOWN)) {
-        vpos = (vpos + 1) % vis_count;
+      int dir = (ui_keys & (DP_UI_LEFT | DP_UI_UP)) ? -1 : ((ui_keys & (DP_UI_RIGHT | DP_UI_DOWN)) ? 1 : 0);
+      if (dir && (vpos + dir < 0 || vpos + dir >= vis_count)) {
+        bump_row(ui, dir);
+      } else if (dir) {
+        vpos += dir;
         ui->selected = vis[vpos];
         ui->last_sound = DP_UI_SND_MOVE;
       }
@@ -2680,14 +2828,14 @@ int dp_catalog_ui_step_input(
       ui->last_sound = DP_UI_SND_BACK;
       return DP_CATALOG_ACT_QUIT;
     }
-    if (ui_keys & (DP_UI_LEFT | DP_UI_UP)) {
-      ui->sys_sel = (ui->sys_sel + sys_count - 1) % sys_count;
-      ui->selected = systems[ui->sys_sel].first_game_idx;
-      ui->last_sound = DP_UI_SND_MOVE;
-      return DP_CATALOG_ACT_NONE;
-    }
-    if (ui_keys & (DP_UI_RIGHT | DP_UI_DOWN)) {
-      ui->sys_sel = (ui->sys_sel + 1) % sys_count;
+    if (ui_keys & (DP_UI_LEFT | DP_UI_UP | DP_UI_RIGHT | DP_UI_DOWN)) {
+      /* the row stops at its ends, and bumps there, as the site's does */
+      int dir = (ui_keys & (DP_UI_LEFT | DP_UI_UP)) ? -1 : 1;
+      if (ui->sys_sel + dir < 0 || ui->sys_sel + dir >= sys_count) {
+        bump_row(ui, dir);
+        return DP_CATALOG_ACT_NONE;
+      }
+      ui->sys_sel += dir;
       ui->selected = systems[ui->sys_sel].first_game_idx;
       ui->last_sound = DP_UI_SND_MOVE;
       return DP_CATALOG_ACT_NONE;
@@ -2803,19 +2951,14 @@ int dp_catalog_ui_step_input(
       ui->last_sound = DP_UI_SND_BACK;
       return DP_CATALOG_ACT_QUIT;
     }
-    if (ui_keys & (DP_UI_LEFT | DP_UI_UP)) {
-      vpos = (vpos + vis_count - 1) % vis_count;
-      ui->selected = vis[vpos];
-      ui->detail_item = 0;
-      ui->extra_sel = 0;
-      ui->ins_scroll = 0;
-      ui->wake_ms = 1u;
-      dp_catalog_ui_set_note(ui, "", 0);
-      ui->last_sound = DP_UI_SND_MOVE;
-      return DP_CATALOG_ACT_NONE;
-    }
-    if (ui_keys & (DP_UI_RIGHT | DP_UI_DOWN)) {
-      vpos = (vpos + 1) % vis_count;
+    if (ui_keys & (DP_UI_LEFT | DP_UI_UP | DP_UI_RIGHT | DP_UI_DOWN)) {
+      /* the row stops at its ends, and bumps there, as the site's does */
+      int dir = (ui_keys & (DP_UI_LEFT | DP_UI_UP)) ? -1 : 1;
+      if (vpos + dir < 0 || vpos + dir >= vis_count) {
+        bump_row(ui, dir);
+        return DP_CATALOG_ACT_NONE;
+      }
+      vpos += dir;
       ui->selected = vis[vpos];
       ui->detail_item = 0;
       ui->extra_sel = 0;
@@ -2910,7 +3053,11 @@ int dp_catalog_ui_scroll_wheel(dp_catalog_ui *ui, const dp_catalog *cat, int whe
   if (at_sys) {
     if (sys_count <= 1) return 0;
     int delta = wheel_y < 0 ? 1 : -1;
-    ui->sys_sel = (ui->sys_sel + delta + sys_count) % sys_count;
+    if (ui->sys_sel + delta < 0 || ui->sys_sel + delta >= sys_count) {
+      bump_row(ui, delta);
+      return 1;
+    }
+    ui->sys_sel += delta;
     ui->selected = systems[ui->sys_sel].first_game_idx;
     ui->last_sound = DP_UI_SND_MOVE;
     return 1;
@@ -2936,7 +3083,11 @@ int dp_catalog_ui_scroll_wheel(dp_catalog_ui *ui, const dp_catalog *cat, int whe
 
   if (vis_count <= 1) return 0;
   int vpos = find_visible_pos(vis, vis_count, ui->selected);
-  int next = (vpos + (wheel_y < 0 ? 1 : -1) + vis_count) % vis_count;
+  int next = vpos + (wheel_y < 0 ? 1 : -1);
+  if (next < 0 || next >= vis_count) {
+    bump_row(ui, next < 0 ? -1 : 1);
+    return 1;
+  }
   ui->selected = vis[next];
   ui->detail_item = 0;
   ui->extra_sel = 0;
