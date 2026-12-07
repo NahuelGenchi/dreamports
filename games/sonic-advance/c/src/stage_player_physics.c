@@ -106,6 +106,63 @@ void PlayerTrySpindash(struct StagePlayer *p) {
   }
 }
 
+// how much a roll slows each frame, in 256ths of a pixel a frame, and how fast the somersault sends the player
+#define ROLL_SLOWING 8
+#define SOMERSAULT_SPEED 0x300
+// the player faces left
+#define MOVESTATE_FACING_LEFT 0x1
+// what the player does: standing, and the somersault
+#define CHARSTATE_IDLE 0
+#define CHARSTATE_SOMERSAULT 46
+// the somersault's sound
+#define SE_SOMERSAULT 121
+
+/** PlayerSpecialMove1, 0x08047538: a frame of Sonic's roll along the ground: it slows by 8 a frame to a stop, when he
+ *  stands again, and attack pressed turns it into a somersault the way he faces, with its sound. Then the walls. */
+void PlayerSpecialMove1(struct StagePlayer *p) {
+  s32 speed = p->speedGroundX;
+
+  if (speed > 0) {
+    if (speed - ROLL_SLOWING < 0) {
+      speed = 0;
+    } else {
+      speed -= ROLL_SLOWING;
+    }
+    p->speedGroundX = speed;
+  } else if (speed < 0) {
+    if (speed + ROLL_SLOWING > 0) {
+      speed = 0;
+    } else {
+      speed += ROLL_SLOWING;
+    }
+    p->speedGroundX = speed;
+  }
+
+  PlayerSetSpeedFromGround(p);
+
+  if (p->speedGroundX == 0) {
+    p->unk40 = CHARSTATE_IDLE;
+    p->unk3E = 0;
+  }
+
+  // the buttons pressed this frame
+  if (p->unk3A & gUnknown_030060E0[1]) {
+    if (p->moveState & MOVESTATE_FACING_LEFT) {
+      p->speedGroundX = -SOMERSAULT_SPEED;
+    } else {
+      p->speedGroundX = SOMERSAULT_SPEED;
+    }
+
+    p->unk3E++;
+    p->unk3F = 0;
+    p->unk40 = CHARSTATE_SOMERSAULT;
+
+    m4aSongNumStart(SE_SOMERSAULT);
+  }
+
+  PlayerGroundCollisionWall(p);
+}
+
 /** PlayerSpecialMoveDispatch, 0x08047634: steps the player's ground attack state machine. */
 s32 PlayerSpecialMoveDispatch(struct StagePlayer *p) {
   switch ((s8)p->unk3E) {
@@ -248,6 +305,60 @@ void PlayerWallCollision(struct StagePlayer *p) {
 
   p->unk3E = 0;
   p->unk3F = 0;
+}
+
+/** PlayerGroundCollisionWall, 0x08043D0C: a player moving along the ground in a special move casts the wall sensor the
+ *  way it moves, and against a wall is put back out of it: on a floor or a ceiling its speed down stops, a ceiling
+ *  putting it in the air, and on a wall to either side its speed across and along the ground stop, its spin with
+ *  them, and it stands up again. */
+void PlayerGroundCollisionWall(struct StagePlayer *p) {
+  u8 turn;
+  u32 sum;
+  u8 angle;
+  s32 dist;
+
+  if (p->speedGroundX == 0) {
+    return;
+  }
+
+  turn = 64;
+  if (p->speedGroundX >= 0) {
+    turn = 192;
+  }
+
+  // the turn added to the ground's angle the way the original adds them
+  sum = p->unk14 + turn;
+  angle = sum;
+
+  dist = PlayerCastWallSensor(angle, p) << 8;
+
+  if (dist <= 0) {
+    switch (((angle + 32) & 0xC0) >> 6) {
+      case 0:
+        p->y += dist;
+        p->speedAirY = 0;
+        break;
+      case 1:
+        p->x -= dist;
+        p->speedAirX = 0;
+        p->moveState &= ~4;
+        STAND_UP(p);
+        p->speedGroundX = 0;
+        break;
+      case 2:
+        p->y -= dist;
+        p->speedAirY = 0;
+        p->moveState |= 2;
+        break;
+      case 3:
+        p->x += dist;
+        p->speedAirX = 0;
+        p->moveState &= ~4;
+        STAND_UP(p);
+        p->speedGroundX = 0;
+        break;
+    }
+  }
 }
 
 /** PlayerRollDecel, 0x08043DA8: a rolling player, when its controls aren't locked, brakes by 24 a frame holding against
