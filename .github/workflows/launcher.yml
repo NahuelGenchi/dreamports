@@ -173,9 +173,11 @@ jobs:
           path: .dreamports/packages/
           retention-days: 7
 
+  # not on a pull request, which runs Linux only (#2375): a Mac shows what it breaks on main, right after the merge
   mac:
     name: Mac (Launcher)
     needs: stack
+    if: github.event_name != 'pull_request'
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
@@ -248,9 +250,11 @@ jobs:
           path: .dreamports/packages/
           retention-days: 7
 
+  # not on a pull request, as the Mac's job is not (#2375)
   windows:
     name: Windows (Launcher)
     needs: stack
+    if: github.event_name != 'pull_request'
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -395,6 +399,7 @@ jobs:
           path: .dreamports/packages/handhelds/
           retention-days: 7
 
+  # skipped on a pull request, where the Mac's and Windows' jobs are (#2375)
   same:
     name: The same launcher output on every computer
     needs: [stack, linux, mac, windows]
