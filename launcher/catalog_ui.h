@@ -134,6 +134,17 @@ typedef struct dp_catalog_ui {
   int hover_y;
   uint32_t wake_ms;
   uint32_t note_ms;
+  /* a game's page opening and closing (openView() and closeView()): its picture flies from its card and back, its
+     parts come in one after another and sink away, and the menu fades under them */
+  int page_phase;                /* 0 at rest, 1 opening, 2 closing */
+  int page_was;                  /* whether the page was open when last looked at */
+  uint32_t page_ms;              /* since it began to open or close */
+  uint32_t page_open_ms;         /* closing: how far its opening had come, so it leaves from there */
+  float menu_level;              /* how much of the menu shows, 0 to 1 */
+  int menu_ready;                /* the menu's level has been set once */
+  int page_game, page_item, page_extra, page_scroll; /* the page as it last stood, to draw while it goes */
+  uint32_t *page_a, *page_s;     /* two pictures the size of the window, to put the layers together */
+  int page_cap_px;
   /* how the main screen moves, each told by the clock as the site's are (src/scripts/launcher.ts) */
   float cam_from, cam_to, cam_last; /* the row's glide from one place to the next, 420 ms */
   uint32_t cam_ms;

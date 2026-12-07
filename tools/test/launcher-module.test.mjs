@@ -4110,6 +4110,78 @@ test('PR 3 web-matching 1280x760 catalog UI handles Systems -> Games drilldown, 
         printf("1280x760 render %.3f ms/frame\\n", ms_per_frame);
         assert(ms_per_frame < 10.0);
 
+        /* a game's page opens and closes as the site's does: its picture flies in 560 ms and back in 380, its parts
+           come in 60 ms apart over 480 each and leave in 160 from wherever they are, and the menu fades under them */
+        if (!ui->in_system_view) {
+          assert(dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, &gidx) == DP_CATALOG_ACT_NONE);
+        }
+        for (int i = 0; i < 60; i++) dp_catalog_ui_tick(ui, cat, 16u);
+        assert(ui->pane == DP_CATALOG_VIEW_ROW && ui->page_phase == 0 && ui->menu_level == 1.0f);
+        int page_game = ui->selected;
+        assert(dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, &gidx) == DP_CATALOG_ACT_NONE);
+        assert(ui->pane == DP_CATALOG_VIEW_INSPECT);
+        dp_catalog_ui_tick(ui, cat, 16u);
+        assert(ui->page_phase == 1 && ui->page_ms == 0u && ui->page_game == page_game);
+        assert(ui->menu_level < 0.94f && ui->menu_level > 0.93f);
+        dp_catalog_ui_render(ui, cat, &frame);
+        assert(ui->pane == DP_CATALOG_VIEW_INSPECT && ui->selected == page_game);
+        for (int i = 0; i < 41; i++) {
+          dp_catalog_ui_tick(ui, cat, 16u);
+          dp_catalog_ui_render(ui, cat, &frame);
+        }
+        assert(ui->page_phase == 1 && ui->page_ms == 656u && ui->menu_level == 0.0f);
+        dp_catalog_ui_tick(ui, cat, 16u);
+        assert(ui->page_phase == 0);
+        dp_catalog_ui_render(ui, cat, &frame);
+        /* closed from rest: every part leaves from its place, and the row is within reach at once */
+        assert(dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_BACK, -1, -1, 0, &gidx) == DP_CATALOG_ACT_NONE);
+        assert(ui->pane == DP_CATALOG_VIEW_ROW && ui->selected == page_game);
+        dp_catalog_ui_tick(ui, cat, 16u);
+        assert(ui->page_phase == 2 && ui->page_ms == 0u && ui->page_open_ms == 660u);
+        for (int i = 0; i < 23; i++) {
+          dp_catalog_ui_render(ui, cat, &frame);
+          assert(ui->pane == DP_CATALOG_VIEW_ROW && ui->selected == page_game);
+          dp_catalog_ui_tick(ui, cat, 16u);
+        }
+        assert(ui->page_phase == 2 && ui->page_ms == 368u && ui->menu_level == 1.0f);
+        dp_catalog_ui_tick(ui, cat, 16u);
+        assert(ui->page_phase == 0);
+        /* closed while still coming in: it leaves from where it had got to (#1209) */
+        assert(dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, &gidx) == DP_CATALOG_ACT_NONE);
+        for (int i = 0; i < 5; i++) dp_catalog_ui_tick(ui, cat, 16u);
+        assert(ui->page_phase == 1 && ui->page_ms == 64u);
+        assert(dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_BACK, -1, -1, 0, &gidx) == DP_CATALOG_ACT_NONE);
+        dp_catalog_ui_tick(ui, cat, 16u);
+        assert(ui->page_phase == 2 && ui->page_ms == 0u && ui->page_open_ms == 64u);
+        dp_catalog_ui_render(ui, cat, &frame);
+        for (int i = 0; i < 40; i++) dp_catalog_ui_tick(ui, cat, 16u);
+        assert(ui->page_phase == 0 && ui->menu_level == 1.0f);
+        /* Calm: the page only fades, in 160 ms and out in 120, and the row is back 60 ms after it starts to go */
+        ui->motion = DP_MOTION_CALM;
+        assert(dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, &gidx) == DP_CATALOG_ACT_NONE);
+        dp_catalog_ui_tick(ui, cat, 16u);
+        assert(ui->page_phase == 1 && ui->menu_level == 0.0f);
+        for (int i = 0; i < 9; i++) {
+          dp_catalog_ui_render(ui, cat, &frame);
+          dp_catalog_ui_tick(ui, cat, 16u);
+        }
+        assert(ui->page_phase == 1 && ui->page_ms == 144u);
+        dp_catalog_ui_tick(ui, cat, 16u);
+        assert(ui->page_phase == 0);
+        assert(dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_BACK, -1, -1, 0, &gidx) == DP_CATALOG_ACT_NONE);
+        dp_catalog_ui_tick(ui, cat, 16u);
+        assert(ui->page_phase == 2 && ui->menu_level == 0.0f);
+        for (int i = 0; i < 3; i++) dp_catalog_ui_tick(ui, cat, 16u);
+        dp_catalog_ui_render(ui, cat, &frame);
+        assert(ui->page_ms == 48u && ui->menu_level == 0.0f);
+        dp_catalog_ui_tick(ui, cat, 16u);
+        assert(ui->page_phase == 2 && ui->menu_level == 1.0f);
+        for (int i = 0; i < 3; i++) dp_catalog_ui_tick(ui, cat, 16u);
+        assert(ui->page_phase == 2 && ui->page_ms == 112u);
+        dp_catalog_ui_tick(ui, cat, 16u);
+        assert(ui->page_phase == 0);
+        ui->motion = DP_MOTION_FULL;
+
         dp_catalog_ui_free(ui);
         dp_catalog_free(cat);
         free(ui);

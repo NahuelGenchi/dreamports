@@ -509,6 +509,23 @@ static void compute_layout(
 #define MOVE_SWAP_OUT_MS 170u /* .row.out-l */
 #define MOVE_SWAP_IN_MS 450u  /* .row's translate */
 #define MOVE_SWAP_FADE_MS 300u /* .row's opacity */
+/* a game's page (openView(), closeView(), viewIn(), viewOut(), heroBack(), startShow()) */
+#define PAGE_HERO_IN_MS 560u   /* the picture's flight from its card, cubic-bezier(.2,.9,.3,1) */
+#define PAGE_HERO_OUT_MS 380u  /* and back, cubic-bezier(.3,0,.2,1) */
+#define PAGE_PART_MS 480u      /* each part's way in, cubic-bezier(.2,.9,.25,1) */
+#define PAGE_PART_WAIT_MS 60u  /* before the first part, and between one and the next */
+#define PAGE_PART_OUT_MS 160u  /* each part's way out, cubic-bezier(.4,0,1,1) */
+#define PAGE_MENU_MS 250u      /* the menu's fade under the page */
+#define PAGE_CALM_IN_MS 160u   /* Calm: the whole page fades in */
+#define PAGE_CALM_OUT_MS 120u  /* and out */
+#define PAGE_CALM_ROW_MS 60u   /* Calm: the row is back this long after the page starts to go */
+#define PAGE_OPEN_ALL_MS (PAGE_PART_WAIT_MS * 3u + PAGE_PART_MS)
+/* a page's parts: its picture, the box to tick with Play, its words, and Back */
+#define PAGE_HERO 1
+#define PAGE_GATE 2
+#define PAGE_WORDS 4
+#define PAGE_BACK 8
+#define PAGE_ALL 15
 
 /* cubic-bezier(x1, y1, x2, y2) at `t` of the way through, as CSS has it */
 static double ease_bezier(double x1, double y1, double x2, double y2, double t) {
@@ -527,6 +544,44 @@ static double ease_glide(double t) { return ease_bezier(0.22, 1.0, 0.36, 1.0, t)
 static double ease_css(double t) { return ease_bezier(0.25, 0.1, 0.25, 1.0, t); }   /* ease */
 static double ease_out(double t) { return ease_bezier(0.0, 0.0, 0.58, 1.0, t); }    /* ease-out */
 static double ease_in(double t) { return ease_bezier(0.42, 0.0, 1.0, 1.0, t); }     /* ease-in */
+
+/* how far a game's picture is from its card (0) to its place on the page (1) */
+static double page_hero_in(uint32_t ms) {
+  return ms >= PAGE_HERO_IN_MS ? 1.0 : ease_bezier(0.2, 0.9, 0.3, 1.0, (double)ms / (double)PAGE_HERO_IN_MS);
+}
+static double page_hero_level(const dp_catalog_ui *ui) {
+  if (ui->page_phase == 1) return page_hero_in(ui->page_ms);
+  if (ui->page_phase != 2) return 1.0;
+  if (ui->page_ms >= PAGE_HERO_OUT_MS) return 0.0;
+  return page_hero_in(ui->page_open_ms) * (1.0 - ease_bezier(0.3, 0.0, 0.2, 1.0, (double)ui->page_ms / (double)PAGE_HERO_OUT_MS));
+}
+/* how far part `i` (0 the words, 1 the box and Play, 2 Back) has come in, `ms` into the opening */
+static double page_part_in(int i, uint32_t ms) {
+  uint32_t wait = PAGE_PART_WAIT_MS * (uint32_t)(i + 1);
+  if (ms < wait) return -1.0; /* not yet begun: it does not show */
+  if (ms - wait >= PAGE_PART_MS) return 1.0;
+  return ease_bezier(0.2, 0.9, 0.25, 1.0, (double)(ms - wait) / (double)PAGE_PART_MS);
+}
+/* where part `i` is right now: how strong it shows, of 255, and how far from its place it stands */
+static void page_part_place(const dp_catalog_ui *ui, int W, int H, int i, int *opacity, int *dx, int *dy) {
+  double m = (double)(W < H ? W : H);
+  double d = floor(fmin(fmax(m * 0.04, 12.0), 32.0) + 0.5);
+  double d2 = floor(fmin(fmax(m * 0.02, 6.0), 16.0) + 0.5);
+  double e = page_part_in(i, ui->page_phase == 1 ? ui->page_ms : (ui->page_phase == 2 ? ui->page_open_ms : PAGE_OPEN_ALL_MS));
+  double o = e < 0.0 ? 0.0 : e;
+  double k = e < 0.0 ? 1.0 : 1.0 - e;
+  double x = i == 0 ? d * 2.0 * k : 0.0;
+  double y = i == 0 ? 0.0 : d * k;
+  if (ui->page_phase == 2) {
+    double out = ui->page_ms >= PAGE_PART_OUT_MS ? 1.0 : ease_bezier(0.4, 0.0, 1.0, 1.0, (double)ui->page_ms / (double)PAGE_PART_OUT_MS);
+    o *= 1.0 - out;
+    x *= 1.0 - out;
+    y = y * (1.0 - out) + d2 * out;
+  }
+  *opacity = (int)(o * 255.0 + 0.5);
+  *dx = js_round(x);
+  *dy = js_round(y);
+}
 
 /* how strong the chosen card's light is, of 256: dark for 80 ms, then fading in over 450 */
 static int glow_level(const dp_catalog_ui *ui) {
@@ -1928,13 +1983,14 @@ static void ins_draw_words(dp_catalog_ui *ui, const dp_catalog_game *g, const in
 /* the picture's side: its light, the picture, the box to tick, Play and the note under them */
 static void ins_draw_show(dp_catalog_ui *ui, const dp_catalog_game *g, const ins_layout *L,
                           const dp_theme_palette *pal, uint32_t *fb, int W, int clip_y0, int clip_y1,
-                          const ins_stop *focus) {
+                          const ins_stop *focus, int parts) {
   uint32_t *cb = fb + (size_t)clip_y0 * (size_t)W;
   int CH = clip_y1 - clip_y0;
   if (CH <= 0) return;
   double oy = (L->scroll_all ? -(double)L->scroll : 0.0) - (double)clip_y0;
   int x0, y0, w0, h0;
 
+  if (parts & PAGE_HERO) {
   /* its light: from 32% past each side and 48% over and under, fading from the middle (.glow) */
   uint32_t accent = g->has_glow ? g->glow_rgba : pal->sky;
   int max_a = (int)(pal->glow_o * 255.0f + 0.5f);
@@ -1960,6 +2016,8 @@ static void ins_draw_show(dp_catalog_ui *ui, const dp_catalog_game *g, const ins
   } else {
     draw_emblem_screen(cb, W, CH, sx, sy, sw, sh, 255);
   }
+  }
+  if (!(parts & PAGE_GATE)) return;
 
   /* the box to tick: ticked once the player's own copy is found, as only then can Play start */
   int ready = g->copies_ready;
@@ -2020,7 +2078,10 @@ static void render_inspect_view(
   const dp_catalog *cat,
   const catalog_layout *lay,
   const dp_theme_palette *pal,
-  uint32_t *fb
+  uint32_t *fb,
+  int parts,             /* which of its parts to draw */
+  const slot_box *from,  /* its card in the row, when its picture is on its way from or to it */
+  double flown           /* and how far along that way it is, 0 at the card and 1 in its place */
 ) {
   const dp_catalog_game *g = &cat->games[ui->selected];
   ins_layout L;
@@ -2036,13 +2097,32 @@ static void render_inspect_view(
   int view_y0 = js_round(L.view_y);
   int view_y1 = js_round(L.view_y + L.view_h);
 
+  /* the picture in flight keeps its shape and is as wide as its card when it leaves it, its middle going
+     from the card's to its own (startShow()'s translate and scale) */
+  ins_layout F = L;
+  if (from && L.tile_s > 0.0) {
+    double sc = L.scroll_all ? (double)L.scroll : 0.0;
+    double k0 = (double)from->w / L.tile_s;
+    double k = k0 + (1.0 - k0) * flown;
+    double fcx = (double)from->x + (double)from->w / 2.0, fcy = (double)from->y + (double)from->h / 2.0 + sc;
+    double pcx = L.tile_x + L.tile_s / 2.0, pcy = L.tile_y + L.tile_h / 2.0;
+    F.tile_s = L.tile_s * k;
+    F.tile_h = L.tile_h * k;
+    F.bz = L.bz * k;
+    F.tile_x = fcx + (pcx - fcx) * flown - F.tile_s / 2.0;
+    F.tile_y = fcy + (pcy - fcy) * flown - F.tile_h / 2.0;
+  }
+
   if (L.scroll_all) {
-    ins_draw_show(ui, g, &L, pal, fb, W, view_y0, view_y1, focus);
-    ins_draw_words(ui, g, &L, pal, fb, W, view_y0, view_y1, focus);
+    if (parts & PAGE_HERO) ins_draw_show(ui, g, &F, pal, fb, W, from ? 0 : view_y0, from ? lay->h : view_y1, focus, PAGE_HERO);
+    if (parts & PAGE_GATE) ins_draw_show(ui, g, &L, pal, fb, W, view_y0, view_y1, focus, PAGE_GATE);
+    if (parts & PAGE_WORDS) ins_draw_words(ui, g, &L, pal, fb, W, view_y0, view_y1, focus);
     return;
   }
 
-  ins_draw_show(ui, g, &L, pal, fb, W, 0, lay->h, focus);
+  if (parts & PAGE_HERO) ins_draw_show(ui, g, &F, pal, fb, W, 0, lay->h, focus, PAGE_HERO);
+  if (parts & PAGE_GATE) ins_draw_show(ui, g, &L, pal, fb, W, 0, lay->h, focus, PAGE_GATE);
+  if (!(parts & PAGE_WORDS)) return;
 
   /* the words scroll in their own box, faded in at its top and out at its bottom (.ins-text's mask) */
   int tx0 = js_round(L.text_x), tx1 = js_round(L.text_x + L.text_w);
@@ -2107,6 +2187,10 @@ void dp_catalog_ui_free(dp_catalog_ui *ui) {
   free(ui->dyn_pixels);
   ui->dyn_pixels = NULL;
   ui->dyn_cap_px = 0;
+  free(ui->page_a);
+  free(ui->page_s);
+  ui->page_a = ui->page_s = NULL;
+  ui->page_cap_px = 0;
   dp_ui_bg_cache_free(&ui->bg_cache);
   dp_labels_bg_destroy(ui->labels_bg);
   ui->labels_bg = NULL;
@@ -2191,6 +2275,43 @@ void dp_catalog_ui_tick(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t dt_ms
       ui->tab_ms += dt_ms;
       ui->tab_anim_offset = ui->tab_ms >= MOVE_TAB_MS
         ? 0.0f : ui->tab_dir * (float)(1.0 - ease_glide((double)ui->tab_ms / (double)MOVE_TAB_MS));
+    }
+  }
+
+  /* a game's page opened or closed since the last look: its parts start on their way in, or out from wherever
+     they are, and the menu fades under them */
+  {
+    int open = (ui->pane == DP_CATALOG_VIEW_INSPECT);
+    int calm = (ui->motion == DP_MOTION_CALM);
+    if (open != ui->page_was) {
+      if (!open) ui->page_open_ms = ui->page_phase == 1 ? ui->page_ms : PAGE_OPEN_ALL_MS;
+      ui->page_phase = open ? 1 : 2;
+      ui->page_ms = 0u;
+      ui->page_was = open;
+    } else if (ui->page_phase != 0) {
+      ui->page_ms += dt_ms;
+    }
+    if (open) {
+      ui->page_game = ui->selected;
+      ui->page_item = ui->detail_item;
+      ui->page_extra = ui->extra_sel;
+      ui->page_scroll = ui->ins_scroll;
+    }
+    float want = open ? 0.0f : 1.0f;
+    if (calm) {
+      if (ui->page_phase == 2 && ui->page_ms < PAGE_CALM_ROW_MS) want = 0.0f;
+      ui->menu_level = want;
+    } else if (!ui->menu_ready) {
+      ui->menu_level = want;
+    } else {
+      float step = (float)dt_ms / (float)PAGE_MENU_MS;
+      if (ui->menu_level < want) ui->menu_level = ui->menu_level + step > want ? want : ui->menu_level + step;
+      else if (ui->menu_level > want) ui->menu_level = ui->menu_level - step < want ? want : ui->menu_level - step;
+    }
+    ui->menu_ready = 1;
+    if (ui->page_phase == 1 && ui->page_ms >= (calm ? PAGE_CALM_IN_MS : PAGE_OPEN_ALL_MS)) ui->page_phase = 0;
+    if (ui->page_phase == 2 && ui->page_ms >= (calm ? PAGE_CALM_OUT_MS : PAGE_HERO_OUT_MS) && ui->menu_level >= 1.0f) {
+      ui->page_phase = 0;
     }
   }
 
@@ -2320,14 +2441,21 @@ void dp_catalog_ui_handle_text(
   clamp_state(ui, cat);
 }
 
-void dp_catalog_ui_render(dp_catalog_ui *ui, const dp_catalog *cat, dp_frame *out_frame) {
-  if (!ui) return;
-  clamp_state(ui, cat);
+/* Back on a game's page */
+static void render_page_back(const dp_catalog_ui *ui, const catalog_layout *lay, const dp_theme_palette *pal, uint32_t *fb) {
+  if (lay->w > 640 && lay->h <= 500) {
+    /* a phone held sideways keeps Back at the foot of a rail of its own */
+    catalog_layout rail = *lay;
+    rail.corner_y = lay->h - 10 - lay->corner_h;
+    render_corners(ui, &rail, pal, fb);
+  } else {
+    render_corners(ui, lay, pal, fb);
+  }
+}
 
-  uint32_t *fb = NULL;
-  int W = 0, H = 0;
-  canvas_dims(ui, &fb, &W, &H);
-
+/* The whole screen as `ui` has it, into `fb`: the menu, or a game's page with the parts asked for. `hide_game` is
+   a game whose card and light are left out of the row, as its picture is on its way to or from its page. */
+static void render_scene(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t *fb, int W, int H, int parts, int hide_game) {
   catalog_layout lay;
   compute_layout(ui, cat, &lay);
   const dp_theme_palette *pal = dp_theme_palette_for(ui->theme_mode);
@@ -2367,7 +2495,7 @@ void dp_catalog_ui_render(dp_catalog_ui *ui, const dp_catalog *cat, dp_frame *ou
   int vis_count = collect_visible_games(ui, cat, vis, 256);
 
   if (ui->pane == DP_CATALOG_VIEW_INSPECT && vis_count > 0) {
-    render_inspect_view(ui, cat, &lay, pal, fb);
+    render_inspect_view(ui, cat, &lay, pal, fb, parts, NULL, 1.0);
   } else if (at_sys) {
     if (ui->motion == DP_MOTION_CALM && !(ui->drag_active && ui->drag_moved)) {
       ui->cam_x = (float)ui->sys_sel * (float)lay.card_step;
@@ -2443,7 +2571,7 @@ void dp_catalog_ui_render(dp_catalog_ui *ui, const dp_catalog *cat, dp_frame *ou
         int op = (is_foc ? 255 : edge_opacity(box.x + box.w / 2, W, 140)) * row_opacity / 255;
         if (op <= 0) continue;
         int light = (is_foc ? glow_level(ui) : (vi == ui->glow_old ? glow_old_level(ui) : 0)) * row_opacity / 255;
-        draw_game_tile(ui, fb, &lay, pal, g, &box, is_foc, op, light);
+        if (vis[vi] != hide_game) draw_game_tile(ui, fb, &lay, pal, g, &box, is_foc, op, light);
         if (is_foc) {
           ui->card_rect_x = box.x;
           ui->card_rect_y = box.y;
@@ -2544,13 +2672,173 @@ void dp_catalog_ui_render(dp_catalog_ui *ui, const dp_catalog *cat, dp_frame *ou
                          pw - 20, DP_FONT_SM, fg, note_str);
   }
 
-  if (ins_open && lay.w > 640 && lay.h <= 500) {
-    /* a phone held sideways keeps Back at the foot of a rail of its own */
-    catalog_layout rail = lay;
-    rail.corner_y = lay.h - 10 - lay.corner_h;
-    render_corners(ui, &rail, pal, fb);
+  if (ins_open) {
+    if (parts & PAGE_BACK) render_page_back(ui, &lay, pal, fb);
   } else {
     render_corners(ui, &lay, pal, fb);
+  }
+}
+
+/* a game's page as it last stood, put in `ui` to draw it while it comes or goes, and what `ui` had */
+typedef struct page_state {
+  int pane;
+  int selected, detail_item, extra_sel, ins_scroll;
+} page_state;
+
+static void page_state_put(dp_catalog_ui *ui, page_state *was) {
+  was->pane = ui->pane;
+  was->selected = ui->selected;
+  was->detail_item = ui->detail_item;
+  was->extra_sel = ui->extra_sel;
+  was->ins_scroll = ui->ins_scroll;
+  ui->pane = DP_CATALOG_VIEW_INSPECT;
+  ui->selected = ui->page_game;
+  ui->detail_item = ui->page_item;
+  ui->extra_sel = ui->page_extra;
+  ui->ins_scroll = ui->page_scroll;
+}
+
+static void page_state_back(dp_catalog_ui *ui, const page_state *was) {
+  ui->pane = was->pane;
+  ui->selected = was->selected;
+  ui->detail_item = was->detail_item;
+  ui->extra_sel = was->extra_sel;
+  ui->ins_scroll = was->ins_scroll;
+}
+
+/* Some of the page's parts over what `fb` shows, `dx` and `dy` from their place and `opacity` strong, of 255.
+   They are drawn on a copy of what is under where they will stand, so their edges are right, and laid back. */
+static void page_layer(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t *fb, int W, int H, int parts,
+                       int dx, int dy, int opacity, const slot_box *from, double flown) {
+  if (opacity <= 0 || !parts) return;
+  uint32_t *S = ui->page_s;
+  for (int y = 0; y < H; y++) {
+    int sy = y + dy < 0 ? 0 : (y + dy >= H ? H - 1 : y + dy);
+    const uint32_t *src = fb + (size_t)sy * (size_t)W;
+    uint32_t *dst = S + (size_t)y * (size_t)W;
+    for (int x = 0; x < W; x++) {
+      int sx = x + dx < 0 ? 0 : (x + dx >= W ? W - 1 : x + dx);
+      dst[x] = src[sx];
+    }
+  }
+  page_state was;
+  page_state_put(ui, &was);
+  catalog_layout lay;
+  compute_layout(ui, cat, &lay);
+  const dp_theme_palette *pal = dp_theme_palette_for(ui->theme_mode);
+  if (parts & (PAGE_HERO | PAGE_GATE | PAGE_WORDS)) render_inspect_view(ui, cat, &lay, pal, S, parts, from, flown);
+  if (parts & PAGE_BACK) render_page_back(ui, &lay, pal, S);
+  page_state_back(ui, &was);
+  uint8_t a = (uint8_t)(opacity > 255 ? 255 : opacity);
+  for (int y = 0; y < H; y++) {
+    int sy = y - dy;
+    if (sy < 0 || sy >= H) continue;
+    const uint32_t *src = S + (size_t)sy * (size_t)W;
+    uint32_t *dst = fb + (size_t)y * (size_t)W;
+    int x0 = dx > 0 ? dx : 0, x1 = dx < 0 ? W + dx : W;
+    for (int x = x0; x < x1; x++) {
+      uint32_t s = src[x - dx];
+      if (s != dst[x]) dst[x] = a == 255u ? s : blend_over(dst[x], s, a);
+    }
+  }
+}
+
+/* where the page's game stands in the row right now, if it shows there */
+static int page_card_box(dp_catalog_ui *ui, const dp_catalog *cat, slot_box *out) {
+  int pane = ui->pane;
+  ui->pane = DP_CATALOG_VIEW_ROW;
+  catalog_layout lay;
+  compute_layout(ui, cat, &lay);
+  console_entry systems[MAX_FILTER_CONSOLES];
+  int sys_count = 0;
+  int at_sys = is_at_systems_level(ui, cat, systems, &sys_count);
+  int vis[256];
+  int vis_count = collect_visible_games(ui, cat, vis, 256);
+  ui->pane = pane;
+  if (at_sys || ui->swap_phase != 0) return 0;
+  for (int vi = 0; vi < vis_count; vi++) {
+    if (vis[vi] != ui->page_game) continue;
+    slot_place(&lay, vi, ui->cam_x, out);
+    out->x += bump_shift(ui, &lay);
+    return 1;
+  }
+  return 0;
+}
+
+void dp_catalog_ui_render(dp_catalog_ui *ui, const dp_catalog *cat, dp_frame *out_frame) {
+  if (!ui) return;
+  clamp_state(ui, cat);
+
+  uint32_t *fb = NULL;
+  int W = 0, H = 0;
+  canvas_dims(ui, &fb, &W, &H);
+
+  /* the page coming or going is put together from layers, which need two more pictures the size of the window */
+  int moving = ui->page_phase != 0 && ui->managed_allocs && cat && ui->page_game >= 0 && (uint32_t)ui->page_game < cat->count;
+  if (moving && ui->page_cap_px < W * H) {
+    uint32_t *a = (uint32_t *)realloc(ui->page_a, (size_t)W * (size_t)H * sizeof(uint32_t));
+    if (a) ui->page_a = a;
+    uint32_t *sb = (uint32_t *)realloc(ui->page_s, (size_t)W * (size_t)H * sizeof(uint32_t));
+    if (sb) ui->page_s = sb;
+    if (a && sb) ui->page_cap_px = W * H;
+    else moving = 0;
+  }
+
+  if (!moving) {
+    render_scene(ui, cat, fb, W, H, PAGE_ALL, -1);
+  } else {
+    int calm = (ui->motion == DP_MOTION_CALM);
+    slot_box card;
+    int flying = !calm && page_card_box(ui, cat, &card);
+    /* the menu's parts fade on the page's `ease`, which starts from whichever end it is leaving */
+    double m = calm ? (double)ui->menu_level
+      : (ui->pane == DP_CATALOG_VIEW_INSPECT ? 1.0 - ease_css(1.0 - (double)ui->menu_level) : ease_css((double)ui->menu_level));
+    int pane = ui->pane;
+
+    /* the menu, without the card whose picture is in the air, and the page's own ground over it */
+    if (m > 0.0) {
+      ui->pane = DP_CATALOG_VIEW_ROW;
+      render_scene(ui, cat, fb, W, H, PAGE_ALL, flying ? ui->page_game : -1);
+      ui->pane = pane;
+    }
+    if (m < 1.0) {
+      uint32_t *ground = m > 0.0 ? ui->page_a : fb;
+      page_state was;
+      page_state_put(ui, &was);
+      render_scene(ui, cat, ground, W, H, 0, -1);
+      page_state_back(ui, &was);
+      if (m > 0.0) {
+        uint8_t a = (uint8_t)(m * 255.0 + 0.5);
+        size_t n = (size_t)W * (size_t)H;
+        for (size_t i = 0; i < n; i++) {
+          if (fb[i] != ground[i]) fb[i] = blend_over(ground[i], fb[i], a);
+        }
+      }
+    }
+
+    if (calm) {
+      /* Calm: the page fades as one, in 160 ms and out in 120 */
+      double o = ui->page_phase == 1
+        ? (double)ui->page_ms / (double)PAGE_CALM_IN_MS
+        : 1.0 - (double)ui->page_ms / (double)PAGE_CALM_OUT_MS;
+      page_layer(ui, cat, fb, W, H, PAGE_ALL, 0, 0, (int)(ins_clamp(o, 0.0, 1.0) * 255.0 + 0.5), NULL, 1.0);
+    } else {
+      if (flying) {
+        page_layer(ui, cat, fb, W, H, PAGE_HERO, 0, 0, 255, &card, page_hero_level(ui));
+      } else if (ui->page_phase == 1) {
+        page_layer(ui, cat, fb, W, H, PAGE_HERO, 0, 0, 255, NULL, 1.0);
+      } else if (ui->page_ms < PAGE_PART_OUT_MS) {
+        /* the row has moved on: the picture fades where it is (heroBack()) */
+        page_layer(ui, cat, fb, W, H, PAGE_HERO, 0, 0,
+                   (int)(255.0 * (1.0 - (double)ui->page_ms / (double)PAGE_PART_OUT_MS) + 0.5), NULL, 1.0);
+      }
+      static const int part[3] = { PAGE_WORDS, PAGE_GATE, PAGE_BACK };
+      for (int i = 0; i < 3; i++) {
+        int o, dx, dy;
+        page_part_place(ui, W, H, i, &o, &dx, &dy);
+        page_layer(ui, cat, fb, W, H, part[i], dx, dy, o, NULL, 1.0);
+      }
+    }
   }
 
   if (out_frame) {
