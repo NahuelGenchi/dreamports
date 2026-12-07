@@ -907,8 +907,21 @@ static void settle(void) {
 // CpuSet copies or fills a halfword or a word at a time, and `unit` does the game's work of each, as its store runs,
 // `index` from 0. Halt, IntrWait and VBlankIntrWait wait for an interrupt, the game's handler run from inside them.
 int gba_clock_swi(uint32_t pc, uint8_t number, uint32_t r0, uint32_t r1, uint32_t r2, void (*unit)(uint32_t index)) {
-  if ((number != 0x0B && number != 0x02 && number != 0x04 && number != 0x05 && number != 0x06) || !running) return -1;
+  // the calls the emulator does at once, with none of the BIOS's code run: the affine sets, BitUnPack, the Huffman
+  // and run-length decompressions and the unfilters
+  int at_once = number == 0x0E || number == 0x0F || number == 0x10 || (number >= 0x13 && number <= 0x18);
+  if ((number != 0x0B && number != 0x02 && number != 0x04 && number != 0x05 && number != 0x06 && !at_once) || !running)
+    return -1;
   settle();
+  if (at_once) {
+    // the swi, then what the emulator adds for it: 45 cycles, the first-access wait of the swi's number read, and
+    // the way back's first and sequential waits (mGBA's GBASwi16)
+    begin(pc, 1);
+    wait.region = (pc >> 24) & 15;
+    end(1 + wait.s16[wait.region] + 45 + 2 * wait.n16[wait.region] + wait.s16[wait.region]);
+    wait_if_ended();
+    return 0;
+  }
   int off = irq.off;
   if (number == 0x06) {
     // Div: the emulator works the division out at once and stalls for as long as the console's BIOS would take, 4
