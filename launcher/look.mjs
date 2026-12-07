@@ -111,6 +111,8 @@ export const SCREENS = [
   { name: 'inspect-light', theme: 'light', dump: 'catalog', keys: 'AA......' },
   { name: 'settings-light', theme: 'light', dump: 'settings', keys: '........', words: ['--settings'] },
   { name: 'settings-dark', theme: 'dark', dump: 'settings', keys: '........', words: ['--settings'] },
+  // the bottom of Settings, its launcher's own rows and Forget my choices with focus on it
+  { name: 'settings-end-light', theme: 'light', dump: 'settings', keys: 'DDDDDDDDDDDDDDDDDDDD', words: ['--settings'] },
   { name: 'controls-light', theme: 'light', dump: 'controls', keys: '........', words: ['--controls'] },
 ];
 

@@ -551,7 +551,8 @@ static int test_settings_ui(void) {
         "row 0 menu sounds");
   CHECK(dp_settings_ui_step_input(ui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE, "move row 1 theme");
   CHECK(dp_settings_ui_step_input(ui, DP_UI_ACTIVATE, -1, -1, 0) == DP_SETTINGS_ACT_THEME, "row 1 theme");
-  for (int r = 0; r < 7; r++) {
+  /* past motion, early Dreamports, transition and the logo's pose and colour */
+  for (int r = 0; r < 6; r++) {
     CHECK(dp_settings_ui_step_input(ui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE, "advance to sound volume");
   }
   CHECK(dp_settings_ui_step_input(ui, DP_UI_LEFT, -1, -1, 0) == DP_SETTINGS_ACT_VOLUME_DOWN, "vol down");
@@ -560,6 +561,8 @@ static int test_settings_ui(void) {
   CHECK(dp_settings_ui_step_input(ui, DP_UI_ACTIVATE, -1, -1, 0) == DP_SETTINGS_ACT_MUTE_TOGGLE, "mute toggle");
   CHECK(dp_settings_ui_step_input(ui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE, "move scale row");
   CHECK(dp_settings_ui_step_input(ui, DP_UI_ACTIVATE, -1, -1, 0) == DP_SETTINGS_ACT_SCALE_TOGGLE, "scale toggle");
+  CHECK(dp_settings_ui_step_input(ui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE, "move button opacity row");
+  CHECK(dp_settings_ui_step_input(ui, DP_UI_LEFT, -1, -1, 0) == DP_SETTINGS_ACT_TOUCH_OPACITY_DOWN, "opacity down");
   CHECK(dp_settings_ui_step_input(ui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE, "move controls row");
   CHECK(dp_settings_ui_step_input(ui, DP_UI_ACTIVATE, -1, -1, 0) == DP_SETTINGS_ACT_CONTROLS, "controls");
   CHECK(dp_settings_ui_step_input(ui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE, "move export row");

@@ -2749,10 +2749,10 @@ test('launcher look: PNG decoder, La Plata dolphin mark, cards, clips, search, l
     assert.match(setTsv1, /\blogo_pose\tjump\n/);
     assert.match(setTsv1, /\blogo_colour\tsoft\n/);
 
-    // 3. Row 7 (Forget my choices) resets look choices to defaults while preserving saves and trophies.
+    // 3. Forget my choices (after the 20 settings) resets look choices to defaults while preserving saves and trophies.
     const forgetRes = spawnSync(launcher, [
       '--headless', '--settings', '--profile', prof,
-      '--ui-keys', 'DDDDDDDAB',
+      '--ui-keys', `${'D'.repeat(20)}AB`,
     ], { encoding: 'utf8', env: envDummy });
     assert.equal(forgetRes.status, 0, forgetRes.stderr || forgetRes.stdout);
     const setTsv2 = readFileSync(join(prof, 'settings.tsv'), 'utf8');
@@ -3673,14 +3673,14 @@ test('touch controls, button opacity, headless portrait overlay, and android sig
     const profDir = join(work, 'profile');
     const setRes = spawnSync(launcher, [
       '--headless', '--profile', profDir, '--settings',
-      '--ui-keys', `${'D'.repeat(20)}RRRB`,
+      '--ui-keys', `${'D'.repeat(10)}RRRB`,
     ], { encoding: 'utf8', env: envDummy });
     assert.equal(setRes.status, 0, setRes.stderr || setRes.stdout);
     assert.match(readFileSync(join(profDir, 'settings.tsv'), 'utf8'), /^touch_opacity\t75$/m);
 
     const fgtRes = spawnSync(launcher, [
       '--headless', '--profile', profDir, '--settings',
-      '--ui-keys', `${'D'.repeat(7)}AB`,
+      '--ui-keys', `${'D'.repeat(20)}AB`,
     ], { encoding: 'utf8', env: envDummy });
     assert.equal(fgtRes.status, 0, fgtRes.stderr || fgtRes.stdout);
     assert.match(readFileSync(join(profDir, 'settings.tsv'), 'utf8'), /^touch_opacity\t60$/m);

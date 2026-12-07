@@ -24,10 +24,19 @@ typedef enum dp_font_style {
   DP_FONT_13_5_BOLD = 8,
   DP_FONT_14 = 9,
   DP_FONT_14_BOLD = 10,
-  DP_FONT_STYLE_COUNT = 11
+  /* Settings' names and title */
+  DP_FONT_15 = 11,
+  DP_FONT_24 = 12,
+  DP_FONT_STYLE_COUNT = 13
 } dp_font_style;
 
 int dp_font_line_height(dp_font_style style);
+/*
+ * Where to draw a line of `style` so that it stands where a browser puts it in a line box `line` high (CSS
+ * line-height): the browser's half of what is left (rounded down) and its ascent, less the letters' own baseline.
+ * Add it to the line box's top.
+ */
+int dp_font_line_top(dp_font_style style, int line);
 int dp_font_measure(dp_font_style style, const char *utf8);
 int dp_font_measure_n(dp_font_style style, const char *utf8, size_t max_bytes);
 

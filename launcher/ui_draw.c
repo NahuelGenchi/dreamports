@@ -217,10 +217,9 @@ int dp_ui_draw_keycap(
 
   /* Outer border occupies [x-2, x+w+2), so place inner box at x+2, y+2. */
   dp_ui_draw_notched_box(fb, fb_w, fb_h, x + 2, y + 2, w, h, bg, bg, 2);
-  int lh = dp_font_line_height(DP_FONT_11);
   int tx = x + 2 + (w - tw) / 2;
-  /* an 11px line in 18px starts three and a half pixels down, which the site's letters show as four */
-  int ty = y + 2 + (h - lh + 1) / 2;
+  /* its line, 11px/1, in the middle of 18: three and a half pixels down, which the site's letters show as four */
+  int ty = y + 2 + (h - 11 + 1) / 2 + dp_font_line_top(DP_FONT_11, 11);
   dp_font_draw(fb, fb_w, fb_h, tx, ty, DP_FONT_11, fg, text);
   return w + 4;
 }
@@ -565,4 +564,88 @@ int dp_ui_draw_system_icon_opacity(
 
   free(alpha);
   return 1;
+}
+
+int dp_ui_key_width(const char *key) {
+  int kw = dp_font_measure(DP_FONT_11, key ? key : "") + 8;
+  if (kw < 20) kw = 20;
+  return kw + 4;
+}
+
+#define CORNER_ICON 15
+
+int dp_ui_corner_width(const char *key) {
+  return 2 + 6 + dp_ui_key_width(key) + 8 + CORNER_ICON + 6 + 2;
+}
+
+void dp_ui_draw_corner(
+  uint32_t *fb,
+  int fb_w,
+  int fb_h,
+  int x,
+  int y,
+  int w,
+  int h,
+  const char *key,
+  dp_ui_icon_id icon,
+  int hover,
+  const dp_theme_palette *pal
+) {
+  if (!fb || !pal) return;
+  dp_ui_draw_notched_box(fb, fb_w, fb_h, x + 2, y + 2, w - 4, h - 4, hover ? pal->hover : pal->paper, pal->line, 2);
+  int kw = dp_ui_draw_keycap(fb, fb_w, fb_h, x + 8, y + (h - 22) / 2, key, pal, 0);
+  dp_ui_draw_pixel_icon_fit(fb, fb_w, fb_h, x + 8 + kw + 8, y + (h - CORNER_ICON) / 2, CORNER_ICON, CORNER_ICON, icon,
+                            pal->ink);
+}
+
+/* the sound's and the controller's icons, 13 high and as wide as their drawings make them (.status svg) */
+#define SOUND_ICON_W 16
+#define PAD_ICON_W 21
+#define STATUS_ICON_H 13
+
+void dp_ui_status_layout(int w, int top_h, int pad_connected, dp_ui_status_box *out) {
+  if (!out) return;
+  /*
+   * .status: the sound's key, a 6px gap and its icon 13 high, with 8px each side, reaching 6px into the bar's
+   * 18px of padding. With little room the key goes first, sooner beside a controller's icon, and then that icon.
+   */
+  out->key = !(w <= 519) && !(pad_connected && w <= 619);
+  out->w = 8 + (out->key ? dp_ui_key_width("M") + 6 : 0) + SOUND_ICON_W + 8;
+  out->h = 30;
+  out->x = w - 12 - out->w;
+  out->y = (top_h - out->h) / 2;
+  out->pad_w = (pad_connected && w > 437) ? PAD_ICON_W : 0;
+  out->pad_x = out->x - 4 - out->pad_w;
+}
+
+void dp_ui_draw_status(
+  uint32_t *fb,
+  int fb_w,
+  int fb_h,
+  const dp_ui_status_box *box,
+  int top_h,
+  int sound_on,
+  int hover,
+  const dp_theme_palette *pal
+) {
+  if (!fb || !box || !pal) return;
+  if (hover) dp_ui_fill_rect(fb, fb_w, fb_h, box->x, box->y, box->w, box->h, pal->hover);
+  int sx = box->x + 8;
+  if (box->key) sx += dp_ui_draw_keycap(fb, fb_w, fb_h, sx, box->y + (box->h - 22) / 2, "M", pal, sound_on) + 6;
+  dp_ui_draw_pixel_icon_fit(fb, fb_w, fb_h, sx, box->y + (box->h - STATUS_ICON_H) / 2, SOUND_ICON_W, STATUS_ICON_H,
+                            sound_on ? DP_ICON_SOUND_ON : DP_ICON_SOUND_OFF, sound_on ? pal->ink : pal->dim);
+  if (box->pad_w > 0) {
+    dp_ui_draw_pixel_icon_fit(fb, fb_w, fb_h, box->pad_x, (top_h - STATUS_ICON_H) / 2, box->pad_w, STATUS_ICON_H,
+                              DP_ICON_PAD, pal->ink);
+  }
+}
+
+void dp_ui_draw_outline(uint32_t *fb, int fb_w, int fb_h, int x, int y, int w, int h, int offset, int thick, uint32_t rgba) {
+  if (!fb || w <= 0 || h <= 0 || thick <= 0) return;
+  int ox = x - offset - thick, oy = y - offset - thick;
+  int ow = w + 2 * (offset + thick), oh = h + 2 * (offset + thick);
+  dp_ui_fill_rect(fb, fb_w, fb_h, ox, oy, ow, thick, rgba);
+  dp_ui_fill_rect(fb, fb_w, fb_h, ox, oy + oh - thick, ow, thick, rgba);
+  dp_ui_fill_rect(fb, fb_w, fb_h, ox, oy + thick, thick, oh - 2 * thick, rgba);
+  dp_ui_fill_rect(fb, fb_w, fb_h, ox + ow - thick, oy + thick, thick, oh - 2 * thick, rgba);
 }
