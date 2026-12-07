@@ -325,7 +325,6 @@ static int tile_height(double s) {
   return js_round((s - (double)(b * 2)) * 0.625 + (double)(b * 2));
 }
 
-#define CORNER_ICON 15
 /* the label's lines (.np-name, .np-detail) */
 #define NP_NAME_LINE 18
 #define NP_DETAIL_LINE 14
@@ -433,8 +432,11 @@ static void compute_layout(
   lay->search_h = 34;
   lay->search_x = cx - lay->search_w / 2;
   lay->search_y = (lay->top_h - lay->search_h) / 2;
-  /* .search-end: its key, a 6px gap and an 11px cross, with 6px each side, 3px in from the field's edge */
-  lay->search_end_w = 6 + dp_ui_key_width("Esc") + 6 + 11 + 6;
+  /* .search-end: its hint, a 6px gap and an 11px cross, with 6px each side, 3px in from the field's edge */
+  {
+    int end_hw = dp_ui_hint_width(DP_HINT_BACK, ui->input_mode);
+    lay->search_end_w = 6 + (end_hw > 0 ? end_hw + 6 : 0) + 11 + 6;
+  }
   lay->search_end_h = 24;
   lay->search_end_x = lay->search_x + lay->search_w - 2 - 3 - lay->search_end_w;
   lay->search_end_y = lay->search_y + (lay->search_h - lay->search_end_h) / 2;
@@ -442,7 +444,7 @@ static void compute_layout(
   /* .status, as every screen's top bar has it (ui_draw.c) */
   {
     dp_ui_status_box st;
-    dp_ui_status_layout(w, lay->top_h, ui->pad_connected, &st);
+    dp_ui_status_layout_for(w, lay->top_h, ui->pad_connected, ui->input_mode, &st);
     lay->sound_key = st.key;
     lay->btn_sound_x = st.x;
     lay->btn_sound_y = st.y;
@@ -476,7 +478,7 @@ static void compute_layout(
   if (tw2 > max_tw) max_tw = tw2;
   if (tw3 > max_tw) max_tw = tw3;
 
-  int key_w = (!at_sys && vis_count == 0) ? 0 : dp_ui_key_width("Enter");
+  int key_w = (!at_sys && vis_count == 0) ? 0 : dp_ui_hint_width(DP_HINT_ACTIVATE, ui->input_mode);
   int before = key_w ? 8 + key_w + 10 : 14;
   int box_w = before + max_tw + 14;
   if (box_w > w - 36) box_w = w - 36;
@@ -504,24 +506,24 @@ static void compute_layout(
   int lx = 18;
   if (lay->show_back) {
     lay->btn_back_x = lx;
-    lay->btn_back_w = dp_ui_corner_width("Esc");
+    lay->btn_back_w = dp_ui_corner_width_for(DP_HINT_BACK, ui->input_mode);
     lx += lay->btn_back_w + 10;
   }
   lay->btn_set_x = lx;
-  lay->btn_set_w = dp_ui_corner_width("S");
+  lay->btn_set_w = dp_ui_corner_width_for(DP_HINT_SETTINGS, ui->input_mode);
   lx += lay->btn_set_w + 10;
   lay->btn_get_x = lx;
-  lay->btn_get_w = dp_ui_corner_width("G");
+  lay->btn_get_w = dp_ui_corner_width_for(DP_HINT_GET, ui->input_mode);
 
   int rx = w - 18;
   if (!ui->search_active) {
-    lay->btn_find_w = dp_ui_corner_width("/");
+    lay->btn_find_w = dp_ui_corner_width_for(DP_HINT_SEARCH, ui->input_mode);
     lay->btn_find_x = rx - lay->btn_find_w;
     rx -= lay->btn_find_w + 10;
   }
   lay->show_troph = (ui->pane == DP_CATALOG_VIEW_ROW && !at_sys && vis_count > 0);
   if (lay->show_troph) {
-    lay->btn_troph_w = dp_ui_corner_width("T");
+    lay->btn_troph_w = dp_ui_corner_width_for(DP_HINT_TROPHIES, ui->input_mode);
     lay->btn_troph_x = rx - lay->btn_troph_w;
   }
 }
@@ -942,16 +944,12 @@ static void draw_emblem_screen(
     uint32_t c = ((uint32_t)opacity << 24) | ((uint32_t)b << 16) | ((uint32_t)g << 8) | (uint32_t)r;
     dp_ui_blend_rect(fb, fb_w, fb_h, sx, ry, sw, 1, c);
   }
-  static const uint8_t STAR_W[9] = { 1, 1, 3, 9, 7, 5, 7, 3, 1 };
-  int scale = sw / 45;
-  if (scale < 2) scale = 2;
-  int cx = sx + sw / 2;
-  int cy = sy + sh / 2 - (9 * scale) / 2;
-  uint32_t sc = ((uint32_t)opacity << 24) | 0x00FFFFFFu;
-  for (int row = 0; row < 9; row++) {
-    int wpx = STAR_W[row] * scale;
-    dp_ui_blend_rect(fb, fb_w, fb_h, cx - wpx / 2, cy + row * scale, wpx, scale, sc);
-  }
+  /* Tile.astro .e-star: public/images/star.png (20x22) at 20% of the screen's width, centered. */
+  int star_w = js_round((double)sw * 0.20);
+  if (star_w < 1) star_w = 1;
+  int star_h = js_round((double)star_w * (double)DP_UI_STAR_H / (double)DP_UI_STAR_W);
+  if (star_h < 1) star_h = 1;
+  dp_ui_draw_star(fb, fb_w, fb_h, sx + (sw - star_w) / 2, sy + (sh - star_h) / 2, star_w, star_h, opacity);
 }
 
 static void draw_game_tile(
@@ -1080,12 +1078,6 @@ static void draw_corner_cursor(
   dp_ui_fill_rect(fb, w, h, cx0 + cw - th, cy0 + ch - arm, th, arm, c);
 }
 
-/* A corner button's icon, 15 by 15 (.corner .c-icon), in the middle of the button's height. */
-static void corner_icon(uint32_t *fb, const catalog_layout *lay, int x, dp_ui_icon_id icon, uint32_t col) {
-  dp_ui_draw_pixel_icon_fit(fb, lay->w, lay->h, x, lay->corner_y + (lay->corner_h - CORNER_ICON) / 2,
-                            CORNER_ICON, CORNER_ICON, icon, col);
-}
-
 static void render_topbar(
   const dp_catalog_ui *ui,
   const catalog_layout *lay,
@@ -1125,9 +1117,11 @@ static void render_topbar(
       dp_ui_fill_rect(fb, lay->w, lay->h, lay->search_end_x, lay->search_end_y,
                       lay->search_end_w, lay->search_end_h, pal->hover);
     }
-    int kw = dp_ui_draw_keycap(fb, lay->w, lay->h, lay->search_end_x + 6,
-                               lay->search_end_y + (lay->search_end_h - 22) / 2, "Esc", pal, 0);
-    dp_ui_draw_pixel_icon_fit(fb, lay->w, lay->h, lay->search_end_x + 6 + kw + 6,
+    int ex = lay->search_end_x + 6;
+    int hw = dp_ui_draw_hint(fb, lay->w, lay->h, ex, lay->search_end_y, lay->search_end_h,
+                             DP_HINT_BACK, ui->input_mode, pal, 0);
+    if (hw > 0) ex += hw + 6;
+    dp_ui_draw_pixel_icon_fit(fb, lay->w, lay->h, ex,
                               lay->search_end_y + (lay->search_end_h - 11) / 2, 11, 11, DP_ICON_CLOSE,
                               end_hov ? pal->ink : pal->dim);
   } else {
@@ -1186,12 +1180,13 @@ static void render_topbar(
     dp_ui_fill_rect(fb, lay->w, lay->h, lay->w / 2 - mark_w / 2, lay->tabs_y + lay->tabs_h - 11, mark_w, 4, pal->sky);
   }
 
-  /* Right status: optional connected gamepad + [M speaker] menu sounds toggle */
+  /* Right status: optional connected gamepad + [M/RS speaker] menu sounds toggle */
   dp_ui_status_box st = { lay->btn_sound_x, lay->btn_sound_y, lay->btn_sound_w, lay->btn_sound_h,
                           lay->sound_key, lay->pad_x, lay->pad_w };
-  dp_ui_draw_status(fb, lay->w, lay->h, &st, lay->top_h, ui->sound_on,
-                    point_in_box(ui->hover_x, ui->hover_y, lay->btn_sound_x, lay->btn_sound_y,
-                                 lay->btn_sound_w, lay->btn_sound_h), pal);
+  dp_ui_draw_status_for(fb, lay->w, lay->h, &st, lay->top_h, ui->sound_on,
+                        point_in_box(ui->hover_x, ui->hover_y, lay->btn_sound_x, lay->btn_sound_y,
+                                     lay->btn_sound_w, lay->btn_sound_h),
+                        ui->input_mode, pal);
 }
 
 static void render_corners(
@@ -1205,43 +1200,33 @@ static void render_corners(
 
   if (lay->show_back) {
     int hov = point_in_box(ui->hover_x, ui->hover_y, lay->btn_back_x, cy, lay->btn_back_w, ch);
-    dp_ui_draw_notched_box(fb, lay->w, lay->h, lay->btn_back_x + 2, cy + 2,
-                           lay->btn_back_w - 4, ch - 4, hov ? pal->hover : pal->paper, pal->line, 2);
-    int kw = dp_ui_draw_keycap(fb, lay->w, lay->h, lay->btn_back_x + 8, cy + (ch - 22) / 2, "Esc", pal, 0);
-    corner_icon(fb, lay, lay->btn_back_x + 8 + kw + 8, DP_ICON_BACK, pal->ink);
+    dp_ui_draw_corner_for(fb, lay->w, lay->h, lay->btn_back_x, cy, lay->btn_back_w, ch,
+                          DP_HINT_BACK, ui->input_mode, DP_ICON_BACK, pal->ink, hov, pal->line, pal);
   }
 
   if (ui->pane == DP_CATALOG_VIEW_ROW) {
     {
       int hov = point_in_box(ui->hover_x, ui->hover_y, lay->btn_set_x, cy, lay->btn_set_w, ch);
-      dp_ui_draw_notched_box(fb, lay->w, lay->h, lay->btn_set_x + 2, cy + 2,
-                             lay->btn_set_w - 4, ch - 4, hov ? pal->hover : pal->paper, pal->line, 2);
-      int kw = dp_ui_draw_keycap(fb, lay->w, lay->h, lay->btn_set_x + 8, cy + (ch - 22) / 2, "S", pal, 0);
-      corner_icon(fb, lay, lay->btn_set_x + 8 + kw + 8, DP_ICON_SETTINGS, pal->ink);
+      dp_ui_draw_corner_for(fb, lay->w, lay->h, lay->btn_set_x, cy, lay->btn_set_w, ch,
+                            DP_HINT_SETTINGS, ui->input_mode, DP_ICON_SETTINGS, pal->ink, hov, pal->line, pal);
     }
 
     {
       int hov = point_in_box(ui->hover_x, ui->hover_y, lay->btn_get_x, cy, lay->btn_get_w, ch);
-      dp_ui_draw_notched_box(fb, lay->w, lay->h, lay->btn_get_x + 2, cy + 2,
-                             lay->btn_get_w - 4, ch - 4, hov ? pal->hover : pal->paper, pal->line, 2);
-      int kw = dp_ui_draw_keycap(fb, lay->w, lay->h, lay->btn_get_x + 8, cy + (ch - 22) / 2, "G", pal, 0);
-      corner_icon(fb, lay, lay->btn_get_x + 8 + kw + 8, DP_ICON_GET, pal->ink);
+      dp_ui_draw_corner_for(fb, lay->w, lay->h, lay->btn_get_x, cy, lay->btn_get_w, ch,
+                            DP_HINT_GET, ui->input_mode, DP_ICON_GET, pal->ink, hov, pal->line, pal);
     }
 
     if (lay->show_troph) {
       int hov = point_in_box(ui->hover_x, ui->hover_y, lay->btn_troph_x, cy, lay->btn_troph_w, ch);
-      dp_ui_draw_notched_box(fb, lay->w, lay->h, lay->btn_troph_x + 2, cy + 2,
-                             lay->btn_troph_w - 4, ch - 4, hov ? pal->hover : pal->paper, pal->line, 2);
-      int kw = dp_ui_draw_keycap(fb, lay->w, lay->h, lay->btn_troph_x + 8, cy + (ch - 22) / 2, "T", pal, 0);
-      corner_icon(fb, lay, lay->btn_troph_x + 8 + kw + 8, DP_ICON_TROPHY, pal->blue);
+      dp_ui_draw_corner_for(fb, lay->w, lay->h, lay->btn_troph_x, cy, lay->btn_troph_w, ch,
+                            DP_HINT_TROPHIES, ui->input_mode, DP_ICON_TROPHY, pal->blue, hov, pal->line, pal);
     }
 
     if (!ui->search_active && lay->btn_find_w > 0) {
       int hov = point_in_box(ui->hover_x, ui->hover_y, lay->btn_find_x, cy, lay->btn_find_w, ch);
-      dp_ui_draw_notched_box(fb, lay->w, lay->h, lay->btn_find_x + 2, cy + 2,
-                             lay->btn_find_w - 4, ch - 4, hov ? pal->hover : pal->paper, pal->line, 2);
-      int kw = dp_ui_draw_keycap(fb, lay->w, lay->h, lay->btn_find_x + 8, cy + (ch - 22) / 2, "/", pal, 0);
-      corner_icon(fb, lay, lay->btn_find_x + 8 + kw + 8, DP_ICON_SEARCH, pal->ink);
+      dp_ui_draw_corner_for(fb, lay->w, lay->h, lay->btn_find_x, cy, lay->btn_find_w, ch,
+                            DP_HINT_SEARCH, ui->input_mode, DP_ICON_SEARCH, pal->ink, hov, pal->line, pal);
     }
   }
 }
@@ -1820,14 +1805,6 @@ static void ins_draw_cover(dp_catalog_ui *ui, uint32_t *fb, int fw, int fh, int 
   blit_thumb_opacity(ui, fb, fw, fh, sx, sy, sw, sh, &view, 255);
 }
 
-/* Play's padlock (.icon-lock), 8 by 7 squares drawn 2 pixels each */
-static void ins_draw_lock(uint32_t *fb, int fw, int fh, int x, int y, uint32_t col) {
-  static const int R[7][4] = {
-    { 2, 0, 4, 1 }, { 1, 1, 1, 2 }, { 6, 1, 1, 2 }, { 0, 3, 8, 1 }, { 0, 4, 3, 2 }, { 5, 4, 3, 2 }, { 0, 6, 8, 1 },
-  };
-  for (int i = 0; i < 7; i++) dp_ui_fill_rect(fb, fw, fh, x + R[i][0] * 2, y + R[i][1] * 2, R[i][2] * 2, R[i][3] * 2, col);
-}
-
 /* the ways to play, as the site's icons for them, 24 by 24 and 16 apart (.ctl) */
 static void ins_draw_controls(uint32_t *fb, int fw, int fh, int x, int y, uint32_t bits, uint32_t col) {
   static const char *const ICON[3] = { "keyboard", "gamepad", "pointer" };
@@ -2088,7 +2065,8 @@ static void ins_draw_show(dp_catalog_ui *ui, const dp_catalog_game *g, const ins
   if (ready) {
     dp_font_draw(cb, W, CH, js_round(cx), text_y, L->btn_font, ink, go);
   } else {
-    ins_draw_lock(cb, W, CH, js_round(cx), js_round(L->btn_y + (L->btn_h - 14.0) / 2.0 + oy), ink);
+    dp_ui_draw_pixel_icon(cb, W, CH, js_round(cx), js_round(L->btn_y + (L->btn_h - 14.0) / 2.0 + oy),
+                          2, DP_ICON_LOCK, ink);
   }
   dp_font_draw(cb, W, CH, js_round(cx + icon_w + L->btn_gap), text_y, L->btn_font, ink, "Play");
 
@@ -2261,6 +2239,11 @@ void dp_catalog_ui_set_status(dp_catalog_ui *ui, int sound_on, int pad_connected
   if (!ui) return;
   ui->sound_on = sound_on ? 1 : 0;
   ui->pad_connected = pad_connected ? 1 : 0;
+}
+
+void dp_catalog_ui_set_input_mode(dp_catalog_ui *ui, dp_ui_input_mode mode) {
+  if (!ui) return;
+  ui->input_mode = mode;
 }
 
 void dp_catalog_ui_set_theme(dp_catalog_ui *ui, dp_theme_pref pref, dp_theme_mode mode) {
@@ -2661,7 +2644,7 @@ static void render_scene(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t *fb,
     dp_ui_draw_notched_box(fb, W, H, px + 2, lay.np_y + 2, pw - 4, ph - 4,
                            hov ? pal->hover : pal->paper, pal->line, 2);
     if (lay.np_key_w > 0 && pw >= lay.np_key_w + 24) {
-      dp_ui_draw_keycap(fb, W, H, px + 2 + 8, lay.np_y + (ph - 22) / 2, "Enter", pal, 0);
+      dp_ui_draw_hint(fb, W, H, px + 2 + 8, lay.np_y, ph, DP_HINT_ACTIVATE, ui->input_mode, pal, 0);
     }
     /* each line's letters stand in the middle of its line's height */
     int tx = lay.np_text_x - lay.np_x + px;

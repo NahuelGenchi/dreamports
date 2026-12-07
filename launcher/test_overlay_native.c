@@ -225,6 +225,36 @@ static void test_achievements_native(const dp_theme_palette *light, const dp_the
   CHECK(dp_achievements_ui_step_input(ui, cg, 0u, 42, 726, 1) == DP_ACHIEVEMENTS_ACT_BACK,
         "ach ViewBar Esc back");
 
+  /* Verify 12x10 kit trophy colors (earned gold #ffc510 and locked gray #8b93a6) on screen and toast. */
+  {
+    int saw_gold = 0, saw_gray = 0;
+    for (size_t i = 0; i < 1280u * 760u; i++) {
+      if (f_light.pixels[i] == 0xFF10C5FFu) saw_gold = 1;
+      if (f_light.pixels[i] == 0xFFA6938Bu) saw_gray = 1;
+    }
+    CHECK(saw_gold && saw_gray, "Trophies screen draws earned gold and locked gray kit trophies");
+
+    size_t tn = (size_t)(DP_ACHIEVEMENT_TOAST_WIDTH * DP_ACHIEVEMENT_TOAST_HEIGHT);
+    uint32_t *toast_px = (uint32_t *)calloc(tn, sizeof(uint32_t));
+    CHECK(toast_px != NULL, "alloc toast buffer");
+    dp_frame tf;
+    dp_achievements_render_toast("First Trophy", DP_THEME_MODE_LIGHT, toast_px,
+                                 DP_ACHIEVEMENT_TOAST_WIDTH, DP_ACHIEVEMENT_TOAST_HEIGHT, &tf);
+    int toast_gold = 0;
+    for (size_t i = 0; i < tn; i++) {
+      if (toast_px[i] == 0xFF10C5FFu) toast_gold = 1;
+    }
+    free(toast_px);
+    CHECK(toast_gold, "unlock toast draws 12x10 kit trophy");
+  }
+
+  dp_frame f_pad;
+  dp_achievements_ui_set_input_mode(ui, DP_UI_INPUT_PAD);
+  dp_achievements_ui_render(ui, cg, NULL, &f_pad);
+  CHECK(hash_frame(&f_pad) != h0, "Trophies Back corner switches to controller hint in pad mode");
+  CHECK(dp_achievements_ui_step_input(ui, cg, 0u, 42, 726, 1) == DP_ACHIEVEMENTS_ACT_BACK,
+        "ach ViewBar pad B back");
+
   dp_achievements_ui_free(ui);
   free(ui);
   free(cg->achievements);
@@ -452,6 +482,19 @@ static void test_catalog_row_measures(void) {
   dp_catalog_ui_set_size(ui, 402, 874);
   dp_catalog_ui_render(ui, cat, &f);
   CHECK(ui->card_rect_w == 273 && ui->card_rect_h == 177, "card is 273 by 177 in a window 402 wide");
+
+  /* controller and touch input modes update button hints cleanly */
+  dp_catalog_ui_set_size(ui, 1280, 760);
+  dp_catalog_ui_set_input_mode(ui, DP_UI_INPUT_KEYS);
+  dp_catalog_ui_render(ui, cat, &f);
+  uint32_t h_keys = hash_frame(&f);
+  dp_catalog_ui_set_input_mode(ui, DP_UI_INPUT_PAD);
+  dp_catalog_ui_render(ui, cat, &f);
+  uint32_t h_pad = hash_frame(&f);
+  dp_catalog_ui_set_input_mode(ui, DP_UI_INPUT_TOUCH);
+  dp_catalog_ui_render(ui, cat, &f);
+  uint32_t h_touch = hash_frame(&f);
+  CHECK(h_keys != h_pad && h_pad != h_touch && h_keys != h_touch, "catalog hints differ across keys, pad, and touch");
 
   dp_catalog_ui_free(ui);
   free(ui);

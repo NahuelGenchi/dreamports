@@ -146,6 +146,12 @@ dp_system_theme dp_host_system_theme(const dp_host *host);
 /** Returns 1 if a controller is currently connected to the host, 0 otherwise. */
 int dp_host_gamepad_connected(const dp_host *host);
 
+/** Returns the active input hint mode (keys, controller, or touch), matching the site's data-input. */
+dp_ui_input_mode dp_host_input_mode(const dp_host *host);
+
+/** Overrides the host's active input hint mode (used by `--input-mode` for headless testing). */
+void dp_host_set_input_mode(dp_host *host, dp_ui_input_mode mode);
+
 /** Returns the current host window pixel dimensions (`out_w`, `out_h`). */
 void dp_host_window_size(const dp_host *host, int *out_w, int *out_h);
 
