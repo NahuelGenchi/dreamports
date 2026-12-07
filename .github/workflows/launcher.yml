@@ -145,6 +145,7 @@ jobs:
       - run: node launcher/build.mjs
       - run: node launcher/build.mjs --module ghosts-n-goblins
       - run: node --test tools/test/launcher-module.test.mjs
+      - run: node --test tools/test/launcher-label-scenes.test.mjs
       # a screen that differs from its reference picture is kept, beside a picture of where
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -173,9 +174,11 @@ jobs:
           path: .dreamports/packages/
           retention-days: 7
 
+  # not on a pull request, which runs Linux only (#2375): a Mac shows what it breaks on main, right after the merge
   mac:
     name: Mac (Launcher)
     needs: stack
+    if: github.event_name != 'pull_request'
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
@@ -225,6 +228,7 @@ jobs:
       - run: node launcher/build.mjs
       - run: node launcher/build.mjs --module ghosts-n-goblins
       - run: node --test tools/test/launcher-module.test.mjs
+      - run: node --test tools/test/launcher-label-scenes.test.mjs
       # a screen that differs from its reference picture is kept, beside a picture of where
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -248,9 +252,11 @@ jobs:
           path: .dreamports/packages/
           retention-days: 7
 
+  # not on a pull request, as the Mac's job is not (#2375)
   windows:
     name: Windows (Launcher)
     needs: stack
+    if: github.event_name != 'pull_request'
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -292,6 +298,7 @@ jobs:
       - run: node launcher/build.mjs
       - run: node launcher/build.mjs --module ghosts-n-goblins
       - run: node --test tools/test/launcher-module.test.mjs
+      - run: node --test tools/test/launcher-label-scenes.test.mjs
       # a screen that differs from its reference picture is kept, beside a picture of where
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -395,6 +402,7 @@ jobs:
           path: .dreamports/packages/handhelds/
           retention-days: 7
 
+  # skipped on a pull request, where the Mac's and Windows' jobs are (#2375)
   same:
     name: The same launcher output on every computer
     needs: [stack, linux, mac, windows]

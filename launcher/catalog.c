@@ -476,6 +476,9 @@ int dp_entry_parse_text(const char *text, size_t len, dp_entry_meta *out) {
         if (ci_eq(parsed, "true") || strcmp(parsed, "1") == 0 || ci_eq(parsed, "yes")) out->is_early = 1;
       } else if (strcmp(key, "released") == 0) {
         if (ci_eq(parsed, "false") || strcmp(parsed, "0") == 0 || ci_eq(parsed, "no")) out->is_early = 1;
+      } else if (strcmp(key, "screen") == 0) {
+        /* a real capture for its card, which gives it its place in Make (isBeingMade) */
+        out->has_screen = 1;
       } else if (strcmp(key, "ownCopy") == 0 && !parsed[0]) {
         section = SEC_OWN_COPY;
         section_indent = 0u;
@@ -624,6 +627,317 @@ int dp_entry_load_file(const char *path, dp_entry_meta *out) {
   int ok = dp_entry_parse_text(buf, got, out);
   free(buf);
   return ok;
+}
+
+/* ------------------------------------------------------------------------------------------------------------------
+ * A game's proof, read from its own files: how much of its code is ported and whether anything is left to do, as the
+ * site works them out (proofOf, hasCode and leftToDo in src/lib/entries.mjs), with no site asked. Only what the row
+ * needs is read: the code map's functions and their sizes, the functions a port map names and its stops, and what
+ * progress.json says was played.
+ * ------------------------------------------------------------------------------------------------------------------ */
+
+#define DP_PROOF_MAX_FILE_BYTES (16u * 1024u * 1024u)
+#define DP_PROOF_ADDRESS 64u
+
+typedef struct proof_function {
+  char address[DP_PROOF_ADDRESS];
+  double size;
+  unsigned char named;
+  unsigned char stopped;
+} proof_function;
+
+typedef struct proof_functions {
+  proof_function *list;
+  size_t count;
+  size_t capacity;
+} proof_functions;
+
+/* a whole file with a 0 after it, or NULL */
+static char *proof_file(const char *path, size_t *out_len) {
+  if (out_len) *out_len = 0u;
+  if (!is_regular_file(path)) return NULL;
+  FILE *f = fopen(path, "rb");
+  if (!f) return NULL;
+  if (fseek(f, 0, SEEK_END) != 0) {
+    fclose(f);
+    return NULL;
+  }
+  long size = ftell(f);
+  if (size <= 0 || (unsigned long)size > DP_PROOF_MAX_FILE_BYTES) {
+    fclose(f);
+    return NULL;
+  }
+  rewind(f);
+  char *text = (char *)malloc((size_t)size + 1u);
+  if (!text) {
+    fclose(f);
+    return NULL;
+  }
+  size_t got = fread(text, 1u, (size_t)size, f);
+  fclose(f);
+  text[got] = '\0';
+  if (out_len) *out_len = got;
+  return text;
+}
+
+static const char *pj_ws(const char *p, const char *end) {
+  while (p < end && (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')) p++;
+  return p;
+}
+
+/* A string, kept in `out` when there is room for it. An address has nothing to escape, so what follows a backslash is
+ * kept as it is written. */
+static int pj_string(const char **pp, const char *end, char *out, size_t cap) {
+  const char *p = *pp;
+  if (p >= end || *p != '"') return 0;
+  p++;
+  size_t n = 0u;
+  while (p < end && *p != '"') {
+    if (*p == '\\' && p + 1 < end) p++;
+    if (out && n + 1u < cap) out[n++] = *p;
+    p++;
+  }
+  if (p >= end) return 0;
+  if (out && cap > 0u) out[n] = '\0';
+  *pp = p + 1;
+  return 1;
+}
+
+/* steps over any value */
+static int pj_skip(const char **pp, const char *end) {
+  const char *p = pj_ws(*pp, end);
+  if (p >= end) return 0;
+  if (*p == '"') {
+    if (!pj_string(&p, end, NULL, 0u)) return 0;
+  } else if (*p == '{' || *p == '[') {
+    int depth = 0;
+    while (p < end) {
+      if (*p == '"') {
+        if (!pj_string(&p, end, NULL, 0u)) return 0;
+        continue;
+      }
+      if (*p == '{' || *p == '[') depth++;
+      if (*p == '}' || *p == ']') depth--;
+      p++;
+      if (depth == 0) break;
+    }
+    if (depth != 0) return 0;
+  } else {
+    while (p < end && *p != ',' && *p != '}' && *p != ']' && *p != ' ' && *p != '\t' && *p != '\r' && *p != '\n') p++;
+  }
+  *pp = p;
+  return 1;
+}
+
+/* where the value of `key` starts in the object that starts at `p`, or NULL */
+static const char *pj_member(const char *p, const char *end, const char *key) {
+  if (!p) return NULL;
+  p = pj_ws(p, end);
+  if (p >= end || *p != '{') return NULL;
+  p++;
+  for (;;) {
+    char name[64];
+    p = pj_ws(p, end);
+    if (p >= end || *p == '}') return NULL;
+    if (!pj_string(&p, end, name, sizeof name)) return NULL;
+    p = pj_ws(p, end);
+    if (p >= end || *p != ':') return NULL;
+    p = pj_ws(p + 1, end);
+    if (strcmp(name, key) == 0) return p;
+    if (!pj_skip(&p, end)) return NULL;
+    p = pj_ws(p, end);
+    if (p < end && *p == ',') p++;
+  }
+}
+
+/* a number where `p` is, or `none` */
+static double pj_number(const char *p, const char *end, double none) {
+  if (!p) return none;
+  p = pj_ws(p, end);
+  if (p >= end || !(*p == '-' || (*p >= '0' && *p <= '9'))) return none;
+  return strtod(p, NULL);
+}
+
+typedef void (*pj_row)(void *with, const char *first, double second);
+
+/* Each row of a list of rows, such as ["08000210", 232]: its first value when that is a string, or "" when it is
+ * anything else, and its second when that is a number, or 0. Returns how many rows there were. */
+static size_t pj_rows(const char *p, const char *end, pj_row each, void *with) {
+  size_t rows = 0u;
+  if (!p) return 0u;
+  p = pj_ws(p, end);
+  if (p >= end || *p != '[') return 0u;
+  p++;
+  for (;;) {
+    p = pj_ws(p, end);
+    if (p >= end || *p == ']') return rows;
+    if (*p == ',') {
+      p++;
+      continue;
+    }
+    if (*p != '[') {
+      if (!pj_skip(&p, end)) return rows;
+      rows++;
+      if (each) each(with, "", 0.0);
+      continue;
+    }
+    char first[DP_PROOF_ADDRESS];
+    double second = 0.0;
+    int at = 0;
+    first[0] = '\0';
+    p++;
+    for (;;) {
+      p = pj_ws(p, end);
+      if (p >= end) return rows;
+      if (*p == ']') {
+        p++;
+        break;
+      }
+      if (*p == ',') {
+        p++;
+        continue;
+      }
+      if (at == 0 && *p == '"') {
+        if (!pj_string(&p, end, first, sizeof first)) return rows;
+      } else {
+        if (at == 1) second = pj_number(p, end, 0.0);
+        if (!pj_skip(&p, end)) return rows;
+      }
+      at++;
+    }
+    rows++;
+    if (each) each(with, first, second);
+  }
+}
+
+static void proof_add_function(void *with, const char *address, double size) {
+  proof_functions *fns = (proof_functions *)with;
+  if (!address[0]) return;
+  if (fns->count == fns->capacity) {
+    size_t grown = fns->capacity ? fns->capacity * 2u : 1024u;
+    proof_function *list = (proof_function *)realloc(fns->list, grown * sizeof *list);
+    if (!list) return;
+    fns->list = list;
+    fns->capacity = grown;
+  }
+  proof_function *fn = &fns->list[fns->count++];
+  memset(fn, 0, sizeof *fn);
+  copy_str(fn->address, sizeof fn->address, address);
+  fn->size = size;
+}
+
+static int proof_by_address(const void *a, const void *b) {
+  return strcmp(((const proof_function *)a)->address, ((const proof_function *)b)->address);
+}
+
+static proof_function *proof_find(proof_functions *fns, const char *address) {
+  proof_function key;
+  if (!fns->count || !address[0]) return NULL;
+  copy_str(key.address, sizeof key.address, address);
+  return (proof_function *)bsearch(&key, fns->list, fns->count, sizeof key, proof_by_address);
+}
+
+static void proof_name(void *with, const char *address, double unused) {
+  proof_function *fn = proof_find((proof_functions *)with, address);
+  (void)unused;
+  if (fn) fn->named = 1;
+}
+
+static void proof_stop(void *with, const char *address, double unused) {
+  proof_function *fn = proof_find((proof_functions *)with, address);
+  (void)unused;
+  if (fn) fn->stopped = 1;
+}
+
+/* Code ported in one version, in hundredths of a percent: the size of the functions its port map names, but those with
+ * a stop in them, over the size of every function of the code map (measure and portedFunctions). */
+static int proof_ported(proof_functions *fns, const char *port_map_path, size_t *out_stops, size_t *out_unnamed) {
+  size_t len = 0u, stops = 0u, unnamed = 0u;
+  for (size_t i = 0u; i < fns->count; i++) fns->list[i].named = fns->list[i].stopped = 0;
+  char *text = proof_file(port_map_path, &len);
+  if (text) {
+    (void)pj_rows(pj_member(text, text + len, "functions"), text + len, proof_name, fns);
+    stops = pj_rows(pj_member(text, text + len, "stops"), text + len, proof_stop, fns);
+    free(text);
+  }
+  double total = 0.0, ported = 0.0;
+  for (size_t i = 0u; i < fns->count; i++) {
+    const proof_function *fn = &fns->list[i];
+    total += fn->size;
+    if (fn->named && !fn->stopped) ported += fn->size;
+    if (!fn->named) unnamed++;
+  }
+  if (out_stops) *out_stops = stops;
+  if (out_unnamed) *out_unnamed = unnamed;
+  /* share() rounds as JavaScript's Math.round does */
+  return total > 0.0 ? (int)(ported / total * 10000.0 + 0.5) : 0;
+}
+
+/* Gameplay proven as progress.json has it where the tools see the original's instructions run: the lower of its code
+ * played and its content read, or -1 where it is measured by parts, which this does not read. */
+static double proof_gameplay(const char *progress_path) {
+  size_t len = 0u;
+  char *text = proof_file(progress_path, &len);
+  if (!text) return -1.0;
+  const char *end = text + len;
+  double played = pj_number(pj_member(pj_member(text, end, "played"), end, "percent"), end, -1.0);
+  double content = pj_number(pj_member(pj_member(text, end, "content"), end, "percent"), end, -1.0);
+  free(text);
+  if (played < 0.0) return -1.0;
+  return (content >= 0.0 && content < played) ? content : played;
+}
+
+static int proof_path(char *out, const char *game_dir, const char *file) {
+  return snprintf(out, DP_CATALOG_PATH_MAX, "%s/%s", game_dir, file) < (int)DP_CATALOG_PATH_MAX;
+}
+
+int dp_proof_read(const char *game_dir, dp_proof *out) {
+  if (!out) return 0;
+  memset(out, 0, sizeof *out);
+  if (!game_dir || !game_dir[0]) return 0;
+
+  char *path = (char *)malloc(DP_CATALOG_PATH_MAX);
+  if (!path) return 0;
+  /* without the copy it is measured on, a game has no proof */
+  if (!proof_path(path, game_dir, "proof/original.json") || !is_regular_file(path)) {
+    free(path);
+    return 0;
+  }
+  out->found = 1;
+
+  /* the versions with numbers of their own: the game's, in JavaScript, and its C one (languagesOf) */
+  int js = (proof_path(path, game_dir, "proof/progress.json") && is_regular_file(path)) ||
+           (proof_path(path, game_dir, "proof/port-map.json") && is_regular_file(path));
+  int c = (proof_path(path, game_dir, "c/proof/progress.json") && is_regular_file(path)) ||
+          (proof_path(path, game_dir, "c/proof/port-map.json") && is_regular_file(path));
+  /* a player plays C first, and a game's main version is its JavaScript one when it has one */
+  const char *played = (c || !js) ? "c/proof/" : "proof/";
+  const char *main_version = js ? "proof/" : "c/proof/";
+
+  proof_functions fns;
+  memset(&fns, 0, sizeof fns);
+  size_t len = 0u;
+  char *map = proof_path(path, game_dir, "proof/code-map.json") ? proof_file(path, &len) : NULL;
+  if (map) {
+    (void)pj_rows(pj_member(map, map + len, "functions"), map + len, proof_add_function, &fns);
+    free(map);
+    if (fns.count > 1u) qsort(fns.list, fns.count, sizeof *fns.list, proof_by_address);
+  }
+
+  char file[32];
+  size_t stops = 0u, unnamed = 0u;
+  snprintf(file, sizeof file, "%sport-map.json", played);
+  if (proof_path(path, game_dir, file)) out->ported = proof_ported(&fns, path, NULL, NULL);
+  snprintf(file, sizeof file, "%sport-map.json", main_version);
+  int main_ported = proof_path(path, game_dir, file) ? proof_ported(&fns, path, &stops, &unnamed) : 0;
+  snprintf(file, sizeof file, "%sprogress.json", main_version);
+  double gameplay = proof_path(path, game_dir, file) ? proof_gameplay(path) : -1.0;
+  /* A proof this cannot read all of, such as one measured by parts, or with saves that differ, is never taken as done. */
+  out->done = map && main_ported == 10000 && stops == 0u && unnamed == 0u && gameplay == 100.0;
+
+  free(fns.list);
+  free(path);
+  return 1;
 }
 
 static int valid_game_id(const char *game_id) {
@@ -838,6 +1152,31 @@ int dp_catalog_toggle_extra(
   return 1;
 }
 
+/* Under this much of its code ported, in hundredths of a percent, a Dreamport is early (PORTED_ENOUGH, #2038). */
+#define DP_PORTED_ENOUGH 5000
+
+/* What a game's proof says of it, where its entry is in the game's own folder, games/<game>/entry.md: early until
+ * half its code is ported in the version a player plays first, and being made, with a place in Make, from its first
+ * real capture until nothing is left to do. A game with no proof to read, as one whose entry came beside its built
+ * file, is early only if its entry says so, and is not in Make. */
+static void apply_proof(dp_catalog_game *g, const dp_entry_meta *entry, const char *entry_path) {
+  g->ported = -1;
+  if (!entry_path) return;
+  size_t len = strlen(entry_path);
+  if (len < 9u || (strcmp(entry_path + len - 9u, "/entry.md") != 0 && strcmp(entry_path + len - 9u, "\\entry.md") != 0)) return;
+  char *dir = (char *)malloc(len + 1u);
+  if (!dir) return;
+  memcpy(dir, entry_path, len - 9u);
+  dir[len - 9u] = '\0';
+  dp_proof proof;
+  if (dp_proof_read(dir, &proof)) {
+    g->ported = proof.ported;
+    g->is_early = proof.ported < DP_PORTED_ENOUGH;
+    g->is_making = entry->has_screen && !proof.done;
+  }
+  free(dir);
+}
+
 static void inspect_module_file(
   dp_catalog *cat,
   const char *mod_path,
@@ -908,6 +1247,7 @@ static void inspect_module_file(
     g->is_early = entry->is_early ? 1 : 0;
     copy_str(g->entry_path, sizeof g->entry_path, epath);
   }
+  apply_proof(g, entry, found_entry ? epath : NULL);
   (void)dp_media_load_clip(
     g->game_id, mod_path, entries_dir, cat->media_dir[0] ? cat->media_dir : NULL, &g->preview
   );
@@ -1032,10 +1372,50 @@ static int compare_names_ci(const void *a, const void *b) {
   return strcmp(sa, sb);
 }
 
+/* how long a title is without the word every one of them ends in, so that a game comes before its sequels (`named`) */
+static size_t named_len(const char *title) {
+  static const char WORD[] = " Dreamport";
+  size_t len = strlen(title), word = sizeof WORD - 1u;
+  return (len > word && strcmp(title + len - word, WORD) == 0) ? len - word : len;
+}
+
+/* The order of the site's row (Intl.Collator('en', { numeric: true, sensitivity: 'base' })): capitals count for nothing,
+ * and digits in a row are read as one number, so 2 comes before 10. */
+static int compare_names(const char *a, size_t alen, const char *b, size_t blen) {
+  size_t i = 0u, j = 0u;
+  while (i < alen && j < blen) {
+    unsigned char ca = (unsigned char)a[i], cb = (unsigned char)b[j];
+    if (isdigit(ca) && isdigit(cb)) {
+      while (i < alen && a[i] == '0') i++;
+      while (j < blen && b[j] == '0') j++;
+      size_t si = i, sj = j;
+      while (i < alen && isdigit((unsigned char)a[i])) i++;
+      while (j < blen && isdigit((unsigned char)b[j])) j++;
+      if (i - si != j - sj) return (i - si < j - sj) ? -1 : 1;
+      int r = memcmp(a + si, b + sj, i - si);
+      if (r != 0) return r < 0 ? -1 : 1;
+      continue;
+    }
+    int la = tolower(ca), lb = tolower(cb);
+    if (la != lb) return la < lb ? -1 : 1;
+    i++;
+    j++;
+  }
+  if (i < alen) return 1;
+  if (j < blen) return -1;
+  return 0;
+}
+
+int dp_catalog_compare_titles(const char *a, const char *b) {
+  if (!a) a = "";
+  if (!b) b = "";
+  return compare_names(a, named_len(a), b, named_len(b));
+}
+
 static int compare_games_ci(const void *a, const void *b) {
   const dp_catalog_game *ga = (const dp_catalog_game *)a;
   const dp_catalog_game *gb = (const dp_catalog_game *)b;
-  int r = ci_cmp(ga->title, gb->title);
+  int r = dp_catalog_compare_titles(ga->title, gb->title);
   if (r != 0) return r;
   return strcmp(ga->game_id, gb->game_id);
 }

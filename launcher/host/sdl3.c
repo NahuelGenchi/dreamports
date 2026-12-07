@@ -122,6 +122,10 @@ struct dp_host {
   int overlay_margin_x;
   int overlay_margin_y;
   int overlay_active;
+  SDL_Texture *cover_texture;
+  int cover_width;
+  int cover_height;
+  int cover_active;
 
   dp_touch_mode touch_mode;
   int touch_controls_active;
@@ -1397,6 +1401,8 @@ static uint64_t compute_touch_sig(const dp_host *host, int win_w, int win_h) {
   return h;
 }
 
+static int present_texture(dp_host *host, int show);
+
 int dp_host_present(dp_host *host, const dp_frame *frame) {
   if (!host || !frame || !frame->pixels || frame->width <= 0 || frame->height <= 0) return 0;
   if (frame->width != host->tex_width || frame->height != host->tex_height) {
@@ -1404,6 +1410,56 @@ int dp_host_present(dp_host *host, const dp_frame *frame) {
   }
   int stride = frame->stride_pixels > 0 ? frame->stride_pixels : frame->width;
   if (!SDL_UpdateTexture(host->texture, NULL, frame->pixels, stride * (int)sizeof(uint32_t))) return 0;
+  return present_texture(host, 1);
+}
+
+int dp_host_present_again(dp_host *host) {
+  if (!host || !host->texture || host->tex_width <= 0 || host->tex_height <= 0) return 0;
+  return present_texture(host, 1);
+}
+
+int dp_host_set_cover(dp_host *host, const dp_frame *cover) {
+  if (!host) return 0;
+  if (!cover || !cover->pixels || cover->width <= 0 || cover->height <= 0) {
+    host->cover_active = 0;
+    return 1;
+  }
+  if (!host->renderer) return 0;
+  if (!host->cover_texture || host->cover_width != cover->width || host->cover_height != cover->height) {
+    if (host->cover_texture) {
+      SDL_DestroyTexture(host->cover_texture);
+      host->cover_texture = NULL;
+    }
+    host->cover_texture = SDL_CreateTexture(host->renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STREAMING,
+                                            cover->width, cover->height);
+    if (!host->cover_texture) {
+      host->cover_active = 0;
+      return 0;
+    }
+    SDL_SetTextureScaleMode(host->cover_texture, SDL_SCALEMODE_NEAREST);
+    SDL_SetTextureBlendMode(host->cover_texture, SDL_BLENDMODE_BLEND);
+    host->cover_width = cover->width;
+    host->cover_height = cover->height;
+  }
+  int stride = cover->stride_pixels > 0 ? cover->stride_pixels : cover->width;
+  host->cover_active = SDL_UpdateTexture(host->cover_texture, NULL, cover->pixels, stride * (int)sizeof(uint32_t)) ? 1 : 0;
+  return host->cover_active;
+}
+
+/* Where the game stands in a window of `win_w` by `win_h`: as large as fits, in whole steps when asked, in the middle. */
+static void game_rect_in_window(const dp_host *host, int win_w, int win_h, SDL_FRect *out) {
+  float sx = (float)win_w / (float)host->tex_width;
+  float sy = (float)win_h / (float)host->tex_height;
+  float k = sx < sy ? sx : sy;
+  if (host->integer_scale && k >= 1.0f) k = (float)(int)k;
+  out->w = (float)host->tex_width * k;
+  out->h = (float)host->tex_height * k;
+  out->x = ((float)win_w - out->w) / 2.0f;
+  out->y = ((float)win_h - out->h) / 2.0f;
+}
+
+static int present_texture(dp_host *host, int show) {
+  int covered = host->cover_active && host->cover_texture && !host->native_ui;
 
   if (touch_overlay_active(host)) {
     refresh_touch_layout(host);
@@ -1472,8 +1528,32 @@ int dp_host_present(dp_host *host, const dp_frame *frame) {
       SDL_FRect full = { 0.0f, 0.0f, (float)win_w, (float)win_h };
       SDL_RenderTexture(host->renderer, host->touch_texture, NULL, &full);
     }
+    if (covered) {
+      SDL_FRect full = { 0.0f, 0.0f, (float)win_w, (float)win_h };
+      SDL_RenderTexture(host->renderer, host->cover_texture, NULL, &full);
+    }
 
-    SDL_RenderPresent(host->renderer);
+    if (show) SDL_RenderPresent(host->renderer);
+    return 1;
+  }
+
+  if (covered) {
+    /* the cover lies over the bars beside the game too, so the whole window is drawn in its own measures, as it
+       is under the touch controls, and the game put where the usual presentation would have it */
+    int win_w = 0, win_h = 0;
+    get_host_window_size(host, &win_w, &win_h);
+    SDL_SetRenderLogicalPresentation(host->renderer, win_w, win_h, SDL_LOGICAL_PRESENTATION_STRETCH);
+    host->touch_present_mode = 1;
+    uint8_t cr = 0, cg = 0, cb = 0;
+    dp_theme_rgba_to_rgb(host->clear_rgba, &cr, &cg, &cb);
+    SDL_SetRenderDrawColor(host->renderer, cr, cg, cb, 255);
+    SDL_RenderClear(host->renderer);
+    SDL_FRect game_dst;
+    game_rect_in_window(host, win_w, win_h, &game_dst);
+    SDL_RenderTexture(host->renderer, host->texture, NULL, &game_dst);
+    SDL_FRect full = { 0.0f, 0.0f, (float)win_w, (float)win_h };
+    SDL_RenderTexture(host->renderer, host->cover_texture, NULL, &full);
+    if (show) SDL_RenderPresent(host->renderer);
     return 1;
   }
 
@@ -1502,8 +1582,34 @@ int dp_host_present(dp_host *host, const dp_frame *frame) {
     SDL_FRect dst = { ox, oy, draw_w, draw_h };
     SDL_RenderTexture(host->renderer, host->overlay_texture, NULL, &dst);
   }
-  SDL_RenderPresent(host->renderer);
+  if (show) SDL_RenderPresent(host->renderer);
   return 1;
+}
+
+int dp_host_snapshot(dp_host *host, uint32_t **out_pixels, int *out_w, int *out_h) {
+  if (!host || !out_pixels || !out_w || !out_h || !host->renderer || !host->texture) return 0;
+  *out_pixels = NULL;
+  if (!present_texture(host, 0)) return 0;
+  SDL_Surface *read = SDL_RenderReadPixels(host->renderer, NULL);
+  SDL_Surface *rgba = read ? SDL_ConvertSurface(read, SDL_PIXELFORMAT_RGBA32) : NULL;
+  if (read) SDL_DestroySurface(read);
+  int ok = 0;
+  if (rgba && rgba->w > 0 && rgba->h > 0) {
+    uint32_t *px = (uint32_t *)malloc((size_t)rgba->w * (size_t)rgba->h * sizeof(uint32_t));
+    if (px) {
+      for (int y = 0; y < rgba->h; y++) {
+        memcpy(px + (size_t)y * (size_t)rgba->w, (const uint8_t *)rgba->pixels + (size_t)y * (size_t)rgba->pitch,
+               (size_t)rgba->w * sizeof(uint32_t));
+      }
+      *out_pixels = px;
+      *out_w = rgba->w;
+      *out_h = rgba->h;
+      ok = 1;
+    }
+  }
+  if (rgba) SDL_DestroySurface(rgba);
+  SDL_RenderPresent(host->renderer);
+  return ok;
 }
 
 static void *sdl_gl_get_proc(const char *name) {
@@ -1836,6 +1942,7 @@ void dp_host_close(dp_host *host) {
     if (host->touch_texture) SDL_DestroyTexture(host->touch_texture);
     free(host->touch_rgba_buf);
     if (host->overlay_texture) SDL_DestroyTexture(host->overlay_texture);
+    if (host->cover_texture) SDL_DestroyTexture(host->cover_texture);
     if (host->texture) SDL_DestroyTexture(host->texture);
     if (host->renderer) SDL_DestroyRenderer(host->renderer);
     if (host->window) SDL_DestroyWindow(host->window);

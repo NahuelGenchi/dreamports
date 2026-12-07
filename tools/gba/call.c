@@ -191,13 +191,13 @@ static size_t ranCount;
 
 // Where each register's value came from, so the check can aim a call at a branch no call took yet (twin.mjs): a
 // value read from the image, at `where`, `bytes` long, or the argument `where`, and the steps since that made the
-// register's value of it: a number added, a shift, a mask, or turning it round. A load sets it, a move carries it,
-// adding or taking away a number or another register, which counts as the number it holds, a shift, an and with a
-// value from nowhere or a neg adds a step, and anything else that changes the register forgets it, as does a seventh
-// step. At
+// register's value of it: a number added, a shift, a mask, turning it round, or a multiplication. A load sets it, a
+// move carries it, adding or taking away a number or another register, which counts as the number it holds, a shift,
+// an and with a value from nowhere, a neg or multiplying by another register, which counts the same, adds a step, and
+// anything else that changes the register forgets it, as does a seventh step. At
 // each comparison of the function's own, the two values and where each came from are kept.
 enum { CAME_FROM_NOWHERE = 0, CAME_FROM_MEMORY = 1, CAME_FROM_ARGUMENT = 2 };
-enum { STEP_ADD = 1, STEP_LSL = 2, STEP_LSR = 3, STEP_ASR = 4, STEP_AND = 5, STEP_NEG = 6, STEP_ORR = 7, STEP_EOR = 8 };
+enum { STEP_ADD = 1, STEP_LSL = 2, STEP_LSR = 3, STEP_ASR = 4, STEP_AND = 5, STEP_NEG = 6, STEP_ORR = 7, STEP_EOR = 8, STEP_MUL = 9 };
 #define STEPS 10
 struct origin { uint32_t kind, bytes, where, steps, step[STEPS], by[STEPS]; };
 // a step more for where a register's value came from: two numbers added in a row are one
@@ -473,6 +473,22 @@ static void carry(uint32_t op, const uint32_t* was, uint32_t pc, int mine) {
 				if (bic) stepped(&o2, STEP_EOR, 0xFFFFFFFFu);
 				stepped(&o2, kind, was[rd]);
 			}
+		}
+		from[rd] = o;
+		also[rd] = o2;
+		handled = rd;
+	} else if ((op & 0xFFC0) == 0x4340) {
+		// a mul: a value that came from somewhere times the number the other holds now, and where both did, each times the
+		// other's, as a sum of two keeps both, so a height multiplied by a slope and a speed can still be aimed at (#2379)
+		int rd = op & 7, rs = op >> 3 & 7;
+		struct origin o = { 0 }, o2 = { 0 };
+		if (from[rd].kind) {
+			o = from[rd]; stepped(&o, STEP_MUL, was[rs]);
+			if (from[rs].kind) { o2 = from[rs]; stepped(&o2, STEP_MUL, was[rd]); }
+			else if (also[rd].kind) { o2 = also[rd]; stepped(&o2, STEP_MUL, was[rs]); }
+		} else if (from[rs].kind) {
+			o = from[rs]; stepped(&o, STEP_MUL, was[rd]);
+			if (also[rs].kind) { o2 = also[rs]; stepped(&o2, STEP_MUL, was[rd]); }
 		}
 		from[rd] = o;
 		also[rd] = o2;

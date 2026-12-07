@@ -1279,6 +1279,38 @@ static void play_ui_sound(
   free(buf);
 }
 
+/* whether Dive flew a picture as the last game started: its way off the game, and back over it, are the same picture's */
+static int s_dive_flew;
+
+/* The game's half of a transition at `t` of its length, laid over the whole window as the host's cover. */
+static int game_fx_cover(
+  dp_host *host,
+  uint32_t **io_pixels,
+  size_t *io_cap,
+  const dp_media_frame *picture,
+  dp_transition_kind kind,
+  dp_fx_phase phase,
+  float t
+) {
+  int w = 0, h = 0;
+  dp_host_window_size(host, &w, &h);
+  if (w <= 0 || h <= 0) return 0;
+  size_t need = (size_t)w * (size_t)h;
+  if (need > *io_cap) {
+    uint32_t *np = (uint32_t *)realloc(*io_pixels, need * sizeof(uint32_t));
+    if (!np) return 0;
+    *io_pixels = np;
+    *io_cap = need;
+  }
+  dp_transition_layer(*io_pixels, w, h, picture, kind, phase, t);
+  dp_frame f;
+  f.pixels = *io_pixels;
+  f.width = w;
+  f.height = h;
+  f.stride_pixels = w;
+  return dp_host_set_cover(host, &f);
+}
+
 /* The menu's half of a transition: the way to night as a game starts, and the way back off the menu after it.
    Told by the clock at the site's lengths (src/scripts/launch-transitions.ts); Calm fades through night. */
 static void play_catalog_transition(
@@ -1307,6 +1339,7 @@ static void play_catalog_transition(
     ? &game->preview.frames[0] : NULL;
   dp_fx_phase phase = entering ? DP_FX_COVER : DP_FX_UNCOVER;
   if (kind == DP_TRANSITION_DIVE && !preview) kind = DP_TRANSITION_FADE;
+  if (entering) s_dive_flew = (kind == DP_TRANSITION_DIVE);
   const double total_ms = (double)dp_transition_ms(kind, phase);
   const dp_theme_palette *pal = dp_theme_palette_for(mode);
   uint64_t last_frame_ns = 0ULL;
@@ -1973,6 +2006,8 @@ static int run_game_module(
   dp_gpu_frame_buf gpu_frame_buf;
   dp_gpu_frame_buf_init(&gpu_frame_buf);
   uint32_t *gpu_pixels = NULL;
+  uint32_t *fx_pixels = NULL;
+  size_t fx_cap = 0;
   size_t gpu_pixel_cap = 0u;
   int used_3d = 0;
   dp_report_session *rec = (dp_report_session *)calloc(1u, sizeof *rec);
@@ -2367,6 +2402,19 @@ static int run_game_module(
   long long frame_no = 0;
   exit_code = 0;
   if (!opts->headless) dp_host_set_vsync(host, 0);
+
+  /* the game's half of the transition the menu began: night comes off the game's first frames the way the player
+     picked, and goes back over its last when it is quit (`reveal` and `hide` in src/scripts/launch-transitions.ts) */
+  int fx_on = catalog_mode && !opts->headless && !opts->ui_keys_script;
+  dp_transition_kind fx_kind = (use_profile && profile) ? dp_transition_parse(profile->settings.transition, NULL) : DP_TRANSITION_PIXELS;
+  if (use_profile && profile && dp_motion_parse(profile->settings.motion, NULL) == DP_MOTION_CALM) fx_kind = DP_TRANSITION_FADE;
+  const dp_media_frame *fx_picture = NULL;
+  if (fx_kind == DP_TRANSITION_DIVE) {
+    if (s_dive_flew && sync_game && sync_game->preview.frame_count > 0u) fx_picture = &sync_game->preview.frames[0];
+    else fx_kind = DP_TRANSITION_FADE;
+  }
+  int fx_revealing = fx_on;
+  uint64_t fx_began = 0ULL;
   uint64_t next_frame_at = dp_host_now_ns();
 
   for (int hk = 0; hk < opts->hold_key_count; hk++) dp_host_inject_key(host, opts->hold_keys[hk], 1);
@@ -2527,6 +2575,16 @@ static int run_game_module(
       (void)dp_host_set_overlay(host, NULL, 0, 0);
       unlock_ctx.toast_active = 0;
     }
+    if (fx_revealing) {
+      uint64_t now = dp_host_now_ns();
+      if (!fx_began) fx_began = now;
+      double ms = (double)(now - fx_began) / 1000000.0;
+      double total = (double)dp_transition_ms(fx_kind, DP_FX_REVEAL);
+      if (ms >= total || !game_fx_cover(host, &fx_pixels, &fx_cap, fx_picture, fx_kind, DP_FX_REVEAL, (float)(ms / total))) {
+        (void)dp_host_set_cover(host, NULL);
+        fx_revealing = 0;
+      }
+    }
     if (!dp_host_present(host, &frame)) {
       fprintf(stderr, "host present failed\n");
       exit_code = 1;
@@ -2573,6 +2631,20 @@ static int run_game_module(
       }
     }
   }
+
+  /* quit, not closed: night goes back over the game's last frame */
+  if (fx_on && exit_code == 0 && frame_no > 0 && !(out_window_closed && *out_window_closed)) {
+    const double total = (double)dp_transition_ms(fx_kind, DP_FX_HIDE);
+    const uint64_t began = dp_host_now_ns();
+    for (;;) {
+      double ms = (double)(dp_host_now_ns() - began) / 1000000.0;
+      float t = ms >= total ? 1.0f : (float)(ms / total);
+      if (!game_fx_cover(host, &fx_pixels, &fx_cap, fx_picture, fx_kind, DP_FX_HIDE, t)) break;
+      if (!dp_host_present_again(host) || t >= 1.0f) break;
+      dp_host_delay_ns(8000000ULL);
+    }
+  }
+  (void)dp_host_set_cover(host, NULL);
 
   free(left);
   free(right);
@@ -2631,6 +2703,8 @@ cleanup:
     dp_host_set_lifecycle_hook(host, NULL, NULL);
     (void)dp_host_set_overlay(host, NULL, 0, 0);
   }
+  if (host) (void)dp_host_set_cover(host, NULL);
+  free(fx_pixels);
   free(gpu_pixels);
   dp_gpu_frame_buf_free(&gpu_frame_buf);
   free(toast_pixels);

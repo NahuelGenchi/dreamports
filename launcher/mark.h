@@ -115,6 +115,22 @@ void dp_transition_render(
 );
 
 /**
+ * The game's half of a transition, as a layer to lay over the whole window while the game shows under it:
+ * `DP_FX_REVEAL` takes night off the game once it has drawn, and `DP_FX_HIDE` puts it back as the game is quit
+ * (`reveal` and `hide` in `src/scripts/launch-transitions.ts`). Writes RGBA with alpha, clear where the game shows.
+ * `picture` is what Dive flew to the middle, if it flew one; `t` is 0 to 1 of `dp_transition_ms()`.
+ */
+void dp_transition_layer(
+  uint32_t *dst,
+  int width,
+  int height,
+  const dp_media_frame *picture,
+  dp_transition_kind kind,
+  dp_fx_phase phase,
+  float t
+);
+
+/**
  * Synthesizes a subtle click-free stereo UI chime into `out_l`/`out_r` at `sample_rate`.
  * Returns the number of stereo frames written (`<= max_frames`).
  */

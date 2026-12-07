@@ -125,7 +125,7 @@ typedef struct dp_catalog_ui {
   int canvas_w;
   int canvas_h;
   int managed_allocs;
-  int tab_idx;          /* 0 = Dreamports, 1 = All games */
+  int tab_idx;          /* 0 = Dreamports, 1 = Make */
   float tab_anim_offset;
   int in_system_view;   /* 1 when drilled into a specific console */
   int sys_sel;          /* selected console index on Systems row */
