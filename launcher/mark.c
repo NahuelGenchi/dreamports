@@ -469,6 +469,32 @@ static double fx_part(double ms, double wait, double length) {
   return t < 0.0 ? 0.0 : (t > 1.0 ? 1.0 : t);
 }
 
+/* which of Pixels' shades a square shows at `t`: 0 sky, 1 blue, 2 night, or -1 for none */
+static int fx_pixel_shade(int c, int r, int cols, int rows, int covering, int reverse_corner, double t) {
+  const double turn = 0.24, stray = 0.14;
+  double along = (double)(c + r) / (double)(cols + rows - 2);
+  if (reverse_corner) along = 1.0 - along;
+  /* the site strays each square by chance; here each has its own stray, the same every time */
+  uint32_t hash = ((uint32_t)c * 73856093u) ^ ((uint32_t)r * 19349663u);
+  hash ^= hash >> 13;
+  hash *= 0x5bd1e995u;
+  hash ^= hash >> 15;
+  double start = along * (1.0 - turn - stray) + (double)(hash & 1023u) / 1023.0 * stray;
+  double p = (t - start) / turn;
+  if (p < 0.0) p = 0.0;
+  if (p > 1.0) p = 1.0;
+  if (covering) {
+    /* nothing, sky, blue, night */
+    if (p < 0.25) return -1;
+    int shade = (int)floor(p * 4.0) - 1;
+    return shade > 2 ? 2 : shade;
+  }
+  /* night, blue, sky, nothing */
+  if (p >= 1.0) return -1;
+  int shade = (int)floor(p * 3.0);
+  return 2 - (shade > 2 ? 2 : shade);
+}
+
 /* Dive's lengths: the picture holds, then glides; back, it glides, then fades off the menu's own */
 #define DIVE_LIFT_MS 90.0
 #define DIVE_GLIDE_MS 500.0
@@ -547,7 +573,6 @@ void dp_transition_render(
     const int cols = width < 560 ? 14 : 30;
     const double cell = (double)width / (double)cols;
     const int rows = (int)ceil((double)height / cell);
-    const double turn = 0.24, stray = 0.14;
     (void)SKY;
     (void)BLUE;
     for (int y = 0; y < height; y++) {
@@ -557,28 +582,8 @@ void dp_transition_render(
       for (int x = 0; x < width; x++) {
         int c = (int)((double)x / cell);
         if (c >= cols) c = cols - 1;
-        double along = (double)(c + r) / (double)(cols + rows - 2);
-        if (reverse_corner) along = 1.0 - along;
-        /* the site strays each square by chance; here each has its own stray, the same every time */
-        uint32_t hash = ((uint32_t)c * 73856093u) ^ ((uint32_t)r * 19349663u);
-        hash ^= hash >> 13;
-        hash *= 0x5bd1e995u;
-        hash ^= hash >> 15;
-        double start = along * (1.0 - turn - stray) + (double)(hash & 1023u) / 1023.0 * stray;
-        double p = ((double)t - start) / turn;
-        if (p < 0.0) p = 0.0;
-        if (p > 1.0) p = 1.0;
-        if (covering) {
-          /* nothing, sky, blue, night */
-          if (p < 0.25) continue;
-          int shade = (int)floor(p * 4.0) - 1;
-          drow[x] = SHADES[shade > 2 ? 2 : shade];
-        } else {
-          /* night, blue, sky, nothing */
-          if (p >= 1.0) continue;
-          int shade = (int)floor(p * 3.0);
-          drow[x] = SHADES[2 - (shade > 2 ? 2 : shade)];
-        }
+        int shade = fx_pixel_shade(c, r, cols, rows, covering, reverse_corner, (double)t);
+        if (shade >= 0) drow[x] = SHADES[shade];
       }
     }
     return;
@@ -686,6 +691,134 @@ void dp_transition_render(
       for (int x = 0; x < cw; x++) drow[x] = blend_pixel(urow[x], drow[x], cov);
     }
     free(under);
+  }
+}
+
+#define RGBA_A(r, g, b, a) ((uint32_t)(r) | ((uint32_t)(g) << 8) | ((uint32_t)(b) << 16) | ((uint32_t)(a) << 24))
+
+void dp_transition_layer(
+  uint32_t *dst,
+  int width,
+  int height,
+  const dp_media_frame *picture,
+  dp_transition_kind kind,
+  dp_fx_phase phase,
+  float t
+) {
+  if (!dst || width <= 0 || height <= 0) return;
+  if (t < 0.0f) t = 0.0f;
+  if (t > 1.0f) t = 1.0f;
+  int hiding = (phase == DP_FX_HIDE);
+  size_t tot = (size_t)width * (size_t)height;
+  const uint32_t night_rgb = RGBA_A(0x05, 0x0A, 0x24, 0);
+  int has_picture = picture && picture->pixels && picture->width > 0 && picture->height > 0;
+  if (kind == DP_TRANSITION_DIVE && !has_picture) kind = DP_TRANSITION_FADE;
+
+  if (kind == DP_TRANSITION_FADE) {
+    double level = fx_ease_in_out((double)t);
+    uint32_t px = night_rgb | ((uint32_t)((hiding ? level : 1.0 - level) * 255.0 + 0.5) << 24);
+    for (size_t i = 0u; i < tot; i++) dst[i] = px;
+    return;
+  }
+
+  if (kind == DP_TRANSITION_PIXELS) {
+    /* off the game from the near corner, and back over it from the far one (pixels()'s reveal and hide) */
+    static const uint32_t SHADES[3] = { RGBA_A(0x8F, 0xD1, 0xFF, 255), RGBA_A(0x1F, 0x5F, 0xD0, 255), RGBA_A(0x05, 0x0A, 0x24, 255) };
+    const int cols = width < 560 ? 14 : 30;
+    const double cell = (double)width / (double)cols;
+    const int rows = (int)ceil((double)height / cell);
+    for (int y = 0; y < height; y++) {
+      int r = (int)((double)y / cell);
+      if (r >= rows) r = rows - 1;
+      uint32_t *drow = dst + (size_t)y * (size_t)width;
+      for (int x = 0; x < width; x++) {
+        int c = (int)((double)x / cell);
+        if (c >= cols) c = cols - 1;
+        int shade = fx_pixel_shade(c, r, cols, rows, hiding, hiding, (double)t);
+        drow[x] = shade < 0 ? 0u : SHADES[shade];
+      }
+    }
+    return;
+  }
+
+  if (kind == DP_TRANSITION_POWER) {
+    /* the game is a dot, then a line of light across the window, then opens, like a handheld switching on, and
+       closes the other way (power()'s reveal and hide): night lies over all but that opening */
+    double side, edge, glow, beam;
+    if (!hiding) {
+      /* 520 ms: dot to line by 0.3, line to whole by the end; the beam widens by 0.3 and then fades, ease-out */
+      double p = (double)t;
+      side = p < 0.3 ? 0.47 * (1.0 - fx_bezier(0.2, 0.8, 0.2, 1.0, p / 0.3)) : 0.0;
+      edge = p < 0.3 ? 0.497 : 0.497 * (1.0 - fx_bezier(0.2, 0.7, 0.1, 1.0, (p - 0.3) / 0.7));
+      double b = fx_ease_out(p);
+      beam = b < 0.3 ? 0.06 + 0.94 * (b / 0.3) : 1.0;
+      glow = b < 0.3 ? 1.0 : 1.0 - (b - 0.3) / 0.7;
+    } else {
+      /* 420 ms: whole to line by 0.62, line to dot by the end; the beam comes by 0.6 and narrows away, ease-in */
+      double p = (double)t;
+      edge = p < 0.62 ? 0.497 * fx_bezier(0.6, 0.0, 0.9, 0.4, p / 0.62) : 0.497;
+      side = p < 0.62 ? 0.0 : 0.47 * fx_ease_in((p - 0.62) / 0.38);
+      double b = fx_ease_in(p);
+      beam = b < 0.6 ? 1.0 : 1.0 - 0.94 * ((b - 0.6) / 0.4);
+      glow = b < 0.6 ? b / 0.6 : 1.0 - (b - 0.6) / 0.4;
+      if (t >= 1.0f) side = 0.5; /* the dot gone: all night */
+    }
+    int x0 = (int)floor((double)width * side + 0.5), x1 = (int)floor((double)width * (1.0 - side) + 0.5);
+    int y0 = (int)floor((double)height * edge + 0.5), y1 = (int)floor((double)height * (1.0 - edge) + 0.5);
+    if (side < 0.5 && y1 <= y0) y1 = y0 + 1; /* the line is never thinner than one row */
+    uint32_t night = night_rgb | 0xFF000000u;
+    for (int y = 0; y < height; y++) {
+      uint32_t *drow = dst + (size_t)y * (size_t)width;
+      int open = (y >= y0 && y < y1);
+      for (int x = 0; x < width; x++) drow[x] = (open && x >= x0 && x < x1) ? 0u : night;
+    }
+    /* the beam: 3 high across the middle, #bfe6ff */
+    uint8_t cov = (uint8_t)((glow < 0.0 ? 0.0 : (glow > 1.0 ? 1.0 : glow)) * 255.0 + 0.5);
+    if (cov > 0u) {
+      int bw = (int)floor((double)width * beam + 0.5);
+      int bx0 = (width - bw) / 2, bx1 = bx0 + bw;
+      int by0 = height / 2 - 1;
+      for (int y = by0; y < by0 + 3; y++) {
+        if (y < 0 || y >= height) continue;
+        uint32_t *drow = dst + (size_t)y * (size_t)width;
+        for (int x = bx0 < 0 ? 0 : bx0; x < bx1 && x < width; x++) {
+          uint32_t under = drow[x];
+          uint32_t ua = under >> 24;
+          /* the beam over night is the two mixed, whole; over the game it is the beam alone at its strength */
+          drow[x] = ua ? (blend_pixel(under, RGBA_A(0xBF, 0xE6, 0xFF, 0), cov) | 0xFF000000u) : RGBA_A(0xBF, 0xE6, 0xFF, cov);
+        }
+      }
+    }
+    return;
+  }
+
+  /* Dive: the picture that glided to the middle fades off the game in 180 ms, ease-out; quitting, night comes
+     over the game in 140 ms and the picture back over its screen in 110 (dive()'s reveal and hide) */
+  {
+    double shape = (double)picture->width / (double)picture->height;
+    double rw = (double)height * shape < (double)width ? (double)height * shape : (double)width;
+    double rh = rw / shape;
+    int gx = (int)floor(((double)width - rw) / 2.0 + 0.5), gy = (int)floor(((double)height - rh) / 2.0 + 0.5);
+    int gw = (int)floor(rw + 0.5), gh = (int)floor(rh + 0.5);
+    double night = hiding ? (double)t : 0.0;
+    double flyer = hiding ? fx_part((double)t * 140.0, 0.0, 110.0) : 1.0 - fx_ease_out((double)t);
+    uint32_t px = night_rgb | ((uint32_t)(night * 255.0 + 0.5) << 24);
+    for (size_t i = 0u; i < tot; i++) dst[i] = px;
+    if (flyer <= 0.0 || gw <= 0 || gh <= 0) return;
+    /* the picture over that night: where both show, the picture's part is what it covers of what is left */
+    uint8_t fa = (uint8_t)(flyer * 255.0 + 0.5);
+    uint8_t na = (uint8_t)(night * 255.0 + 0.5);
+    uint32_t out_a = (uint32_t)fa + (uint32_t)na * (255u - fa) / 255u;
+    uint8_t mix = out_a ? (uint8_t)(((uint32_t)fa * 255u + out_a / 2u) / out_a) : 0u;
+    dp_media_blit_scaled(dst, width, height, gx, gy, gw, gh, picture, 0);
+    int cx0 = gx < 0 ? 0 : gx, cy0 = gy < 0 ? 0 : gy;
+    int cx1 = gx + gw > width ? width : gx + gw, cy1 = gy + gh > height ? height : gy + gh;
+    for (int y = cy0; y < cy1; y++) {
+      uint32_t *drow = dst + (size_t)y * (size_t)width;
+      for (int x = cx0; x < cx1; x++) {
+        drow[x] = (blend_pixel(night_rgb, drow[x], mix) & 0x00FFFFFFu) | (out_a << 24);
+      }
+    }
   }
 }
 
