@@ -45,7 +45,9 @@ void gba_clock_arm(uint32_t pc, uint32_t op, uint32_t next, uint32_t cpsr, uint3
  *  copies, as its store runs, for the game to do that work then. Halt (2), IntrWait (4) and VBlankIntrWait (5) halt
  *  the processor until an interrupt wakes it, the frames that end meanwhile ended and the game's handler run from
  *  inside the call, and the two waits go on until the handler has acknowledged one they wait for (gba_clock_on_wait);
- *  they leave IME on. Before it, what the game wrote to the registers in work it didn't time, which no run will
+ *  they leave IME on. BgAffineSet (14), ObjAffineSet (15), BitUnPack (16), the Huffman (19) and run-length (20, 21)
+ *  decompressions and the unfilters (22 to 24) the emulator does at once, the swi taking all their time, and the game
+ *  does their work around the call. Before it, what the game wrote to the registers in work it didn't time, which no run will
  *  take, takes effect as the register's state: a DMA it started at once has copied already. Gives 0, or -1 for a call
  *  the clock doesn't know. */
 int gba_clock_swi(uint32_t pc, uint8_t number, uint32_t r0, uint32_t r1, uint32_t r2, void (*unit)(uint32_t index));
