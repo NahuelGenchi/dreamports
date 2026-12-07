@@ -117,7 +117,9 @@ const GAMES = [
 export const SCREENS = [
   { name: 'systems-light', theme: 'light', dump: 'catalog', keys: '........' },
   { name: 'systems-dark', theme: 'dark', dump: 'catalog', keys: '........' },
-  { name: 'games-light', theme: 'light', dump: 'catalog', keys: 'A.......' },
+  { name: 'games-light', theme: 'light', dump: 'catalog', keys: `A${'.'.repeat(44)}` },
+  // a system's row coming in, about 70 ms after the systems' row has gone: part faded, part way in from the right
+  { name: 'games-entering-light', theme: 'light', dump: 'catalog', keys: '.A..............' },
   { name: 'inspect-light', theme: 'light', dump: 'catalog', keys: 'AA......' },
   // a step along the row, 96 ms in: the row on its way, the cursor's corners pinched in, the nameplate between sizes
   { name: 'games-moving-light', theme: 'light', dump: 'catalog', keys: `A${'.'.repeat(44)}R.....` },

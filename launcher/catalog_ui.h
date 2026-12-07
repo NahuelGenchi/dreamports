@@ -71,6 +71,14 @@ typedef enum dp_catalog_view_mode {
   DP_CATALOG_VIEW_INSPECT = 1
 } dp_catalog_view_mode;
 
+/** What decides which row shows and where it stands: kept so a row that has given way can still be drawn as it leaves. */
+typedef struct {
+  int tab_idx, in_system_view, search_active, selected, sys_sel;
+  float cam_x;
+  char filter_console[24];
+  char search_query[64];
+} dp_catalog_row_state;
+
 typedef struct dp_catalog_ui {
   uint32_t pixels[DP_CATALOG_WIDTH * DP_CATALOG_HEIGHT];
   int selected;
@@ -139,6 +147,12 @@ typedef struct dp_catalog_ui {
   int bump_dir;
   uint32_t tab_ms;                  /* the tabs' ring gliding to the next tab, 400 ms */
   float tab_dir;
+  /* a row giving way to another (swapRow()): the old one leaves in 170 ms, then the new one comes in over 450 */
+  dp_catalog_row_state row_now, row_old;
+  int swap_level;                   /* which row was showing when last looked at, plus one */
+  int swap_phase;                   /* 0 at rest, 1 the old row leaving, 2 the new one coming in */
+  int swap_dir;                     /* 1 when the old row leaves to the left */
+  uint32_t swap_ms;
   uint32_t np_key;                  /* the nameplate's words, to tell when they change */
   uint32_t np_ms;                   /* the nameplate gliding to its new size, 300 ms; 0 when at rest */
   int np_from_w, np_from_h, np_shown_w, np_shown_h;
