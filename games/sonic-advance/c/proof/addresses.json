@@ -100,7 +100,7 @@
     "gMultiSioIntrFuncBuf": "03004C60",
     "gLoadedSaveGame": "03005160",
     "gUsedSaveSectorID": "0300508C",
-    "ReadFlash": "08098FB4",
+    "ReadFlash": "08098FB5",
     "gTilemapsRef": "03001B20",
     "gTilemaps": "084A6C40",
     "gRefSpriteTables": "03002034",
@@ -295,7 +295,6 @@
     "StageCreateMultiplayerIndicator": "080157C4",
     "StageCreateMultiplayerItem": "08028004",
     "CreatePauseMenu": "0801A348",
-    "StageCreateDrowningOverlay": "0804CBE0",
     "StageMultiplayerTimeOver": "08019D6C",
     "CreateEggRocketLaunchScreenShakeEffect": "08029830",
     "CreateEggRocketStageSeparation": "08028C54",
@@ -405,7 +404,6 @@
     "PlayerCrouchOrRoll": "080447A4",
     "PlayerLookUpDown": "0804489C",
     "PlayerWaterUpdate": "08044A38",
-    "PlayerBalanceOnPlatform": "08044D40",
     "PlayerCheckLedgeBalance": "08044E14",
     "CreateDrowningCountdown": "0804BF3C",
     "CreateAirBubble": "0804BFF8",
@@ -456,14 +454,7 @@
     "Task_AnimalFlying": "0805450D",
     "Task_AnimalJumping": "08054859",
     "sa2__Task_8053A38": "0801D651",
-    "CreatePreBossCameraPan": "08017490",
-    "CreateScreenShake": "0804CBE0",
     "__lshrdi3": "0809B208",
-    "__thenan_sf": "03000458",
-    "sub_80168F0": "080168A4",
-    "sub_8017540": "080174F4",
-    "CreateNutsAndBoltsTask": "08017650",
-    "TaskDestructor_NutsAndBolts": "080177A1",
-    "CreateBossCapsule": "08015FB0"
+    "__thenan_sf": "03000458"
   }
 }

@@ -290,8 +290,9 @@ void UpdateCamera(void) {
 
 #ifndef MATCHING
   inY = newY;
-  time_camera_clamp_y(0x0803E616, 0x0803E61C, 0x0803E61E, 0x0803E628, 0x0803E62A, 0x0803E62E, inY, cam->minY,
+  time_camera_clamp_y(0x0803E616, 0x0803E61C, 0x0803E61E, 0x0803E628, 0x0803E62A, 0x0803E62C, inY, cam->minY,
                       cam->maxY - 160);
+  TIME(0x0803E62C, 0x0803E62C, 0x0803E62F);
 #endif
   newY = CAMERA_CLAMP(newY, cam->minY, cam->maxY - 160);
 

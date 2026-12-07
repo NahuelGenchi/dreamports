@@ -5,6 +5,7 @@
 #include "stage_init.h"
 #include "stage_objects.h"
 #include "task.h"
+#include "time.h"
 
 // the splash's sprite, and the tiles it takes
 #define ANIM_WATER_BRIDGE_SPLASH 473
@@ -79,5 +80,7 @@ void Task_WaterBridgeSplash(void) {
 void TaskDestructor_WaterBridgeSplash(struct Task *t) {
   struct WaterBridgeSplash *splash = TASK_DATA(t);
   struct Sprite *s = &splash->s;
+  TIME(0x0804DF04, 0x0804DF10, 0x08006C35, IW, IW);
   VramFree(s->graphics.dest);
+  TIME(0x0804DF12, 0x0804DF14, BACK);
 }

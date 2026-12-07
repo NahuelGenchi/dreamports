@@ -7,6 +7,7 @@
 #include "stage_init.h"
 #include "stage_objects.h"
 #include "task.h"
+#include "time.h"
 
 // the arm's segments and the hammer: their sprites, and the tiles each takes
 #define ANIM_HAMMER_SEGMENT 608
@@ -77,7 +78,6 @@ struct EggHammerTank {
 };
 
 void UnusedTransform(struct Sprite *s, struct EHTTransform *transform);
-struct Task *CreatePreBossCameraPan(s16 top, s16 bottom);
 void Task_802611C(void);
 void Task_EHTHammer(void);
 
@@ -422,7 +422,6 @@ void Task_8025E6C(void) {
 #define gArmY gUnknown_030020C0
 
 u32 Coll_Player_Boss_1(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p);
-struct Task *CreateScreenShake(u32 p0, u32 p1, u32 p2, u32 p3, u32 flags);
 void Task_80264C8(void);
 
 /** CreateEntity_EggHammerTank, 0x08025F0C: the tank for its entity at the end of act 2, in a one-player game only:
@@ -655,18 +654,6 @@ struct BossPiece {
   /* 0x48 */ s16 unk48;
 };
 
-/** A nut or a bolt flying off a beaten boss: its sprite, where it is and how it moves. */
-struct NutsAndBolts {
-  /* 0x00 */ struct Sprite s;
-  /* 0x30 */ s32 qUnk30;
-  /* 0x34 */ s32 qUnk34;
-  /* 0x38 */ s16 qUnk38;
-  /* 0x3A */ s16 qUnk3A;
-  /* 0x3C */ u16 qUnk3C;
-  /* 0x3E */ s16 qUnk3E;
-  /* 0x40 */ u16 qUnk40;
-};
-
 // the tank's body with its belts off, and the four pieces of belt
 #define ANIM_TANK_BODY_NO_BELT 612
 #define ANIM_TANK_BELT_FRONT_L 613
@@ -726,12 +713,6 @@ extern const u8 gUnknown_080B843C[NUTS_AND_BOLTS_KINDS];
 #define gLevelScore gUnknown_03005030
 #define gNumLives gUnknown_03005024
 
-struct Task *sub_80168F0(s16 worldX, s16 worldY, u16 numTiles, u16 anim, u8 variant);
-struct Task *sub_8017540(s32 qX, s32 qY);
-struct Task *CreateNutsAndBoltsTask(u16 priority, void *tiles, u16 anim, u8 variant, TaskDestructor dtor);
-void TaskDestructor_NutsAndBolts(struct Task *t);
-void CreatePostBossEggMobile(s16 worldX, s16 worldY);
-void CreateBossCapsule(s16 worldX, s16 worldY);
 s32 sa2__sub_801F100(s32 p0, s32 p1, s32 layer, s32 p3, void *func);
 s32 sa2__sub_801EC3C(s32 p0, s32 p1, s32 p2, u8 *p3);
 u32 Coll_Player_Entity_Intersection(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p);
@@ -1443,14 +1424,20 @@ void TaskDestructor_EggHammerTank(struct Task *t) {
   struct EggHammerTank *tank = TASK_DATA(t);
 
   if (!(gStagePlayer.moveState & MOVESTATE_DEAD)) {
+    TIME(0x08027898, 0x080278C6, 0x08006C35, IW, IW, IW, IW, IW, IW, IW, IW);
     gDispCnt &= ~DISPCNT_OBJWIN_ON;
     gWinRegs[5] = 0;
     gBldRegs.bldCnt = 0;
     gBldRegs.bldY = 0;
+  } else {
+    TIME(0x08027898, 0x080278AC, 0x080278C3, IW, IW);
+    TIME(0x080278C2, 0x080278C6, 0x08006C35, IW);
   }
 
   VramFree(tank->s.graphics.dest);
+  TIME(0x080278C8, 0x080278CC, 0x08006C35, IW);
   VramFree(tank->s2.graphics.dest);
+  TIME(0x080278CE, 0x080278D2, BACK);
 }
 
 /** Task_EHTArm, 0x080278E8: a frame of a segment before the fight moves it: drawn with no turn. */
@@ -1472,11 +1459,15 @@ void Task_EHTArm(void) {
 /** TaskDestructor_EHTArm, 0x08027918: a segment gone, its tiles given back. */
 void TaskDestructor_EHTArm(struct Task *t) {
   struct EHTArm *arm = TASK_DATA(t);
+  TIME(0x08027918, 0x08027926, 0x08006C35, IW, IW);
   VramFree(arm->s.graphics.dest);
+  TIME(0x08027928, 0x0802792A, BACK);
 }
 
 /** TaskDestructor_EHTHammer, 0x0802792C: the hammer gone, its tiles given back. */
 void TaskDestructor_EHTHammer(struct Task *t) {
   struct EHTArm *hammer = TASK_DATA(t);
+  TIME(0x0802792C, 0x0802793A, 0x08006C35, IW, IW);
   VramFree(hammer->s.graphics.dest);
+  TIME(0x0802793C, 0x0802793E, BACK);
 }

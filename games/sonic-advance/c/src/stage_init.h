@@ -302,6 +302,7 @@ void PlayerCheckSlopeFall(struct StagePlayer *p);
 void PlayerTrySpindash(struct StagePlayer *p);
 void PlayerSpecialMove1(struct StagePlayer *p);
 void PlayerGroundCollisionWall(struct StagePlayer *p);
+void PlayerBalanceOnPlatform(struct StagePlayer *p);
 s32 PlayerSpecialMoveDispatch(struct StagePlayer *p);
 void PlayerUpdateMovementState(struct StagePlayer *p);
 void PlayerFloorCollisionDown(struct StagePlayer *p);

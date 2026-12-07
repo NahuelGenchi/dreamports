@@ -19,7 +19,7 @@ void StageCreateMultiplayerPlayer(u8 id);
 void StageCreateMultiplayerIndicator(u8 id);
 u32 StageCreateMultiplayerItem(u8 unk0, u8 index);
 void CreatePauseMenu(void);
-void StageCreateDrowningOverlay(u16 a, u8 b, u8 c, s8 d, u16 e);
+struct Task *CreateScreenShake(u32 strength, u32 fade, u32 speed, u32 frames, u32 flags);
 void StageMultiplayerTimeOver(void);
 void StageMusicResume(void);
 void Task_WaterUpdate(void);
@@ -77,7 +77,9 @@ void StageMusicResume(void) {
 
 /** InitPlayerWrapper, 0x08046C84: forwards player initialization to InitPlayer. */
 void InitPlayerWrapper(s32 character, s32 level, u32 id, struct StagePlayer *player) {
+  TIME(0x08046C84, 0x08046C88, 0x080421E9);
   InitPlayer(character, level, id, player);
+  TIME(0x08046C8A, 0x08046C8C, BACK);
 }
 
 /** RecordInputHistory, 0x0804D108: shifts the 60-frame input and pressed-key history rings and inserts the latest keys. */
@@ -114,6 +116,7 @@ void InitWater(s32 height, u32 unkC, u32 flags) {
   water->unk0 = -1;
   water->isActive = flags & 0x100;
   water->unkC = unkC;
+  TIME(0x0804C5A4, 0x0804C5CA, height >= 0 ? 0x0804C5CD : 0x0804C613, IW, IW, IW, IW, IW, IW);
 
   if (height >= 0) {
     struct Sprite *s = &water->s;
@@ -128,10 +131,16 @@ void InitWater(s32 height, u32 unkC, u32 flags) {
     s->animSpeed = 0x10;
     s->palId = 0;
     s->frameFlags = 0;
+    TIME(0x0804C5CC, 0x0804C5FE, 0x080034CD, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
     UpdateSpriteAnimation(s);
 
+    TIME(0x0804C600, 0x0804C60E, 0x08001589);
     water->t = TaskCreate(CODE(Task_WaterUpdate), 0, 0xFFFE, 0, CODE(TaskDestructor_Water));
+    TIME(0x0804C610, 0x0804C618, BACK, IW);
   }
+#ifndef MATCHING
+  if (height < 0) TIME(0x0804C612, 0x0804C618, BACK);
+#endif
 }
 
 /** Task_StageMusicManager, 0x0803C944: arbitrates stage BGM, drowning, invincibility, boss, and extra-life jingles. */
@@ -327,8 +336,9 @@ void Task_GameStageMain(void) {
       } else {
         gStagePlayer.speedAirY = -0x4E0;
       }
+      // when time runs out in the Egg Rocket, the screen shakes as well
       if (gCurrentLevel == 10) {
-        StageCreateDrowningOverlay(0x800, 8, 16, -1, 0xD0);
+        CreateScreenShake(0x800, 8, 16, -1, 0xD0);
       }
       gStagePlayer.moveState |= 0x80;
       m4aSongNumStart(166);
@@ -389,60 +399,111 @@ void TaskDestructor_GameStage(struct Task *t) {
 void StageInit(void) {
   struct Task *uiTask;
   u8 i;
+#ifndef MATCHING
+  // (for the console's time: whether the spotlights were made, which the original tests in a run of its own)
+  bool32 spotlights = FALSE;
+#endif
 
+  TIME(0x0803CF68, 0x0803CF7C, 0x08001589);
   gGameStageTask = TaskCreate(CODE(Task_GameStageMain), 0, 0xFF00, 0, CODE(TaskDestructor_GameStage));
   gUnknown_03004FFC = 0;
   gStageFlags |= 0x21;
   gStageFlags &= ~0x80;
+  TIME(0x0803CF7E, 0x0803CF98, 0x0804012D, IW, IW, IW, IW);
 
   StageInitCounters();
+  TIME(0x0803CF9A, 0x0803CF9C, 0x0803CB19);
   sub_803CB18();
 
+#ifndef MATCHING
+  if (gGameMode == 6) TIME(0x0803CF9E, 0x0803CFA4, 0x0803CFAD, IW);
+#endif
   if (gGameMode != 6) {
+    TIME(0x0803CF9E, 0x0803CFA8, 0x080550C5, IW);
     uiTask = CreateStageUI();
   }
 
   gUnknown_03004FE0 = 0;
+#ifndef MATCHING
+  if (gGameMode != 6) TIME(0x0803CFAA, 0x0803CFB4, 0x0803CFBB, IW, IW);
+  else TIME(0x0803CFAC, 0x0803CFB8, 0x0801B545, IW, IW);
+#endif
   if (gGameMode == 6) {
     StageSetupMultiplayerRings();
   }
 
+  TIME(0x0803CFBA, 0x0803CFBE, gGameMode > 1 ? 0x0803CFC1 : 0x0803CFFD, IW);
   if (gGameMode > 1) {
+    TIME(0x0803CFC0, 0x0803CFD0, 0x0803D013, IW, IW);
+    TIME(0x0803D012, 0x0803D016, 0x08041FF9);
     InitPlayerSprite(gSelectedCharacter, gCurrentLevel, &gStagePlayer);
+    TIME(0x0803D018, 0x0803D018, 0x0803D053);
   } else if (gCurrentLevel == 13) {
+    TIME(0x0803CFFC, 0x0803D004, 0x0803D007, IW);
+    TIME(0x0803D006, 0x0803D016, 0x08041FF9, IW, IW);
     InitPlayerSprite(gSelectedCharacter, gCurrentLevel, &gStagePlayer);
+    TIME(0x0803D018, 0x0803D018, 0x0803D053);
   } else {
+    TIME(0x0803CFFC, 0x0803D004, 0x0803D029, IW);
+    TIME(0x0803D028, 0x0803D038, 0x08041FF9, IW, IW);
     InitPlayerSprite(gSelectedCharacter, gCurrentLevel, &gStagePlayer);
+    TIME(0x0803D03A, 0x0803D044, (s8)gUnknown_03005088 == 2 ? 0x0803D047 : 0x0803D053, IW);
     if ((s8)gUnknown_03005088 == 2) {
+      TIME(0x0803D046, 0x0803D050, 0x08041FF9, IW);
       InitPlayerSprite(1, gCurrentLevel, &gStagePartner);
     }
   }
 
   if (gGameMode != 6) {
+    TIME(0x0803D052, 0x0803D064, 0x0803E0B1, IW, IW);
     InitCamera(gCurrentLevel);
+    TIME(0x0803D066, 0x0803D066, 0x0803D087);
   } else {
+    TIME(0x0803D052, 0x0803D058, 0x0803D081, IW);
+    TIME(0x0803D080, 0x0803D084, 0x0803E0B1);
     InitCamera(0);
   }
 
   gStageFlags &= ~2;
   gStageFlags &= ~4;
+  TIME(0x0803D086, 0x0803D09A, gGameMode > 3 ? 0x0803D09D : 0x0803D0A5, IW, IW, IW);
   if (gGameMode > 3) {
     gStageFlags |= 4;
+    TIME(0x0803D09C, 0x0803D0A6, 0x08007D31, IW);
   }
+#ifndef MATCHING
+  if (gGameMode <= 3) TIME(0x0803D0A4, 0x0803D0A6, 0x08007D31);
+#endif
 
   CreateStageRingsManager();
+  TIME(0x0803D0A8, 0x0803D0AA, 0x08008785);
   CreateEntitiesManager();
 
+  TIME(0x0803D0AC, (gCurrentLevel >> 1) != 3 ? 0x0803D0C2 : 0x0803D0B6,
+       (gCurrentLevel >> 1) != 3 ? 0x0804C5A5 : 0x0803D0C5, IW);
   if ((gCurrentLevel >> 1) != 3) {
     InitWater(-1, 0, 0);
   }
 
   if (gGameMode != 6) {
+    // the act's own start, called through the veneer
+    TIME(0x0803D0C4, 0x0803D0D8, 0x08099845, IW, IW, ROM);
+    TIME(0x08099844, 0x08099844, (u32)gUnknown_084A6A18[gCurrentLevel]);
     CALL(gUnknown_084A6A18[gCurrentLevel])();
+    TIME(0x0803D0DA, gCurrentLevel == 2 ? 0x0803D0E4 : 0x0803D0E0, gCurrentLevel == 2 ? 0x080177B5 : 0x0803D119, IW);
     if (gCurrentLevel == 2 && CreateSpotlightsManager() != 0) {
       ((u8 *)TASK_DATA(uiTask))[0x27] = 1;
+      TIME(0x0803D0E6, 0x0803D0F4, 0x0803D119, IW, IW);
+#ifndef MATCHING
+      spotlights = TRUE;
+#endif
     }
+#ifndef MATCHING
+    if (gCurrentLevel == 2 && !spotlights) TIME(0x0803D0E6, 0x0803D0E8, 0x0803D119);
+#endif
   } else {
+    TIME(0x0803D0C4, 0x0803D0C8, 0x0803D115, IW);
+    TIME(0x0803D114, 0x0803D116, 0x0803E061);
     StageInitCollectRings();
   }
 
@@ -454,45 +515,77 @@ void StageInit(void) {
   gUnknown_0300120C = 120;
   gUnknown_030020C0 = 80;
   gUnknown_03004C38 = 0x80;
+  TIME(0x0803D118, gGameMode > 1 ? 0x0803D150 : 0x0803D14C, gGameMode > 1 ? 0x08018231 : 0x0803D239, IW, IW, IW,
+       IW, IW, IW, IW, IW, IW);
 
   if (gGameMode > 1) {
     StageInitMultiplayerA();
+    TIME(0x0803D152, 0x0803D154, 0x080181AD);
     StageInitMultiplayerB();
     gUnknown_03005074 = 0;
 
     for (i = 0; i < 4; i++) {
       gUnknown_03004FE8[i] = 0;
+#ifndef MATCHING
+      if (i == 0) {
+        TIME(0x0803D156, 0x0803D170, ((gMultiplayerConnections >> i) & 1) ? 0x0803D173 : 0x0803D18B, IW, IW, IW);
+      } else {
+        TIME(0x0803D15C, 0x0803D170, ((gMultiplayerConnections >> i) & 1) ? 0x0803D173 : 0x0803D18B, IW, IW);
+      }
+#endif
       if ((gMultiplayerConnections >> i) & 1) {
+        TIME(0x0803D172, 0x0803D176, 0x080130A5);
         StageCreateMultiplayerPlayer(i);
         if (i != ((REG_READ32(REG_SIOCNT) << 26) >> 30)) {
+          TIME(0x0803D178, 0x0803D188, 0x080157C5, 0x04000128u);
           StageCreateMultiplayerIndicator(i);
         }
+#ifndef MATCHING
+        else TIME(0x0803D178, 0x0803D182, 0x0803D18B, 0x04000128u);
+#endif
       }
       gMultiplayerRanks[i] = 0xFF;
+      TIME(0x0803D18A, 0x0803D198, gGameMode == 6 ? 0x0803D19B : 0x0803D1A1, IW, IW);
       if (gGameMode == 6) {
         gMultiplayerCharacters[i] = i;
+        TIME(0x0803D19A, 0x0803D19E, 0x0803D1A1, IW);
       }
+      TIME(0x0803D1A0, 0x0803D1A8, i < 3 ? 0x0803D15D : 0x0803D1AB);
     }
 
+    TIME(0x0803D1AA, (u8)(gGameMode - 4) <= 1 ? 0x0803D1BA : 0x0803D1B4,
+         (u8)(gGameMode - 4) <= 1 ? 0x0803D201 : 0x0803D219, IW);
     if ((u8)(gGameMode - 4) <= 1) {
       u32 idx = 0;
       u32 *slot = gUnknown_03004FF0;
       while (idx <= 2) {
+        TIME(idx == 0 ? 0x0803D200 : 0x0803D1FC, 0x0803D20C, 0x08028005, IW);
         *slot = StageCreateMultiplayerItem(*(u8 *)slot, (u8)idx);
+        TIME(0x0803D20E, 0x0803D216, gGameMode != 4 ? 0x0803D1FD : 0x0803D219, IW, IW);
         if (gGameMode == 4) break;
         slot++;
         idx++;
       }
+#ifndef MATCHING
+      // after the third item, the count's own test ends the loop
+      if (idx > 2) TIME(0x0803D1FC, 0x0803D202, 0x0803D219);
+#endif
     }
 
     if (gGameMode != 6) {
       gStagePlayer.itemEffect |= 0x80;
+      TIME(0x0803D218, 0x0803D22C, 0x0803D251, IW, IW, IW);
     }
+#ifndef MATCHING
+    if (gGameMode == 6) TIME(0x0803D218, 0x0803D21E, 0x0803D251, IW);
+#endif
   } else {
     for (i = 0; i < 4; i++) {
       gMultiplayerRanks[i] |= 0xFF;
+      TIME(i == 0 ? 0x0803D238 : 0x0803D23E, 0x0803D24E, i < 3 ? 0x0803D23F : 0x0803D251, IW, IW);
     }
   }
+  TIME(0x0803D250, 0x0803D256, BACK);
 }
 
 /** PlayerDoubleTapDirection, 0x0804D02C: whether left or right, pressed now, was also pressed more than four frames

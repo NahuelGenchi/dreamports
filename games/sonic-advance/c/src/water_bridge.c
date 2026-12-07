@@ -5,6 +5,7 @@
 #include "stage_init.h"
 #include "stage_objects.h"
 #include "task.h"
+#include "time.h"
 
 extern const s16 gSineTable[];
 int __divsi3(int numerator, int denominator);
@@ -214,5 +215,7 @@ void Task_WaterBridge(void) {
 void TaskDestructor_WaterBridge(struct Task *t) {
   struct WaterBridge *bridge = TASK_DATA(t);
   struct Sprite *s = &bridge->s;
+  TIME(0x0804DD90, 0x0804DD9C, 0x08006C35, IW, IW);
   VramFree(s->graphics.dest);
+  TIME(0x0804DD9E, 0x0804DDA0, BACK);
 }

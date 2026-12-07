@@ -195,8 +195,33 @@ void PlayerCollisionHelperB(void) {
  *  `func` gives it, looking down (`step` above 0) or up: past a tile with no ground, to the next, and a full one, out. */
 s32 sa2__sub_801F100(s32 y, s32 x, s32 layer, s32 step, s32 (*func)(s32, s32, s32)) {
   s32 result;
+#ifndef MATCHING
+  // (for the console's time: the call through the veneer at 0x08099850, a bx to `func`)
+  TIME(0x080401E8, 0x080401F2, 0x08099851);
+  TIME(0x08099850, 0x08099850, (u32)func);
+#endif
   s32 height = CALL(func)(y, x, layer);
 
+#ifndef MATCHING
+  // (for the console's time: which way the height sends it, then `step` or the height's sign)
+  TIME(0x080401F4, 0x080401F8, height == 0 ? 0x080401FB : 0x08040211);
+  if (height == 0) {
+    TIME(0x080401FA, 0x080401FC, step > 0 ? 0x080401FF : 0x08040209);
+    if (step > 0) TIME(0x080401FE, 0x08040206, 0x0804023D);
+    else TIME(0x08040208, 0x0804020E, 0x0804023D);
+  } else {
+    TIME(0x08040210, 0x08040212, height == 8 ? 0x08040215 : 0x08040229);
+    if (height == 8) {
+      TIME(0x08040214, 0x08040216, step > 0 ? 0x08040219 : 0x08040221);
+      if (step > 0) TIME(0x08040218, 0x0804021E, 0x0804023D);
+      else TIME(0x08040220, 0x08040226, 0x0804023D);
+    } else {
+      TIME(0x08040228, 0x0804022A, height > 0 ? 0x0804022D : 0x08040237);
+      if (height > 0) TIME(0x0804022C, 0x08040234, 0x0804023D);
+      else TIME(0x08040236, 0x0804023A, 0x0804023D);
+    }
+  }
+#endif
   if (height == 0) {
     if (step > 0) {
       result = 8 - (y % 8u);
@@ -215,6 +240,7 @@ s32 sa2__sub_801F100(s32 y, s32 x, s32 layer, s32 step, s32 (*func)(s32, s32, s3
   } else {
     result = height + (y % 8u);
   }
+  TIME(0x0804023C, 0x08040240, BACK);
   return result;
 }
 
@@ -224,31 +250,75 @@ s32 sa2__sub_801EC3C(s32 y, s32 x, s32 layer) {
   u32 tile, index;
   s32 column, height;
 
+#ifndef MATCHING
+  // (for the console's time: each place kept inside the level, from 0 to its width or height less one)
+  if (x < 0) {
+    TIME(0x0803FD28, 0x0803FD36, 0x0803FD51);
+    TIME(0x0803FD50, 0x0803FD50, 0x0803FD53);
+  } else {
+    TIME(0x0803FD28, 0x0803FD44, x > gRefCollision->pxWidth - 1 ? 0x0803FD47 : 0x0803FD53, IW, (u32)gRefCollision);
+    if (x > gRefCollision->pxWidth - 1) TIME(0x0803FD46, 0x0803FD48, 0x0803FD53);
+  }
+#endif
   x = (x < 0) ? 0 : ((x > gRefCollision->pxWidth - 1) ? gRefCollision->pxWidth - 1 : x);
+#ifndef MATCHING
+  if (y < 0) {
+    TIME(0x0803FD52, 0x0803FD56, 0x0803FD71);
+    TIME(0x0803FD70, 0x0803FD70, 0x0803FD73);
+  } else {
+    TIME(0x0803FD52, 0x0803FD64, y > gRefCollision->pxHeight - 1 ? 0x0803FD67 : 0x0803FD73, IW, (u32)gRefCollision);
+    if (y > gRefCollision->pxHeight - 1) TIME(0x0803FD66, 0x0803FD68, 0x0803FD73);
+  }
+#endif
   y = (y < 0) ? 0 : ((y > gRefCollision->pxHeight - 1) ? gRefCollision->pxHeight - 1 : y);
 
+  TIME(0x0803FD72, 0x0803FD82, 0x08040081);
   tile = GetMetatileId(x, y, layer & 1);
+  TIME(0x0803FD84, 0x0803FD98, (tile & 0x400) ? 0x0803FD9B : 0x0803FD9D);
   index = tile & 0x3FF;
   column = x & 7;
   if (tile & 0x400) {
+    TIME(0x0803FD9A, 0x0803FD9A, 0x0803FD9D);
     column = 7 - column;
   }
 
   // each column's height is the top half of a signed byte
   height = ((const s8 *)gRefCollision->heightMap)[(index << 3) + column];
+  TIME(0x0803FD9C, 0x0803FDB4, (height >> 4) == -8 ? 0x0803FDB7 : 0x0803FDB9, IW, (u32)gRefCollision,
+       (u32)&gRefCollision->heightMap[(index << 3) + column]);
   if ((height >>= 4) == -8) {
+    TIME(0x0803FDB6, 0x0803FDB6, 0x0803FDB9);
     height = 8;
   }
 
+  TIME(0x0803FDB8, 0x0803FDBE, (layer & 0x80) ? 0x0803FDC1 : 0x0803FDDB);
   if (layer & 0x80) {
+    TIME(0x0803FDC0, 0x0803FDD6,
+         ((gRefCollision->flags[index >> 3] >> ((index & 7) * 2)) & 1) ? 0x0803FDD9 : 0x0803FDDB,
+         (u32)gRefCollision, (u32)&gRefCollision->flags[index >> 3]);
     if ((gRefCollision->flags[index >> 3] >> ((index & 7) * 2)) & 1) {
+      TIME(0x0803FDD8, 0x0803FDD8, 0x0803FDDB);
       height = 0;
     }
   }
 
   // upside down, a column's ground hangs from the tile's top
+  TIME(0x0803FDDA, 0x0803FDE2, (tile & 0x800) ? 0x0803FDE5 : 0x0803FE05);
   if (tile & 0x800) {
     s32 flipped;
+#ifndef MATCHING
+    // (for the console's time: 8 and 0 kept as they are, and the rest moved by 8 toward 0's other side)
+    if (height == 8) {
+      TIME(0x0803FDE4, 0x0803FDE6, 0x0803FE01);
+    } else if (height == 0) {
+      TIME(0x0803FDE4, 0x0803FDEA, 0x0803FE01);
+    } else {
+      TIME(0x0803FDE4, 0x0803FDF2, height > 0 ? 0x0803FDF5 : 0x0803FE03);
+      if (height > 0) TIME(0x0803FDF4, 0x0803FDF6, 0x0803FE03);
+    }
+    if (height == 8 || height == 0) TIME(0x0803FE00, 0x0803FE00, 0x0803FE03);
+    TIME(0x0803FE02, 0x0803FE02, 0x0803FE05);
+#endif
     if (height != 8 && height != 0) {
       flipped = height + 8;
       flipped = (height > 0) ? height - 8 : flipped;
@@ -257,6 +327,7 @@ s32 sa2__sub_801EC3C(s32 y, s32 x, s32 layer) {
     }
     height = flipped;
   }
+  TIME(0x0803FE04, 0x0803FE0E, BACK);
   return height;
 }
 

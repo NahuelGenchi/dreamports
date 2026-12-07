@@ -44,6 +44,7 @@
 struct OamData *OamMalloc(u8 order);
 s32 animCmd_AddHitbox(void *cursor, struct Sprite *s);
 s32 animCmd_SetSpritePriority(void *cursor, struct Sprite *s);
+s32 animCmd_ChangeAnim(void *cursor, struct Sprite *s);
 void Task_SpotlightsManagerMain(void);
 void Task_801796C(void);
 void TaskDestructor_SpotlightsManager(struct Task *t);

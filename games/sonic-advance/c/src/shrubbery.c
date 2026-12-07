@@ -6,6 +6,7 @@
 #include "stage_init.h"
 #include "stage_objects.h"
 #include "task.h"
+#include "time.h"
 
 // the leaves' sprite, the tiles it takes, and how many frames they last
 #define ANIM_SHRUBBERY 467
@@ -167,5 +168,7 @@ void CreateEntity_Shrubbery(struct MapEntity *me, u16 regionX, u16 regionY, u8 i
 /** TaskDestructor_ShrubberyParticles, 0x08076634: a puff of leaves' tiles given back. */
 void TaskDestructor_ShrubberyParticles(struct Task *t) {
   struct ShrubberyParticles *parts = TASK_DATA(t);
+  TIME(0x08076634, 0x08076642, 0x08006C35, IW, IW);
   VramFree(parts->s.graphics.dest);
+  TIME(0x08076644, 0x08076646, BACK);
 }

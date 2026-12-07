@@ -133,20 +133,54 @@ void *VramMalloc(u32 numTiles) {
   u32 count = numTiles;
 
   count = (count + 3) / 4;
+#ifndef MATCHING
+  if (gVramHeapMaxTileSlots / 4 == 0) TIME(0x08006B54, 0x08006B70, 0x08006BF3, IW);
+#endif
   for (i = 0; i < gVramHeapMaxTileSlots / 4; i++) {
+#ifndef MATCHING
+    // the first stretch is looked at in the run that starts the function, and each after it in a run of its own
+    if (i == 0) {
+      TIME(0x08006B54, gVramHeapState[i] == 0 ? 0x08006B8E : 0x08006B80,
+           gVramHeapState[i] == 0 ? 0x08006BA3 : 0x08006BD9, IW, IW);
+    } else {
+      TIME(0x08006B76, gVramHeapState[i] == 0 ? 0x08006B8E : 0x08006B80,
+           gVramHeapState[i] == 0 ? 0x08006BA3 : 0x08006BD9, IW);
+    }
+#endif
     if (gVramHeapState[i] == 0) {
       for (j = 0; j < count; j++) {
+#ifndef MATCHING
+        if (i + j >= gVramHeapMaxTileSlots / 4) {
+          TIME(j == 0 ? 0x08006BA2 : 0x08006B9C, 0x08006BB4, 0x08006BF7, IW, EW);
+          TIME(0x08006BF6, 0x08006C02, BACK);
+        } else {
+          TIME(j == 0 ? 0x08006BA2 : 0x08006B9C, 0x08006BB0, 0x08006BB7, IW);
+          TIME(0x08006BB6, gVramHeapState[i + j] != 0 ? 0x08006BC2 : 0x08006BBE,
+               gVramHeapState[i + j] != 0 ? 0x08006BE3 : 0x08006B9D, IW);
+        }
+#endif
         if (i + j >= gVramHeapMaxTileSlots / 4) return gVramHeapNone;
         if (gVramHeapState[i + j] != 0) break;
       }
+#ifndef MATCHING
+      if (j == count) {
+        TIME(j == 0 ? 0x08006BA2 : 0x08006B9C, 0x08006BA4, 0x08006BC1);
+      } else {
+        TIME(0x08006BE2, 0x08006BF0, (u16)(i + 1) < gVramHeapMaxTileSlots / 4 ? 0x08006B77 : 0x08006BF3, IW);
+      }
+#endif
       if (j == count) {
         gVramHeapState[i] = count;
+        TIME(0x08006BC0, 0x08006BD2, 0x08006BF7, IW, IW);
+        TIME(0x08006BF6, 0x08006C02, BACK);
         return gVramHeapStartAddr + i * VRAM_HEAP_SEGMENT_SIZE;
       }
     } else {
       i = (gVramHeapState[i] - 1) + i;
+      TIME(0x08006BD8, 0x08006BF0, (u16)(i + 1) < gVramHeapMaxTileSlots / 4 ? 0x08006B77 : 0x08006BF3, IW);
     }
   }
+  TIME(0x08006BF2, 0x08006C02, BACK, EW);
   return gVramHeapNone;
 }
 

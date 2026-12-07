@@ -12,6 +12,10 @@ enum { WINREG_WIN0H, WINREG_WIN1H, WINREG_WIN0V, WINREG_WIN1V, WINREG_WININ, WIN
 void sub_80528AC(struct Strc_80528AC *param0) {
   struct Strc0 *strc0;
   struct GraphicsData *gfx;
+#ifndef MATCHING
+  // whether the tiles' and the map's entries were taken, which decides where the original's runs after them start
+  bool32 tilesPopped = FALSE, layoutPopped = FALSE;
+#endif
 
   strc0 = &*(struct Strc0 *)((u8 *)TASK_DATA(gTask_03006240) + 0);
   strc0 = &strc0[param0->unk2B];
@@ -22,8 +26,15 @@ void sub_80528AC(struct Strc_80528AC *param0) {
   strc0->unkA = param0->unk0.unkA;
   strc0->unkB = param0->unk0.unkB;
 
+#ifndef MATCHING
+  if (!(param0->unk2A & 0x8))
+    TIME(0x08052878, 0x080528B6, 0x08052951, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
+  else if (!(param0->unk2A & 0x1))
+    TIME(0x08052878, 0x080528BE, 0x080528ED, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
+#endif
   if (param0->unk2A & 0x8) {
     if (param0->unk2A & 0x1) {
+      TIME(0x08052878, 0x080528C2, 0x0805367D, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
       gfx = UiGfxStackPop();
       if (gfx != NULL) {
         gfx->src = param0->tiles;
@@ -32,17 +43,49 @@ void sub_80528AC(struct Strc_80528AC *param0) {
         gVramGraphicsCopyQueue[gVramGraphicsCopyQueueIndex] = gfx;
         gVramGraphicsCopyQueueIndex = (gVramGraphicsCopyQueueIndex + 1) & 31;
       }
+#ifndef MATCHING
+      if (gfx != NULL) tilesPopped = TRUE;
+      else TIME(0x080528C4, 0x080528C8, 0x080528ED);
+#endif
     }
     if (param0->unk2A & 0x4) {
       DMA3_COPY16(param0->palette, &gObjPalette[param0->unk28 * 16], param0->paletteSize);
       gFlags |= 0x2;
     }
+#ifndef MATCHING
+    if (!(param0->unk2A & 0x4)) {
+      if (tilesPopped) TIME(0x080528C4, 0x080528F8, 0x08052927, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
+      else TIME(0x080528EC, 0x080528F8, 0x08052927, IW);
+    }
+#endif
     strc0->unk0 = ((u32)param0->vramC - 0x06010000) / 32;
+#ifndef MATCHING
+    if (!(param0->unk2A & 0x4)) TIME(0x08052926, 0x08052930, 0x08052A4F, IW, IW);
+    else if (tilesPopped)
+      TIME(0x080528C4, 0x08052930, 0x08052A4F, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, 0x040000D4u, IW,
+           0x040000D8u, IW, 0x040000DCu, 0x040000DCu, IW, IW, IW, IW);
+    else
+      TIME(0x080528EC, 0x08052930, 0x08052A4F, IW, IW, 0x040000D4u, IW, 0x040000D8u, IW, 0x040000DCu, 0x040000DCu, IW,
+           IW, IW, IW);
+    TIME(0x08052A4E, 0x08052A52, BACK);
+#endif
   } else {
     void *vram = (param0->uiGfxID & 0x80) ? (u8 *)VRAM + ((gBgCntRegs[param0->unk29] & 0xC) << 12) + 0
                                           : (u8 *)VRAM + ((gBgCntRegs[param0->unk29] & 0xC) << 12) + 32;
     void *layout = ((u8 *)VRAM + ((gBgCntRegs[param0->unk29] & 0x1F00) << 3));
 
+#ifndef MATCHING
+    // the two ways to the tiles' place, then on to the tiles' flag
+    if (param0->uiGfxID & 0x80) {
+      TIME(0x08052950, 0x08052976, 0x08052993, IW, IW, IW);
+      if (param0->unk2A & 0x1) TIME(0x08052992, 0x080529BC, 0x0805367D, IW, IW, IW);
+      else TIME(0x08052992, 0x080529B8, 0x080529E5, IW, IW, IW);
+    } else {
+      TIME(0x08052950, 0x0805295C, 0x0805297D, IW);
+      if (param0->unk2A & 0x1) TIME(0x0805297C, 0x080529BC, 0x0805367D, IW, IW, IW, IW, IW);
+      else TIME(0x0805297C, 0x080529B8, 0x080529E5, IW, IW, IW, IW, IW);
+    }
+#endif
     if (param0->unk2A & 0x1) {
       gfx = UiGfxStackPop();
       if (gfx != NULL) {
@@ -52,7 +95,19 @@ void sub_80528AC(struct Strc_80528AC *param0) {
         gVramGraphicsCopyQueue[gVramGraphicsCopyQueueIndex] = gfx;
         gVramGraphicsCopyQueueIndex = (gVramGraphicsCopyQueueIndex + 1) & 31;
       }
+#ifndef MATCHING
+      if (gfx != NULL) tilesPopped = TRUE;
+      else TIME(0x080529BE, 0x080529C2, 0x080529E5);
+#endif
     }
+#ifndef MATCHING
+    if (tilesPopped)
+      TIME(0x080529BE, (param0->unk2A & 0x10) ? 0x080529F0 : 0x080529EC,
+           (param0->unk2A & 0x10) ? 0x0805367D : 0x08052A19, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
+    else
+      TIME(0x080529E4, (param0->unk2A & 0x10) ? 0x080529F0 : 0x080529EC,
+           (param0->unk2A & 0x10) ? 0x0805367D : 0x08052A19, IW);
+#endif
     if (param0->unk2A & 0x10) {
       gfx = UiGfxStackPop();
       if (gfx != NULL) {
@@ -62,11 +117,26 @@ void sub_80528AC(struct Strc_80528AC *param0) {
         gVramGraphicsCopyQueue[gVramGraphicsCopyQueueIndex] = gfx;
         gVramGraphicsCopyQueueIndex = (gVramGraphicsCopyQueueIndex + 1) & 31;
       }
+#ifndef MATCHING
+      if (gfx != NULL) layoutPopped = TRUE;
+      else TIME(0x080529F2, 0x080529F6, 0x08052A19);
+#endif
     }
     if (param0->unk2A & 0x4) {
       DMA3_COPY16(param0->palette, &gBgPalette[param0->unk28 * 16], param0->paletteSize);
       gFlags |= FLAGS_UPDATE_BACKGROUND_PALETTES;
     }
+#ifndef MATCHING
+    if (!(param0->unk2A & 0x4)) {
+      if (layoutPopped) TIME(0x080529F2, 0x08052A20, 0x08052A4F, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
+      else TIME(0x08052A18, 0x08052A20, 0x08052A4F, IW);
+      TIME(0x08052A4E, 0x08052A52, BACK);
+    } else if (layoutPopped)
+      TIME(0x080529F2, 0x08052A52, BACK, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, 0x040000D4u, IW, 0x040000D8u,
+           IW, 0x040000DCu, 0x040000DCu, IW, IW);
+    else
+      TIME(0x08052A18, 0x08052A52, BACK, IW, IW, 0x040000D4u, IW, 0x040000D8u, IW, 0x040000DCu, 0x040000DCu, IW, IW);
+#endif
   }
 }
 

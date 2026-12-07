@@ -1,6 +1,7 @@
 // Sprites and their animations.
 #include "core.h"
 #include "sprite.h"
+#include "time.h"
 
 /** animCmd_JumpBack, 0x08004AF0: the animation goes back as many words as the command says, and goes on. */
 s32 animCmd_JumpBack(void *cursor, struct Sprite *s) {
@@ -124,6 +125,16 @@ void SetAffineParams(u16 angle, s16 scaleX, s16 scaleY, u16 set) {
   param[3 * 4] = ((gSineTable[angle + 256] >> 6) * res) >> 8;
 }
 
+// (for the console's time: a division by the BIOS's stub at 0x080997E4, its swi and its way back)
+#ifdef MATCHING
+#define SPRITE_DIV_TIME(num, denom)
+#else
+#define SPRITE_DIV_TIME(num, denom)                                                                               \
+  do {                                                                                                            \
+    if (gba_clock_swi(0x080997E4, 6, (u32)(num), (u32)(denom), 0, NULL) == 0) TIME(0x080997E6, 0x080997E6, BACK); \
+  } while (0)
+#endif
+
 /** TransformSprite, 0x080037D0: a sprite turned by its rotation and stretched by its two scales, its set of the
  *  console's turn and stretch values worked out, and its place moved so it turns about its frame's own offset. */
 void TransformSprite(struct Sprite *s, struct SpriteTransform *transform) {
@@ -136,6 +147,17 @@ void TransformSprite(struct Sprite *s, struct SpriteTransform *transform) {
   s32 posX, posY;
   s32 fromX, fromY;
   u16 width, height;
+#ifndef MATCHING
+  // (for the console's time: where the sprite, its turn and stretch and its frame's sizes are; the original keeps its
+  // values on the stack, which is the fast work memory, and the console's turn and stretch values are there too)
+  u32 sAt = (u32)s, tAt = (u32)transform, dAt = (u32)dims;
+
+  TIME(0x080037D0, 0x080037E8, dims == (const struct SpriteDimensions *)-1 ? 0x080037EB : 0x080037ED, sAt);
+  if (dims == (const struct SpriteDimensions *)-1) {
+    TIME(0x080037EA, 0x080037EA, 0x08003A1B);
+    TIME(0x08003A1A, 0x08003A28, BACK);
+  }
+#endif
 
   if (dims == (const struct SpriteDimensions *)-1) return;
 
@@ -144,20 +166,34 @@ void TransformSprite(struct Sprite *s, struct SpriteTransform *transform) {
   sine = gSineTable[transform->rotation & 0x3FF] >> 6;
   scaleX = transform->scaleX;
   scaleY = transform->scaleY;
+  TIME(0x080037EC, 0x08003854, 0x080997E5, sAt, IW, IW, tAt, ROM, IW, ROM, IW, tAt, IW, tAt, IW, IW);
 
   // the console's values undo the stretch: one over each scale, turned
+  SPRITE_DIV_TIME(0x10000, scaleX);
   inverse = Div(0x10000, scaleX);
   AFFINE_PARAM(set, 0) = (cosine * inverse) >> 8;
+  TIME(0x08003856, 0x08003872, 0x080997E5, IW, (u32)inverse, IW, IW);
+  SPRITE_DIV_TIME(0x10000, scaleX);
   inverse = Div(0x10000, scaleX);
   AFFINE_PARAM(set, 1) = (sine * inverse) >> 8;
+  TIME(0x08003874, 0x08003892, 0x080997E5, IW, (u32)inverse, IW, IW);
+  SPRITE_DIV_TIME(0x10000, scaleY);
   inverse = Div(0x10000, scaleY);
   AFFINE_PARAM(set, 2) = (-sine * inverse) >> 8;
+  TIME(0x08003894, 0x080038B4, 0x080997E5, IW, (u32)inverse, IW, IW);
+  SPRITE_DIV_TIME(0x10000, scaleY);
   inverse = Div(0x10000, scaleY);
   AFFINE_PARAM(set, 3) = (cosine * inverse) >> 8;
 
   // the sprite's own turn and stretch, by the scales' sizes, to move its place by
   if (transform->scaleX < 0) scaleX = -transform->scaleX;
   if (transform->scaleY < 0) scaleY = -transform->scaleY;
+#ifndef MATCHING
+  TIME(0x080038B6, 0x080038D0, transform->scaleX < 0 ? 0x080038D3 : 0x080038D7, IW, (u32)inverse, IW, tAt, tAt);
+  if (transform->scaleX < 0) TIME(0x080038D2, 0x080038D4, 0x080038D7, IW);
+  TIME(0x080038D6, 0x080038E0, transform->scaleY < 0 ? 0x080038E3 : 0x080038EB, tAt, tAt);
+  if (transform->scaleY < 0) TIME(0x080038E2, 0x080038E8, 0x080038EB, IW);
+#endif
   m[0] = (cosine * scaleX) >> 8;
   m[1] = (-sine * scaleX) >> 8;
   m[2] = (sine * scaleY) >> 8;
@@ -165,6 +201,9 @@ void TransformSprite(struct Sprite *s, struct SpriteTransform *transform) {
 
   posX = transform->x;
   posY = transform->y;
+  // (the original also keeps a turn and stretch of none on the stack here, four stores no one reads)
+  TIME(0x080038EA, 0x08003978, transform->scaleX > 0 ? 0x0800397B : 0x08003991, IW, IW, (u32)scaleX, IW, IW, IW,
+       (u32)scaleX, IW, IW, IW, (u32)scaleY, IW, IW, IW, (u32)scaleY, IW, IW, IW, IW, IW, tAt, tAt);
 
   // the frame's offset, from its other side when it's flipped
   width = dims->width;
@@ -173,12 +212,21 @@ void TransformSprite(struct Sprite *s, struct SpriteTransform *transform) {
   } else {
     fromX = (s16)(width - dims->offsetX);
   }
+#ifndef MATCHING
+  if (transform->scaleX > 0) TIME(0x0800397A, 0x08003980, 0x0800399F, dAt, dAt);
+  else TIME(0x08003990, 0x0800399C, 0x0800399F, dAt, dAt);
+  TIME(0x0800399E, 0x080039A4, transform->scaleY > 0 ? 0x080039A7 : 0x080039AF);
+#endif
   height = dims->height;
   if (transform->scaleY > 0) {
     fromY = dims->offsetY;
   } else {
     fromY = (s16)(height - dims->offsetY);
   }
+#ifndef MATCHING
+  if (transform->scaleY > 0) TIME(0x080039A6, 0x080039AC, 0x080039BD, dAt, dAt);
+  else TIME(0x080039AE, 0x080039BA, 0x080039BD, dAt, dAt);
+#endif
   fromX -= width >> 1;
   fromY -= height >> 1;
 
@@ -186,6 +234,7 @@ void TransformSprite(struct Sprite *s, struct SpriteTransform *transform) {
   posY -= (m[2] * fromX + m[3] * fromY + ((height >> 1) << 8)) >> 8;
   s->x = posX;
   s->y = posY;
+  TIME(0x080039BC, 0x08003A28, BACK, IW, (u32)m[0], IW, (u32)m[1], IW, (u32)m[2], IW, (u32)m[3], sAt, sAt);
 }
 
 /** UnusedTransform, 0x08003A2C, as the decompilation names it, though the Egg Hammer Tank's arm and hammer use it:
