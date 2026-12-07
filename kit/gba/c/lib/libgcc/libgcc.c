@@ -25,6 +25,7 @@ unsigned int _call_via_sp(void) __attribute__((naked));
 unsigned int _call_via_lr(void) __attribute__((naked));
 int __divsi3(int numerator, int denominator) __attribute__((naked));
 void __div0(void) __attribute__((naked));
+unsigned int __umodsi3(unsigned int numerator, unsigned int denominator) __attribute__((naked));
 #endif
 
 /** _call_via_r0: a call through r0, as the compiler makes one through a pointer, which gives back what the
@@ -305,5 +306,133 @@ void __div0(void)
 {
 #ifdef MATCHING
     asm("mov pc, lr");
+#endif
+}
+
+/**
+ * __umodsi3: what is left of `numerator` once divided by `denominator`, both without a sign: the denominator lined up
+ * with the numerator, a bit and then four bits at a time, and what was taken off too far added back at the end. By 0
+ * it calls __div0 and gives back 0.
+ */
+unsigned int __umodsi3(unsigned int numerator, unsigned int denominator)
+{
+#ifdef MATCHING
+    asm(
+        "cmp r1, #0\n\t"
+        "beq .Lumodsi3_b6\n\t"
+        "mov r3, #1\n\t"
+        "cmp r0, r1\n\t"
+        "bcs .Lumodsi3_c\n\t"
+        "mov pc, lr\n\t"
+        ".Lumodsi3_c:\n\t"
+        "push {r4}\n\t"
+        "mov r4, #1\n\t"
+        "lsl r4, r4, #28\n\t"
+        ".Lumodsi3_12:\n\t"
+        "cmp r1, r4\n\t"
+        "bcs .Lumodsi3_20\n\t"
+        "cmp r1, r0\n\t"
+        "bcs .Lumodsi3_20\n\t"
+        "lsl r1, r1, #4\n\t"
+        "lsl r3, r3, #4\n\t"
+        "b .Lumodsi3_12\n\t"
+        ".Lumodsi3_20:\n\t"
+        "lsl r4, r4, #3\n\t"
+        ".Lumodsi3_22:\n\t"
+        "cmp r1, r4\n\t"
+        "bcs .Lumodsi3_30\n\t"
+        "cmp r1, r0\n\t"
+        "bcs .Lumodsi3_30\n\t"
+        "lsl r1, r1, #1\n\t"
+        "lsl r3, r3, #1\n\t"
+        "b .Lumodsi3_22\n\t"
+        ".Lumodsi3_30:\n\t"
+        "mov r2, #0\n\t"
+        "cmp r0, r1\n\t"
+        "bcc .Lumodsi3_38\n\t"
+        "sub r0, r0, r1\n\t"
+        ".Lumodsi3_38:\n\t"
+        "lsr r4, r1, #1\n\t"
+        "cmp r0, r4\n\t"
+        "bcc .Lumodsi3_4a\n\t"
+        "sub r0, r0, r4\n\t"
+        "mov r12, r3\n\t"
+        "mov r4, #1\n\t"
+        "ror r3, r4\n\t"
+        "orr r2, r3\n\t"
+        "mov r3, r12\n\t"
+        ".Lumodsi3_4a:\n\t"
+        "lsr r4, r1, #2\n\t"
+        "cmp r0, r4\n\t"
+        "bcc .Lumodsi3_5c\n\t"
+        "sub r0, r0, r4\n\t"
+        "mov r12, r3\n\t"
+        "mov r4, #2\n\t"
+        "ror r3, r4\n\t"
+        "orr r2, r3\n\t"
+        "mov r3, r12\n\t"
+        ".Lumodsi3_5c:\n\t"
+        "lsr r4, r1, #3\n\t"
+        "cmp r0, r4\n\t"
+        "bcc .Lumodsi3_6e\n\t"
+        "sub r0, r0, r4\n\t"
+        "mov r12, r3\n\t"
+        "mov r4, #3\n\t"
+        "ror r3, r4\n\t"
+        "orr r2, r3\n\t"
+        "mov r3, r12\n\t"
+        ".Lumodsi3_6e:\n\t"
+        "mov r12, r3\n\t"
+        "cmp r0, #0\n\t"
+        "beq .Lumodsi3_7c\n\t"
+        "lsr r3, r3, #4\n\t"
+        "beq .Lumodsi3_7c\n\t"
+        "lsr r1, r1, #4\n\t"
+        "b .Lumodsi3_30\n\t"
+        ".Lumodsi3_7c:\n\t"
+        "mov r4, #14\n\t"
+        "lsl r4, r4, #28\n\t"
+        "and r2, r4\n\t"
+        "bne .Lumodsi3_88\n\t"
+        "pop {r4}\n\t"
+        "mov pc, lr\n\t"
+        ".Lumodsi3_88:\n\t"
+        "mov r3, r12\n\t"
+        "mov r4, #3\n\t"
+        "ror r3, r4\n\t"
+        "tst r2, r3\n\t"
+        "beq .Lumodsi3_96\n\t"
+        "lsr r4, r1, #3\n\t"
+        "add r0, r0, r4\n\t"
+        ".Lumodsi3_96:\n\t"
+        "mov r3, r12\n\t"
+        "mov r4, #2\n\t"
+        "ror r3, r4\n\t"
+        "tst r2, r3\n\t"
+        "beq .Lumodsi3_a4\n\t"
+        "lsr r4, r1, #2\n\t"
+        "add r0, r0, r4\n\t"
+        ".Lumodsi3_a4:\n\t"
+        "mov r3, r12\n\t"
+        "mov r4, #1\n\t"
+        "ror r3, r4\n\t"
+        "tst r2, r3\n\t"
+        "beq .Lumodsi3_b2\n\t"
+        "lsr r4, r1, #1\n\t"
+        "add r0, r0, r4\n\t"
+        ".Lumodsi3_b2:\n\t"
+        "pop {r4}\n\t"
+        "mov pc, lr\n\t"
+        ".Lumodsi3_b6:\n\t"
+        "push {lr}\n\t"
+        "bl __div0\n\t"
+        "mov r0, #0\n\t"
+        "pop {pc}");
+#else
+    if (denominator == 0) {
+        __div0();
+        return 0;
+    }
+    return numerator % denominator;
 #endif
 }

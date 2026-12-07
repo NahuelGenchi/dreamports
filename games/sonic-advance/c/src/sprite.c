@@ -42,6 +42,64 @@ struct SpriteTransform {
 
 extern const s16 gSineTable[1280];
 s32 Div(s32 num, s32 denom);
+void *memcpy(void *dest, const void *src, unsigned long n);
+// the eighth of the turn each octant starts at, by whether x and y are below zero and which is larger, and in its
+// lowest bit whether the angle counts back from the eighth's end
+extern const u8 sOctantEighths[8];
+
+/** sa2__sub_8004418, 0x0800338C, Sonic Advance 2's sub_8004418 as the decompilation names it: the angle, of the sine
+ *  table's 1024, from the origin to the point (x, y), or -1 at the origin itself. The smaller side over the larger,
+ *  halved, gives a fraction of an eighth of the turn, and the octant the point is in, counted from the table the
+ *  original keeps, says which eighth and whether it counts back from the eighth's end. */
+s16 sa2__sub_8004418(s16 x, s16 y) {
+  s16 fraction;
+  s32 result;
+  u8 octant = 0;
+  u8 eighths[8];
+
+  memcpy(eighths, sOctantEighths, sizeof(eighths));
+
+  if ((x | y) == 0) {
+    result = -1;
+  } else {
+    if (x <= 0) {
+      x = -x;
+      octant = 4;
+    }
+    if (y <= 0) {
+      y = -y;
+      octant += 2;
+    }
+    if (x >= y) {
+      y *= 128;
+      if (x == 0) {
+        fraction = y;
+      } else {
+        fraction = y / x;
+      }
+    } else {
+      octant += 1;
+      x *= 128;
+      if (y == 0) {
+        fraction = x;
+      } else {
+        fraction = x / y;
+      }
+    }
+
+    if (eighths[octant] & 1) {
+      fraction = 128 - fraction;
+    }
+
+    {
+      s32 start = eighths[octant] * 128;
+      fraction += start;
+      result = ((u32)(fraction << 22) >> 22);
+    }
+  }
+
+  return result;
+}
 
 /** The halfword of the turn and stretch values `which` (0 to 3) of set `set` in the OAM buffer. */
 #define AFFINE_PARAM(set, which) (*(s16 *)&gOamBuffer[(set) * 4 + (which)].fractional)
