@@ -49,6 +49,7 @@ typedef struct dp_entry_meta {
   uint32_t glow_rgba;
   int has_glow;
   int is_early;
+  int has_screen; /* its entry names a real capture for its card */
   dp_entry_extra extras[DP_ENTRY_MAX_EXTRAS];
   uint32_t extra_count;
 } dp_entry_meta;
@@ -91,6 +92,8 @@ typedef struct dp_catalog_game {
   int has_glow;
   int has_entry;
   int is_early;
+  int is_making; /* still being made, so it has a place in Make */
+  int ported;    /* code ported in the version a player plays first, in hundredths of a percent, or -1 with no proof to read */
   char module_path[DP_CATALOG_PATH_MAX];
   char entry_path[DP_CATALOG_PATH_MAX];
   dp_media_clip preview;
@@ -119,6 +122,19 @@ typedef struct dp_catalog {
   char media_dir[DP_CATALOG_PATH_MAX];
 } dp_catalog;
 
+/** What a game's proof folder says of it, as far as the launcher's row needs. */
+typedef struct dp_proof {
+  int found;  /* it names the copy it is measured on (proof/original.json) */
+  int ported; /* code ported in the version a player plays first, its C one where it has one, in hundredths of a percent */
+  int done;   /* nothing is left to do in its main version */
+} dp_proof;
+
+/**
+ * Reads a game's proof from its own folder, `game_dir`, such as games/sonic-battle: proof/ and, for its C version,
+ * c/proof/. Returns 1 with a proof found, 0 without one.
+ */
+int dp_proof_read(const char *game_dir, dp_proof *out);
+
 /** Parses YAML frontmatter metadata from an `entry.md` buffer cleanly into `out`. Returns 1 when frontmatter parsed. */
 int dp_entry_parse_text(const char *text, size_t len, dp_entry_meta *out);
 
@@ -137,6 +153,12 @@ int dp_catalog_find_entry(
   size_t out_size
 );
 
+/**
+ * The order two games' titles come in, as the site's row has them: without the word Dreamport at their end, so that a
+ * game comes before its sequels, with capitals counting for nothing and digits read as one number. Under 0, 0 or over 0.
+ */
+int dp_catalog_compare_titles(const char *a, const char *b);
+
 /** Initializes an empty catalog handle. */
 void dp_catalog_init(dp_catalog *cat);
 
@@ -150,7 +172,7 @@ void dp_catalog_set_media_dir(dp_catalog *cat, const char *media_dir);
  * Scans `module_dirs[0..dir_count-1]` for game modules, checks DP_MODULE_ABI_VERSION,
  * skips broken/incompatible modules cleanly with warnings, merges optional `entry.md`
  * metadata, filters extras strictly to module-declared C extras, applies remembered
- * copies and profile extra toggles, and sorts deterministically by title.
+ * copies and profile extra toggles, reads each game's proof where its folder has one, and sorts by title as the site's row does.
  */
 int dp_catalog_scan_dirs(
   dp_catalog *cat,

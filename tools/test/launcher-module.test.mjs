@@ -5,7 +5,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, copyFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { readReport, unpackSave } from '../../kit/gba/report.js';
@@ -942,6 +942,32 @@ test('game catalog, entry.md frontmatter, C-only extras filtering, and multi-gam
     assert.equal(catUnit.status, 0, catUnit.stderr);
     assert.ok(catUnit.stdout.includes('catalog tests passed'), catUnit.stdout);
 
+    // A game's proof, read from its own folder with no site asked: the code map's three functions are 100, 300 and 600
+    // bytes, the C version names the first two with a stop in the second, so 10% of its code is ported, and the main
+    // version, in JavaScript, names all three and has played all of it. cat-sonic has only the C one, and a capture.
+    const gamesDir = join(work, 'games');
+    const proofOf = (game, files) => {
+      for (const [file, value] of Object.entries(files)) {
+        mkdirSync(dirname(join(gamesDir, game, file)), { recursive: true });
+        writeFileSync(join(gamesDir, game, file), JSON.stringify(value, null, 1));
+      }
+    };
+    const original = { console: 'gba', name: 'A made-up copy', sha1: '0'.repeat(40) };
+    const codeMap = { original: original.sha1, from: 'made up', functions: [['08000000', 100], ['08000064/2E0000EA', 300], ['08000190', 600]] };
+    const cPortMap = { original: original.sha1, functions: [['08000000', 'src/a.c:1'], ['08000064/2E0000EA', 'src/a.c:9']], stops: [['08000064/2E0000EA', 'src/a.c:12', 'half_done'], [null, 'src/b.c:3', '']] };
+    proofOf('proof-game', {
+      'proof/original.json': original,
+      'proof/code-map.json': codeMap,
+      'proof/port-map.json': { original: original.sha1, functions: codeMap.functions.map(([address]) => [address, 'src/a.js:1']) },
+      'proof/progress.json': { original: original.sha1, percent: 100, played: { total: 10, played: 10, percent: 100 }, content: { total: 4, read: 4, percent: 100 }, recordings: {} },
+      'c/proof/port-map.json': cPortMap,
+    });
+    proofOf('cat-sonic', { 'proof/original.json': original, 'proof/code-map.json': codeMap, 'c/proof/port-map.json': cPortMap });
+    writeFileSync(join(gamesDir, 'cat-sonic', 'entry.md'), ['---', 'title: Zeta Pinned Dreamport', 'platform: Game Boy Advance', 'screen:', '  clip: /media/zeta', '---', ''].join('\n'));
+    const proofUnit = spawnSync(testCatalog, ['--proof', modDir, gamesDir, join(work, 'profile-proof')], { encoding: 'utf8' });
+    assert.equal(proofUnit.status, 0, proofUnit.stderr);
+    assert.ok(proofUnit.stdout.includes('catalog tests passed'), proofUnit.stdout);
+
     // Seed copies.tsv cleanly for both games using headless direct runs
     const envDummy = { ...process.env, SDL_VIDEODRIVER: 'dummy', SDL_AUDIODRIVER: 'dummy' };
     rmSync(profDir, { recursive: true, force: true });
@@ -968,7 +994,7 @@ test('game catalog, entry.md frontmatter, C-only extras filtering, and multi-gam
       '--dump-setup', setupDump,
       '--dump', gameDump,
       '--frames', '2',
-      '--ui-keys', 'SBPDADDAPBB',
+      '--ui-keys', 'ASBPDADDAPBBB',
     ], { encoding: 'utf8', env: envDummy });
     assert.equal(e2e.status, 0, e2e.stderr);
 
@@ -1114,7 +1140,7 @@ test('remappable keyboard and controller bindings persist in profile and drive i
       '--modules-dir', modDir,
       '--profile', profDir,
       '--dump-controls', ctrlDump,
-      '--ui-keys', 'ARRAARABBB',
+      '--ui-keys', 'AARRAARABBBB',
       '--capture-keys', 'key:K,pad:Y',
     ], { encoding: 'utf8', env: envDummy });
     assert.equal(rebindRun.status, 0, rebindRun.stderr);
@@ -1551,7 +1577,7 @@ void game_sound(float *left, float *right, int count) {
     const rc = spawnSync(launcher, [
       '--allow-unsigned', '--headless', '--modules-dir', modDir, '--profile', profDir,
       '--achievements-store', storeDirect, '--dump-catalog', catOut, '--dump-achievements', achOut,
-      '--ui-keys', 'YBB',
+      '--ui-keys', 'AYBBB',
     ], { encoding: 'utf8', env: envDummy });
     assert.equal(rc.status, 0, rc.stderr);
     assert.ok(statSync(catOut).size >= 8 + 640 * 400 * 4);
@@ -2384,7 +2410,7 @@ test('problem reports record pre-session saves, pack RFC 1951 deflate-raw cleanl
       const repDump = join(work, 'report-ui.bin');
       const uiRes = await runAsync(launcher, [
         '--allow-unsigned', '--headless', '--profile', prof, '--modules-dir', modDir,
-        '--frames', '320', '--dump-report', repDump, '--ui-keys', 'PFDAMBB',
+        '--frames', '320', '--dump-report', repDump, '--ui-keys', 'APFDAMBBB',
       ], { env: envDummy });
       assert.equal(uiRes.status, 0, uiRes.stderr || uiRes.stdout);
       assert.ok(existsSync(repDump) && statSync(repDump).size >= 8 + 640 * 400 * 4, 'dumped Report UI 640x400 frame');
@@ -2588,7 +2614,7 @@ DP_MODULE_API const dp_asset_bundle *dp_module_assets(const char *copy_path) {
     const catViewerDump = join(work, 'catalog-viewer.bin');
     const catRes = spawnSync(launcher, [
       '--allow-unsigned', '--headless', '--profile', prof, '--modules-dir', modDir,
-      '--dump-viewer', catViewerDump, '--ui-keys', 'VEBBB',
+      '--dump-viewer', catViewerDump, '--ui-keys', 'AVEBBBB',
     ], { encoding: 'utf8', env: envDummy });
     assert.equal(catRes.status, 0, catRes.stderr || catRes.stdout);
     assert.ok(existsSync(catViewerDump) && statSync(catViewerDump).size >= frameBytes, 'catalog opened Asset Viewer via V');
@@ -3089,7 +3115,7 @@ __attribute__((constructor)) static void on_load(void) {
     const playDump = join(work, 'signed-play.bin');
     const playRes = await runAsync(launcher, [
       '--headless', '--profile', prof, '--trust-pubkey', pubKeyHex,
-      '--modules-dir', join(prof, 'modules'), '--frames', '10', '--dump', playDump, '--ui-keys', 'PB',
+      '--modules-dir', join(prof, 'modules'), '--frames', '10', '--dump', playDump, '--ui-keys', 'APBB',
     ]);
     assert.equal(playRes.status, 0, playRes.stderr || playRes.stdout);
     const playBuf = readFileSync(playDump);
@@ -4121,7 +4147,7 @@ test('PR 3 web-matching 1280x760 catalog UI handles Systems -> Games drilldown, 
         assert(dp_catalog_ui_step_input(ui, cat, NULL, 0u, 44, 726, 1, &gidx) == DP_CATALOG_ACT_NONE);
         assert(ui->in_system_view == 0 && ui->filter_console[0] == '\\0');
 
-        /* [R] shoulder switches to All games carousel tab; [L] switches back to Dreamports */
+        /* [R] shoulder switches to the Make carousel tab; [L] switches back to Dreamports */
         assert(dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_NEXT_PART, -1, -1, 0, &gidx) == DP_CATALOG_ACT_NONE);
         assert(ui->tab_idx == 1);
         assert(dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_PREV_PART, -1, -1, 0, &gidx) == DP_CATALOG_ACT_NONE);

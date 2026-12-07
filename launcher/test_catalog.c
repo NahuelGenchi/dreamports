@@ -156,6 +156,9 @@ static void test_catalog_scan_and_ui(
   dp_catalog_ui_init(ui, &cat);
 
   int out_idx = -1;
+  /* the row starts with its systems, even with only one: Enter goes into it */
+  CHECK(dp_catalog_ui_step_input(ui, &cat, &prof, DP_UI_ACTIVATE, -1, -1, 0, &out_idx) == DP_CATALOG_ACT_NONE, "into the system");
+  CHECK(ui->in_system_view == 1 && ui->pane == DP_CATALOG_VIEW_ROW, "the system's games show");
   /* Select card 1 (DOWN), open its page (ACTIVATE): it opens on the box to tick, then Play, then extra 0 (palette),
      and pressing an extra switches it */
   CHECK(dp_catalog_ui_step_input(ui, &cat, &prof, DP_UI_DOWN, -1, -1, 0, &out_idx) == DP_CATALOG_ACT_NONE, "select zeta");
@@ -200,8 +203,112 @@ static void test_catalog_scan_and_ui(
   dp_catalog_free(&cat);
 }
 
+/* The row's rules, as the site's: titles in its order, and a real capture in an entry. */
+static void test_row_rules(void) {
+  CHECK(dp_catalog_compare_titles("Sonic Advance Dreamport", "Sonic Advance 2 Dreamport") < 0, "a game comes before its sequels");
+  CHECK(dp_catalog_compare_titles("Sonic Advance 2 Dreamport", "Sonic Advance 10 Dreamport") < 0, "2 comes before 10");
+  CHECK(dp_catalog_compare_titles("mega man", "Mega Man") == 0, "capitals count for nothing");
+  CHECK(dp_catalog_compare_titles("Sonic Battle Dreamport", "Sonic Battle") == 0, "the word Dreamport counts for nothing");
+  CHECK(dp_catalog_compare_titles("Dreamport", "Dreamport") == 0, "a title of one word stays whole");
+  CHECK(dp_catalog_compare_titles("The Sims Dreamport", "Sonic Battle Dreamport") > 0, "T comes after S");
+
+  dp_entry_meta *meta = (dp_entry_meta *)calloc(1u, sizeof *meta);
+  CHECK(meta != NULL, "alloc entry");
+  const char *with = "---\ntitle: A\nscreen:\n  clip: /media/a\n---\n";
+  CHECK(dp_entry_parse_text(with, strlen(with), meta) && meta->has_screen == 1, "an entry with a capture");
+  const char *without = "---\ntitle: A\n---\n";
+  CHECK(dp_entry_parse_text(without, strlen(without), meta) && meta->has_screen == 0, "an entry without one");
+  free(meta);
+}
+
+static void press(dp_catalog_ui *ui, dp_catalog *cat, uint32_t keys) {
+  int idx = -1;
+  CHECK(dp_catalog_ui_step_input(ui, cat, NULL, keys, -1, -1, 0, &idx) == DP_CATALOG_ACT_NONE, "a key in the row");
+}
+
+/* A game's proof read from its own folder, and what the row makes of it: `games_dir` holds proof-game, whose C version
+ * has 10% of its code ported and whose main version has nothing left to do, and cat-sonic, with a capture and 10%. */
+static void test_proof_and_row(const char *mod_dir, const char *games_dir, const char *profile_dir) {
+  char path[2048];
+  dp_proof proof;
+  snprintf(path, sizeof path, "%s/proof-game", games_dir);
+  CHECK(dp_proof_read(path, &proof) == 1 && proof.found == 1, "a proof is found");
+  CHECK(proof.ported == 1000, "code ported is its C version's, without the function with a stop");
+  CHECK(proof.done == 1, "its main version has nothing left to do");
+  snprintf(path, sizeof path, "%s/cat-sonic", games_dir);
+  CHECK(dp_proof_read(path, &proof) == 1 && proof.ported == 1000 && proof.done == 0, "a proof with code left to port");
+  snprintf(path, sizeof path, "%s/no-such-game", games_dir);
+  CHECK(dp_proof_read(path, &proof) == 0 && proof.found == 0, "no proof without the copy it is measured on");
+
+  dp_profile prof;
+  char err[256];
+  dp_verify_policy vp;
+  dp_verify_policy_default(&vp);
+  vp.allow_unsigned = 1;
+  dp_verify_set_global_policy(&vp);
+  CHECK(dp_profile_init(&prof, profile_dir, 1, err, sizeof err), "profile init");
+  dp_catalog cat;
+  dp_catalog_init(&cat);
+  CHECK(dp_catalog_scan(&cat, mod_dir, games_dir, &prof, prof.copies_path), "catalog scan");
+  CHECK(cat.count == 2u, "2 games");
+  const dp_catalog_game *beta = &cat.games[0], *sonic = &cat.games[1];
+  CHECK(strcmp(sonic->game_id, "cat-sonic") == 0, "game 1 is cat-sonic");
+  CHECK(beta->ported == -1 && beta->is_early == 0 && beta->is_making == 0, "a game with no proof is not early, nor in Make");
+  CHECK(sonic->ported == 1000 && sonic->is_early == 1, "under half its code ported, a game is early");
+  CHECK(sonic->is_making == 1, "with a capture and code left to port, a game is being made");
+
+  dp_catalog_ui *ui = (dp_catalog_ui *)malloc(sizeof *ui);
+  CHECK(ui != NULL, "alloc catalog_ui");
+  dp_catalog_ui_init(ui, &cat);
+  dp_frame frame;
+
+  /* Dreamports: its one system first, then the one game that is not early */
+  CHECK(ui->tab_idx == 0 && ui->in_system_view == 0, "the row starts with its systems");
+  press(ui, &cat, DP_UI_ACTIVATE);
+  CHECK(ui->in_system_view == 1 && ui->selected == 0, "into the system, on the game that is not early");
+  press(ui, &cat, DP_UI_DOWN);
+  CHECK(ui->selected == 0, "the early game is not in the row");
+  press(ui, &cat, DP_UI_BACK);
+  CHECK(ui->in_system_view == 0, "Back goes to the systems");
+
+  /* with early ones shown, both are */
+  dp_catalog_ui_set_look(ui, DP_MOTION_CALM, 1, DP_LOGO_POSE_LEAP, DP_LOGO_COLOUR_DEEP);
+  press(ui, &cat, DP_UI_ACTIVATE);
+  press(ui, &cat, DP_UI_DOWN);
+  CHECK(ui->selected == 1, "Settings show the early one");
+  press(ui, &cat, DP_UI_BACK);
+  dp_catalog_ui_set_look(ui, DP_MOTION_CALM, 0, DP_LOGO_POSE_LEAP, DP_LOGO_COLOUR_DEEP);
+
+  /* Make: the game being made, early or not */
+  press(ui, &cat, DP_UI_NEXT_PART);
+  CHECK(ui->tab_idx == 1 && ui->in_system_view == 0, "Make starts with its systems");
+  press(ui, &cat, DP_UI_ACTIVATE);
+  CHECK(ui->in_system_view == 1 && ui->selected == 1, "Make holds the game being made");
+  press(ui, &cat, DP_UI_UP);
+  CHECK(ui->selected == 1, "and no other");
+  dp_catalog_ui_render(ui, &cat, &frame);
+  CHECK(frame.pixels != NULL, "Make draws");
+  press(ui, &cat, DP_UI_BACK);
+  press(ui, &cat, DP_UI_PREV_PART);
+  CHECK(ui->tab_idx == 0, "back to Dreamports");
+
+  /* with every Dreamport early and left out, the row is one empty place */
+  cat.games[0].is_early = 1;
+  press(ui, &cat, DP_UI_ACTIVATE);
+  CHECK(ui->in_system_view == 0 && ui->pane == DP_CATALOG_VIEW_ROW, "an empty row has nothing to go into");
+  dp_catalog_ui_render(ui, &cat, &frame);
+  CHECK(frame.pixels != NULL, "an empty row draws");
+
+  free(ui);
+  dp_catalog_free(&cat);
+}
+
 int main(int argc, char **argv) {
   test_entry_parser();
+  test_row_rules();
+  if (argc >= 5 && strcmp(argv[1], "--proof") == 0) {
+    test_proof_and_row(argv[2], argv[3], argv[4]);
+  }
 
   if (argc >= 5 && strcmp(argv[1], "--scan") == 0) {
     test_catalog_scan_and_ui(argv[2], argv[3], argv[4]);
