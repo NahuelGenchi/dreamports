@@ -38,13 +38,16 @@ typedef struct catalog_layout {
   int btn_r_x, btn_r_y, btn_r_w, btn_r_h;
   int tab0_x, tab0_y, tab0_w, tab0_h;
   int tab1_x, tab1_y, tab1_w, tab1_h;
-  int tabs_x, tabs_y, tabs_w, tabs_h, tabs_step, tabs_fade, tabs_ch;
+  int tabs_x, tabs_y, tabs_w, tabs_h, tabs_step, tabs_fade;
+  double tabs_ch;
 
   int search_x, search_y, search_w, search_h;
   int search_end_x, search_end_y, search_end_w, search_end_h;
   int btn_sound_x, btn_sound_y, btn_sound_w, btn_sound_h;
+  int sound_key, pad_x, pad_w; /* whether the sound's key is drawn, and the controller's icon, 0 wide when not */
 
   int np_x, np_y, np_w, np_h;
+  int np_key_w, np_text_x, np_text_y, np_text_w;
   int corner_y, corner_h;
   int btn_back_x, btn_back_w, show_back;
   int btn_set_x, btn_set_w;
@@ -300,11 +303,26 @@ static int tile_height(double s) {
  * A corner button with no word on it, as wide as the site's (.corner.no-label): a 2px margin, 6px of
  * padding, its key, an 8px gap and a 15px icon.
  */
-static int corner_width(const char *key) {
-  int kw = dp_font_measure(DP_FONT_SM, key) + 8;
+/* A key with its 2px margin each side (.key): 11px letters, 4px of padding each side, at least 20 wide. */
+static int key_width(const char *key) {
+  int kw = dp_font_measure(DP_FONT_11, key) + 8;
   if (kw < 20) kw = 20;
-  return 2 + 6 + (kw + 4) + 8 + 15 + 6 + 2;
+  return kw + 4;
 }
+
+#define CORNER_ICON 15
+
+static int corner_width(const char *key) {
+  return 2 + 6 + key_width(key) + 8 + CORNER_ICON + 6 + 2;
+}
+
+/* the sound's and the controller's icons, 13 high and as wide as their drawings make them (.status svg) */
+#define SOUND_ICON_W 16
+#define PAD_ICON_W 21
+#define STATUS_ICON_H 13
+/* the label's lines (.np-name, .np-detail) */
+#define NP_NAME_LINE 18
+#define NP_DETAIL_LINE 14
 
 typedef struct slot_box {
   int x, y, w, h, bz;
@@ -366,16 +384,16 @@ static void compute_layout(
    * The tabs stand on a ring measured in the width of one letter, as the font is monospaced (.tabs in the
    * site's styles): the ring, the step from one tab to the next, and how far in its outer edge fades.
    */
-  int chw = dp_font_measure(DP_FONT_MD, "0");
-  if (chw < 1) chw = 1;
-  int ring2 = 70, step2 = 24, fade2 = 15; /* 35ch, 12ch and 7.5ch, doubled to stay whole */
-  if (w <= 315) { ring2 = 54; step2 = 20; fade2 = 11; }
-  else if (w <= 387) { ring2 = 62; step2 = 21; fade2 = 13; }
+  double chw = dp_font_ch(DP_FONT_13_5);
+  if (chw < 1.0) chw = 1.0;
+  double ring = 35.0, step = 12.0, fade = 7.5;
+  if (w <= 315) { ring = 27.0; step = 10.0; fade = 5.5; }
+  else if (w <= 387) { ring = 31.0; step = 10.5; fade = 6.5; }
   lay->tabs_ch = chw;
-  lay->tabs_w = (ring2 * chw) / 2;
+  lay->tabs_w = js_round(ring * chw);
   lay->tabs_h = 44;
-  lay->tabs_step = (step2 * chw) / 2;
-  lay->tabs_fade = (fade2 * chw) / 2;
+  lay->tabs_step = js_round(step * chw);
+  lay->tabs_fade = js_round(fade * chw);
   lay->tabs_x = cx - lay->tabs_w / 2;
   lay->tabs_y = (lay->top_h - lay->tabs_h) / 2;
 
@@ -389,8 +407,8 @@ static void compute_layout(
   lay->btn_r_x = lay->tabs_x + lay->tabs_w + 8;
   lay->btn_r_y = lay->btn_l_y;
 
-  int t0_w = dp_font_measure(DP_FONT_MD_BOLD, "Dreamports") + 14;
-  int t1_w = dp_font_measure(DP_FONT_MD_BOLD, "All games") + 14;
+  int t0_w = dp_font_measure(DP_FONT_13_5_BOLD, "Dreamports") + 14;
+  int t1_w = dp_font_measure(DP_FONT_13_5_BOLD, "All games") + 14;
   float slide = ui->tab_anim_offset;
   int shift = (int)(((float)(-ui->tab_idx) + slide) * (float)lay->tabs_step);
   lay->tab0_w = t0_w;
@@ -409,15 +427,23 @@ static void compute_layout(
   lay->search_h = 34;
   lay->search_x = cx - lay->search_w / 2;
   lay->search_y = (lay->top_h - lay->search_h) / 2;
-  lay->search_end_w = 58;
+  /* .search-end: its key, a 6px gap and an 11px cross, with 6px each side, 3px in from the field's edge */
+  lay->search_end_w = 6 + key_width("Esc") + 6 + 11 + 6;
   lay->search_end_h = 24;
-  lay->search_end_x = lay->search_x + lay->search_w - lay->search_end_w - 6;
+  lay->search_end_x = lay->search_x + lay->search_w - 2 - 3 - lay->search_end_w;
   lay->search_end_y = lay->search_y + (lay->search_h - lay->search_end_h) / 2;
 
-  lay->btn_sound_w = 54;
+  /*
+   * .status: the sound's key, a 6px gap and its icon 13 high, with 8px each side, reaching 6px into the bar's
+   * 18px of padding. With little room the key goes first, sooner beside a controller's icon, and then that icon.
+   */
+  lay->sound_key = !(w <= 519) && !(ui->pad_connected && w <= 619);
+  lay->btn_sound_w = 8 + (lay->sound_key ? key_width("M") + 6 : 0) + SOUND_ICON_W + 8;
   lay->btn_sound_h = 30;
-  lay->btn_sound_x = w - 18 - lay->btn_sound_w;
+  lay->btn_sound_x = w - 12 - lay->btn_sound_w;
   lay->btn_sound_y = (lay->top_h - lay->btn_sound_h) / 2;
+  lay->pad_w = (ui->pad_connected && w > 437) ? PAD_ICON_W : 0;
+  lay->pad_x = lay->btn_sound_x - 4 - lay->pad_w;
 
   /* Auto-width Nameplate */
   console_entry systems[MAX_FILTER_CONSOLES];
@@ -430,29 +456,38 @@ static void compute_layout(
   format_nameplate_text(ui, cat, systems, sys_count, at_sys, vis, vis_count,
                       l1, sizeof l1, l2, sizeof l2, l3, sizeof l3);
 
-  int tw1 = l1[0] ? dp_font_measure(DP_FONT_MD, l1) : 0;
-  int tw2 = l2[0] ? dp_font_measure(DP_FONT_SM, l2) : 0;
-  int tw3 = l3[0] ? dp_font_measure(DP_FONT_SM, l3) : 0;
+  /*
+   * .nameplate: as wide as what it holds and no wider than the window less 36, at least 42 high, with 5px over
+   * and under, 8px before its key and 14px after its text, and 10px between the two. The name is 14px on an
+   * 18px line and each line under it 11.5px on a 14px line, 1px apart. With nothing to open there is no key and
+   * the text starts 14px in. Its frame is 2px outside all of that, as every frame is.
+   */
+  int tw1 = l1[0] ? dp_font_measure(DP_FONT_14, l1) : 0;
+  int tw2 = l2[0] ? dp_font_measure(DP_FONT_11_5, l2) : 0;
+  int tw3 = l3[0] ? dp_font_measure(DP_FONT_11_5, l3) : 0;
   int max_tw = tw1;
   if (tw2 > max_tw) max_tw = tw2;
   if (tw3 > max_tw) max_tw = tw3;
 
-  int lines = (l1[0] ? 1 : 0) + (l2[0] ? 1 : 0) + (l3[0] ? 1 : 0);
-  int key_w = (!at_sys && vis_count == 0) ? 0 : (dp_font_measure(DP_FONT_SM, "Enter") + 22);
-  int np_w = 10 + key_w + max_tw + 16;
-  int max_np_w = w - 40;
-  if (np_w > max_np_w) np_w = max_np_w;
-  if (np_w < 160) np_w = 160;
-  int np_h = 12 + (l1[0] ? dp_font_line_height(DP_FONT_MD) : 0)
-           + (l2[0] ? dp_font_line_height(DP_FONT_SM) + 2 : 0)
-           + (l3[0] ? dp_font_line_height(DP_FONT_SM) + 2 : 0);
-  if (np_h < 42) np_h = 42;
-  (void)lines;
+  int key_w = (!at_sys && vis_count == 0) ? 0 : key_width("Enter");
+  int before = key_w ? 8 + key_w + 10 : 14;
+  int box_w = before + max_tw + 14;
+  if (box_w > w - 36) box_w = w - 36;
+  int text_h = (l1[0] ? NP_NAME_LINE : 0);
+  if (l2[0]) text_h += (text_h ? 1 : 0) + NP_DETAIL_LINE;
+  if (l3[0]) text_h += (text_h ? 1 : 0) + NP_DETAIL_LINE;
+  int box_h = 5 + text_h + 5;
+  if (box_h < 42) box_h = 42;
 
-  lay->np_w = np_w;
-  lay->np_h = np_h;
-  lay->np_x = cx - np_w / 2;
-  lay->np_y = lay->row_y - lay->rise + ch / 2 + lay->cg + 16;
+  lay->np_w = box_w + 4;
+  lay->np_h = box_h + 4;
+  lay->np_x = cx - lay->np_w / 2;
+  /* 16 under the cursor, which is its gap under the card's own bottom edge */
+  lay->np_y = (lay->row_y - lay->rise - ch / 2) + ch + lay->cg + 16 - 2;
+  lay->np_key_w = key_w;
+  lay->np_text_x = lay->np_x + 2 + before;
+  lay->np_text_y = lay->np_y + 2 + (box_h - text_h) / 2;
+  lay->np_text_w = box_w - before - 14;
 
   /* Bottom corner buttons */
   lay->corner_h = 38;
@@ -896,27 +931,10 @@ static void draw_corner_cursor(
   dp_ui_fill_rect(fb, w, h, cx0 + cw - th, cy0 + ch - arm, th, arm, c);
 }
 
-static void draw_trophy_icon(uint32_t *fb, int fb_w, int fb_h, int x, int y, uint32_t col) {
-  static const uint16_t ROWS[9] = {
-    0x07E, 0x1FF, 0x1FF, 0x0FF, 0x07E, 0x018, 0x018, 0x03C, 0x07E
-  };
-  for (int ry = 0; ry < 9; ry++) {
-    uint16_t mask = ROWS[ry];
-    for (int rx = 0; rx < 9; rx++) {
-      if (mask & (1u << (8 - rx))) {
-        dp_ui_blend_rect(fb, fb_w, fb_h, x + rx, y + ry, 1, 1, col);
-      }
-    }
-  }
-}
-
-static void draw_down_arrow_icon(uint32_t *fb, int fb_w, int fb_h, int x, int y, uint32_t col) {
-  dp_ui_blend_rect(fb, fb_w, fb_h, x + 3, y + 0, 3, 5, col);
-  dp_ui_blend_rect(fb, fb_w, fb_h, x + 1, y + 4, 7, 1, col);
-  dp_ui_blend_rect(fb, fb_w, fb_h, x + 2, y + 5, 5, 1, col);
-  dp_ui_blend_rect(fb, fb_w, fb_h, x + 3, y + 6, 3, 1, col);
-  dp_ui_blend_rect(fb, fb_w, fb_h, x + 4, y + 7, 1, 1, col);
-  dp_ui_blend_rect(fb, fb_w, fb_h, x + 0, y + 8, 9, 1, col);
+/* A corner button's icon, 15 by 15 (.corner .c-icon), in the middle of the button's height. */
+static void corner_icon(uint32_t *fb, const catalog_layout *lay, int x, dp_ui_icon_id icon, uint32_t col) {
+  dp_ui_draw_pixel_icon_fit(fb, lay->w, lay->h, x, lay->corner_y + (lay->corner_h - CORNER_ICON) / 2,
+                            CORNER_ICON, CORNER_ICON, icon, col);
 }
 
 static void render_topbar(
@@ -932,8 +950,9 @@ static void render_topbar(
   if (ui->search_active) {
     dp_ui_draw_notched_box(fb, lay->w, lay->h, lay->search_x, lay->search_y,
                            lay->search_w, lay->search_h, pal->paper, pal->blue, 2);
-    dp_ui_draw_pixel_icon(fb, lay->w, lay->h, lay->search_x + 10,
-                          lay->search_y + (lay->search_h - 9) / 2, 1, DP_ICON_SEARCH, pal->dim);
+    /* .search: 10px, a 13px glass, 8px, then the words at 13.5px */
+    dp_ui_draw_pixel_icon_fit(fb, lay->w, lay->h, lay->search_x + 2 + 10,
+                              lay->search_y + (lay->search_h - 13) / 2, 13, 13, DP_ICON_SEARCH, pal->dim);
 
     char qbuf[96];
     int has_q = ui->search_query[0] != '\0';
@@ -943,10 +962,11 @@ static void render_topbar(
     } else {
       snprintf(qbuf, sizeof qbuf, "Search %s", ui->tab_idx == 1 ? "All games" : "Dreamports");
     }
-    int ty = lay->search_y + (lay->search_h - dp_font_line_height(DP_FONT_MD)) / 2;
-    int max_qw = lay->search_end_x - (lay->search_x + 28) - 6;
-    dp_font_draw_clipped(fb, lay->w, lay->h, lay->search_x + 28, ty, max_qw,
-                         DP_FONT_MD, has_q ? pal->ink : pal->dim, qbuf);
+    int ty = lay->search_y + (lay->search_h - dp_font_line_height(DP_FONT_13_5)) / 2;
+    int qx = lay->search_x + 2 + 10 + 13 + 8;
+    int max_qw = lay->search_end_x - qx - 8;
+    dp_font_draw_clipped(fb, lay->w, lay->h, qx, ty, max_qw,
+                         DP_FONT_13_5, has_q ? pal->ink : pal->dim, qbuf);
 
     int end_hov = point_in_box(ui->hover_x, ui->hover_y, lay->search_end_x, lay->search_end_y,
                                lay->search_end_w, lay->search_end_h);
@@ -954,31 +974,31 @@ static void render_topbar(
       dp_ui_fill_rect(fb, lay->w, lay->h, lay->search_end_x, lay->search_end_y,
                       lay->search_end_w, lay->search_end_h, pal->hover);
     }
-    int kw = dp_ui_draw_keycap(fb, lay->w, lay->h, lay->search_end_x + 2,
+    int kw = dp_ui_draw_keycap(fb, lay->w, lay->h, lay->search_end_x + 6,
                                lay->search_end_y + (lay->search_end_h - 22) / 2, "Esc", pal, 0);
-    dp_ui_draw_pixel_icon(fb, lay->w, lay->h, lay->search_end_x + 2 + kw + 5,
-                          lay->search_end_y + (lay->search_end_h - 7) / 2, 1, DP_ICON_CLOSE,
-                          end_hov ? pal->ink : pal->dim);
+    dp_ui_draw_pixel_icon_fit(fb, lay->w, lay->h, lay->search_end_x + 6 + kw + 6,
+                              lay->search_end_y + (lay->search_end_h - 11) / 2, 11, 11, DP_ICON_CLOSE,
+                              end_hov ? pal->ink : pal->dim);
   } else {
     int l_hov = point_in_box(ui->hover_x, ui->hover_y, lay->btn_l_x, lay->btn_l_y, lay->btn_l_w, lay->btn_l_h);
     dp_ui_draw_notched_box(fb, lay->w, lay->h, lay->btn_l_x + 2, lay->btn_l_y + 2,
                            lay->btn_l_w - 4, lay->btn_l_h - 4,
                            l_hov ? pal->sky : pal->chip,
                            l_hov ? pal->sky : pal->chip, 2);
-    int lw = dp_font_measure(DP_FONT_SM, "L");
+    int lw = dp_font_measure(DP_FONT_12_BOLD, "L");
     dp_font_draw(fb, lay->w, lay->h, lay->btn_l_x + (lay->btn_l_w - lw) / 2,
-                 lay->btn_l_y + (lay->btn_l_h - dp_font_line_height(DP_FONT_SM)) / 2,
-                 DP_FONT_SM, l_hov ? DP_NAVY_INK : pal->on_chip, "L");
+                 lay->btn_l_y + (lay->btn_l_h - dp_font_line_height(DP_FONT_12_BOLD)) / 2,
+                 DP_FONT_12_BOLD, l_hov ? DP_NAVY_INK : pal->on_chip, "L");
 
     int r_hov = point_in_box(ui->hover_x, ui->hover_y, lay->btn_r_x, lay->btn_r_y, lay->btn_r_w, lay->btn_r_h);
     dp_ui_draw_notched_box(fb, lay->w, lay->h, lay->btn_r_x + 2, lay->btn_r_y + 2,
                            lay->btn_r_w - 4, lay->btn_r_h - 4,
                            r_hov ? pal->sky : pal->chip,
                            r_hov ? pal->sky : pal->chip, 2);
-    int rw = dp_font_measure(DP_FONT_SM, "R");
+    int rw = dp_font_measure(DP_FONT_12_BOLD, "R");
     dp_font_draw(fb, lay->w, lay->h, lay->btn_r_x + (lay->btn_r_w - rw) / 2,
-                 lay->btn_r_y + (lay->btn_r_h - dp_font_line_height(DP_FONT_SM)) / 2,
-                 DP_FONT_SM, r_hov ? DP_NAVY_INK : pal->on_chip, "R");
+                 lay->btn_r_y + (lay->btn_r_h - dp_font_line_height(DP_FONT_12_BOLD)) / 2,
+                 DP_FONT_12_BOLD, r_hov ? DP_NAVY_INK : pal->on_chip, "R");
 
     static const char *const TAB_NAMES[2] = { "Dreamports", "All games" };
     int tx[2] = { lay->tab0_x, lay->tab1_x };
@@ -991,7 +1011,7 @@ static void render_topbar(
     int ring_r = ring_l + lay->tabs_w;
     for (int t = 0; t < 2; t++) {
       int sel = (ui->tab_idx == t);
-      dp_font_style fst = sel ? DP_FONT_MD_BOLD : DP_FONT_MD;
+      dp_font_style fst = sel ? DP_FONT_13_5_BOLD : DP_FONT_13_5;
       int lbl_w = dp_font_measure(fst, TAB_NAMES[t]);
       int cx_t = tx[t] + tw_arr[t] / 2;
       int hov = point_in_box(ui->hover_x, ui->hover_y, tx[t], ty_arr[t], tw_arr[t], th_arr[t]);
@@ -1011,7 +1031,7 @@ static void render_topbar(
       }
     }
 
-    int mark_w = (int)strlen(TAB_NAMES[ui->tab_idx]) * lay->tabs_ch + 14;
+    int mark_w = js_round((double)strlen(TAB_NAMES[ui->tab_idx]) * lay->tabs_ch) + 14;
     dp_ui_fill_rect(fb, lay->w, lay->h, lay->w / 2 - mark_w / 2, lay->tabs_y + lay->tabs_h - 11, mark_w, 4, pal->sky);
   }
 
@@ -1022,19 +1042,19 @@ static void render_topbar(
     dp_ui_fill_rect(fb, lay->w, lay->h, lay->btn_sound_x, lay->btn_sound_y,
                     lay->btn_sound_w, lay->btn_sound_h, pal->hover);
   }
-  int kw = dp_ui_draw_keycap(fb, lay->w, lay->h, lay->btn_sound_x + 4,
-                             lay->btn_sound_y + (lay->btn_sound_h - 22) / 2, "M", pal, ui->sound_on);
-  dp_ui_draw_pixel_icon(fb, lay->w, lay->h, lay->btn_sound_x + 4 + kw + 5,
-                        lay->btn_sound_y + (lay->btn_sound_h - 9) / 2, 1,
-                        ui->sound_on ? DP_ICON_SOUND_ON : DP_ICON_SOUND_OFF,
-                        ui->sound_on ? pal->ink : pal->dim);
+  int sx = lay->btn_sound_x + 8;
+  if (lay->sound_key) {
+    sx += dp_ui_draw_keycap(fb, lay->w, lay->h, sx, lay->btn_sound_y + (lay->btn_sound_h - 22) / 2, "M", pal,
+                            ui->sound_on) + 6;
+  }
+  dp_ui_draw_pixel_icon_fit(fb, lay->w, lay->h, sx, lay->btn_sound_y + (lay->btn_sound_h - STATUS_ICON_H) / 2,
+                            SOUND_ICON_W, STATUS_ICON_H,
+                            ui->sound_on ? DP_ICON_SOUND_ON : DP_ICON_SOUND_OFF,
+                            ui->sound_on ? pal->ink : pal->dim);
 
-  if (ui->pad_connected) {
-    int pscale = (lay->h >= 520) ? 2 : 1;
-    int pw = 13 * pscale;
-    int ph = 8 * pscale;
-    dp_ui_draw_pixel_icon(fb, lay->w, lay->h, lay->btn_sound_x - 10 - pw,
-                          (lay->top_h - ph) / 2, pscale, DP_ICON_PAD, pal->ink);
+  if (lay->pad_w > 0) {
+    dp_ui_draw_pixel_icon_fit(fb, lay->w, lay->h, lay->pad_x, (lay->top_h - STATUS_ICON_H) / 2,
+                              lay->pad_w, STATUS_ICON_H, DP_ICON_PAD, pal->ink);
   }
 }
 
@@ -1052,8 +1072,7 @@ static void render_corners(
     dp_ui_draw_notched_box(fb, lay->w, lay->h, lay->btn_back_x + 2, cy + 2,
                            lay->btn_back_w - 4, ch - 4, hov ? pal->hover : pal->paper, pal->line, 2);
     int kw = dp_ui_draw_keycap(fb, lay->w, lay->h, lay->btn_back_x + 8, cy + (ch - 22) / 2, "Esc", pal, 0);
-    dp_ui_draw_pixel_icon(fb, lay->w, lay->h, lay->btn_back_x + 8 + kw + 8 + 3, cy + (ch - 9) / 2,
-                          1, DP_ICON_BACK, pal->ink);
+    corner_icon(fb, lay, lay->btn_back_x + 8 + kw + 8, DP_ICON_BACK, pal->ink);
   }
 
   if (ui->pane == DP_CATALOG_VIEW_ROW) {
@@ -1062,8 +1081,7 @@ static void render_corners(
       dp_ui_draw_notched_box(fb, lay->w, lay->h, lay->btn_set_x + 2, cy + 2,
                              lay->btn_set_w - 4, ch - 4, hov ? pal->hover : pal->paper, pal->line, 2);
       int kw = dp_ui_draw_keycap(fb, lay->w, lay->h, lay->btn_set_x + 8, cy + (ch - 22) / 2, "S", pal, 0);
-      dp_ui_draw_pixel_icon(fb, lay->w, lay->h, lay->btn_set_x + 8 + kw + 8 + 3, cy + (ch - 9) / 2,
-                            1, DP_ICON_SETTINGS, pal->ink);
+      corner_icon(fb, lay, lay->btn_set_x + 8 + kw + 8, DP_ICON_SETTINGS, pal->ink);
     }
 
     {
@@ -1071,7 +1089,7 @@ static void render_corners(
       dp_ui_draw_notched_box(fb, lay->w, lay->h, lay->btn_get_x + 2, cy + 2,
                              lay->btn_get_w - 4, ch - 4, hov ? pal->hover : pal->paper, pal->line, 2);
       int kw = dp_ui_draw_keycap(fb, lay->w, lay->h, lay->btn_get_x + 8, cy + (ch - 22) / 2, "G", pal, 0);
-      draw_down_arrow_icon(fb, lay->w, lay->h, lay->btn_get_x + 8 + kw + 8 + 3, cy + (ch - 9) / 2, pal->ink);
+      corner_icon(fb, lay, lay->btn_get_x + 8 + kw + 8, DP_ICON_GET, pal->ink);
     }
 
     if (lay->show_troph) {
@@ -1079,7 +1097,7 @@ static void render_corners(
       dp_ui_draw_notched_box(fb, lay->w, lay->h, lay->btn_troph_x + 2, cy + 2,
                              lay->btn_troph_w - 4, ch - 4, hov ? pal->hover : pal->paper, pal->line, 2);
       int kw = dp_ui_draw_keycap(fb, lay->w, lay->h, lay->btn_troph_x + 8, cy + (ch - 22) / 2, "T", pal, 0);
-      draw_trophy_icon(fb, lay->w, lay->h, lay->btn_troph_x + 8 + kw + 8 + 3, cy + (ch - 9) / 2, pal->blue);
+      corner_icon(fb, lay, lay->btn_troph_x + 8 + kw + 8, DP_ICON_TROPHY, pal->blue);
     }
 
     if (!ui->search_active && lay->btn_find_w > 0) {
@@ -1087,8 +1105,7 @@ static void render_corners(
       dp_ui_draw_notched_box(fb, lay->w, lay->h, lay->btn_find_x + 2, cy + 2,
                              lay->btn_find_w - 4, ch - 4, hov ? pal->hover : pal->paper, pal->line, 2);
       int kw = dp_ui_draw_keycap(fb, lay->w, lay->h, lay->btn_find_x + 8, cy + (ch - 22) / 2, "/", pal, 0);
-      dp_ui_draw_pixel_icon(fb, lay->w, lay->h, lay->btn_find_x + 8 + kw + 8 + 3, cy + (ch - 9) / 2,
-                            1, DP_ICON_SEARCH, pal->ink);
+      corner_icon(fb, lay, lay->btn_find_x + 8 + kw + 8, DP_ICON_SEARCH, pal->ink);
     }
   }
 }
@@ -1489,19 +1506,19 @@ void dp_catalog_ui_render(dp_catalog_ui *ui, const dp_catalog *cat, dp_frame *ou
       const char *hdr_cid = ui->filter_console[0] ? ui->filter_console
         : (sys_count > 0 ? systems[0].id : cat->games[vis[vpos]].console_id);
       const char *hdr_name = canonical_console_name(hdr_cid, cat->games[vis[vpos]].platform);
-      int tw = dp_font_measure(DP_FONT_MD_BOLD, hdr_name);
+      int tw = dp_font_measure(DP_FONT_14_BOLD, hdr_name);
       int icon_sz = 22;
       int has_ico = dp_ui_has_system_icon(hdr_cid);
       int total_w = (has_ico ? icon_sz + 8 : 0) + tw;
       int hx = (W - total_w) / 2;
       int cur_top = lay.row_y - lay.rise - lay.card_h / 2 - lay.cg;
-      int hy = cur_top - 8 - (icon_sz > dp_font_line_height(DP_FONT_MD_BOLD) ? icon_sz : dp_font_line_height(DP_FONT_MD_BOLD));
+      int hy = cur_top - 8 - icon_sz;
       if (has_ico) {
         dp_ui_draw_system_icon(fb, W, H, hx, hy, icon_sz, hdr_cid, pal);
         hx += icon_sz + 8;
       }
-      dp_font_draw(fb, W, H, hx, hy + (icon_sz - dp_font_line_height(DP_FONT_MD_BOLD)) / 2,
-                   DP_FONT_MD_BOLD, pal->ink, hdr_name);
+      dp_font_draw(fb, W, H, hx, hy + (icon_sz - dp_font_line_height(DP_FONT_14_BOLD)) / 2,
+                   DP_FONT_14_BOLD, pal->ink, hdr_name);
     }
 
     for (int pass = 0; pass < 2; pass++) {
@@ -1534,26 +1551,26 @@ void dp_catalog_ui_render(dp_catalog_ui *ui, const dp_catalog *cat, dp_frame *ou
     int hov = point_in_box(ui->hover_x, ui->hover_y, lay.np_x, lay.np_y, lay.np_w, lay.np_h);
     dp_ui_draw_notched_box(fb, W, H, lay.np_x + 2, lay.np_y + 2, lay.np_w - 4, lay.np_h - 4,
                            hov ? pal->hover : pal->paper, pal->line, 2);
-    int tx = lay.np_x + 10;
-    int ty = lay.np_y + 6;
-    if (at_sys || vis_count > 0) {
-      int kw = dp_ui_draw_keycap(fb, W, H, tx, lay.np_y + (lay.np_h - 22) / 2, "Enter", pal, 0);
-      tx += kw + 10;
-    } else {
-      tx += 4;
+    if (lay.np_key_w > 0) {
+      dp_ui_draw_keycap(fb, W, H, lay.np_x + 2 + 8, lay.np_y + (lay.np_h - 22) / 2, "Enter", pal, 0);
     }
-    int max_np_tw = lay.np_x + lay.np_w - 10 - tx;
+    /* each line's letters stand in the middle of its line's height */
+    int tx = lay.np_text_x;
+    int ty = lay.np_text_y;
+    int max_np_tw = lay.np_text_w;
     if (l1[0]) {
-      dp_font_draw_clipped(fb, W, H, tx, ty, max_np_tw, DP_FONT_MD,
-                           (at_sys || vis_count > 0) ? pal->ink : pal->dim, l1);
-      ty += dp_font_line_height(DP_FONT_MD) + 2;
+      dp_font_draw_clipped(fb, W, H, tx, ty + (NP_NAME_LINE - dp_font_line_height(DP_FONT_14)) / 2, max_np_tw,
+                           DP_FONT_14, lay.np_key_w > 0 ? pal->ink : pal->dim, l1);
+      ty += NP_NAME_LINE + 1;
     }
     if (l2[0]) {
-      dp_font_draw_clipped(fb, W, H, tx, ty, max_np_tw, DP_FONT_SM, pal->dim, l2);
-      ty += dp_font_line_height(DP_FONT_SM) + 2;
+      dp_font_draw_clipped(fb, W, H, tx, ty + (NP_DETAIL_LINE - dp_font_line_height(DP_FONT_11_5)) / 2, max_np_tw,
+                           DP_FONT_11_5, pal->dim, l2);
+      ty += NP_DETAIL_LINE + 1;
     }
     if (l3[0]) {
-      dp_font_draw_clipped(fb, W, H, tx, ty, max_np_tw, DP_FONT_SM, pal->blue, l3);
+      dp_font_draw_clipped(fb, W, H, tx, ty + (NP_DETAIL_LINE - dp_font_line_height(DP_FONT_11_5)) / 2, max_np_tw,
+                           DP_FONT_11_5, pal->blue, l3);
     }
   }
 

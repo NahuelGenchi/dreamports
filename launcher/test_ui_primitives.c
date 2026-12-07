@@ -58,7 +58,8 @@ static void test_font_styles_and_layout(void) {
   for (int s = 0; s < (int)DP_FONT_STYLE_COUNT; s++) {
     dp_font_style st = (dp_font_style)s;
     int lh = dp_font_line_height(st);
-    CHECK(lh >= 12 && lh <= 32, "font line height sane");
+    /* the smallest letters, a key's, are 11 pixels */
+    CHECK(lh >= 11 && lh <= 32, "font line height sane");
     int w = dp_font_measure(st, "Sonic · 2× → ← …");
     CHECK(w > 40, "font measure positive");
 
@@ -257,9 +258,63 @@ static void test_webp_rejections_and_preview(const char *media_dir) {
   }
 }
 
+/*
+ * The main screen's sizes keep a letter's width to a part of a pixel, so a line is as long as the site's rule
+ * makes it (a letter is two thirds of its size wide), and the four sizes every screen began with stay whole.
+ */
+static void test_font_widths_to_a_part_of_a_pixel(void) {
+  CHECK(dp_font_measure(DP_FONT_SM, "0") == 8, "12px keeps its whole letter");
+  CHECK(dp_font_measure(DP_FONT_MD, "0") == 9, "14px keeps its whole letter");
+  CHECK(dp_font_measure(DP_FONT_MD, "0000000000") == 90, "ten whole letters are ten times one");
+  CHECK(dp_font_ch(DP_FONT_13_5) == 9.0, "a 13.5px letter is 9 wide");
+  CHECK(dp_font_ch(DP_FONT_12_BOLD) == 8.0, "a bold 12px letter is 8 wide");
+  double ch11 = dp_font_ch(DP_FONT_11);
+  CHECK(ch11 > 7.3 && ch11 < 7.36, "an 11px letter is 7 and a third wide");
+  double ch14 = dp_font_ch(DP_FONT_14);
+  CHECK(ch14 > 9.3 && ch14 < 9.36, "a 14px letter is 9 and a third wide");
+  /* three letters of 9 and a third come to 28, where three whole letters of 9 come to 27 */
+  CHECK(dp_font_measure(DP_FONT_14, "000") == 28, "a line's length adds the parts of a pixel up");
+  CHECK(dp_font_measure(DP_FONT_14_BOLD, "000") == 28, "the bold 14px letter is as wide");
+  CHECK(dp_font_measure(DP_FONT_11, "Enter") == 37, "Enter on a key is 37 wide");
+  CHECK(dp_font_measure(DP_FONT_11_5, "000") == 23, "three 11.5px letters are 23 wide");
+
+  /* an icon drawn to fit: the site's 9 by 9 drawings at 15, each square 1 or 2 pixels, none past the box */
+  enum { W = 40, H = 40 };
+  static uint32_t fb[W * H];
+  const uint32_t bg = 0xFF000000u;
+  for (int id = 0; id < (int)DP_ICON_COUNT; id++) {
+    int iw = 0, ih = 0;
+    dp_ui_pixel_icon_size((dp_ui_icon_id)id, &iw, &ih);
+    fill_bg(fb, (size_t)(W * H), bg);
+    dp_ui_draw_pixel_icon_fit(fb, W, H, 10, 10, 15, 15, (dp_ui_icon_id)id, 0xFFFFFFFFu);
+    size_t in = 0u, out = 0u;
+    int max_x = -1, max_y = -1;
+    for (int y = 0; y < H; y++) {
+      for (int x = 0; x < W; x++) {
+        if (fb[y * W + x] == bg) continue;
+        if (x >= 10 && x < 25 && y >= 10 && y < 25) in++;
+        else out++;
+        if (x > max_x) max_x = x;
+        if (y > max_y) max_y = y;
+      }
+    }
+    CHECK(in > 0u && out == 0u, "a fitted icon draws inside its box only");
+    CHECK(max_x == 24 || max_y == 24, "a fitted icon reaches its box's far edge");
+
+    /* at a whole multiple, fitting is the old drawing */
+    static uint32_t a[W * H], b[W * H];
+    fill_bg(a, (size_t)(W * H), bg);
+    fill_bg(b, (size_t)(W * H), bg);
+    dp_ui_draw_pixel_icon(a, W, H, 4, 4, 2, (dp_ui_icon_id)id, 0xFFFFFFFFu);
+    dp_ui_draw_pixel_icon_fit(b, W, H, 4, 4, iw * 2, ih * 2, (dp_ui_icon_id)id, 0xFFFFFFFFu);
+    CHECK(memcmp(a, b, sizeof a) == 0, "fitting at twice the size is drawing at scale 2");
+  }
+}
+
 int main(int argc, char **argv) {
   const char *media_dir = argc > 1 ? argv[1] : NULL;
   test_font_styles_and_layout();
+  test_font_widths_to_a_part_of_a_pixel();
   test_theme_and_ui_primitives();
   test_webp_rejections_and_preview(media_dir);
   printf("ui primitives tests passed\n");
