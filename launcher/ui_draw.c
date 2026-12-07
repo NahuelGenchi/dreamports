@@ -8,6 +8,7 @@
 #include "ui_draw.h"
 #include "font.h"
 #include "systems_icons.h"
+#include "pixel_icons.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -648,4 +649,59 @@ void dp_ui_draw_outline(uint32_t *fb, int fb_w, int fb_h, int x, int y, int w, i
   dp_ui_fill_rect(fb, fb_w, fb_h, ox, oy + oh - thick, ow, thick, rgba);
   dp_ui_fill_rect(fb, fb_w, fb_h, ox, oy + thick, thick, oh - 2 * thick, rgba);
   dp_ui_fill_rect(fb, fb_w, fb_h, ox + ow - thick, oy + thick, thick, oh - 2 * thick, rgba);
+}
+
+int dp_ui_px_icon_find(const char *name) {
+  if (!name || !name[0]) return -1;
+  for (int i = 0; i < DP_PIXEL_ICON_COUNT; i++) {
+    if (strcmp(dp_pixel_icons[i].name, name) == 0) return i;
+  }
+  return -1;
+}
+
+void dp_ui_draw_px_icon(uint32_t *fb, int fb_w, int fb_h, int x, int y, int size, int index, uint32_t rgba) {
+  if (!fb || index < 0 || index >= DP_PIXEL_ICON_COUNT || size < 24) return;
+  int k = size / 24;
+  const uint32_t *rows = dp_pixel_icons[index].rows;
+  for (int gy = 0; gy < 24; gy++) {
+    uint32_t bits = rows[gy];
+    int gx = 0;
+    while (gx < 24) {
+      if (!(bits & (1u << gx))) {
+        gx++;
+        continue;
+      }
+      int run = gx;
+      while (run < 24 && (bits & (1u << run))) run++;
+      dp_ui_blend_rect(fb, fb_w, fb_h, x + gx * k, y + gy * k, (run - gx) * k, k, rgba);
+      gx = run;
+    }
+  }
+}
+
+void dp_ui_draw_trophy(uint32_t *fb, int fb_w, int fb_h, int x, int y, int scale, int earned) {
+  /* '.' clear, 'G' gold, 'S' shade, 'L' light, and the colours each one takes (.ach-tile, .ach-tile.is-on) */
+  static const char *const TROPHY[DP_UI_TROPHY_H] = {
+    "..GGGGGGGG..",
+    "GGGLGGGGSGGG",
+    "G.GLGGGGSG.G",
+    "G.GLGGGGSG.G",
+    ".GGGLGGSGGG.",
+    "...GLGGSG...",
+    "....GGSG....",
+    ".....GS.....",
+    "....GGGS....",
+    "....GLLS....",
+  };
+  uint32_t g = earned ? 0xFF10C5FFu : 0xFFA6938Bu; /* #ffc510, #8b93a6 */
+  uint32_t sh = earned ? 0xFF0873B5u : 0xFF78655Du; /* #b57308, #5d6578 */
+  uint32_t l = earned ? 0xFFA5FFFFu : 0xFFD6C9C3u; /* #ffffa5, #c3c9d6 */
+  if (!fb || scale <= 0) return;
+  for (int ty = 0; ty < DP_UI_TROPHY_H; ty++) {
+    for (int tx = 0; tx < DP_UI_TROPHY_W; tx++) {
+      char c = TROPHY[ty][tx];
+      uint32_t col = c == 'G' ? g : (c == 'S' ? sh : (c == 'L' ? l : 0u));
+      if (col) dp_ui_fill_rect(fb, fb_w, fb_h, x + tx * scale, y + ty * scale, scale, scale, col);
+    }
+  }
 }

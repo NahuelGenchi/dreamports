@@ -27,7 +27,13 @@ typedef struct dp_entry_extra {
   char name[128];
   char text[512];
   char needs[128];
+  char icon[32]; /* the site's pixel icon for it (src/lib/icons.ts) */
 } dp_entry_extra;
+
+/* the ways a game plays, as its entry's `controls` lists them */
+#define DP_CONTROLS_KEYBOARD 1u
+#define DP_CONTROLS_CONTROLLER 2u
+#define DP_CONTROLS_TOUCH 4u
 
 typedef struct dp_entry_meta {
   int has_frontmatter;
@@ -39,6 +45,7 @@ typedef struct dp_entry_meta {
   char summary[512];
   char needs[256];
   char own_copy_confirm[256];
+  uint32_t controls; /* DP_CONTROLS_* */
   uint32_t glow_rgba;
   int has_glow;
   int is_early;
@@ -52,6 +59,8 @@ typedef struct dp_catalog_extra {
   char description[512];
   char needs_copy[128];
   char needs_copy_label[256];
+  char needs[128]; /* what its entry says it needs, as the site's game page shows it */
+  char icon[32];   /* its entry's pixel icon */
   int default_on;
   int enabled;
   int available;
@@ -77,6 +86,7 @@ typedef struct dp_catalog_game {
   char summary[512];
   char needs[256];
   char own_copy_confirm[256];
+  uint32_t controls; /* DP_CONTROLS_* */
   uint32_t glow_rgba;
   int has_glow;
   int has_entry;

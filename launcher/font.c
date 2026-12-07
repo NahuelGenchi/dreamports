@@ -152,6 +152,10 @@ int dp_font_line_top(dp_font_style style, int line) {
   return half + face->css_ascent - face->baseline;
 }
 
+int dp_font_baseline(dp_font_style style) {
+  return get_face(style)->baseline;
+}
+
 int dp_font_measure_n(dp_font_style style, const char *utf8, size_t max_bytes) {
   if (!utf8 || max_bytes == 0u) return 0;
   const dp_monocraft_face *face = get_face(style);

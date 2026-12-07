@@ -35,6 +35,7 @@ static void test_entry_parser(void) {
     "  Plays on your device.\r\n"
     "  No browser needed.\r\n"
     "needs: A Sonic Advance (USA) ROM (.gba)\r\n"
+    "controls: [keyboard, controller, touch]\r\n"
     "ownCopy:\r\n"
     "  confirm: \"I own Sonic Advance\"\r\n"
     "extras:\r\n"
@@ -47,6 +48,7 @@ static void test_entry_parser(void) {
     "  - name: Boost Mode\r\n"
     "    text: \"Break into an \\\"even faster\\\" run.\"\r\n"
     "    needs: Sonic Advance 2\r\n"
+    "    icon: speed-fast\r\n"
     "glow: '#8fd1ff'\r\n"
     "---\r\n"
     "Body ignored.\r\n";
@@ -70,6 +72,9 @@ static void test_entry_parser(void) {
   CHECK(strcmp(m.extras[1].name, "Boost Mode") == 0, "extra 1 name");
   CHECK(strcmp(m.extras[1].text, "Break into an \"even faster\" run.") == 0, "extra 1 escaped quotes");
   CHECK(strcmp(m.extras[1].needs, "Sonic Advance 2") == 0, "extra 1 needs");
+  CHECK(strcmp(m.extras[0].icon, "aspect-ratio") == 0, "extra 0 icon");
+  CHECK(strcmp(m.extras[1].icon, "speed-fast") == 0, "extra 1 icon after its needs");
+  CHECK(m.controls == (DP_CONTROLS_KEYBOARD | DP_CONTROLS_CONTROLLER | DP_CONTROLS_TOUCH), "controls list");
 
   /* Single quotes + short hex #RGB glow + literal block */
   const char *sq =
@@ -151,14 +156,31 @@ static void test_catalog_scan_and_ui(
   dp_catalog_ui_init(ui, &cat);
 
   int out_idx = -1;
-  /* Select card 1 (DOWN), open Inspect (ACTIVATE), down once jumps to extra 0 (palette), activate (ACTIVATE) */
+  /* Select card 1 (DOWN), open its page (ACTIVATE): it opens on the box to tick, then Play, then extra 0 (palette),
+     and pressing an extra switches it */
   CHECK(dp_catalog_ui_step_input(ui, &cat, &prof, DP_UI_DOWN, -1, -1, 0, &out_idx) == DP_CATALOG_ACT_NONE, "select zeta");
   CHECK(ui->selected == 1, "selected index 1");
   CHECK(dp_catalog_ui_step_input(ui, &cat, &prof, DP_UI_ACTIVATE, -1, -1, 0, &out_idx) == DP_CATALOG_ACT_NONE, "open inspect");
+  CHECK(ui->detail_item == 0, "page opens on the box to tick");
   dp_catalog_ui_step_input(ui, &cat, &prof, DP_UI_DOWN, -1, -1, 0, &out_idx);
-  CHECK(ui->detail_item == 6, "focused extra 0");
+  CHECK(ui->detail_item == 1, "down lands on Play");
+  dp_catalog_ui_step_input(ui, &cat, &prof, DP_UI_DOWN, -1, -1, 0, &out_idx);
+  CHECK(ui->detail_item == 2 && ui->extra_sel == 0, "focused extra 0");
+  CHECK(ui->keyed == 1, "a key shows the ring");
   dp_catalog_ui_step_input(ui, &cat, &prof, DP_UI_ACTIVATE, -1, -1, 0, &out_idx);
   CHECK(cat.games[1].extras[0].enabled == 1, "palette toggled ON in UI");
+  dp_catalog_ui_step_input(ui, &cat, &prof, DP_UI_RIGHT, -1, -1, 0, &out_idx);
+  CHECK(ui->detail_item == 3 && ui->extra_sel == 1, "right picks extra 1");
+  dp_catalog_ui_step_input(ui, &cat, &prof, DP_UI_UP, -1, -1, 0, &out_idx);
+  dp_catalog_ui_step_input(ui, &cat, &prof, DP_UI_UP, -1, -1, 0, &out_idx);
+  dp_catalog_ui_step_input(ui, &cat, &prof, DP_UI_UP, -1, -1, 0, &out_idx);
+  dp_catalog_ui_step_input(ui, &cat, &prof, DP_UI_UP, -1, -1, 0, &out_idx);
+  CHECK(ui->detail_item == 0, "up stops at the box to tick");
+  CHECK(dp_catalog_ui_step_input(ui, &cat, &prof, DP_UI_ACTIVATE, -1, -1, 0, &out_idx) == DP_CATALOG_ACT_COPIES,
+        "the box to tick opens the copies");
+  for (int i = 0; i < 20; i++) dp_catalog_ui_step_input(ui, &cat, &prof, DP_UI_DOWN, -1, -1, 0, &out_idx);
+  CHECK(dp_catalog_ui_step_input(ui, &cat, &prof, DP_UI_ACTIVATE, -1, -1, 0, &out_idx) == DP_CATALOG_ACT_REPORT,
+        "down stops at the last link, Report a problem");
 
   dp_frame frame;
   dp_catalog_ui_render(ui, &cat, &frame);

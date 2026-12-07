@@ -95,7 +95,17 @@ export function readPng(bytes) {
 
 /** The made-up games every picture shows: nothing of a real game is drawn. */
 const GAMES = [
-  { id: 'look-comet', title: 'Comet Courier Dreamport', console: 'gba', consoleName: 'Game Boy Advance', year: 2002 },
+  // its page shows extras, trophies and how it is played, so the picture of a game's page has them all
+  {
+    id: 'look-comet', title: 'Comet Courier Dreamport', console: 'gba', consoleName: 'Game Boy Advance', year: 2002,
+    controls: '[keyboard, controller]',
+    extras: [
+      { id: 'wide-view', name: 'Wide view', icon: 'aspect-ratio', text: 'See more of each route, with every pixel still sharp.' },
+      { id: 'quick-mail', name: 'Quick mail', icon: 'zap', text: 'Hold a button and the courier runs faster.', needs: 'Comet Courier 2' },
+      { id: 'fixes', name: 'Fixes', icon: 'bug', text: 'The made-up bugs, fixed.' },
+    ],
+    trophies: 8,
+  },
   { id: 'look-harbour', title: 'Harbour Lights Dreamport', console: 'gba', consoleName: 'Game Boy Advance', year: 2004 },
   { id: 'look-orchard', title: 'Orchard Knight Dreamport', console: 'nes', consoleName: 'Nintendo Entertainment System', year: 1989 },
 ];
@@ -124,9 +134,16 @@ const moduleSource = game => `
 static const char *BTNS[] = { "A", "B" };
 static const dp_copy_version VER[] = { { "v1", "0000000000000000000000000000000000000000", "Made-up", "M1", 4 } };
 static const dp_copy_slot COPIES[] = { { "main", "Made-up copy", DP_COPY_CARTRIDGE, 1, ".mu", 1024, VER, 1 } };
+${(game.extras ?? []).length ? `static const dp_extra_desc EXTRAS[] = {
+${game.extras.map(e => `  { "${e.id}", "${e.name}", "", ${e.needs ? '"bonus"' : 'NULL'}, 0 },`).join('\n')}
+};` : ''}
+${game.trophies ? `static const dp_achievement_desc TROPHIES[] = {
+${Array.from({ length: game.trophies }, (_, i) => `  { "t${i}", "Trophy ${i + 1}", "A made-up trophy.", 0 },`).join('\n')}
+};` : ''}
 static const dp_module_info INFO = {
   "${game.id}", "${game.title}", "${game.console}", "${game.consoleName}", "direct",
-  64, 48, 1, 60, 44100.0, 0, 0, BTNS, 2, COPIES, 1, NULL, 0, NULL, 0
+  64, 48, 1, 60, 44100.0, 0, 0, BTNS, 2, COPIES, 1,
+  ${(game.extras ?? []).length ? `EXTRAS, ${game.extras.length}` : 'NULL, 0'}, ${game.trophies ? `TROPHIES, ${game.trophies}` : 'NULL, 0'}
 };
 static uint32_t fb[64 * 48];
 static const dp_module_info *m_info(void) { return &INFO; }
@@ -181,7 +198,12 @@ function madeUpCatalog(work) {
     writeFileSync(source, moduleSource(game));
     run(cc, ['-std=c11', '-O2', ...shared, '-I', HERE, '-DDP_MODULE_BUILDING', source, '-o', join(modules, `${game.id}${sharedLibExt()}`)]);
     mkdirSync(join(entries, game.id), { recursive: true });
-    writeFileSync(join(entries, game.id, 'entry.md'), ['---', `title: ${game.title}`, `platform: ${game.consoleName}`, `year: ${game.year}`, 'developer: Nobody', 'summary: A made-up game for the pictures of the launcher.', 'needs: A made-up copy', '---', ''].join('\n'));
+    const extras = (game.extras ?? []).flatMap(e => [`  - name: ${e.name}`, `    icon: ${e.icon}`, `    text: ${e.text}`, ...(e.needs ? [`    needs: ${e.needs}`] : [])]);
+    writeFileSync(join(entries, game.id, 'entry.md'), [
+      '---', `title: ${game.title}`, `platform: ${game.consoleName}`, `year: ${game.year}`, 'developer: Nobody',
+      'summary: A made-up game for the pictures of the launcher.', 'needs: A made-up copy',
+      ...(game.controls ? [`controls: ${game.controls}`] : []), ...(extras.length ? ['extras:', ...extras] : []), '---', '',
+    ].join('\n'));
   }
   return { modules, entries };
 }

@@ -953,7 +953,7 @@ test('game catalog, entry.md frontmatter, C-only extras filtering, and multi-gam
 
     // 2. Launch dreamports-launcher with NO <module.so> argument!
     // Sequence: S (open Copies on Alpha) -> B (back to Catalog) -> P (play Alpha 2f)
-    //        -> D (select Zeta) -> A (Inspect) -> D (extra 0) -> A (toggle palette ON)
+    //        -> D (select Zeta) -> A (its page) -> D (Play) -> D (extra 0) -> A (toggle palette ON)
     //        -> P (play Zeta 2f) -> B (back to Row) -> B (quit Catalog cleanly)
     const catDump = join(work, 'catalog.bin');
     const setupDump = join(work, 'cat-setup.bin');
@@ -968,7 +968,7 @@ test('game catalog, entry.md frontmatter, C-only extras filtering, and multi-gam
       '--dump-setup', setupDump,
       '--dump', gameDump,
       '--frames', '2',
-      '--ui-keys', 'SBPDADAPBB',
+      '--ui-keys', 'SBPDADDAPBB',
     ], { encoding: 'utf8', env: envDummy });
     assert.equal(e2e.status, 0, e2e.stderr);
 
