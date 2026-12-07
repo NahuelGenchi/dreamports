@@ -434,6 +434,22 @@ int dp_ui_draw_system_icon(
   const char *console_id,
   const dp_theme_palette *pal
 ) {
+  return dp_ui_draw_system_icon_opacity(fb, fb_w, fb_h, x, y, size, console_id, pal, 255);
+}
+
+int dp_ui_draw_system_icon_opacity(
+  uint32_t *fb,
+  int fb_w,
+  int fb_h,
+  int x,
+  int y,
+  int size,
+  const char *console_id,
+  const dp_theme_palette *pal,
+  int opacity
+) {
+  if (opacity < 0) opacity = 0;
+  if (opacity > 255) opacity = 255;
   const dp_system_icon_entry *entry = find_system_icon(console_id);
   if (!entry) return 0;
   if (!fb || !pal || size <= 0 || fb_w <= 0 || fb_h <= 0) return 1;
@@ -492,6 +508,7 @@ int dp_ui_draw_system_icon(
         }
       }
       uint32_t a = cnt > 0u ? (sum_a / cnt) : 0u;
+      a = (a * (uint32_t)opacity) / 255u;
       if (a == 0u) continue;
 
       /* CSS: linear-gradient(to bottom right, mk-b1 0%, mk-b2 55%, mk-b3 100%). */

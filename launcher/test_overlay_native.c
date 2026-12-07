@@ -369,6 +369,52 @@ static void test_catalog_inspect_viewbar_native(void) {
   free(cat);
 }
 
+/* The row's measures are the site's own rules (layout() in its launcher), kept here in C. */
+static void test_catalog_row_measures(void) {
+  dp_catalog *cat = (dp_catalog *)calloc(1u, sizeof *cat);
+  dp_catalog_ui *ui = (dp_catalog_ui *)calloc(1u, sizeof *ui);
+  CHECK(cat != NULL && ui != NULL, "alloc catalog");
+  cat->count = 1u;
+  cat->games = (dp_catalog_game *)calloc(1u, sizeof(dp_catalog_game));
+  CHECK(cat->games != NULL, "alloc catalog games");
+  snprintf(cat->games[0].game_id, sizeof cat->games[0].game_id, "test-gba");
+  snprintf(cat->games[0].title, sizeof cat->games[0].title, "Row Measures Game");
+  snprintf(cat->games[0].console_id, sizeof cat->games[0].console_id, "gba");
+  snprintf(cat->games[0].platform, sizeof cat->games[0].platform, "Game Boy Advance");
+  cat->games[0].copies_ready = 1;
+
+  dp_catalog_ui_init(ui, cat);
+  dp_frame f;
+
+  /* a window of 1280 by 760: a card 34% of it wide, 435 by 281, raised 9 over a row at 368 */
+  dp_catalog_ui_set_size(ui, 1280, 760);
+  dp_catalog_ui_render(ui, cat, &f);
+  CHECK(f.width == 1280 && f.height == 760, "row 1280x760");
+  CHECK(ui->card_rect_w == 435 && ui->card_rect_h == 281, "card is 435 by 281 in a window 1280 wide");
+  CHECK(ui->card_rect_x == 422 && ui->card_rect_y == 219, "card stands at 422, 219");
+
+  /* a window of 2560 by 1440: the card stops at 560 wide */
+  dp_catalog_ui_set_size(ui, 2560, 1440);
+  dp_catalog_ui_render(ui, cat, &f);
+  CHECK(ui->card_rect_w == 560 && ui->card_rect_h == 362, "card stops at 560 by 362");
+  CHECK(ui->card_rect_x == 1000, "card is in the middle of a window 2560 wide");
+
+  /* a low window: the card gives way until the row fits between the bars */
+  dp_catalog_ui_set_size(ui, 640, 400);
+  dp_catalog_ui_render(ui, cat, &f);
+  CHECK(ui->card_rect_w == 214 && ui->card_rect_h == 138, "card is 214 by 138 in a window 640 by 400");
+
+  /* a phone held upright: the card takes 68% of the width */
+  dp_catalog_ui_set_size(ui, 402, 874);
+  dp_catalog_ui_render(ui, cat, &f);
+  CHECK(ui->card_rect_w == 273 && ui->card_rect_h == 177, "card is 273 by 177 in a window 402 wide");
+
+  dp_catalog_ui_free(ui);
+  free(ui);
+  dp_catalog_free(cat);
+  free(cat);
+}
+
 int main(void) {
   const dp_theme_palette *light = dp_theme_palette_for(DP_THEME_MODE_LIGHT);
   const dp_theme_palette *dark = dp_theme_palette_for(DP_THEME_MODE_DARK);
@@ -381,6 +427,7 @@ int main(void) {
   test_viewer_native(light, dark);
   test_report_native(light, dark);
   test_catalog_inspect_viewbar_native();
+  test_catalog_row_measures();
 
   printf("overlay native 1280x760 tests passed\n");
   return 0;
