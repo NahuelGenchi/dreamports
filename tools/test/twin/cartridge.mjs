@@ -86,6 +86,9 @@ export const STACK_ARGS = { StackArgs: 0x08001400 };
 // a function comparing a shifted sum where an inner term cancels, and one walking a four-pointer array (chain.c)
 export const CHAIN = { Span: 0x08001480, Walk: 0x08001500 };
 NAMED.set('gCarrier', 0x03000120).set('gEdge', 0x03000128).set('gChain', 0x03000130);
+// a function that tests a value worked out by multiplying three values read from memory, in a file of its own
+// (multiplied.c)
+export const MULTIPLIED = { Slope: 0x08001580 };
 
 // The made-up cartridge, from the assembly the compiler wrote: a header and a loop that does nothing, each function's
 // bytes where FUNCTIONS says, with each place the assembler left filled in, and the few bytes the program doesn't define.
@@ -207,6 +210,13 @@ export function withChain(rom, assembly) {
   const chained = Buffer.from(rom);
   place(chained, assembly, CHAIN);
   return chained;
+}
+
+// The same cartridge with the function of twin/multiplied.c, which tests a value worked out by multiplying.
+export function withMultiplied(rom, assembly) {
+  const multiplied = Buffer.from(rom);
+  place(multiplied, assembly, MULTIPLIED);
+  return multiplied;
 }
 
 // The same cartridge with the function of twin/shown.c, which reads a register through a pointer.
