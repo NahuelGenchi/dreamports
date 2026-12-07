@@ -183,6 +183,57 @@ int dp_ui_draw_system_icon_opacity(
   int opacity
 );
 
+/* ---- What every screen shares with the site's menu: its corner buttons, the sound's status, focus ---- */
+
+/** A key's width with its 2px margin each side (.key): 11px letters, 4px of padding each side, at least 20 wide. */
+int dp_ui_key_width(const char *key);
+
+/** A corner button's width (.corner): a 2px margin, 6px of padding, its key, an 8px gap and a 15px icon. */
+int dp_ui_corner_width(const char *key);
+
+/** A corner button `w` by `h` at `x`,`y` (its margin included): its key and its icon, on the hover colour when `hover`. */
+void dp_ui_draw_corner(
+  uint32_t *fb,
+  int fb_w,
+  int fb_h,
+  int x,
+  int y,
+  int w,
+  int h,
+  const char *key,
+  dp_ui_icon_id icon,
+  int hover,
+  const dp_theme_palette *pal
+);
+
+/** Where the top bar's sound button and controller icon go (.status), for a window `w` wide whose top bar is `top_h`. */
+typedef struct dp_ui_status_box {
+  int x, y, w, h;
+  int key;   /* whether the sound's key is drawn */
+  int pad_x; /* the controller's icon, 0 wide when not drawn */
+  int pad_w;
+} dp_ui_status_box;
+
+void dp_ui_status_layout(int w, int top_h, int pad_connected, dp_ui_status_box *out);
+
+/** Draws the sound's button (its key and its icon) and the controller's icon, laid out by dp_ui_status_layout. */
+void dp_ui_draw_status(
+  uint32_t *fb,
+  int fb_w,
+  int fb_h,
+  const dp_ui_status_box *box,
+  int top_h,
+  int sound_on,
+  int hover,
+  const dp_theme_palette *pal
+);
+
+/**
+ * A focus ring as the site draws one (:focus-visible): a square line `thick` wide, `offset` pixels outside the box
+ * `x`,`y`,`w`,`h`.
+ */
+void dp_ui_draw_outline(uint32_t *fb, int fb_w, int fb_h, int x, int y, int w, int h, int offset, int thick, uint32_t rgba);
+
 #ifdef __cplusplus
 }
 #endif

@@ -1,8 +1,8 @@
 /*
- * Interactive pixel-font Settings screen for the Dreamports native launcher
- * (site appearance, motion, menu sounds, transitions, logo pose/colour,
- * sound, scaling, controls, portable archive, profile sync, and Forget my choices).
- * Renders at native window resolution (defaulting to 640x400) with zero SDL3 dependencies.
+ * The native launcher's Settings screen, drawn as the site's Settings card (src/components/SettingsCard.astro):
+ * menu sounds, appearance, motion, early Dreamports, transitions and the logo, then the settings only the
+ * launcher has (sound, scaling, touch buttons, controls, the profile file and syncing), with Forget my choices
+ * under them. Renders at the window's own size (640x400 when none is set) with zero SDL3 dependencies.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -76,6 +76,8 @@ typedef struct dp_settings_view {
   int flow_kind;
   const char *flow_code;
   const char *flow_url;
+  /* whether a controller is connected, for its icon beside the sound's in the top corner */
+  int pad_connected;
 } dp_settings_view;
 
 typedef struct dp_settings_ui {
@@ -86,7 +88,12 @@ typedef struct dp_settings_ui {
   int dyn_cap;
   dp_ui_bg_cache bg_cache;
   int focus;
-  int scroll_top;
+  /* how far the page has moved up, in pixels: the title, the box and the note move as one, as the site's do */
+  int scroll_px;
+  /* whether a key or a controller's button has been pressed here: as on the site, focus shows only after one */
+  int keyed;
+  /* whether the last view drawn had a controller connected, for where the top corner's buttons go */
+  int last_pad;
   int flow_active;
   int prev_mouse_x;
   int prev_mouse_y;
@@ -107,7 +114,7 @@ void dp_settings_ui_free(dp_settings_ui *ui);
 /** Sets the native viewport size (in pixels) used for subsequent renders and hit-testing. */
 void dp_settings_ui_set_viewport(dp_settings_ui *ui, int w, int h);
 
-/** Scrolls visible settings rows by mouse wheel delta (`wheel_y > 0` scrolls up). */
+/** Moves the page by a mouse wheel's notches (`wheel_y > 0` moves it down, to what is above). */
 int dp_settings_ui_scroll_wheel(dp_settings_ui *ui, int wheel_y);
 
 /** Updates the active theme preference and resolved mode rendered on screen. */
@@ -116,7 +123,7 @@ void dp_settings_ui_set_theme(dp_settings_ui *ui, dp_theme_pref pref, dp_theme_m
 /** Sets the footer status or error message shown on the Settings screen. */
 void dp_settings_ui_set_note(dp_settings_ui *ui, const char *note, int is_error);
 
-/** Renders the Settings screen at 640x400 RGBA into `ui->pixels` and fills `out_frame`. */
+/** Renders the Settings screen at the viewport's size (640x400 when none is set) and fills `out_frame`. */
 void dp_settings_ui_render(
   dp_settings_ui *ui,
   const dp_settings_view *view,

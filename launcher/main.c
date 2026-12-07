@@ -1823,6 +1823,7 @@ static int run_settings_screen(
     view.logo_colour = look.colour;
     view.touch_opacity = dp_touch_clamp_opacity(opts->touch_opacity);
     view.drag_hover = ev.drag_hover;
+    view.pad_connected = dp_host_gamepad_connected(host);
     if (use_profile) {
       dp_profile_archive_stats(profile, &view.save_count, &view.achievement_count);
       view.sync_enabled = profile->settings.sync_enabled;

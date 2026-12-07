@@ -53,6 +53,28 @@ static void test_settings_native(const dp_theme_palette *light, const dp_theme_p
   dp_settings_ui_render(ui, &view, &f_light);
   CHECK(f_light.width == 1280 && f_light.height == 760, "settings 1280x760");
   CHECK(f_light.pixels[1280 * 760 - 1] == light->page, "settings light corner");
+  {
+    /*
+     * The site's Settings card at 1280 by 760: the column 760 wide, so the box's frame starts at 284, and its first
+     * row 30 + 32 + 22 under the top bar's 56. Rows are 10px over and under their switch (32) or choice (36), with a
+     * 2px line between them, and the logo's row is 10 + 20 + 14 + 6 + 96 + 6 + 14 + 36 + 16 high.
+     */
+    const uint32_t *col = f_light.pixels + 700;
+    CHECK(col[137u * 1280u] != light->line, "nothing of the box over its frame");
+    CHECK(col[138u * 1280u] == light->line && col[139u * 1280u] == light->line, "the box's frame is 2px over it");
+    CHECK(col[140u * 1280u] == light->paper && col[191u * 1280u] == light->paper, "a switch's row is 52 high");
+    static const int lines[] = { 192, 250, 308, 362, 420, 640 };
+    for (size_t i = 0; i < sizeof lines / sizeof lines[0]; i++) {
+      CHECK(col[(size_t)lines[i] * 1280u] == light->line && col[(size_t)(lines[i] + 1) * 1280u] == light->line,
+            "a 2px line between the rows");
+      CHECK(col[(size_t)(lines[i] + 2) * 1280u] == light->paper, "the next row starts under its line");
+    }
+    const uint32_t *row = f_light.pixels + 150u * 1280u;
+    CHECK(row[283] != light->line && row[284] == light->line && row[285] == light->line && row[286] == light->paper,
+          "the box's frame is 2px left of it at 286");
+    CHECK(row[993] == light->paper && row[994] == light->line && row[995] == light->line && row[996] != light->line,
+          "the box is 708 wide, its frame ending where the column's 712 does");
+  }
   uint32_t h0 = hash_frame(&f_light);
 
   dp_settings_ui_set_theme(ui, DP_THEME_DARK, DP_THEME_MODE_DARK);
@@ -61,12 +83,13 @@ static void test_settings_native(const dp_theme_palette *light, const dp_theme_p
   CHECK(hash_frame(&f_dark) != h0, "settings light vs dark differ");
 
   dp_settings_ui_set_theme(ui, DP_THEME_LIGHT, DP_THEME_MODE_LIGHT);
-  CHECK(dp_settings_ui_step_input(ui, 0u, 640, 140, 0) == DP_SETTINGS_ACT_NONE, "settings hover");
+  /* Appearance's Dark, which isn't picked, takes the hover colour under the pointer */
+  CHECK(dp_settings_ui_step_input(ui, 0u, 945, 221, 0) == DP_SETTINGS_ACT_NONE, "settings hover");
   dp_settings_ui_render(ui, &view, &f_hov);
   CHECK(hash_frame(&f_hov) != h0, "settings hover changes pixels");
 
-  CHECK(dp_settings_ui_scroll_wheel(ui, -1) == 1 && ui->scroll_top > 0, "settings wheel down");
-  CHECK(dp_settings_ui_scroll_wheel(ui, 1) == 1 && ui->scroll_top == 0, "settings wheel up");
+  CHECK(dp_settings_ui_scroll_wheel(ui, -1) == 1 && ui->scroll_px > 0, "settings wheel down");
+  CHECK(dp_settings_ui_scroll_wheel(ui, 1) == 1 && ui->scroll_px == 0, "settings wheel up");
 
   CHECK(dp_settings_ui_step_input(ui, 0u, 42, 726, 1) == DP_SETTINGS_ACT_BACK, "settings ViewBar Esc back");
 

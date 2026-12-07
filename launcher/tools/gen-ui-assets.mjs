@@ -33,7 +33,7 @@ const CODEPOINTS = (() => {
 })();
 
 // The first four are the sizes every screen began with, each letter a whole number of pixels wide. Those after them
-// are the sizes the main screen's rules give (launcher/catalog_ui.c), each letter's width kept to a 64th of a pixel,
+// are the sizes the site's rules give the screens brought over from it (launcher/catalog_ui.c, settings_ui.c), each letter's width kept to a 64th of a pixel,
 // so a line is as long as its rule makes it. New sizes go at the end: the order is the order of dp_font_style.
 const STYLES = [
   { enumName: 'DP_FONT_SM', prefix: 'sm', family: 'MonocraftReg', weight: 400, size: 12, whole: true },
@@ -47,6 +47,9 @@ const STYLES = [
   { enumName: 'DP_FONT_13_5_BOLD', prefix: 's13_5_bold', family: 'MonocraftBold', weight: 700, size: 13.5 },
   { enumName: 'DP_FONT_14', prefix: 's14', family: 'MonocraftReg', weight: 400, size: 14 },
   { enumName: 'DP_FONT_14_BOLD', prefix: 's14_bold', family: 'MonocraftBold', weight: 700, size: 14 },
+  // Settings' names (.set-label) and its title (.card-title)
+  { enumName: 'DP_FONT_15', prefix: 's15', family: 'MonocraftReg', weight: 400, size: 15 },
+  { enumName: 'DP_FONT_24', prefix: 's24', family: 'MonocraftReg', weight: 400, size: 24 },
 ];
 
 const SYSTEM_IDS = [
@@ -152,6 +155,11 @@ async function rasterizeFonts() {
         const span = maxAbove + maxBelow;
         const lineHeight = Math.max(Math.round(st.size), span);
         const baseline = maxAbove + Math.floor((lineHeight - span) / 2);
+        // what a browser lays a line of this size out with: its whole-pixel ascent and descent, as Chrome rounds them
+        ctx.font = st.weight + ' ' + st.size + 'px "' + st.family + '"';
+        const fm = ctx.measureText('H');
+        const cssAscent = Math.round(fm.fontBoundingBoxAscent);
+        const cssDescent = Math.round(fm.fontBoundingBoxDescent);
         const topCanvasY = BY - baseline;
         const glyphs = rawGlyphs.map(g => ({
           cp: g.cp,
@@ -162,7 +170,8 @@ async function rasterizeFonts() {
           x_adv_q6: g.adv,
           alpha: g.alpha,
         }));
-        results.push({ enumName: st.enumName, prefix: st.prefix, size: st.size, weight: st.weight, lineHeight, glyphs });
+        results.push({ enumName: st.enumName, prefix: st.prefix, size: st.size, weight: st.weight, lineHeight, baseline,
+          cssAscent, cssDescent, glyphs });
       }
       return results;
     })()`);
@@ -200,12 +209,15 @@ function writeFontHeader(fontStyles) {
       table: `dp_monocraft_${st.prefix}_glyphs`,
       count: st.glyphs.length,
       lineHeight: st.lineHeight,
+      baseline: st.baseline,
+      cssAscent: st.cssAscent,
+      cssDescent: st.cssDescent,
       startIdx,
     });
   }
 
   const faceLines = styleStructs.map(
-    s => `  { ${s.table}, ${s.count}u, ${s.lineHeight} },`
+    s => `  { ${s.table}, ${s.count}u, ${s.lineHeight}, ${s.baseline}, ${s.cssAscent}, ${s.cssDescent} },`
   );
 
   const out = [
@@ -236,6 +248,9 @@ function writeFontHeader(fontStyles) {
     '  const dp_monocraft_glyph *glyphs;',
     '  size_t count;',
     '  int line_height;',
+    '  int baseline;    /* how far under the top a line is drawn from its letters stand */',
+    '  int css_ascent;  /* the ascent and descent a browser lays a line of this size out with */',
+    '  int css_descent;',
     '} dp_monocraft_face;',
     '',
     formatByteArray('dp_monocraft_alpha', alphaBytes),

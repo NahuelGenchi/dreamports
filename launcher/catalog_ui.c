@@ -299,27 +299,7 @@ static int tile_height(double s) {
   return js_round((s - (double)(b * 2)) * 0.625 + (double)(b * 2));
 }
 
-/*
- * A corner button with no word on it, as wide as the site's (.corner.no-label): a 2px margin, 6px of
- * padding, its key, an 8px gap and a 15px icon.
- */
-/* A key with its 2px margin each side (.key): 11px letters, 4px of padding each side, at least 20 wide. */
-static int key_width(const char *key) {
-  int kw = dp_font_measure(DP_FONT_11, key) + 8;
-  if (kw < 20) kw = 20;
-  return kw + 4;
-}
-
 #define CORNER_ICON 15
-
-static int corner_width(const char *key) {
-  return 2 + 6 + key_width(key) + 8 + CORNER_ICON + 6 + 2;
-}
-
-/* the sound's and the controller's icons, 13 high and as wide as their drawings make them (.status svg) */
-#define SOUND_ICON_W 16
-#define PAD_ICON_W 21
-#define STATUS_ICON_H 13
 /* the label's lines (.np-name, .np-detail) */
 #define NP_NAME_LINE 18
 #define NP_DETAIL_LINE 14
@@ -428,22 +408,23 @@ static void compute_layout(
   lay->search_x = cx - lay->search_w / 2;
   lay->search_y = (lay->top_h - lay->search_h) / 2;
   /* .search-end: its key, a 6px gap and an 11px cross, with 6px each side, 3px in from the field's edge */
-  lay->search_end_w = 6 + key_width("Esc") + 6 + 11 + 6;
+  lay->search_end_w = 6 + dp_ui_key_width("Esc") + 6 + 11 + 6;
   lay->search_end_h = 24;
   lay->search_end_x = lay->search_x + lay->search_w - 2 - 3 - lay->search_end_w;
   lay->search_end_y = lay->search_y + (lay->search_h - lay->search_end_h) / 2;
 
-  /*
-   * .status: the sound's key, a 6px gap and its icon 13 high, with 8px each side, reaching 6px into the bar's
-   * 18px of padding. With little room the key goes first, sooner beside a controller's icon, and then that icon.
-   */
-  lay->sound_key = !(w <= 519) && !(ui->pad_connected && w <= 619);
-  lay->btn_sound_w = 8 + (lay->sound_key ? key_width("M") + 6 : 0) + SOUND_ICON_W + 8;
-  lay->btn_sound_h = 30;
-  lay->btn_sound_x = w - 12 - lay->btn_sound_w;
-  lay->btn_sound_y = (lay->top_h - lay->btn_sound_h) / 2;
-  lay->pad_w = (ui->pad_connected && w > 437) ? PAD_ICON_W : 0;
-  lay->pad_x = lay->btn_sound_x - 4 - lay->pad_w;
+  /* .status, as every screen's top bar has it (ui_draw.c) */
+  {
+    dp_ui_status_box st;
+    dp_ui_status_layout(w, lay->top_h, ui->pad_connected, &st);
+    lay->sound_key = st.key;
+    lay->btn_sound_x = st.x;
+    lay->btn_sound_y = st.y;
+    lay->btn_sound_w = st.w;
+    lay->btn_sound_h = st.h;
+    lay->pad_x = st.pad_x;
+    lay->pad_w = st.pad_w;
+  }
 
   /* Auto-width Nameplate */
   console_entry systems[MAX_FILTER_CONSOLES];
@@ -469,7 +450,7 @@ static void compute_layout(
   if (tw2 > max_tw) max_tw = tw2;
   if (tw3 > max_tw) max_tw = tw3;
 
-  int key_w = (!at_sys && vis_count == 0) ? 0 : key_width("Enter");
+  int key_w = (!at_sys && vis_count == 0) ? 0 : dp_ui_key_width("Enter");
   int before = key_w ? 8 + key_w + 10 : 14;
   int box_w = before + max_tw + 14;
   if (box_w > w - 36) box_w = w - 36;
@@ -497,24 +478,24 @@ static void compute_layout(
   int lx = 18;
   if (lay->show_back) {
     lay->btn_back_x = lx;
-    lay->btn_back_w = corner_width("Esc");
+    lay->btn_back_w = dp_ui_corner_width("Esc");
     lx += lay->btn_back_w + 10;
   }
   lay->btn_set_x = lx;
-  lay->btn_set_w = corner_width("S");
+  lay->btn_set_w = dp_ui_corner_width("S");
   lx += lay->btn_set_w + 10;
   lay->btn_get_x = lx;
-  lay->btn_get_w = corner_width("G");
+  lay->btn_get_w = dp_ui_corner_width("G");
 
   int rx = w - 18;
   if (!ui->search_active) {
-    lay->btn_find_w = corner_width("/");
+    lay->btn_find_w = dp_ui_corner_width("/");
     lay->btn_find_x = rx - lay->btn_find_w;
     rx -= lay->btn_find_w + 10;
   }
   lay->show_troph = (ui->pane == DP_CATALOG_VIEW_ROW && !at_sys && vis_count > 0);
   if (lay->show_troph) {
-    lay->btn_troph_w = corner_width("T");
+    lay->btn_troph_w = dp_ui_corner_width("T");
     lay->btn_troph_x = rx - lay->btn_troph_w;
   }
 
@@ -987,7 +968,7 @@ static void render_topbar(
                            l_hov ? pal->sky : pal->chip, 2);
     int lw = dp_font_measure(DP_FONT_12_BOLD, "L");
     dp_font_draw(fb, lay->w, lay->h, lay->btn_l_x + (lay->btn_l_w - lw) / 2,
-                 lay->btn_l_y + (lay->btn_l_h - dp_font_line_height(DP_FONT_12_BOLD)) / 2,
+                 lay->btn_l_y + (lay->btn_l_h - 12) / 2 + dp_font_line_top(DP_FONT_12_BOLD, 12),
                  DP_FONT_12_BOLD, l_hov ? DP_NAVY_INK : pal->on_chip, "L");
 
     int r_hov = point_in_box(ui->hover_x, ui->hover_y, lay->btn_r_x, lay->btn_r_y, lay->btn_r_w, lay->btn_r_h);
@@ -997,7 +978,7 @@ static void render_topbar(
                            r_hov ? pal->sky : pal->chip, 2);
     int rw = dp_font_measure(DP_FONT_12_BOLD, "R");
     dp_font_draw(fb, lay->w, lay->h, lay->btn_r_x + (lay->btn_r_w - rw) / 2,
-                 lay->btn_r_y + (lay->btn_r_h - dp_font_line_height(DP_FONT_12_BOLD)) / 2,
+                 lay->btn_r_y + (lay->btn_r_h - 12) / 2 + dp_font_line_top(DP_FONT_12_BOLD, 12),
                  DP_FONT_12_BOLD, r_hov ? DP_NAVY_INK : pal->on_chip, "R");
 
     static const char *const TAB_NAMES[2] = { "Dreamports", "All games" };
@@ -1036,26 +1017,11 @@ static void render_topbar(
   }
 
   /* Right status: optional connected gamepad + [M speaker] menu sounds toggle */
-  int snd_hov = point_in_box(ui->hover_x, ui->hover_y, lay->btn_sound_x, lay->btn_sound_y,
-                             lay->btn_sound_w, lay->btn_sound_h);
-  if (snd_hov) {
-    dp_ui_fill_rect(fb, lay->w, lay->h, lay->btn_sound_x, lay->btn_sound_y,
-                    lay->btn_sound_w, lay->btn_sound_h, pal->hover);
-  }
-  int sx = lay->btn_sound_x + 8;
-  if (lay->sound_key) {
-    sx += dp_ui_draw_keycap(fb, lay->w, lay->h, sx, lay->btn_sound_y + (lay->btn_sound_h - 22) / 2, "M", pal,
-                            ui->sound_on) + 6;
-  }
-  dp_ui_draw_pixel_icon_fit(fb, lay->w, lay->h, sx, lay->btn_sound_y + (lay->btn_sound_h - STATUS_ICON_H) / 2,
-                            SOUND_ICON_W, STATUS_ICON_H,
-                            ui->sound_on ? DP_ICON_SOUND_ON : DP_ICON_SOUND_OFF,
-                            ui->sound_on ? pal->ink : pal->dim);
-
-  if (lay->pad_w > 0) {
-    dp_ui_draw_pixel_icon_fit(fb, lay->w, lay->h, lay->pad_x, (lay->top_h - STATUS_ICON_H) / 2,
-                              lay->pad_w, STATUS_ICON_H, DP_ICON_PAD, pal->ink);
-  }
+  dp_ui_status_box st = { lay->btn_sound_x, lay->btn_sound_y, lay->btn_sound_w, lay->btn_sound_h,
+                          lay->sound_key, lay->pad_x, lay->pad_w };
+  dp_ui_draw_status(fb, lay->w, lay->h, &st, lay->top_h, ui->sound_on,
+                    point_in_box(ui->hover_x, ui->hover_y, lay->btn_sound_x, lay->btn_sound_y,
+                                 lay->btn_sound_w, lay->btn_sound_h), pal);
 }
 
 static void render_corners(
@@ -1559,17 +1525,17 @@ void dp_catalog_ui_render(dp_catalog_ui *ui, const dp_catalog *cat, dp_frame *ou
     int ty = lay.np_text_y;
     int max_np_tw = lay.np_text_w;
     if (l1[0]) {
-      dp_font_draw_clipped(fb, W, H, tx, ty + (NP_NAME_LINE - dp_font_line_height(DP_FONT_14)) / 2, max_np_tw,
+      dp_font_draw_clipped(fb, W, H, tx, ty + dp_font_line_top(DP_FONT_14, NP_NAME_LINE), max_np_tw,
                            DP_FONT_14, lay.np_key_w > 0 ? pal->ink : pal->dim, l1);
       ty += NP_NAME_LINE + 1;
     }
     if (l2[0]) {
-      dp_font_draw_clipped(fb, W, H, tx, ty + (NP_DETAIL_LINE - dp_font_line_height(DP_FONT_11_5)) / 2, max_np_tw,
+      dp_font_draw_clipped(fb, W, H, tx, ty + dp_font_line_top(DP_FONT_11_5, NP_DETAIL_LINE), max_np_tw,
                            DP_FONT_11_5, pal->dim, l2);
       ty += NP_DETAIL_LINE + 1;
     }
     if (l3[0]) {
-      dp_font_draw_clipped(fb, W, H, tx, ty + (NP_DETAIL_LINE - dp_font_line_height(DP_FONT_11_5)) / 2, max_np_tw,
+      dp_font_draw_clipped(fb, W, H, tx, ty + dp_font_line_top(DP_FONT_11_5, NP_DETAIL_LINE), max_np_tw,
                            DP_FONT_11_5, pal->blue, l3);
     }
   }
