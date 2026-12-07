@@ -6,6 +6,8 @@
 
 #define MOVESTATE_DEAD 0x80
 #define ITEM_EFFECT_INVINCIBLE 0x02
+// Amy, among the characters
+#define CHARACTER_AMY 3
 // an entity another console in the link has beaten already
 #define MAP_ENTITY_BEATEN_ELSEWHERE -3
 // what tells the other consoles an enemy was beaten
@@ -184,6 +186,55 @@ u32 Coll_Player_Projectile(struct Sprite *s, s16 sx, s16 sy) {
   }
 
   return result;
+}
+
+/** Coll_Player_Boss_1, 0x0800BA5C: the Egg Hammer Tank's sprite at a place meeting one character alive, and what
+ *  came of it: 2 when its second box hurt them, 1 when their attack box hit its body, which sends them back the way
+ *  they came, Amy at half her speed across, 2 again when its body hurt theirs, and 0 for nothing. */
+u32 Coll_Player_Boss_1(struct Sprite *s, s16 sx, s16 sy, struct StagePlayer *p) {
+  struct PlayerSprite2 *sprPlayer;
+
+  sprPlayer = &p->bodySprite->s;
+
+  if (s->hitboxes[0].index == -1) {
+    return 0;
+  }
+
+  if (s->hitboxes[1].index == -1) {
+    return 0;
+  }
+
+  if (p->moveState & MOVESTATE_DEAD) {
+    return 0;
+  }
+
+  if (sprPlayer->hitboxes[1].index != -1) {
+    if (BOXES_TOUCH(sx, sy, s->hitboxes[1], p->x >> 8, p->y >> 8, sprPlayer->hitboxes[0])) {
+      Coll_DamagePlayer(p);
+      return 2;
+    }
+
+    if (BOXES_TOUCH(sx, sy, s->hitboxes[0], p->x >> 8, p->y >> 8, sprPlayer->hitboxes[1])) {
+      if (p->character != CHARACTER_AMY) {
+        p->speedAirX = -p->speedAirX;
+        p->speedAirY = -p->speedAirY;
+      } else {
+        p->speedAirX = p->speedAirX >> 1;
+        p->speedAirY = -p->speedAirY;
+      }
+
+      return 1;
+    }
+  }
+
+  if (sprPlayer->hitboxes[0].index != -1) {
+    if (BOXES_TOUCH(sx, sy, s->hitboxes[0], p->x >> 8, p->y >> 8, sprPlayer->hitboxes[0])) {
+      Coll_DamagePlayer(p);
+      return 2;
+    }
+  }
+
+  return 0;
 }
 
 /** Coll_DamagePlayer, 0x0800C558: a character hurt, unless they're invincible or were just hurt: thrown back and up,
