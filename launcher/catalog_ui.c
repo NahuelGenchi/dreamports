@@ -2005,6 +2005,10 @@ static void ins_draw_show(dp_catalog_ui *ui, const dp_catalog_game *g, const ins
   ui->card_rect_y = y0 + clip_y0;
   ui->card_rect_w = w0;
   ui->card_rect_h = h0;
+  ui->show_x = sx;
+  ui->show_y = sy + clip_y0;
+  ui->show_w = sw;
+  ui->show_h = sh;
   dp_ui_fill_rect(cb, W, CH, sx, sy, sw, sh, DP_NAVY_INK);
   if (g->preview.frame_count > 0u) {
     uint32_t fi = 0u;
@@ -2473,6 +2477,7 @@ static void render_scene(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t *fb,
   /* a game's page keeps the top bar only when it is wide, and without its tabs; a phone's has none */
   int ins_open = (ui->pane == DP_CATALOG_VIEW_INSPECT);
   int ins_wide = (lay.w > 640 && lay.h > 500);
+  if (!ins_open) ui->show_w = ui->show_h = 0;
   if (!ins_open || ins_wide) render_topbar(ui, &lay, pal, fb);
 
   /* while the old row leaves, it and what stands with it, its nameplate and its system's name, are still the old

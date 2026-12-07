@@ -31,7 +31,8 @@ typedef enum dp_logo_colour {
 typedef enum dp_transition_kind {
   DP_TRANSITION_PIXELS = 0,
   DP_TRANSITION_POWER = 1,
-  DP_TRANSITION_DIVE = 2
+  DP_TRANSITION_DIVE = 2,
+  DP_TRANSITION_FADE = 3 /* Calm's plain fade through night, and Dive's with no picture to fly: never a setting */
 } dp_transition_kind;
 
 typedef enum dp_motion_pref {
@@ -87,9 +88,14 @@ void dp_mark_draw(
   int alone
 );
 
+/** How long one move of a transition lasts, in ms, as `src/scripts/launch-transitions.ts` has it. */
+uint32_t dp_transition_ms(dp_transition_kind kind, dp_fx_phase phase);
+
 /**
- * Renders one animation frame of a launch/return transition (`Pixels`, `Power`, or `Dive`)
- * matching `src/scripts/launch-transitions.ts` without mutating caller source buffers.
+ * Renders one animation frame of a launch/return transition (`Pixels`, `Power`, `Dive`, or Calm's fade)
+ * matching `src/scripts/launch-transitions.ts` without mutating caller source buffers. `t` is how far
+ * through the move it is, 0 to 1 of `dp_transition_ms()`. The card is the game's picture on the menu, which
+ * Dive flies, and `ground` the page's own colour, which shows as Dive dims the menu.
  */
 void dp_transition_render(
   uint32_t *dst,
@@ -102,6 +108,7 @@ void dp_transition_render(
   int card_y,
   int card_w,
   int card_h,
+  uint32_t ground,
   dp_transition_kind kind,
   dp_fx_phase phase,
   float t

@@ -449,6 +449,49 @@ void dp_mark_draw(
   }
 }
 
+/* a CSS cubic-bezier(x1, y1, x2, y2) at `t` */
+static double fx_bezier(double x1, double y1, double x2, double y2, double t) {
+  if (t <= 0.0) return 0.0;
+  if (t >= 1.0) return 1.0;
+  double lo = 0.0, hi = 1.0, u = t;
+  for (int i = 0; i < 24; i++) {
+    double x = 3.0 * (1.0 - u) * (1.0 - u) * u * x1 + 3.0 * (1.0 - u) * u * u * x2 + u * u * u;
+    if (x < t) lo = u; else hi = u;
+    u = (lo + hi) / 2.0;
+  }
+  return 3.0 * (1.0 - u) * (1.0 - u) * u * y1 + 3.0 * (1.0 - u) * u * u * y2 + u * u * u;
+}
+static double fx_ease_in(double t) { return fx_bezier(0.42, 0.0, 1.0, 1.0, t); }
+static double fx_ease_out(double t) { return fx_bezier(0.0, 0.0, 0.58, 1.0, t); }
+static double fx_ease_in_out(double t) { return fx_bezier(0.42, 0.0, 0.58, 1.0, t); }
+static double fx_part(double ms, double wait, double length) {
+  double t = (ms - wait) / length;
+  return t < 0.0 ? 0.0 : (t > 1.0 ? 1.0 : t);
+}
+
+/* Dive's lengths: the picture holds, then glides; back, it glides, then fades off the menu's own */
+#define DIVE_LIFT_MS 90.0
+#define DIVE_GLIDE_MS 500.0
+#define DIVE_LAND_MS 180.0
+
+uint32_t dp_transition_ms(dp_transition_kind kind, dp_fx_phase phase) {
+  switch (kind) {
+    case DP_TRANSITION_PIXELS: return 460u;
+    case DP_TRANSITION_POWER:
+      return phase == DP_FX_COVER ? 190u : (phase == DP_FX_REVEAL ? 520u : (phase == DP_FX_HIDE ? 420u : 260u));
+    case DP_TRANSITION_DIVE:
+      return phase == DP_FX_COVER ? (uint32_t)(DIVE_LIFT_MS + DIVE_GLIDE_MS)
+        : (phase == DP_FX_REVEAL ? 180u : (phase == DP_FX_HIDE ? 140u : (uint32_t)(DIVE_GLIDE_MS + DIVE_LAND_MS)));
+    default: return 180u;
+  }
+}
+
+static void fx_night(uint32_t *dst, size_t count, uint32_t night, double level) {
+  uint8_t cov = (uint8_t)((level < 0.0 ? 0.0 : (level > 1.0 ? 1.0 : level)) * 255.0 + 0.5);
+  if (cov == 0u) return;
+  for (size_t i = 0u; i < count; i++) dst[i] = blend_pixel(dst[i], night, cov);
+}
+
 void dp_transition_render(
   uint32_t *dst,
   int width,
@@ -460,6 +503,7 @@ void dp_transition_render(
   int card_y,
   int card_w,
   int card_h,
+  uint32_t ground,
   dp_transition_kind kind,
   dp_fx_phase phase,
   float t
@@ -475,48 +519,65 @@ void dp_transition_render(
   int covering = (phase == DP_FX_COVER || phase == DP_FX_HIDE);
   int reverse_corner = (phase == DP_FX_HIDE || phase == DP_FX_UNCOVER);
   const uint32_t *base = (phase == DP_FX_COVER || phase == DP_FX_UNCOVER) ? menu_frame : game_frame;
+  size_t tot = (size_t)width * (size_t)height;
 
   if (base) {
-    memcpy(dst, base, (size_t)width * (size_t)height * sizeof(uint32_t));
+    memcpy(dst, base, tot * sizeof(uint32_t));
   } else {
-    size_t tot = (size_t)width * (size_t)height;
     for (size_t i = 0u; i < tot; i++) dst[i] = NIGHT;
   }
 
+  /* Dive with no picture to fly fades, as Calm does (dive()'s `plain`) */
+  if (kind == DP_TRANSITION_DIVE && (phase == DP_FX_COVER || phase == DP_FX_UNCOVER) &&
+      (!card_preview || !card_preview->pixels || card_preview->width <= 0 || card_preview->height <= 0 || card_w <= 0 || card_h <= 0)) {
+    kind = DP_TRANSITION_FADE;
+  }
+
+  if (kind == DP_TRANSITION_FADE) {
+    /* night in or out over 180 ms, ease-in-out (fade()) */
+    double level = fx_ease_in_out((double)t);
+    fx_night(dst, tot, NIGHT, covering ? level : 1.0 - level);
+    return;
+  }
+
   if (kind == DP_TRANSITION_PIXELS) {
-    const int cols = 24;
-    const int rows = 15;
-    const float turn = 0.28f;
+    /* big squares from one corner, sky, then blue, then night, and off again the same way (pixels()): 30 across,
+       14 in a narrow window, each taking 0.24 of the move to turn and straying up to 0.14 from the sweep */
+    static const uint32_t SHADES[3] = { RGBA(0x8F, 0xD1, 0xFF), RGBA(0x1F, 0x5F, 0xD0), RGBA(0x05, 0x0A, 0x24) };
+    const int cols = width < 560 ? 14 : 30;
+    const double cell = (double)width / (double)cols;
+    const int rows = (int)ceil((double)height / cell);
+    const double turn = 0.24, stray = 0.14;
+    (void)SKY;
+    (void)BLUE;
     for (int y = 0; y < height; y++) {
-      int r = (y * rows) / height;
+      int r = (int)((double)y / cell);
       if (r >= rows) r = rows - 1;
       uint32_t *drow = dst + (size_t)y * (size_t)width;
       for (int x = 0; x < width; x++) {
-        int c = (x * cols) / width;
+        int c = (int)((double)x / cell);
         if (c >= cols) c = cols - 1;
-        float along = (float)(c + r) / (float)(cols + rows - 2);
-        if (reverse_corner) along = 1.0f - along;
-        /* Small deterministic per-cell jitter matching STRAY = 0.12 */
-        uint32_t hash = (uint32_t)(c * 73856093u) ^ (uint32_t)(r * 19349663u);
-        float jitter = (float)(hash & 255u) / 255.0f * 0.12f;
-        float start = along * (1.0f - turn - 0.12f) + jitter;
-        float p = (t - start) / turn;
-        if (p <= 0.0f) {
-          if (!covering) drow[x] = NIGHT;
-          continue;
-        }
-        if (p >= 1.0f) {
-          if (covering) drow[x] = NIGHT;
-          continue;
-        }
+        double along = (double)(c + r) / (double)(cols + rows - 2);
+        if (reverse_corner) along = 1.0 - along;
+        /* the site strays each square by chance; here each has its own stray, the same every time */
+        uint32_t hash = ((uint32_t)c * 73856093u) ^ ((uint32_t)r * 19349663u);
+        hash ^= hash >> 13;
+        hash *= 0x5bd1e995u;
+        hash ^= hash >> 15;
+        double start = along * (1.0 - turn - stray) + (double)(hash & 1023u) / 1023.0 * stray;
+        double p = ((double)t - start) / turn;
+        if (p < 0.0) p = 0.0;
+        if (p > 1.0) p = 1.0;
         if (covering) {
-          if (p < 0.34f) drow[x] = SKY;
-          else if (p < 0.68f) drow[x] = BLUE;
-          else drow[x] = NIGHT;
+          /* nothing, sky, blue, night */
+          if (p < 0.25) continue;
+          int shade = (int)floor(p * 4.0) - 1;
+          drow[x] = SHADES[shade > 2 ? 2 : shade];
         } else {
-          if (p < 0.34f) drow[x] = NIGHT;
-          else if (p < 0.68f) drow[x] = BLUE;
-          else drow[x] = SKY;
+          /* night, blue, sky, nothing */
+          if (p >= 1.0) continue;
+          int shade = (int)floor(p * 3.0);
+          drow[x] = SHADES[2 - (shade > 2 ? 2 : shade)];
         }
       }
     }
@@ -525,10 +586,8 @@ void dp_transition_render(
 
   if (kind == DP_TRANSITION_POWER) {
     if (phase == DP_FX_COVER || phase == DP_FX_UNCOVER) {
-      float alpha = (phase == DP_FX_COVER) ? t : (1.0f - t);
-      uint8_t cov = (uint8_t)(alpha * 255.0f + 0.5f);
-      size_t tot = (size_t)width * (size_t)height;
-      for (size_t i = 0u; i < tot; i++) dst[i] = blend_pixel(dst[i], NIGHT, cov);
+      /* the menu goes to night in 190 ms, ease-in, and night comes off it in 260, ease-out (power()) */
+      fx_night(dst, tot, NIGHT, phase == DP_FX_COVER ? fx_ease_in((double)t) : 1.0 - fx_ease_out((double)t));
       return;
     }
 
@@ -557,35 +616,76 @@ void dp_transition_render(
     return;
   }
 
-  /* DP_TRANSITION_DIVE: card frame glides smoothly into centered fullscreen / back */
+  /* DP_TRANSITION_DIVE: the picture that was pressed glides to the middle, where the game's screen will be, and
+     back to its place on the menu (dive()) */
+  if (phase == DP_FX_REVEAL || phase == DP_FX_HIDE) {
+    double level = phase == DP_FX_REVEAL ? 1.0 - fx_ease_out((double)t) : (double)t;
+    fx_night(dst, tot, NIGHT, level);
+    return;
+  }
   {
-    float dim_alpha = (phase == DP_FX_COVER || phase == DP_FX_HIDE) ? t * 0.85f : (1.0f - t) * 0.85f;
-    uint8_t dcov = (uint8_t)(dim_alpha * 255.0f + 0.5f);
-    size_t tot = (size_t)width * (size_t)height;
-    for (size_t i = 0u; i < tot; i++) dst[i] = blend_pixel(dst[i], NIGHT, dcov);
-
-    float glide = covering ? t : (1.0f - t);
-    /* Smooth cubic ease */
-    float e = 1.0f - powf(1.0f - glide, 3.0f);
-    if (card_w <= 0) card_w = 180;
-    if (card_h <= 0) card_h = 110;
-    int gx = (int)((float)card_x + (0.0f - (float)card_x) * e);
-    int gy = (int)((float)card_y + (0.0f - (float)card_y) * e);
-    int gw = (int)((float)card_w + ((float)width - (float)card_w) * e);
-    int gh = (int)((float)card_h + ((float)height - (float)card_h) * e);
-
-    if (card_preview && card_preview->pixels && gw > 4 && gh > 4) {
-      dp_media_blit_scaled(dst, width, height, gx, gy, gw, gh, card_preview, covering ? (int)(6.0f * (1.0f - e)) : 4);
-    } else if (gw > 4 && gh > 4) {
-      int cx0 = gx < 0 ? 0 : gx;
-      int cy0 = gy < 0 ? 0 : gy;
-      int cx1 = gx + gw > width ? width : gx + gw;
-      int cy1 = gy + gh > height ? height : gy + gh;
-      for (int y = cy0; y < cy1; y++) {
+    double ms = (double)t * (double)dp_transition_ms(DP_TRANSITION_DIVE, phase);
+    /* where it rests: the largest box of the picture's shape that fits the window, in its middle */
+    double shape = (double)card_preview->width / (double)card_preview->height;
+    double rw = (double)height * shape < (double)width ? (double)height * shape : (double)width;
+    double rh = rw / shape;
+    double rx = ((double)width - rw) / 2.0, ry = ((double)height - rh) / 2.0;
+    double dim, night, glide, flyer = 1.0;
+    int landed = 0;
+    if (phase == DP_FX_COVER) {
+      /* the menu dims in 220 ms, night comes over it in 300 from 60 on, and the picture holds 90 ms, then glides 500 */
+      dim = 1.0 - fx_ease_out(fx_part(ms, 0.0, 220.0));
+      night = fx_ease_in_out(fx_part(ms, 60.0, 300.0));
+      glide = fx_bezier(0.5, 0.0, 0.12, 1.0, fx_part(ms, DIVE_LIFT_MS, DIVE_GLIDE_MS));
+    } else {
+      /* the picture glides back in 500 ms while night comes off in 320 from 200 on and the menu returns in 300
+         from 240 on; landed, it fades off the menu's own picture in 180 */
+      dim = fx_ease_out(fx_part(ms, 240.0, 300.0));
+      night = 1.0 - fx_ease_in_out(fx_part(ms, 200.0, 320.0));
+      glide = 1.0 - fx_bezier(0.5, 0.0, 0.12, 1.0, fx_part(ms, 0.0, DIVE_GLIDE_MS));
+      landed = ms >= DIVE_GLIDE_MS;
+      if (landed) flyer = 1.0 - fx_part(ms, DIVE_GLIDE_MS, DIVE_LAND_MS);
+    }
+    /* the menu's own picture is out of sight while its copy flies */
+    if (!landed) {
+      int hx0 = card_x < 0 ? 0 : card_x, hy0 = card_y < 0 ? 0 : card_y;
+      int hx1 = card_x + card_w > width ? width : card_x + card_w, hy1 = card_y + card_h > height ? height : card_y + card_h;
+      for (int y = hy0; y < hy1; y++) {
         uint32_t *drow = dst + (size_t)y * (size_t)width;
-        for (int x = cx0; x < cx1; x++) drow[x] = blend_pixel(drow[x], BLUE, 220u);
+        for (int x = hx0; x < hx1; x++) drow[x] = NIGHT;
       }
     }
+    uint8_t keep = (uint8_t)(dim * 255.0 + 0.5);
+    if (keep != 255u) {
+      for (size_t i = 0u; i < tot; i++) dst[i] = blend_pixel(ground | 0xFF000000u, dst[i], keep);
+    }
+    fx_night(dst, tot, NIGHT, night);
+
+    double fx = (double)card_x + (rx - (double)card_x) * glide, fy = (double)card_y + (ry - (double)card_y) * glide;
+    double fw = (double)card_w + (rw - (double)card_w) * glide, fh = (double)card_h + (rh - (double)card_h) * glide;
+    int gx = (int)floor(fx + 0.5), gy = (int)floor(fy + 0.5);
+    int gw = (int)floor(fx + fw + 0.5) - gx, gh = (int)floor(fy + fh + 0.5) - gy;
+    if (gw <= 0 || gh <= 0 || flyer <= 0.0) return;
+    if (flyer >= 1.0) {
+      dp_media_blit_scaled(dst, width, height, gx, gy, gw, gh, card_preview, 0);
+      return;
+    }
+    /* fading: drawn on a copy of what is under it, and laid back at its strength */
+    int cx0 = gx < 0 ? 0 : gx, cy0 = gy < 0 ? 0 : gy;
+    int cx1 = gx + gw > width ? width : gx + gw, cy1 = gy + gh > height ? height : gy + gh;
+    if (cx1 <= cx0 || cy1 <= cy0) return;
+    int cw = cx1 - cx0, chh = cy1 - cy0;
+    uint32_t *under = (uint32_t *)malloc((size_t)cw * (size_t)chh * sizeof(uint32_t));
+    if (!under) return;
+    for (int y = 0; y < chh; y++) memcpy(under + (size_t)y * (size_t)cw, dst + (size_t)(cy0 + y) * (size_t)width + cx0, (size_t)cw * sizeof(uint32_t));
+    dp_media_blit_scaled(dst, width, height, gx, gy, gw, gh, card_preview, 0);
+    uint8_t cov = (uint8_t)(flyer * 255.0 + 0.5);
+    for (int y = 0; y < chh; y++) {
+      uint32_t *drow = dst + (size_t)(cy0 + y) * (size_t)width + cx0;
+      const uint32_t *urow = under + (size_t)y * (size_t)cw;
+      for (int x = 0; x < cw; x++) drow[x] = blend_pixel(urow[x], drow[x], cov);
+    }
+    free(under);
   }
 }
 
