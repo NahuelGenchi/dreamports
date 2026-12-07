@@ -1,6 +1,7 @@
 /*
  * Interactive pixel-font Trophies / Achievements screen and toast banner renderer
- * for the Dreamports native launcher. Renders directly to RGBA pixels with zero SDL3.
+ * for the Dreamports native launcher. Renders at native window resolution
+ * (defaulting to 640x400) with zero SDL3.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -12,6 +13,7 @@
 #include "catalog.h"
 #include "setup_ui.h"
 #include "theme.h"
+#include "ui_draw.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -30,18 +32,34 @@ typedef enum dp_achievements_action {
 
 typedef struct dp_achievements_ui {
   uint32_t pixels[DP_ACHIEVEMENTS_UI_WIDTH * DP_ACHIEVEMENTS_UI_HEIGHT];
+  int vp_w;
+  int vp_h;
+  uint32_t *dyn_pixels;
+  int dyn_cap;
+  dp_ui_bg_cache bg_cache;
   int selected;
   int scroll;
   int focus_back;
   int focus_theme;
   int prev_mouse_x;
   int prev_mouse_y;
+  int hover_x;
+  int hover_y;
   dp_theme_pref theme_pref;
   dp_theme_mode theme_mode;
 } dp_achievements_ui;
 
 /** Initializes selection and scroll state for the Achievements screen. */
 void dp_achievements_ui_init(dp_achievements_ui *ui);
+
+/** Frees any dynamic native-resolution framebuffer and cached background allocated on `ui`. */
+void dp_achievements_ui_free(dp_achievements_ui *ui);
+
+/** Sets the native viewport size (in pixels) used for subsequent renders and hit-testing. */
+void dp_achievements_ui_set_viewport(dp_achievements_ui *ui, int w, int h);
+
+/** Scrolls visible trophies by mouse wheel delta (`wheel_y > 0` scrolls up). */
+int dp_achievements_ui_scroll_wheel(dp_achievements_ui *ui, const dp_catalog_game *game, int wheel_y);
 
 /** Updates the theme preference and resolved mode rendered on screen. */
 void dp_achievements_ui_set_theme(dp_achievements_ui *ui, dp_theme_pref pref, dp_theme_mode mode);

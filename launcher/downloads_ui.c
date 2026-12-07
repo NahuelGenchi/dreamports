@@ -1,90 +1,103 @@
 /*
  * Interactive pixel-font Get Games screen for downloading Ed25519-verified
  * Dreamport release modules without an account. Pure C11, MIT licensed,
- * zero SDL3 dependencies.
+ * renders at native window resolution (defaulting to 640x400), zero SDL3.
  *
  * SPDX-License-Identifier: MIT
  */
 
 #include "downloads_ui.h"
+#include "font.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
-enum {
-  VISIBLE_ROWS = 6
-};
+typedef struct dl_layout {
+  int w;
+  int h;
+  int card_x;
+  int card_w;
+  int top_y;
+  int ref_x;
+  int ref_y;
+  int ref_w;
+  int ref_h;
+  int list_y;
+  int row_h;
+  int vis_rows;
+  int list_h;
+  int note_y;
+  int bot_h;
+  int corner_y;
+  int corner_h;
+  int back_x;
+  int back_w;
+} dl_layout;
 
-/* Standard 5x7 column-encoded bitmap font for printable ASCII (32..126). */
-static const uint8_t FONT5X7[95][5] = {
-  {0x00,0x00,0x00,0x00,0x00}, {0x00,0x00,0x5F,0x00,0x00}, {0x00,0x07,0x00,0x07,0x00}, {0x14,0x7F,0x14,0x7F,0x14},
-  {0x24,0x2A,0x7F,0x2A,0x12}, {0x23,0x13,0x08,0x64,0x62}, {0x36,0x49,0x55,0x22,0x50}, {0x00,0x05,0x03,0x00,0x00},
-  {0x00,0x1C,0x22,0x41,0x00}, {0x00,0x41,0x22,0x1C,0x00}, {0x08,0x2A,0x1C,0x2A,0x08}, {0x08,0x08,0x3E,0x08,0x08},
-  {0x00,0x50,0x30,0x00,0x00}, {0x08,0x08,0x08,0x08,0x08}, {0x00,0x60,0x60,0x00,0x00}, {0x20,0x10,0x08,0x04,0x02},
-  {0x3E,0x51,0x49,0x45,0x3E}, {0x00,0x42,0x7F,0x40,0x00}, {0x42,0x61,0x51,0x49,0x46}, {0x21,0x41,0x45,0x4B,0x31},
-  {0x18,0x14,0x12,0x7F,0x10}, {0x27,0x45,0x45,0x45,0x39}, {0x3C,0x4A,0x49,0x49,0x30}, {0x01,0x71,0x09,0x05,0x03},
-  {0x36,0x49,0x49,0x49,0x36}, {0x06,0x49,0x49,0x29,0x1E}, {0x00,0x36,0x36,0x00,0x00}, {0x00,0x56,0x36,0x00,0x00},
-  {0x00,0x08,0x14,0x22,0x41}, {0x14,0x14,0x14,0x14,0x14}, {0x41,0x22,0x14,0x08,0x00}, {0x02,0x01,0x51,0x09,0x06},
-  {0x32,0x49,0x79,0x41,0x3E}, {0x7E,0x11,0x11,0x11,0x7E}, {0x7F,0x49,0x49,0x49,0x36}, {0x3E,0x41,0x41,0x41,0x22},
-  {0x7F,0x41,0x41,0x22,0x1C}, {0x7F,0x49,0x49,0x49,0x41}, {0x7F,0x09,0x09,0x01,0x01}, {0x3E,0x41,0x41,0x51,0x32},
-  {0x7F,0x08,0x08,0x08,0x7F}, {0x00,0x41,0x7F,0x41,0x00}, {0x20,0x40,0x41,0x3F,0x01}, {0x7F,0x08,0x14,0x22,0x41},
-  {0x7F,0x40,0x40,0x40,0x40}, {0x7F,0x02,0x04,0x02,0x7F}, {0x7F,0x04,0x08,0x10,0x7F}, {0x3E,0x41,0x41,0x41,0x3E},
-  {0x7F,0x09,0x09,0x09,0x06}, {0x3E,0x41,0x51,0x21,0x5E}, {0x7F,0x09,0x19,0x29,0x46}, {0x46,0x49,0x49,0x49,0x31},
-  {0x01,0x01,0x7F,0x01,0x01}, {0x3F,0x40,0x40,0x40,0x3F}, {0x1F,0x20,0x40,0x20,0x1F}, {0x7F,0x20,0x18,0x20,0x7F},
-  {0x63,0x14,0x08,0x14,0x63}, {0x03,0x04,0x78,0x04,0x03}, {0x61,0x51,0x49,0x45,0x43}, {0x00,0x00,0x7F,0x41,0x41},
-  {0x02,0x04,0x08,0x10,0x20}, {0x41,0x41,0x7F,0x00,0x00}, {0x04,0x02,0x01,0x02,0x04}, {0x40,0x40,0x40,0x40,0x40},
-  {0x00,0x01,0x02,0x04,0x00}, {0x20,0x54,0x54,0x54,0x78}, {0x7F,0x48,0x44,0x44,0x38}, {0x38,0x44,0x44,0x44,0x20},
-  {0x38,0x44,0x44,0x48,0x7F}, {0x38,0x54,0x54,0x54,0x18}, {0x08,0x7E,0x09,0x01,0x02}, {0x08,0x14,0x54,0x54,0x3C},
-  {0x7F,0x08,0x04,0x04,0x78}, {0x00,0x44,0x7D,0x40,0x00}, {0x20,0x40,0x44,0x3D,0x00}, {0x00,0x7F,0x10,0x28,0x44},
-  {0x00,0x41,0x7F,0x40,0x00}, {0x7C,0x04,0x18,0x04,0x78}, {0x7C,0x08,0x04,0x04,0x78}, {0x38,0x44,0x44,0x44,0x38},
-  {0x7C,0x14,0x14,0x14,0x08}, {0x08,0x14,0x14,0x18,0x7C}, {0x7C,0x08,0x04,0x04,0x08}, {0x48,0x54,0x54,0x54,0x20},
-  {0x04,0x3F,0x44,0x40,0x20}, {0x3C,0x40,0x40,0x20,0x7C}, {0x1C,0x20,0x40,0x20,0x1C}, {0x3C,0x40,0x30,0x40,0x3C},
-  {0x44,0x28,0x10,0x28,0x44}, {0x0C,0x50,0x50,0x50,0x3C}, {0x44,0x64,0x54,0x4C,0x44}, {0x00,0x08,0x36,0x41,0x00},
-  {0x00,0x00,0x7F,0x00,0x00}, {0x00,0x41,0x36,0x08,0x00}, {0x08,0x08,0x2A,0x1C,0x08}
-};
+static int point_in_box(int x, int y, int bx, int by, int bw, int bh) {
+  return x >= bx && x < bx + bw && y >= by && y < by + bh;
+}
 
-static void fill_rect(uint32_t *px, int x, int y, int w, int h, uint32_t col) {
-  int x0 = x < 0 ? 0 : x;
-  int y0 = y < 0 ? 0 : y;
-  int x1 = x + w > DP_DOWNLOADS_UI_WIDTH ? DP_DOWNLOADS_UI_WIDTH : x + w;
-  int y1 = y + h > DP_DOWNLOADS_UI_HEIGHT ? DP_DOWNLOADS_UI_HEIGHT : y + h;
-  for (int yy = y0; yy < y1; yy++) {
-    uint32_t *row = px + yy * DP_DOWNLOADS_UI_WIDTH;
-    for (int xx = x0; xx < x1; xx++) row[xx] = col;
+static uint32_t *dl_fb(dp_downloads_ui *ui, int *out_w, int *out_h) {
+  int w = (ui->vp_w > 0) ? ui->vp_w : DP_DOWNLOADS_UI_WIDTH;
+  int h = (ui->vp_h > 0) ? ui->vp_h : DP_DOWNLOADS_UI_HEIGHT;
+  if (w == DP_DOWNLOADS_UI_WIDTH && h == DP_DOWNLOADS_UI_HEIGHT) {
+    *out_w = w;
+    *out_h = h;
+    return ui->pixels;
   }
-}
-
-static void stroke_rect(uint32_t *px, int x, int y, int w, int h, int thick, uint32_t col) {
-  fill_rect(px, x, y, w, thick, col);
-  fill_rect(px, x, y + h - thick, w, thick, col);
-  fill_rect(px, x, y, thick, h, col);
-  fill_rect(px, x + w - thick, y, thick, h, col);
-}
-
-static void draw_text_clipped(uint32_t *px, int x, int y, const char *text, int scale, uint32_t col, int max_chars) {
-  if (!text) return;
-  int drawn = 0;
-  for (const unsigned char *p = (const unsigned char *)text; *p && drawn < max_chars; p++, drawn++) {
-    unsigned char ch = *p;
-    if (ch < 32 || ch > 126) ch = '?';
-    const uint8_t *glyph = FONT5X7[ch - 32];
-    int gx = x + drawn * 6 * scale;
-    for (int col_i = 0; col_i < 5; col_i++) {
-      uint8_t bits = glyph[col_i];
-      for (int row_i = 0; row_i < 7; row_i++) {
-        if ((bits >> row_i) & 1u) {
-          fill_rect(px, gx + col_i * scale, y + row_i * scale, scale, scale, col);
-        }
-      }
+  int need = w * h;
+  if (!ui->dyn_pixels || ui->dyn_cap < need) {
+    free(ui->dyn_pixels);
+    ui->dyn_pixels = (uint32_t *)calloc((size_t)need, sizeof(uint32_t));
+    if (!ui->dyn_pixels) {
+      ui->dyn_cap = 0;
+      *out_w = DP_DOWNLOADS_UI_WIDTH;
+      *out_h = DP_DOWNLOADS_UI_HEIGHT;
+      return ui->pixels;
     }
+    ui->dyn_cap = need;
   }
+  *out_w = w;
+  *out_h = h;
+  return ui->dyn_pixels;
 }
 
-static int point_in_box(int mx, int my, int x, int y, int w, int h) {
-  return mx >= x && mx < x + w && my >= y && my < y + h;
+static void compute_layout(const dp_downloads_ui *ui, dl_layout *lay) {
+  int w = (ui && ui->vp_w > 0) ? ui->vp_w : DP_DOWNLOADS_UI_WIDTH;
+  int h = (ui && ui->vp_h > 0) ? ui->vp_h : DP_DOWNLOADS_UI_HEIGHT;
+  memset(lay, 0, sizeof *lay);
+  lay->w = w;
+  lay->h = h;
+  lay->bot_h = (h >= 520) ? 68 : 48;
+  lay->corner_h = (h >= 520) ? 38 : 30;
+  lay->corner_y = h - lay->bot_h + (lay->bot_h - lay->corner_h) / 2;
+  lay->back_x = 18;
+  lay->back_w = 64;
+
+  lay->card_w = (w >= 760) ? 620 : ((w >= 620) ? 580 : (w - 32));
+  if (lay->card_w < 300) lay->card_w = 300;
+  lay->card_x = (w - lay->card_w) / 2;
+
+  lay->top_y = (h >= 520) ? 24 : 12;
+  lay->ref_w = 104;
+  lay->ref_h = 26;
+  lay->ref_x = lay->card_x + lay->card_w - lay->ref_w;
+  lay->ref_y = lay->top_y;
+
+  lay->list_y = lay->top_y + ((h >= 520) ? 52 : 38);
+  lay->row_h = (h >= 520) ? 56 : 44;
+  int avail = h - lay->bot_h - 34 - lay->list_y;
+  int vis = (lay->row_h > 0) ? (avail / lay->row_h) : 4;
+  if (vis < 4) vis = 4;
+  if (vis > 12) vis = 12;
+  lay->vis_rows = vis;
+  lay->list_h = vis * lay->row_h;
+  lay->note_y = lay->list_y + lay->list_h + 10;
 }
 
-static void clamp_scroll(dp_downloads_ui *ui, const dp_download_list *list) {
+static void clamp_scroll(dp_downloads_ui *ui, const dp_download_list *list, int vis_rows) {
   int cnt = list ? (int)list->count : 0;
   if (cnt <= 0) {
     ui->selected = 0;
@@ -94,15 +107,53 @@ static void clamp_scroll(dp_downloads_ui *ui, const dp_download_list *list) {
   if (ui->selected < 0) ui->selected = 0;
   if (ui->selected >= cnt) ui->selected = cnt - 1;
   if (ui->selected < ui->scroll) ui->scroll = ui->selected;
-  if (ui->selected >= ui->scroll + VISIBLE_ROWS) ui->scroll = ui->selected - VISIBLE_ROWS + 1;
+  if (ui->selected >= ui->scroll + vis_rows) {
+    ui->scroll = ui->selected - vis_rows + 1;
+  }
+  int max_scroll = cnt - vis_rows;
+  if (max_scroll < 0) max_scroll = 0;
   if (ui->scroll < 0) ui->scroll = 0;
+  if (ui->scroll > max_scroll) ui->scroll = max_scroll;
 }
 
 void dp_downloads_ui_init(dp_downloads_ui *ui) {
   if (!ui) return;
   memset(ui, 0, sizeof *ui);
+  ui->hover_x = -1;
+  ui->hover_y = -1;
   ui->theme_pref = DP_THEME_SYSTEM;
   ui->theme_mode = DP_THEME_MODE_LIGHT;
+}
+
+void dp_downloads_ui_free(dp_downloads_ui *ui) {
+  if (!ui) return;
+  free(ui->dyn_pixels);
+  ui->dyn_pixels = NULL;
+  ui->dyn_cap = 0;
+  dp_ui_bg_cache_free(&ui->bg_cache);
+}
+
+void dp_downloads_ui_set_viewport(dp_downloads_ui *ui, int w, int h) {
+  if (!ui) return;
+  if (w < 320) w = 320;
+  if (h < 240) h = 240;
+  ui->vp_w = w;
+  ui->vp_h = h;
+}
+
+int dp_downloads_ui_scroll_wheel(dp_downloads_ui *ui, const dp_download_list *list, int wheel_y) {
+  if (!ui || !list || wheel_y == 0) return 0;
+  dl_layout lay;
+  compute_layout(ui, &lay);
+  int cnt = (int)list->count;
+  if (cnt <= lay.vis_rows) return 0;
+  int max_scroll = cnt - lay.vis_rows;
+  int next = ui->scroll + (wheel_y < 0 ? 1 : -1);
+  if (next < 0) next = 0;
+  if (next > max_scroll) next = max_scroll;
+  if (next == ui->scroll) return 0;
+  ui->scroll = next;
+  return 1;
 }
 
 void dp_downloads_ui_set_theme(dp_downloads_ui *ui, dp_theme_pref pref, dp_theme_mode mode) {
@@ -128,21 +179,36 @@ dp_downloads_action dp_downloads_ui_step_input(
 ) {
   if (out_index) *out_index = -1;
   if (!ui) return DP_DOWNLOADS_ACT_NONE;
-  clamp_scroll(ui, list);
+  if (mouse_x >= 0 && mouse_y >= 0) {
+    ui->hover_x = mouse_x;
+    ui->hover_y = mouse_y;
+  }
+  dl_layout lay;
+  compute_layout(ui, &lay);
+  clamp_scroll(ui, list, lay.vis_rows);
 
   if (ui_keys & DP_UI_THEME) return DP_DOWNLOADS_ACT_THEME;
   if (ui_keys & DP_UI_BACK) return DP_DOWNLOADS_ACT_BACK;
   if (ui_keys & DP_UI_REPORT) return DP_DOWNLOADS_ACT_REFRESH;
 
+  ui->focus_back = (mouse_x >= 0 && mouse_y >= 0 &&
+                    point_in_box(mouse_x, mouse_y, lay.back_x, lay.corner_y, lay.back_w, lay.corner_h));
+  ui->focus_refresh = (mouse_x >= 0 && mouse_y >= 0 &&
+                       point_in_box(mouse_x, mouse_y, lay.ref_x, lay.ref_y, lay.ref_w, lay.ref_h));
+
+  int cnt = list ? (int)list->count : 0;
   if (mouse_clicked) {
-    if (point_in_box(mouse_x, mouse_y, 420, 14, 96, 22)) return DP_DOWNLOADS_ACT_REFRESH;
-    if (point_in_box(mouse_x, mouse_y, 524, 14, 98, 22)) return DP_DOWNLOADS_ACT_BACK;
-    int cnt = list ? (int)list->count : 0;
-    for (int r = 0; r < VISIBLE_ROWS; r++) {
+    if (point_in_box(mouse_x, mouse_y, lay.ref_x, lay.ref_y, lay.ref_w, lay.ref_h)) {
+      return DP_DOWNLOADS_ACT_REFRESH;
+    }
+    if (point_in_box(mouse_x, mouse_y, lay.back_x, lay.corner_y, lay.back_w, lay.corner_h)) {
+      return DP_DOWNLOADS_ACT_BACK;
+    }
+    for (int r = 0; r < lay.vis_rows; r++) {
       int idx = ui->scroll + r;
       if (idx >= cnt) break;
-      int ry = 54 + r * 48;
-      if (point_in_box(mouse_x, mouse_y, 20, ry, 600, 44)) {
+      int ry = lay.list_y + r * lay.row_h;
+      if (point_in_box(mouse_x, mouse_y, lay.card_x, ry, lay.card_w, lay.row_h)) {
         ui->selected = idx;
         if (out_index) *out_index = idx;
         return DP_DOWNLOADS_ACT_INSTALL;
@@ -150,15 +216,14 @@ dp_downloads_action dp_downloads_ui_step_input(
     }
   }
 
-  int cnt = list ? (int)list->count : 0;
   if (cnt <= 0) return DP_DOWNLOADS_ACT_NONE;
 
   if (ui_keys & DP_UI_UP) {
     ui->selected = (ui->selected + cnt - 1) % cnt;
-    clamp_scroll(ui, list);
+    clamp_scroll(ui, list, lay.vis_rows);
   } else if (ui_keys & DP_UI_DOWN) {
     ui->selected = (ui->selected + 1) % cnt;
-    clamp_scroll(ui, list);
+    clamp_scroll(ui, list, lay.vis_rows);
   } else if (ui_keys & (DP_UI_ACTIVATE | DP_UI_PLAY)) {
     if (out_index) *out_index = ui->selected;
     return DP_DOWNLOADS_ACT_INSTALL;
@@ -173,54 +238,63 @@ void dp_downloads_ui_render(
   dp_frame *out_frame
 ) {
   if (!ui) return;
-  const dp_theme_palette *pal = dp_theme_palette_for(ui->theme_mode);
-  fill_rect(ui->pixels, 0, 0, DP_DOWNLOADS_UI_WIDTH, DP_DOWNLOADS_UI_HEIGHT, pal->page);
-  clamp_scroll(ui, list);
+  int W = 0, H = 0;
+  uint32_t *fb = dl_fb(ui, &W, &H);
+  dl_layout lay;
+  compute_layout(ui, &lay);
+  clamp_scroll(ui, list, lay.vis_rows);
 
-  draw_text_clipped(ui->pixels, 20, 16, "Get Dreamports", 2, pal->ink, 18);
+  const dp_theme_palette *pal = dp_theme_palette_for(ui->theme_mode);
+  dp_ui_draw_page_bg(fb, W, H, pal, ui->theme_mode, (ui->vp_w > 0 && ui->vp_h > 0) ? &ui->bg_cache : NULL);
+
+  dp_font_draw(fb, W, H, lay.card_x, lay.top_y, DP_FONT_LG_BOLD, pal->ink, "Get Dreamports");
   if (target_triple && target_triple[0]) {
-    fill_rect(ui->pixels, 260, 14, 150, 22, pal->card_dim);
-    stroke_rect(ui->pixels, 260, 14, 150, 22, 1, pal->line);
-    char tbuf[48];
-    snprintf(tbuf, sizeof tbuf, "Signed (%s)", target_triple);
-    draw_text_clipped(ui->pixels, 268, 21, tbuf, 1, pal->dim, 22);
+    char tbuf[64];
+    snprintf(tbuf, sizeof tbuf, "Ed25519 verified (%s)", target_triple);
+    dp_font_draw_clipped(fb, W, H, lay.card_x, lay.top_y + (H >= 520 ? 28 : 24),
+                         lay.card_w - lay.ref_w - 16, DP_FONT_SM, pal->dim, tbuf);
   }
 
-  fill_rect(ui->pixels, 420, 14, 96, 22, pal->chip);
-  stroke_rect(ui->pixels, 420, 14, 96, 22, 1, pal->line);
-  draw_text_clipped(ui->pixels, 428, 21, "Refresh (R)", 1, pal->on_chip, 14);
-
-  fill_rect(ui->pixels, 524, 14, 98, 22, pal->chip);
-  stroke_rect(ui->pixels, 524, 14, 98, 22, 1, pal->line);
-  draw_text_clipped(ui->pixels, 536, 21, "Back (Esc)", 1, pal->on_chip, 14);
+  int ref_hov = point_in_box(ui->hover_x, ui->hover_y, lay.ref_x, lay.ref_y, lay.ref_w, lay.ref_h);
+  dp_ui_draw_notched_box(fb, W, H, lay.ref_x, lay.ref_y, lay.ref_w, lay.ref_h,
+                         ref_hov ? pal->hover : pal->paper,
+                         ui->focus_refresh ? pal->focus : (ref_hov ? pal->blue : pal->line), 2);
+  const char *rlbl = "Refresh (R)";
+  int rlw = dp_font_measure(DP_FONT_SM, rlbl);
+  dp_font_draw(fb, W, H, lay.ref_x + (lay.ref_w - rlw) / 2,
+               lay.ref_y + (lay.ref_h - dp_font_line_height(DP_FONT_SM)) / 2,
+               DP_FONT_SM, pal->ink, rlbl);
 
   int cnt = list ? (int)list->count : 0;
+  dp_ui_draw_notched_box(fb, W, H, lay.card_x, lay.list_y, lay.card_w, lay.list_h,
+                         pal->paper, pal->line, 2);
+
   if (cnt == 0) {
-    fill_rect(ui->pixels, 20, 54, 600, 286, pal->paper);
-    stroke_rect(ui->pixels, 20, 54, 600, 286, 1, pal->line);
-    draw_text_clipped(ui->pixels, 40, 130, "No verified release modules loaded.", 1, pal->ink, 56);
-    draw_text_clipped(ui->pixels, 40, 154, "Press R to check releases again (no account needed).", 1, pal->dim, 64);
+    dp_font_draw(fb, W, H, lay.card_x + 20, lay.list_y + 24, DP_FONT_MD, pal->ink,
+                 "No verified release modules loaded.");
+    dp_font_draw(fb, W, H, lay.card_x + 20, lay.list_y + 50, DP_FONT_SM, pal->dim,
+                 "Press R or Refresh to check releases again (no account needed).");
   } else {
-    for (int r = 0; r < VISIBLE_ROWS; r++) {
+    for (int r = 0; r < lay.vis_rows; r++) {
       int idx = ui->scroll + r;
       if (idx >= cnt) break;
       const dp_download_item *it = &list->items[idx];
+      int ry = lay.list_y + r * lay.row_h;
       int foc = (idx == ui->selected);
-      int ry = 54 + r * 48;
+      int hov = point_in_box(ui->hover_x, ui->hover_y, lay.card_x, ry, lay.card_w, lay.row_h);
 
-      fill_rect(ui->pixels, 20, ry, 600, 44, foc ? pal->card : pal->paper);
-      stroke_rect(ui->pixels, 20, ry, 600, 44, foc ? 2 : 1, foc ? pal->focus : pal->line);
-
-      draw_text_clipped(ui->pixels, 32, ry + 8, it->title[0] ? it->title : it->game_id, 1, pal->ink, 54);
-      char sub[192];
-      unsigned kb = (unsigned)((it->size_bytes + 1023u) / 1024u);
-      snprintf(sub, sizeof sub, "%s  |  %u KiB  |  Ed25519 verified",
-               it->platform[0] ? it->platform : it->game_id, kb);
-      draw_text_clipped(ui->pixels, 32, ry + 24, sub, 1, pal->dim, 64);
+      if (r > 0) dp_ui_draw_line_h(fb, W, H, lay.card_x + 2, ry, lay.card_w - 4, 2, pal->line);
+      if (hov || foc) {
+        dp_ui_fill_rect(fb, W, H, lay.card_x + 2, ry + 2, lay.card_w - 4, lay.row_h - 4, pal->hover);
+      }
+      if (foc) {
+        dp_ui_draw_notched_box(fb, W, H, lay.card_x + 2, ry + 2, lay.card_w - 4, lay.row_h - 4,
+                               0u, pal->focus, 2);
+      }
 
       const char *chip_lbl = "Get";
-      uint32_t chip_bg = pal->act;
-      uint32_t chip_fg = pal->on_act;
+      uint32_t chip_bg = pal->sky;
+      uint32_t chip_fg = 0xFF38170Au;
       if (it->state == DP_DL_STATE_INSTALLED) {
         chip_lbl = "Installed";
         chip_bg = pal->ok;
@@ -228,27 +302,64 @@ void dp_downloads_ui_render(
       } else if (it->state == DP_DL_STATE_UPDATE) {
         chip_lbl = "Update";
         chip_bg = pal->warn;
-        chip_fg = pal->on_act;
+        chip_fg = 0xFF38170Au;
       }
-      fill_rect(ui->pixels, 518, ry + 10, 88, 24, chip_bg);
-      stroke_rect(ui->pixels, 518, ry + 10, 88, 24, 1, pal->line);
-      draw_text_clipped(ui->pixels, 528, ry + 18, chip_lbl, 1, chip_fg, 12);
+      int cw = 96;
+      int ch = 28;
+      int cx = lay.card_x + lay.card_w - 16 - cw;
+      int cy = ry + (lay.row_h - ch) / 2;
+      int max_tw = cx - (lay.card_x + 28);
+      dp_font_draw_clipped(fb, W, H, lay.card_x + 16, ry + (lay.row_h >= 52 ? 8 : 5),
+                           max_tw, DP_FONT_MD, pal->ink, it->title[0] ? it->title : it->game_id);
+
+      char sub[192];
+      unsigned kb = (unsigned)((it->size_bytes + 1023u) / 1024u);
+      snprintf(sub, sizeof sub, "%s  \xC2\xB7  %u KiB  \xC2\xB7  Ed25519 verified",
+               it->platform[0] ? it->platform : it->game_id, kb);
+      dp_font_draw_clipped(fb, W, H, lay.card_x + 16, ry + (lay.row_h >= 52 ? 30 : 23),
+                           max_tw, DP_FONT_SM, pal->dim, sub);
+
+      dp_ui_draw_notched_box(fb, W, H, cx, cy, cw, ch, chip_bg, chip_bg, 2);
+      int clw = dp_font_measure(DP_FONT_SM, chip_lbl);
+      dp_font_draw(fb, W, H, cx + (cw - clw) / 2,
+                   cy + (ch - dp_font_line_height(DP_FONT_SM)) / 2,
+                   DP_FONT_SM, chip_fg, chip_lbl);
+    }
+
+    if (cnt > lay.vis_rows) {
+      int sb_x = lay.card_x + lay.card_w + 6;
+      if (sb_x + 4 < W) {
+        int track_h = lay.list_h - 4;
+        dp_ui_fill_rect(fb, W, H, sb_x, lay.list_y + 2, 3, track_h, pal->line);
+        int thumb_h = (track_h * lay.vis_rows) / cnt;
+        if (thumb_h < 16) thumb_h = 16;
+        int max_top = cnt - lay.vis_rows;
+        int thumb_y = lay.list_y + 2 + ((track_h - thumb_h) * ui->scroll) / max_top;
+        dp_ui_fill_rect(fb, W, H, sb_x, thumb_y, 3, thumb_h, pal->blue);
+      }
     }
   }
 
-  if (ui->note[0]) {
-    draw_text_clipped(ui->pixels, 20, 356, ui->note, 1, ui->note_is_error ? pal->err : pal->dim, 98);
+  if (ui->note[0] && lay.note_y + 18 <= lay.corner_y) {
+    dp_font_draw_clipped(fb, W, H, lay.card_x, lay.note_y, lay.card_w, DP_FONT_SM,
+                         ui->note_is_error ? pal->err : pal->dim, ui->note);
   }
-  draw_text_clipped(
-    ui->pixels, 20, 378,
-    "Up/Down: Choose  Enter/A: Install  R: Refresh  M: Theme  Esc/B: Back",
-    1, pal->dim, 98
-  );
+
+  /* Bottom-left ViewBar corner: [Esc <-] */
+  int back_hov = point_in_box(ui->hover_x, ui->hover_y, lay.back_x, lay.corner_y, lay.back_w, lay.corner_h);
+  dp_ui_draw_notched_box(fb, W, H, lay.back_x + 2, lay.corner_y + 2,
+                         lay.back_w - 4, lay.corner_h - 4,
+                         back_hov ? pal->hover : pal->paper,
+                         ui->focus_back ? pal->focus : pal->line, 2);
+  int kw = dp_ui_draw_keycap(fb, W, H, lay.back_x + 6, lay.corner_y + (lay.corner_h - 22) / 2,
+                             "Esc", pal, 0);
+  dp_ui_draw_pixel_icon(fb, W, H, lay.back_x + 6 + kw + 6, lay.corner_y + (lay.corner_h - 9) / 2,
+                        1, DP_ICON_BACK, pal->ink);
 
   if (out_frame) {
-    out_frame->pixels = ui->pixels;
-    out_frame->width = DP_DOWNLOADS_UI_WIDTH;
-    out_frame->height = DP_DOWNLOADS_UI_HEIGHT;
-    out_frame->stride_pixels = DP_DOWNLOADS_UI_WIDTH;
+    out_frame->pixels = fb;
+    out_frame->width = W;
+    out_frame->height = H;
+    out_frame->stride_pixels = W;
   }
 }

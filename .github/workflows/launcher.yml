@@ -145,6 +145,14 @@ jobs:
       - run: node launcher/build.mjs
       - run: node launcher/build.mjs --module ghosts-n-goblins
       - run: node --test tools/test/launcher-module.test.mjs
+      # a screen that differs from its reference picture is kept, beside a picture of where
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: launcher-look-linux-${{ matrix.arch }}
+          path: .dreamports/tmp/launcher-look-test/*.png
+          if-no-files-found: ignore
+          retention-days: 7
       - run: node --test tools/test/launcher-handhelds.test.mjs
       - run: node --test tools/test/launcher-package.test.mjs
       - run: node launcher/package.mjs --out .dreamports/packages --verify
@@ -217,6 +225,14 @@ jobs:
       - run: node launcher/build.mjs
       - run: node launcher/build.mjs --module ghosts-n-goblins
       - run: node --test tools/test/launcher-module.test.mjs
+      # a screen that differs from its reference picture is kept, beside a picture of where
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: launcher-look-mac-arm64
+          path: .dreamports/tmp/launcher-look-test/*.png
+          if-no-files-found: ignore
+          retention-days: 7
       - run: node --test tools/test/launcher-handhelds.test.mjs
       - run: node --test tools/test/launcher-package.test.mjs
       - run: node launcher/package.mjs --out .dreamports/packages --verify
@@ -276,6 +292,14 @@ jobs:
       - run: node launcher/build.mjs
       - run: node launcher/build.mjs --module ghosts-n-goblins
       - run: node --test tools/test/launcher-module.test.mjs
+      # a screen that differs from its reference picture is kept, beside a picture of where
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: launcher-look-windows-x64
+          path: .dreamports/tmp/launcher-look-test/*.png
+          if-no-files-found: ignore
+          retention-days: 7
       - run: node --test tools/test/launcher-handhelds.test.mjs
       - run: node --test tools/test/launcher-package.test.mjs
       - name: Package and verify Windows installer

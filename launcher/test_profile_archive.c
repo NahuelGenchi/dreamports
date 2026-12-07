@@ -538,12 +538,13 @@ static int test_settings_ui(void) {
   dp_settings_ui_set_theme(ui, DP_THEME_LIGHT, DP_THEME_MODE_LIGHT);
   dp_settings_ui_render(ui, &view, &f_light);
   CHECK(f_light.width == DP_SETTINGS_UI_WIDTH && f_light.height == DP_SETTINGS_UI_HEIGHT, "light size");
-  CHECK(f_light.pixels[0] == light->page, "light background");
+  int last_px = f_light.width * f_light.height - 1;
+  CHECK(f_light.pixels[last_px] == light->page, "light background");
   uint32_t light_px0 = f_light.pixels[0];
 
   dp_settings_ui_set_theme(ui, DP_THEME_DARK, DP_THEME_MODE_DARK);
   dp_settings_ui_render(ui, &view, &f_dark);
-  CHECK(f_dark.pixels[0] == dark->page, "dark background");
+  CHECK(f_dark.pixels[last_px] == dark->page, "dark background");
   CHECK(f_dark.pixels[0] != light_px0, "light vs dark pixels differ");
 
   CHECK(dp_settings_ui_step_input(ui, DP_UI_ACTIVATE, -1, -1, 0) == DP_SETTINGS_ACT_MENU_SOUNDS_TOGGLE,
@@ -567,7 +568,7 @@ static int test_settings_ui(void) {
   CHECK(dp_settings_ui_step_input(ui, DP_UI_ACTIVATE, -1, -1, 0) == DP_SETTINGS_ACT_IMPORT, "import");
   CHECK(dp_settings_ui_step_input(ui, DP_UI_THEME, -1, -1, 0) == DP_SETTINGS_ACT_THEME, "M theme shortcut");
   CHECK(dp_settings_ui_step_input(ui, DP_UI_BACK, -1, -1, 0) == DP_SETTINGS_ACT_BACK, "back shortcut");
-  CHECK(dp_settings_ui_step_input(ui, 0u, 560, 22, 1) == DP_SETTINGS_ACT_BACK, "mouse back click");
+  CHECK(dp_settings_ui_step_input(ui, 0u, 42, 376, 1) == DP_SETTINGS_ACT_BACK, "mouse back click");
 
   free(ui);
   return 0;

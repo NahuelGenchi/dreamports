@@ -1,117 +1,117 @@
 /*
  * Interactive pixel-font Report a Problem screen for the Dreamports native launcher.
- * Renders directly to 640x400 RGBA pixels with zero SDL3 dependencies.
+ * Renders at native window resolution (defaulting to 640x400) with zero SDL3 dependencies.
  *
  * SPDX-License-Identifier: MIT
  */
 
 #include "report_ui.h"
+#include "font.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 enum {
   FOCUS_REASON_BASE = 0,
-  FOCUS_SAVE_FILE = 4,
-  FOCUS_SEND = 5,
-  FOCUS_BACK = 6,
-  REPORT_FOCUS_COUNT = 7
+  FOCUS_SAVE_FILE = DP_REPORT_REASON_COUNT,
+  FOCUS_SEND = DP_REPORT_REASON_COUNT + 1,
+  FOCUS_BACK = DP_REPORT_REASON_COUNT + 2,
+  REPORT_FOCUS_COUNT = DP_REPORT_REASON_COUNT + 3
 };
 
-/* Standard 5x7 column-encoded bitmap font for printable ASCII (32..126). */
-static const uint8_t FONT5X7[95][5] = {
-  {0x00,0x00,0x00,0x00,0x00}, {0x00,0x00,0x5F,0x00,0x00}, {0x00,0x07,0x00,0x07,0x00}, {0x14,0x7F,0x14,0x7F,0x14},
-  {0x24,0x2A,0x7F,0x2A,0x12}, {0x23,0x13,0x08,0x64,0x62}, {0x36,0x49,0x55,0x22,0x50}, {0x00,0x05,0x03,0x00,0x00},
-  {0x00,0x1C,0x22,0x41,0x00}, {0x00,0x41,0x22,0x1C,0x00}, {0x08,0x2A,0x1C,0x2A,0x08}, {0x08,0x08,0x3E,0x08,0x08},
-  {0x00,0x50,0x30,0x00,0x00}, {0x08,0x08,0x08,0x08,0x08}, {0x00,0x60,0x60,0x00,0x00}, {0x20,0x10,0x08,0x04,0x02},
-  {0x3E,0x51,0x49,0x45,0x3E}, {0x00,0x42,0x7F,0x40,0x00}, {0x42,0x61,0x51,0x49,0x46}, {0x21,0x41,0x45,0x4B,0x31},
-  {0x18,0x14,0x12,0x7F,0x10}, {0x27,0x45,0x45,0x45,0x39}, {0x3C,0x4A,0x49,0x49,0x30}, {0x01,0x71,0x09,0x05,0x03},
-  {0x36,0x49,0x49,0x49,0x36}, {0x06,0x49,0x49,0x29,0x1E}, {0x00,0x36,0x36,0x00,0x00}, {0x00,0x56,0x36,0x00,0x00},
-  {0x00,0x08,0x14,0x22,0x41}, {0x14,0x14,0x14,0x14,0x14}, {0x41,0x22,0x14,0x08,0x00}, {0x02,0x01,0x51,0x09,0x06},
-  {0x32,0x49,0x79,0x41,0x3E}, {0x7E,0x11,0x11,0x11,0x7E}, {0x7F,0x49,0x49,0x49,0x36}, {0x3E,0x41,0x41,0x41,0x22},
-  {0x7F,0x41,0x41,0x22,0x1C}, {0x7F,0x49,0x49,0x49,0x41}, {0x7F,0x09,0x09,0x01,0x01}, {0x3E,0x41,0x41,0x51,0x32},
-  {0x7F,0x08,0x08,0x08,0x7F}, {0x00,0x41,0x7F,0x41,0x00}, {0x20,0x40,0x41,0x3F,0x01}, {0x7F,0x08,0x14,0x22,0x41},
-  {0x7F,0x40,0x40,0x40,0x40}, {0x7F,0x02,0x04,0x02,0x7F}, {0x7F,0x04,0x08,0x10,0x7F}, {0x3E,0x41,0x41,0x41,0x3E},
-  {0x7F,0x09,0x09,0x09,0x06}, {0x3E,0x41,0x51,0x21,0x5E}, {0x7F,0x09,0x19,0x29,0x46}, {0x46,0x49,0x49,0x49,0x31},
-  {0x01,0x01,0x7F,0x01,0x01}, {0x3F,0x40,0x40,0x40,0x3F}, {0x1F,0x20,0x40,0x20,0x1F}, {0x7F,0x20,0x18,0x20,0x7F},
-  {0x63,0x14,0x08,0x14,0x63}, {0x03,0x04,0x78,0x04,0x03}, {0x61,0x51,0x49,0x45,0x43}, {0x00,0x00,0x7F,0x41,0x41},
-  {0x02,0x04,0x08,0x10,0x20}, {0x41,0x41,0x7F,0x00,0x00}, {0x04,0x02,0x01,0x02,0x04}, {0x40,0x40,0x40,0x40,0x40},
-  {0x00,0x01,0x02,0x04,0x00}, {0x20,0x54,0x54,0x54,0x78}, {0x7F,0x48,0x44,0x44,0x38}, {0x38,0x44,0x44,0x44,0x20},
-  {0x38,0x44,0x44,0x48,0x7F}, {0x38,0x54,0x54,0x54,0x18}, {0x08,0x7E,0x09,0x01,0x02}, {0x08,0x14,0x54,0x54,0x3C},
-  {0x7F,0x08,0x04,0x04,0x78}, {0x00,0x44,0x7D,0x40,0x00}, {0x20,0x40,0x44,0x3D,0x00}, {0x00,0x7F,0x10,0x28,0x44},
-  {0x00,0x41,0x7F,0x40,0x00}, {0x7C,0x04,0x18,0x04,0x78}, {0x7C,0x08,0x04,0x04,0x78}, {0x38,0x44,0x44,0x44,0x38},
-  {0x7C,0x14,0x14,0x14,0x08}, {0x08,0x14,0x14,0x18,0x7C}, {0x7C,0x08,0x04,0x04,0x08}, {0x48,0x54,0x54,0x54,0x20},
-  {0x04,0x3F,0x44,0x40,0x20}, {0x3C,0x40,0x40,0x20,0x7C}, {0x1C,0x20,0x40,0x20,0x1C}, {0x3C,0x40,0x30,0x40,0x3C},
-  {0x44,0x28,0x10,0x28,0x44}, {0x0C,0x50,0x50,0x50,0x3C}, {0x44,0x64,0x54,0x4C,0x44}, {0x00,0x08,0x36,0x41,0x00},
-  {0x00,0x00,0x7F,0x00,0x00}, {0x00,0x41,0x36,0x08,0x00}, {0x08,0x08,0x2A,0x1C,0x08}
-};
-
-static void fill_rect(uint32_t *px, int x, int y, int w, int h, uint32_t col) {
-  int x0 = x < 0 ? 0 : x;
-  int y0 = y < 0 ? 0 : y;
-  int x1 = x + w > DP_REPORT_UI_WIDTH ? DP_REPORT_UI_WIDTH : x + w;
-  int y1 = y + h > DP_REPORT_UI_HEIGHT ? DP_REPORT_UI_HEIGHT : y + h;
-  for (int yy = y0; yy < y1; yy++) {
-    uint32_t *row = px + yy * DP_REPORT_UI_WIDTH;
-    for (int xx = x0; xx < x1; xx++) row[xx] = col;
-  }
-}
-
-static void stroke_rect(uint32_t *px, int x, int y, int w, int h, int thick, uint32_t col) {
-  fill_rect(px, x, y, w, thick, col);
-  fill_rect(px, x, y + h - thick, w, thick, col);
-  fill_rect(px, x, y, thick, h, col);
-  fill_rect(px, x + w - thick, y, thick, h, col);
-}
-
-static void draw_text_clipped(uint32_t *px, int x, int y, const char *text, int scale, uint32_t col, int max_chars) {
-  if (!text) return;
-  int drawn = 0;
-  for (const unsigned char *p = (const unsigned char *)text; *p && drawn < max_chars; p++, drawn++) {
-    unsigned char ch = *p;
-    if (ch < 32 || ch > 126) ch = '?';
-    const uint8_t *glyph = FONT5X7[ch - 32];
-    int gx = x + drawn * (6 * scale);
-    for (int cx = 0; cx < 5; cx++) {
-      uint8_t bits = glyph[cx];
-      for (int cy = 0; cy < 7; cy++) {
-        if (bits & (1u << cy)) fill_rect(px, gx + cx * scale, y + cy * scale, scale, scale, col);
-      }
-    }
-  }
-}
-
-static void draw_wrapped_two_lines(
-  uint32_t *px,
-  int x,
-  int y,
-  const char *text,
-  uint32_t col,
-  int max_cols
-) {
-  if (!text || !text[0] || max_cols <= 0) return;
-  size_t len = strlen(text);
-  size_t split = len;
-  if (len > (size_t)max_cols) {
-    split = (size_t)max_cols;
-    while (split > 0u && text[split] != ' ') split--;
-    if (split == 0u) split = (size_t)max_cols;
-  }
-  char line1[128];
-  size_t l1 = split < sizeof line1 - 1u ? split : sizeof line1 - 1u;
-  memcpy(line1, text, l1);
-  line1[l1] = '\0';
-  draw_text_clipped(px, x, y, line1, 1, col, max_cols);
-
-  if (split < len) {
-    const char *rest = text + split;
-    while (*rest == ' ') rest++;
-    if (*rest) draw_text_clipped(px, x, y + 11, rest, 1, col, max_cols);
-  }
-}
+typedef struct report_layout {
+  int w;
+  int h;
+  int card_x;
+  int card_w;
+  int top_y;
+  int theme_x;
+  int theme_w;
+  int theme_h;
+  int list_y;
+  int row_h;
+  int list_h;
+  int btn_y;
+  int btn_h;
+  int save_x;
+  int save_w;
+  int send_x;
+  int send_w;
+  int promise_y;
+  int note_y;
+  int bot_h;
+  int corner_y;
+  int corner_h;
+  int back_x;
+  int back_w;
+} report_layout;
 
 static int point_in_box(int x, int y, int bx, int by, int bw, int bh) {
   return x >= bx && x < bx + bw && y >= by && y < by + bh;
+}
+
+static uint32_t *report_fb(dp_report_ui *ui, int *out_w, int *out_h) {
+  int w = (ui->vp_w > 0) ? ui->vp_w : DP_REPORT_UI_WIDTH;
+  int h = (ui->vp_h > 0) ? ui->vp_h : DP_REPORT_UI_HEIGHT;
+  if (w == DP_REPORT_UI_WIDTH && h == DP_REPORT_UI_HEIGHT) {
+    *out_w = w;
+    *out_h = h;
+    return ui->pixels;
+  }
+  int need = w * h;
+  if (!ui->dyn_pixels || ui->dyn_cap < need) {
+    free(ui->dyn_pixels);
+    ui->dyn_pixels = (uint32_t *)calloc((size_t)need, sizeof(uint32_t));
+    if (!ui->dyn_pixels) {
+      ui->dyn_cap = 0;
+      *out_w = DP_REPORT_UI_WIDTH;
+      *out_h = DP_REPORT_UI_HEIGHT;
+      return ui->pixels;
+    }
+    ui->dyn_cap = need;
+  }
+  *out_w = w;
+  *out_h = h;
+  return ui->dyn_pixels;
+}
+
+static void compute_layout(const dp_report_ui *ui, report_layout *lay) {
+  int w = (ui && ui->vp_w > 0) ? ui->vp_w : DP_REPORT_UI_WIDTH;
+  int h = (ui && ui->vp_h > 0) ? ui->vp_h : DP_REPORT_UI_HEIGHT;
+  memset(lay, 0, sizeof *lay);
+  lay->w = w;
+  lay->h = h;
+  lay->bot_h = (h >= 520) ? 68 : 48;
+  lay->corner_h = (h >= 520) ? 38 : 30;
+  lay->corner_y = h - lay->bot_h + (lay->bot_h - lay->corner_h) / 2;
+  lay->back_x = 18;
+  lay->back_w = 64;
+
+  lay->card_w = (w >= 760) ? 600 : ((w >= 620) ? 560 : (w - 32));
+  if (lay->card_w < 300) lay->card_w = 300;
+  lay->card_x = (w - lay->card_w) / 2;
+
+  lay->top_y = (h >= 520) ? 28 : 12;
+  lay->theme_w = 136;
+  lay->theme_h = 26;
+  lay->theme_x = w - 18 - lay->theme_w;
+
+  lay->list_y = lay->top_y + ((h >= 520) ? 84 : 66);
+  lay->row_h = (h >= 520) ? 44 : 34;
+  lay->list_h = (int)DP_REPORT_REASON_COUNT * lay->row_h;
+
+  lay->btn_y = lay->list_y + lay->list_h + ((h >= 520) ? 18 : 12);
+  lay->btn_h = (h >= 520) ? 38 : 30;
+  int bw = (lay->card_w - 14) / 2;
+  if (bw > 240) bw = 240;
+  lay->save_x = lay->card_x;
+  lay->save_w = bw;
+  lay->send_x = lay->card_x + bw + 14;
+  lay->send_w = bw;
+
+  lay->promise_y = lay->btn_y + lay->btn_h + ((h >= 520) ? 16 : 10);
+  lay->note_y = lay->promise_y + ((h >= 520) ? 42 : 34);
 }
 
 void dp_report_ui_init(dp_report_ui *ui, int in_session) {
@@ -122,8 +122,26 @@ void dp_report_ui_init(dp_report_ui *ui, int in_session) {
   ui->in_session = in_session ? 1 : 0;
   ui->prev_mouse_x = -1;
   ui->prev_mouse_y = -1;
+  ui->hover_x = -1;
+  ui->hover_y = -1;
   ui->theme_pref = DP_THEME_SYSTEM;
   ui->theme_mode = DP_THEME_MODE_LIGHT;
+}
+
+void dp_report_ui_free(dp_report_ui *ui) {
+  if (!ui) return;
+  free(ui->dyn_pixels);
+  ui->dyn_pixels = NULL;
+  ui->dyn_cap = 0;
+  dp_ui_bg_cache_free(&ui->bg_cache);
+}
+
+void dp_report_ui_set_viewport(dp_report_ui *ui, int w, int h) {
+  if (!ui) return;
+  if (w < 320) w = 320;
+  if (h < 240) h = 240;
+  ui->vp_w = w;
+  ui->vp_h = h;
 }
 
 void dp_report_ui_set_theme(dp_report_ui *ui, dp_theme_pref pref, dp_theme_mode mode) {
@@ -144,48 +162,67 @@ void dp_report_ui_render(
   dp_frame *out_frame
 ) {
   if (!ui) return;
-  const dp_theme_palette *pal = dp_theme_palette_for(ui->theme_mode);
-  fill_rect(ui->pixels, 0, 0, DP_REPORT_UI_WIDTH, DP_REPORT_UI_HEIGHT, pal->page);
+  int W = 0, H = 0;
+  uint32_t *fb = report_fb(ui, &W, &H);
+  report_layout lay;
+  compute_layout(ui, &lay);
 
-  draw_text_clipped(ui->pixels, 20, 14, "REPORT A PROBLEM", 2, pal->ink, 26);
+  const dp_theme_palette *pal = dp_theme_palette_for(ui->theme_mode);
+  dp_ui_draw_page_bg(fb, W, H, pal, ui->theme_mode, (ui->vp_w > 0 && ui->vp_h > 0) ? &ui->bg_cache : NULL);
+
+  dp_font_draw(fb, W, H, lay.card_x, lay.top_y, DP_FONT_LG_BOLD, pal->ink, "Report a problem");
 
   char tlbl[32];
   snprintf(tlbl, sizeof tlbl, "Theme: %s", dp_theme_pref_label(ui->theme_pref));
-  fill_rect(ui->pixels, 462, 14, 158, 26, pal->chip);
-  stroke_rect(ui->pixels, 462, 14, 158, 26, 1, pal->line);
-  draw_text_clipped(ui->pixels, 474, 23, tlbl, 1, pal->on_chip, 22);
+  int theme_hov = point_in_box(ui->hover_x, ui->hover_y, lay.theme_x, lay.top_y, lay.theme_w, lay.theme_h);
+  dp_ui_draw_notched_box(fb, W, H, lay.theme_x, lay.top_y, lay.theme_w, lay.theme_h,
+                         theme_hov ? pal->hover : pal->paper, theme_hov ? pal->blue : pal->line, 2);
+  int tw = dp_font_measure(DP_FONT_SM, tlbl);
+  dp_font_draw_clipped(fb, W, H, lay.theme_x + (lay.theme_w - tw) / 2,
+                       lay.top_y + (lay.theme_h - dp_font_line_height(DP_FONT_SM)) / 2,
+                       lay.theme_w - 12, DP_FONT_SM, pal->ink, tlbl);
 
   uint64_t frames = session ? session->frames : 0u;
   unsigned secs = (unsigned)((frames + 30u) / 60u);
   const char *title = (session && session->game_title[0]) ? session->game_title : "Last session";
   const char *save_txt = (session && session->kept_save) ? "Start save kept" : "No save";
   char summary[320];
-  snprintf(summary, sizeof summary, "%s  -  %us (%llu frames)  -  %s",
+  snprintf(summary, sizeof summary, "%s  \xC2\xB7  %us (%llu frames)  \xC2\xB7  %s",
            title, secs, (unsigned long long)frames, save_txt);
-  draw_text_clipped(ui->pixels, 20, 44, summary, 1, pal->dim, 96);
+  dp_font_draw_clipped(fb, W, H, lay.card_x, lay.top_y + (H >= 520 ? 30 : 24),
+                       lay.card_w, DP_FONT_SM, pal->dim, summary);
 
-  draw_text_clipped(
-    ui->pixels,
-    20,
-    64,
-    "What went wrong? Your button presses and starting save can be saved or sent.",
-    1,
-    pal->ink,
-    96
+  dp_font_draw_clipped(
+    fb, W, H, lay.card_x, lay.top_y + (H >= 520 ? 52 : 42), lay.card_w, DP_FONT_SM, pal->ink,
+    "What went wrong? Your button presses and starting save can be saved or sent."
   );
 
+  dp_ui_draw_notched_box(fb, W, H, lay.card_x, lay.list_y, lay.card_w, lay.list_h,
+                         pal->paper, pal->line, 2);
+
   for (int i = 0; i < (int)DP_REPORT_REASON_COUNT; i++) {
-    int ry = 86 + i * 38;
+    int ry = lay.list_y + i * lay.row_h;
     int foc = (ui->focus == FOCUS_REASON_BASE + i);
+    int hov = point_in_box(ui->hover_x, ui->hover_y, lay.card_x, ry, lay.card_w, lay.row_h);
     int checked = ((int)ui->reason == i);
-    fill_rect(ui->pixels, 20, ry, 600, 32, pal->card);
-    stroke_rect(ui->pixels, 20, ry, 600, 32, foc ? 2 : 1, foc ? pal->focus : pal->line);
 
-    fill_rect(ui->pixels, 34, ry + 9, 14, 14, pal->chip);
-    stroke_rect(ui->pixels, 34, ry + 9, 14, 14, 1, checked ? pal->act : pal->line);
-    if (checked) fill_rect(ui->pixels, 38, ry + 13, 6, 6, pal->act);
+    if (i > 0) dp_ui_draw_line_h(fb, W, H, lay.card_x + 2, ry, lay.card_w - 4, 2, pal->line);
+    if (hov || foc) {
+      dp_ui_fill_rect(fb, W, H, lay.card_x + 2, ry + 2, lay.card_w - 4, lay.row_h - 4, pal->hover);
+    }
+    if (foc) {
+      dp_ui_draw_notched_box(fb, W, H, lay.card_x + 2, ry + 2, lay.card_w - 4, lay.row_h - 4,
+                             0u, pal->focus, 2);
+    }
 
-    draw_text_clipped(ui->pixels, 60, ry + 12, dp_report_reason_label((dp_report_reason)i), 1, pal->ink, 76);
+    int cbx = lay.card_x + 16;
+    int cby = ry + (lay.row_h - 14) / 2;
+    dp_ui_draw_notched_box(fb, W, H, cbx, cby, 14, 14, checked ? pal->blue : pal->paper,
+                           checked ? pal->blue : pal->dim, 2);
+    if (checked) dp_ui_fill_rect(fb, W, H, cbx + 4, cby + 4, 6, 6, pal->paper);
+
+    dp_font_draw_clipped(fb, W, H, cbx + 26, ry + (lay.row_h - dp_font_line_height(DP_FONT_MD)) / 2,
+                         lay.card_w - 56, DP_FONT_MD, pal->ink, dp_report_reason_label((dp_report_reason)i));
   }
 
   int can_send = (frames >= DP_REPORT_FEWEST_FRAMES);
@@ -193,45 +230,54 @@ void dp_report_ui_render(
   int foc_send = (ui->focus == FOCUS_SEND);
   int foc_back = (ui->focus == FOCUS_BACK);
 
-  fill_rect(ui->pixels, 20, 248, 174, 30, pal->chip);
-  stroke_rect(ui->pixels, 20, 248, 174, 30, foc_save ? 2 : 1, foc_save ? pal->focus : pal->line);
-  draw_text_clipped(ui->pixels, 54, 259, "Save as file", 1, pal->on_chip, 20);
+  int save_hov = point_in_box(ui->hover_x, ui->hover_y, lay.save_x, lay.btn_y, lay.save_w, lay.btn_h);
+  dp_ui_draw_notched_box(fb, W, H, lay.save_x, lay.btn_y, lay.save_w, lay.btn_h,
+                         save_hov ? pal->hover : pal->paper,
+                         foc_save ? pal->focus : (save_hov ? pal->blue : pal->line), 2);
+  int sw = dp_font_measure(DP_FONT_MD, "Save as file");
+  dp_font_draw(fb, W, H, lay.save_x + (lay.save_w - sw) / 2,
+               lay.btn_y + (lay.btn_h - dp_font_line_height(DP_FONT_MD)) / 2,
+               DP_FONT_MD, pal->ink, "Save as file");
 
-  uint32_t send_bg = can_send ? pal->act : pal->card_dim;
-  uint32_t send_fg = can_send ? pal->on_act : pal->dim;
-  fill_rect(ui->pixels, 210, 248, 174, 30, send_bg);
-  stroke_rect(ui->pixels, 210, 248, 174, 30, foc_send ? 2 : 1, foc_send ? pal->focus : pal->line);
-  draw_text_clipped(ui->pixels, 252, 259, "Send report", 1, send_fg, 20);
+  int send_hov = point_in_box(ui->hover_x, ui->hover_y, lay.send_x, lay.btn_y, lay.send_w, lay.btn_h);
+  uint32_t send_bg = can_send ? (send_hov ? pal->act : pal->sky) : pal->hover;
+  uint32_t send_fg = can_send ? (send_hov ? pal->on_act : 0xFF38170Au) : pal->dim;
+  uint32_t send_bd = foc_send ? pal->focus : (can_send ? (send_hov ? pal->act : pal->sky) : pal->line);
+  dp_ui_draw_notched_box(fb, W, H, lay.send_x, lay.btn_y, lay.send_w, lay.btn_h, send_bg, send_bd, 2);
+  int rw = dp_font_measure(DP_FONT_MD_BOLD, "Send report");
+  dp_font_draw(fb, W, H, lay.send_x + (lay.send_w - rw) / 2,
+               lay.btn_y + (lay.btn_h - dp_font_line_height(DP_FONT_MD_BOLD)) / 2,
+               DP_FONT_MD_BOLD, send_fg, "Send report");
 
-  const char *back_lbl = ui->in_session ? "Back to game" : "Back";
-  int back_tx = ui->in_session ? 430 : 466;
-  fill_rect(ui->pixels, 400, 248, 174, 30, pal->chip);
-  stroke_rect(ui->pixels, 400, 248, 174, 30, foc_back ? 2 : 1, foc_back ? pal->focus : pal->line);
-  draw_text_clipped(ui->pixels, back_tx, 259, back_lbl, 1, pal->on_chip, 20);
+  dp_font_draw_wrapped(fb, W, H, lay.card_x, lay.promise_y, lay.card_w, 2, 4,
+                       DP_FONT_SM, pal->dim, DP_REPORT_PROMISE);
 
-  draw_wrapped_two_lines(ui->pixels, 20, 290, DP_REPORT_PROMISE, pal->dim, 96);
-
-  if (ui->note[0]) {
-    draw_wrapped_two_lines(ui->pixels, 20, 328, ui->note, ui->note_is_error ? pal->err : pal->ok, 96);
-  } else if (!can_send) {
-    draw_text_clipped(ui->pixels, 20, 328, DP_REPORT_TOO_SHORT_MSG, 1, pal->dim, 96);
+  if (lay.note_y + 18 <= lay.corner_y) {
+    if (ui->note[0]) {
+      dp_font_draw_wrapped(fb, W, H, lay.card_x, lay.note_y, lay.card_w, 2, 4,
+                           DP_FONT_SM, ui->note_is_error ? pal->err : pal->ok, ui->note);
+    } else if (!can_send) {
+      dp_font_draw_clipped(fb, W, H, lay.card_x, lay.note_y, lay.card_w,
+                           DP_FONT_SM, pal->dim, DP_REPORT_TOO_SHORT_MSG);
+    }
   }
 
-  draw_text_clipped(
-    ui->pixels,
-    20,
-    378,
-    "Up/Down/Left/Right: Move  Enter/A: Select  M: Theme  B/Esc: Back",
-    1,
-    pal->dim,
-    98
-  );
+  /* Bottom-left ViewBar corner: [Esc <-] */
+  int back_hov = point_in_box(ui->hover_x, ui->hover_y, lay.back_x, lay.corner_y, lay.back_w, lay.corner_h);
+  dp_ui_draw_notched_box(fb, W, H, lay.back_x + 2, lay.corner_y + 2,
+                         lay.back_w - 4, lay.corner_h - 4,
+                         back_hov ? pal->hover : pal->paper,
+                         foc_back ? pal->focus : pal->line, 2);
+  int kw = dp_ui_draw_keycap(fb, W, H, lay.back_x + 6, lay.corner_y + (lay.corner_h - 22) / 2,
+                             "Esc", pal, 0);
+  dp_ui_draw_pixel_icon(fb, W, H, lay.back_x + 6 + kw + 6, lay.corner_y + (lay.corner_h - 9) / 2,
+                        1, DP_ICON_BACK, pal->ink);
 
   if (out_frame) {
-    out_frame->pixels = ui->pixels;
-    out_frame->width = DP_REPORT_UI_WIDTH;
-    out_frame->height = DP_REPORT_UI_HEIGHT;
-    out_frame->stride_pixels = DP_REPORT_UI_WIDTH;
+    out_frame->pixels = fb;
+    out_frame->width = W;
+    out_frame->height = H;
+    out_frame->stride_pixels = W;
   }
 }
 
@@ -243,6 +289,13 @@ int dp_report_ui_step_input(
   int mouse_clicked
 ) {
   if (!ui) return DP_REPORT_ACT_NONE;
+  if (mouse_x >= 0 && mouse_y >= 0) {
+    ui->hover_x = mouse_x;
+    ui->hover_y = mouse_y;
+  }
+  report_layout lay;
+  compute_layout(ui, &lay);
+
   int mouse_moved = (mouse_x != ui->prev_mouse_x || mouse_y != ui->prev_mouse_y);
   ui->prev_mouse_x = mouse_x;
   ui->prev_mouse_y = mouse_y;
@@ -251,12 +304,12 @@ int dp_report_ui_step_input(
   if (ui_keys & DP_UI_THEME) return DP_REPORT_ACT_THEME;
 
   if (mouse_moved || mouse_clicked) {
-    if (point_in_box(mouse_x, mouse_y, 462, 14, 158, 26)) {
+    if (point_in_box(mouse_x, mouse_y, lay.theme_x, lay.top_y, lay.theme_w, lay.theme_h)) {
       if (mouse_clicked) return DP_REPORT_ACT_THEME;
     }
     for (int i = 0; i < (int)DP_REPORT_REASON_COUNT; i++) {
-      int ry = 86 + i * 38;
-      if (point_in_box(mouse_x, mouse_y, 20, ry, 600, 32)) {
+      int ry = lay.list_y + i * lay.row_h;
+      if (point_in_box(mouse_x, mouse_y, lay.card_x, ry, lay.card_w, lay.row_h)) {
         ui->focus = FOCUS_REASON_BASE + i;
         if (mouse_clicked) {
           ui->reason = (dp_report_reason)i;
@@ -265,20 +318,20 @@ int dp_report_ui_step_input(
         return DP_REPORT_ACT_NONE;
       }
     }
-    if (point_in_box(mouse_x, mouse_y, 20, 248, 174, 30)) {
+    if (point_in_box(mouse_x, mouse_y, lay.save_x, lay.btn_y, lay.save_w, lay.btn_h)) {
       ui->focus = FOCUS_SAVE_FILE;
       if (mouse_clicked) return DP_REPORT_ACT_SAVE_FILE;
-    } else if (point_in_box(mouse_x, mouse_y, 210, 248, 174, 30)) {
+    } else if (point_in_box(mouse_x, mouse_y, lay.send_x, lay.btn_y, lay.send_w, lay.btn_h)) {
       ui->focus = FOCUS_SEND;
       if (mouse_clicked) return DP_REPORT_ACT_SEND;
-    } else if (point_in_box(mouse_x, mouse_y, 400, 248, 174, 30)) {
+    } else if (point_in_box(mouse_x, mouse_y, lay.back_x, lay.corner_y, lay.back_w, lay.corner_h)) {
       ui->focus = FOCUS_BACK;
       if (mouse_clicked) return DP_REPORT_ACT_BACK;
     }
   }
 
   if (ui_keys & DP_UI_UP) {
-    if (ui->focus >= FOCUS_SAVE_FILE) ui->focus = 3;
+    if (ui->focus >= FOCUS_SAVE_FILE) ui->focus = (int)DP_REPORT_REASON_COUNT - 1;
     else ui->focus = (ui->focus + REPORT_FOCUS_COUNT - 1) % REPORT_FOCUS_COUNT;
     return DP_REPORT_ACT_NONE;
   }

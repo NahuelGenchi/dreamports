@@ -136,6 +136,7 @@ typedef struct launcher_opts {
   int touch_opacity_set;
   int headless_win_w;
   int headless_win_h;
+  int ui_native;
   long long max_frames;
   kv_arg optionals[MAX_OPTIONALS];
   int optional_count;
@@ -235,7 +236,7 @@ static void usage(const char *prog) {
     "          [--hold-key <id>] [--hold-pad <id>] [--scale <n>] [--integer-scale]\n"
     "          [--theme system|light|dark] [--system-theme light|dark]\n"
     "          [--gpu auto|sdl3|gles2|software] [--touch-controls auto|on|off]\n"
-    "          [--touch-opacity <20..100>] [--window-size <WxH>]\n"
+    "          [--touch-opacity <20..100>] [--window-size <WxH>] [--ui-size <WxH>]\n"
     "          [--volume <0..2>] [--mute] [--headless] [--frames <n>]\n"
     "          [--buttons <path>] [--dump <path>] [--dump-sound <path>]\n",
     prog ? prog : "dreamports-launcher"
@@ -336,6 +337,7 @@ static int run_setup_screen(
   const char *ui_keys_script,
   size_t *io_script_pos,
   FILE *dump_setup_file,
+  int native_ui,
   int *out_extras_dirty,
   int *out_window_closed
 ) {
@@ -421,6 +423,13 @@ static int run_setup_screen(
       }
     }
 
+    if (native_ui) {
+      int ww = DP_SETUP_WIDTH, wh = DP_SETUP_HEIGHT;
+      dp_host_window_size(host, &ww, &wh);
+      dp_setup_ui_set_viewport(ui, ww, wh);
+    }
+    if (ev.mouse_wheel_y != 0) (void)dp_setup_ui_scroll_wheel(ui, ev.mouse_wheel_y);
+
     int pick_slot = -1;
     int act = dp_setup_ui_step_input(ui, copies, keys, ev.mouse_x, ev.mouse_y, ev.mouse_clicked, &pick_slot);
     if (act == DP_SETUP_ACT_THEME && theme) {
@@ -464,6 +473,7 @@ static int run_setup_screen(
   }
 
   if (out_extras_dirty) *out_extras_dirty = ui->extras_dirty;
+  dp_setup_ui_free(ui);
   free(ui);
   return result;
 }
@@ -500,6 +510,24 @@ static int parse_capture_list(const char *spec, capture_step *steps, int max_ste
   return count;
 }
 
+static int opts_has_ui_dump(const launcher_opts *opts) {
+  if (!opts) return 0;
+  return (opts->dump_catalog_path || opts->dump_setup_path || opts->dump_controls_path ||
+          opts->dump_achievements_path || opts->dump_settings_path || opts->dump_report_path ||
+          opts->dump_viewer_path || opts->dump_downloads_path) ? 1 : 0;
+}
+
+/*
+ * Whether the launcher's own screens draw at the window's full size. A window does; a headless run or
+ * a dump keeps the 640x400 fallback the older tests read, unless --ui-size asks for the full-size
+ * drawing of a window of that size with no window opened.
+ */
+static int opts_native_ui(const launcher_opts *opts, int has_dump) {
+  if (!opts) return 0;
+  if (opts->ui_native) return 1;
+  return (!opts->headless && !has_dump) ? 1 : 0;
+}
+
 static void menu_host_config(
   const launcher_opts *opts,
   const launcher_theme_state *theme,
@@ -516,6 +544,7 @@ static void menu_host_config(
   out->headless = opts->headless;
   out->headless_win_w = opts->headless_win_w;
   out->headless_win_h = opts->headless_win_h;
+  out->native_ui = opts_native_ui(opts, opts_has_ui_dump(opts));
   out->clear_rgba = theme ? dp_theme_palette_for(theme->mode)->page : dp_theme_palette_for(DP_THEME_MODE_LIGHT)->page;
 }
 
@@ -598,6 +627,13 @@ static int run_controls_screen(
       }
     }
 
+    if (mcfg.native_ui) {
+      int ww = DP_CONTROLS_WIDTH, wh = DP_CONTROLS_HEIGHT;
+      dp_host_window_size(host, &ww, &wh);
+      dp_controls_ui_set_viewport(ui, ww, wh);
+    }
+    if (ev.mouse_wheel_y != 0) (void)dp_controls_ui_scroll_wheel(ui, &cc, ev.mouse_wheel_y);
+
     int act = dp_controls_ui_step_input(
       ui, store, &cc, controls_path, keys,
       ev.captured_key, ev.captured_pad,
@@ -626,6 +662,7 @@ static int run_controls_screen(
     if (!opts->ui_keys_script) dp_host_pace_ui_frame(host, &last_frame_ns, NULL);
   }
 
+  dp_controls_ui_free(ui);
   free(ui);
   return result;
 }
@@ -652,6 +689,7 @@ static void fill_game_host_config(
   out->touch_controls_active = setup_mode ? 0 : 1;
   out->headless_win_w = opts->headless_win_w;
   out->headless_win_h = opts->headless_win_h;
+  out->native_ui = setup_mode ? opts_native_ui(opts, opts_has_ui_dump(opts)) : 0;
   out->has_touch = info->has_touch;
   if (info->console_id && strcmp(info->console_id, "nds") == 0) {
     out->touch_x = 0;
@@ -718,6 +756,13 @@ static int run_achievements_screen(
       }
     }
 
+    if (mcfg.native_ui) {
+      int ww = DP_ACHIEVEMENTS_UI_WIDTH, wh = DP_ACHIEVEMENTS_UI_HEIGHT;
+      dp_host_window_size(host, &ww, &wh);
+      dp_achievements_ui_set_viewport(ui, ww, wh);
+    }
+    if (ev.mouse_wheel_y != 0) (void)dp_achievements_ui_scroll_wheel(ui, game, ev.mouse_wheel_y);
+
     int act = dp_achievements_ui_step_input(ui, game, keys, ev.mouse_x, ev.mouse_y, ev.mouse_clicked);
     if (act == DP_ACHIEVEMENTS_ACT_THEME && theme) {
       theme_state_cycle(theme, host, NULL, 0u);
@@ -739,6 +784,7 @@ static int run_achievements_screen(
     if (!opts->ui_keys_script) dp_host_pace_ui_frame(host, &last_frame_ns, NULL);
   }
 
+  dp_achievements_ui_free(ui);
   free(ui);
   return result;
 }
@@ -860,6 +906,7 @@ static int run_viewer_screen(
         dp_viewer_free(doc);
         verr[0] = '\0';
         (void)dp_viewer_load(doc, info, pick_viewer_slot(copies), assets_fn, verr, sizeof verr);
+        dp_viewer_ui_free(ui);
         dp_viewer_ui_init(ui, doc);
         if (theme) dp_viewer_ui_set_theme(ui, theme->pref, theme->mode);
         if (dnote[0]) dp_viewer_ui_set_note(ui, dnote, !dp_copies_ready(copies));
@@ -881,6 +928,7 @@ static int run_viewer_screen(
           dp_viewer_free(doc);
           verr[0] = '\0';
           (void)dp_viewer_load(doc, info, pick_viewer_slot(copies), assets_fn, verr, sizeof verr);
+          dp_viewer_ui_free(ui);
           dp_viewer_ui_init(ui, doc);
           if (theme) dp_viewer_ui_set_theme(ui, theme->pref, theme->mode);
           if (dnote[0]) dp_viewer_ui_set_note(ui, dnote, !dp_copies_ready(copies));
@@ -909,6 +957,7 @@ static int run_viewer_screen(
             dp_viewer_free(doc);
             verr[0] = '\0';
             (void)dp_viewer_load(doc, info, pick_viewer_slot(copies), assets_fn, verr, sizeof verr);
+            dp_viewer_ui_free(ui);
             dp_viewer_ui_init(ui, doc);
             if (theme) dp_viewer_ui_set_theme(ui, theme->pref, theme->mode);
             if (dnote[0]) dp_viewer_ui_set_note(ui, dnote, !dp_copies_ready(copies));
@@ -928,6 +977,12 @@ static int run_viewer_screen(
         result = 0;
         break;
       }
+    }
+
+    if (mcfg.native_ui) {
+      int ww = DP_VIEWER_UI_WIDTH, wh = DP_VIEWER_UI_HEIGHT;
+      dp_host_window_size(host, &ww, &wh);
+      dp_viewer_ui_set_viewport(ui, ww, wh);
     }
 
     int act = dp_viewer_ui_step_input(ui, doc, keys, ev.mouse_x, ev.mouse_y, ev.mouse_clicked, ev.mouse_wheel_y);
@@ -989,6 +1044,7 @@ static int run_viewer_screen(
 
   dp_host_clear_audio(host);
   dp_viewer_free(doc);
+  dp_viewer_ui_free(ui);
   free(mix_r);
   free(mix_l);
   free(ui);
@@ -1058,6 +1114,12 @@ static int run_report_screen(
       }
     }
 
+    if (mcfg.native_ui) {
+      int ww = DP_REPORT_UI_WIDTH, wh = DP_REPORT_UI_HEIGHT;
+      dp_host_window_size(host, &ww, &wh);
+      dp_report_ui_set_viewport(ui, ww, wh);
+    }
+
     int act = dp_report_ui_step_input(ui, keys, ev.mouse_x, ev.mouse_y, ev.mouse_clicked);
     if (act == DP_REPORT_ACT_THEME && theme) {
       char tnote[128];
@@ -1098,6 +1160,7 @@ static int run_report_screen(
     if (!opts->ui_keys_script) dp_host_pace_ui_frame(host, &last_frame_ns, NULL);
   }
 
+  dp_report_ui_free(ui);
   free(ui);
   return result;
 }
@@ -1486,6 +1549,13 @@ static int run_settings_screen(
       }
     }
 
+    if (mcfg.native_ui) {
+      int ww = DP_SETTINGS_UI_WIDTH, wh = DP_SETTINGS_UI_HEIGHT;
+      dp_host_window_size(host, &ww, &wh);
+      dp_settings_ui_set_viewport(ui, ww, wh);
+    }
+    if (ev.mouse_wheel_y != 0) (void)dp_settings_ui_scroll_wheel(ui, ev.mouse_wheel_y);
+
     int act = dp_settings_ui_step_input(ui, keys, ev.mouse_x, ev.mouse_y, ev.mouse_clicked);
     if (act == DP_SETTINGS_ACT_THEME && theme) {
       char tnote[128];
@@ -1776,6 +1846,7 @@ static int run_settings_screen(
   }
 
   dp_sync_flow_cancel(flow);
+  dp_settings_ui_free(ui);
   free(flow);
   free(ui);
   return result;
@@ -2124,7 +2195,7 @@ static int run_game_module(
     for (;;) {
       setup_res = run_setup_screen(
         host, copies, theme, opts->drop_paths, opts->drop_count, opts->ui_keys_script,
-        &script_pos, setup_dump, &extras_dirty, &setup_closed
+        &script_pos, setup_dump, hcfg.native_ui, &extras_dirty, &setup_closed
       );
       if (use_profile && extras_dirty) {
         dp_profile_capture_extras(profile, copies);
@@ -2575,7 +2646,7 @@ static void catalog_host_config(const launcher_opts *opts, const launcher_theme_
   out->headless = opts->headless;
   out->headless_win_w = opts->headless_win_w;
   out->headless_win_h = opts->headless_win_h;
-  out->native_ui = (!opts->headless && !opts->dump_catalog_path) ? 1 : 0;
+  out->native_ui = opts_native_ui(opts, opts->dump_catalog_path != NULL);
   out->clear_rgba = theme ? dp_theme_palette_for(theme->mode)->page : dp_theme_palette_for(DP_THEME_MODE_LIGHT)->page;
 }
 
@@ -2627,7 +2698,7 @@ static int run_catalog_game_setup(
   for (;;) {
     setup_res = run_setup_screen(
       host, copies, theme, opts->drop_paths, opts->drop_count, opts->ui_keys_script,
-      io_script_pos, setup_dump_file, &extras_dirty, out_window_closed
+      io_script_pos, setup_dump_file, scfg.native_ui, &extras_dirty, out_window_closed
     );
     if (use_profile && extras_dirty) {
       dp_profile_capture_extras(profile, copies);
@@ -2859,6 +2930,13 @@ static int run_downloads_screen(
       }
     }
 
+    if (mcfg.native_ui) {
+      int ww = DP_DOWNLOADS_UI_WIDTH, wh = DP_DOWNLOADS_UI_HEIGHT;
+      dp_host_window_size(host, &ww, &wh);
+      dp_downloads_ui_set_viewport(ui, ww, wh);
+    }
+    if (ev.mouse_wheel_y != 0) (void)dp_downloads_ui_scroll_wheel(ui, list, ev.mouse_wheel_y);
+
     int idx = -1;
     dp_downloads_action act = dp_downloads_ui_step_input(
       ui, list, keys, ev.mouse_x, ev.mouse_y, ev.mouse_clicked, &idx
@@ -2906,6 +2984,7 @@ static int run_downloads_screen(
   }
 
   free(list);
+  dp_downloads_ui_free(ui);
   free(ui);
   return result;
 }
@@ -3189,7 +3268,6 @@ static int run_catalog_mode(
     }
 
     if (act == DP_CATALOG_ACT_CONTROLS && game_idx >= 0 && (uint32_t)game_idx < cat.count) {
-      dp_host_set_native_ui(host, 0);
       int closed = 0;
       int cres = run_catalog_game_controls(
         host, &cat.games[game_idx], profile, use_profile, controls, theme, opts,
@@ -3209,7 +3287,6 @@ static int run_catalog_mode(
     }
 
     if (act == DP_CATALOG_ACT_GET_GAMES) {
-      dp_host_set_native_ui(host, 0);
       char mod_target_dir[4096];
       resolve_primary_modules_dir(opts, profile, use_profile, mod_target_dir, sizeof mod_target_dir);
       const char *rurl = opts->releases_url_set
@@ -3242,7 +3319,6 @@ static int run_catalog_mode(
     }
 
     if (act == DP_CATALOG_ACT_SETTINGS) {
-      dp_host_set_native_ui(host, 0);
       int closed = 0;
       int sres = run_settings_screen(
         host, opts, profile, auth, use_profile, controls, achievements, ach_store_path, &cat,
@@ -3267,7 +3343,6 @@ static int run_catalog_mode(
       if (!last_session || last_session->frames == 0u) {
         dp_catalog_ui_set_note(ui, "Play a game first, then report a problem.", 1);
       } else {
-        dp_host_set_native_ui(host, 0);
         int closed = 0;
         int rres = run_report_screen(
           host, last_session, profile, use_profile, theme, opts, 0, &script_pos, report_dump, &closed
@@ -3287,7 +3362,6 @@ static int run_catalog_mode(
     }
 
     if (act == DP_CATALOG_ACT_ACHIEVEMENTS && game_idx >= 0 && (uint32_t)game_idx < cat.count) {
-      dp_host_set_native_ui(host, 0);
       int closed = 0;
       int ares = run_achievements_screen(
         host, &cat.games[game_idx], achievements, theme, opts, &script_pos, ach_dump, &closed
@@ -3306,7 +3380,6 @@ static int run_catalog_mode(
     }
 
     if (act == DP_CATALOG_ACT_VIEWER && game_idx >= 0 && (uint32_t)game_idx < cat.count) {
-      dp_host_set_native_ui(host, 0);
       int closed = 0;
       int vres = run_catalog_game_viewer(
         host, &cat.games[game_idx], profile, use_profile, store_path, theme, opts,
@@ -3327,7 +3400,6 @@ static int run_catalog_mode(
 
     if ((act == DP_CATALOG_ACT_COPIES || act == DP_CATALOG_ACT_SETUP_TO_PLAY) &&
         game_idx >= 0 && (uint32_t)game_idx < cat.count) {
-      dp_host_set_native_ui(host, 0);
       int closed = 0;
       int sres = run_catalog_game_setup(
         host, &cat.games[game_idx], profile, use_profile, store_path, controls, theme, opts,
@@ -3699,6 +3771,14 @@ static int dp_launcher_main(int argc, char **argv) {
         rc = 2;
         goto done;
       }
+    } else if (strcmp(argv[i], "--ui-size") == 0 && i + 1 < argc) {
+      if (!parse_window_size_arg(argv[++i], &opts->headless_win_w, &opts->headless_win_h)) {
+        fprintf(stderr, "invalid --ui-size (expected WxH between 1 and 8192)\n");
+        rc = 2;
+        goto done;
+      }
+      opts->headless = 1;
+      opts->ui_native = 1;
     } else if (strcmp(argv[i], "--headless") == 0) {
       opts->headless = 1;
     } else if (strcmp(argv[i], "--frames") == 0 && i + 1 < argc) {

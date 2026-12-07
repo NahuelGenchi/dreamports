@@ -1,0 +1,309 @@
+// The launcher's look, kept as pictures. Draws each of the launcher's own screens as a window of
+// 1280 by 760 would show it, with no window opened, on a catalog of made-up games, and holds each
+// to its reference picture in launcher/look/. No browser and no website is part of this.
+//
+//   node launcher/look.mjs            draw every screen and compare it with its reference
+//   node launcher/look.mjs --write    draw every screen and keep it as the new reference
+//
+// A screen that differs is written beside a picture of where, in .dreamports/tmp/launcher-look/.
+// SPDX-License-Identifier: MIT
+
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { inflateSync } from 'node:zlib';
+import { buildLauncher, sharedLibExt } from '../tools/lib/c.mjs';
+import { LOCAL } from '../tools/lib/paths.mjs';
+import { png } from '../tools/lib/png.mjs';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+
+/** Where the reference pictures are kept. */
+export const LOOK_DIR = join(HERE, 'look');
+/** The window every reference picture is drawn for: the launcher's own first size. */
+export const LOOK_WIDTH = 1280;
+export const LOOK_HEIGHT = 760;
+/**
+ * How far a pixel's red, green or blue may be from its reference before it counts as different, and how
+ * many such pixels a picture may have. A processor that joins a multiply and an add rounds a blend's last
+ * bit another way, which is no change to the look; a moved edge or a new colour is thousands of pixels.
+ */
+export const LOOK_CHANNEL_SLACK = 3;
+export const LOOK_PIXEL_SLACK = 64;
+
+/**
+ * A PNG's size and pixels as RGBA bytes: 8 bits a channel, RGB or RGBA, not interlaced, which is every
+ * reference picture kept here.
+ * @param {Uint8Array} bytes
+ * @returns {{ width: number, height: number, rgba: Uint8Array }}
+ */
+export function readPng(bytes) {
+  const file = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.length);
+  if (file.length < 8 || file.readUInt32BE(0) !== 0x89504E47 || file.readUInt32BE(4) !== 0x0D0A1A0A) throw new Error('not a PNG');
+  let header = null;
+  const data = [];
+  for (let at = 8; at + 12 <= file.length;) {
+    const size = file.readUInt32BE(at);
+    const type = file.toString('latin1', at + 4, at + 8);
+    if (at + 12 + size > file.length) throw new Error('PNG cut short');
+    const body = file.subarray(at + 8, at + 8 + size);
+    if (type === 'IHDR') header = body;
+    else if (type === 'IDAT') data.push(body);
+    else if (type === 'IEND') break;
+    at += 12 + size;
+  }
+  if (!header || header.length < 13) throw new Error('PNG with no header');
+  const width = header.readUInt32BE(0);
+  const height = header.readUInt32BE(4);
+  const channels = header[9] === 6 ? 4 : header[9] === 2 ? 3 : 0;
+  if (header[8] !== 8 || !channels || header[12] !== 0) throw new Error('only 8-bit RGB or RGBA PNGs, not interlaced, are read');
+  const line = width * channels;
+  const rows = inflateSync(Buffer.concat(data));
+  if (rows.length < (line + 1) * height) throw new Error('PNG cut short');
+  const flat = new Uint8Array(line * height);
+  for (let y = 0; y < height; y++) {
+    const filter = rows[y * (line + 1)];
+    const from = y * (line + 1) + 1;
+    const to = y * line;
+    for (let x = 0; x < line; x++) {
+      const left = x >= channels ? flat[to + x - channels] : 0;
+      const up = y ? flat[to + x - line] : 0;
+      const corner = y && x >= channels ? flat[to + x - line - channels] : 0;
+      let guess = 0;
+      if (filter === 1) guess = left;
+      else if (filter === 2) guess = up;
+      else if (filter === 3) guess = (left + up) >> 1;
+      else if (filter === 4) {
+        const p = left + up - corner;
+        const a = Math.abs(p - left), b = Math.abs(p - up), c = Math.abs(p - corner);
+        guess = a <= b && a <= c ? left : b <= c ? up : corner;
+      } else if (filter !== 0) throw new Error(`PNG row filter ${filter} is not known`);
+      flat[to + x] = (rows[from + x] + guess) & 255;
+    }
+  }
+  if (channels === 4) return { width, height, rgba: flat };
+  const rgba = new Uint8Array(width * height * 4);
+  for (let i = 0; i < width * height; i++) {
+    rgba[i * 4] = flat[i * 3];
+    rgba[i * 4 + 1] = flat[i * 3 + 1];
+    rgba[i * 4 + 2] = flat[i * 3 + 2];
+    rgba[i * 4 + 3] = 255;
+  }
+  return { width, height, rgba };
+}
+
+/** The made-up games every picture shows: nothing of a real game is drawn. */
+const GAMES = [
+  { id: 'look-comet', title: 'Comet Courier Dreamport', console: 'gba', consoleName: 'Game Boy Advance', year: 2002 },
+  { id: 'look-harbour', title: 'Harbour Lights Dreamport', console: 'gba', consoleName: 'Game Boy Advance', year: 2004 },
+  { id: 'look-orchard', title: 'Orchard Knight Dreamport', console: 'nes', consoleName: 'Nintendo Entertainment System', year: 1989 },
+];
+
+/**
+ * The screens kept as pictures: the launcher's words, the keys pressed one a frame ('.' presses nothing),
+ * and which dump the picture is the last frame of.
+ */
+export const SCREENS = [
+  { name: 'systems-light', theme: 'light', dump: 'catalog', keys: '........' },
+  { name: 'systems-dark', theme: 'dark', dump: 'catalog', keys: '........' },
+  { name: 'games-light', theme: 'light', dump: 'catalog', keys: 'A.......' },
+  { name: 'inspect-light', theme: 'light', dump: 'catalog', keys: 'AA......' },
+  { name: 'settings-light', theme: 'light', dump: 'settings', keys: '........', words: ['--settings'] },
+  { name: 'settings-dark', theme: 'dark', dump: 'settings', keys: '........', words: ['--settings'] },
+  { name: 'controls-light', theme: 'light', dump: 'controls', keys: '........', words: ['--controls'] },
+];
+
+const moduleSource = game => `
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include "module.h"
+static const char *BTNS[] = { "A", "B" };
+static const dp_copy_version VER[] = { { "v1", "0000000000000000000000000000000000000000", "Made-up", "M1", 4 } };
+static const dp_copy_slot COPIES[] = { { "main", "Made-up copy", DP_COPY_CARTRIDGE, 1, ".mu", 1024, VER, 1 } };
+static const dp_module_info INFO = {
+  "${game.id}", "${game.title}", "${game.console}", "${game.consoleName}", "direct",
+  64, 48, 1, 60, 44100.0, 0, 0, BTNS, 2, COPIES, 1, NULL, 0, NULL, 0
+};
+static uint32_t fb[64 * 48];
+static const dp_module_info *m_info(void) { return &INFO; }
+static int m_save_path(const char *p) { (void)p; return 1; }
+static void m_save_notify(dp_save_notify_fn fn, void *u) { (void)fn; (void)u; }
+static void m_unlock_notify(dp_unlock_notify_fn fn, void *u) { (void)fn; (void)u; }
+static uint32_t m_sw(void) { return 1u; }
+static uint32_t m_sf(void) { return 0u; }
+static void m_sp(const char *w) { (void)w; }
+static int m_attach(const char *id, const char *p) { (void)id; (void)p; return 1; }
+static int m_attached(const char *id) { (void)id; return 0; }
+static int m_eavail(const char *id) { (void)id; return 0; }
+static int m_eget(const char *id) { (void)id; return 0; }
+static int m_eset(const char *id, int on) { (void)id; (void)on; return 0; }
+static void m_srate(int r, int raw) { (void)r; (void)raw; }
+static int m_start(void) { return 1; }
+static int m_step(const dp_input *in) { (void)in; return 1; }
+static int m_draw(dp_frame *out) { out->pixels = fb; out->width = 64; out->height = 48; out->stride_pixels = 64; return 1; }
+static int m_sound(float *l, float *r, int n) { for (int i = 0; i < n; i++) l[i] = r[i] = 0.0f; return 1; }
+static int m_stop(void) { return 0; }
+static const char *m_err(void) { return NULL; }
+static void m_clr(void) {}
+static void m_shut(void) {}
+static const dp_module_api API = {
+  DP_MODULE_ABI_VERSION, sizeof(dp_module_api),
+  m_info, m_save_path, m_save_notify, m_unlock_notify, m_sw, m_sf, m_sp, m_attach, m_attached,
+  m_eavail, m_eget, m_eset, m_srate, m_start, m_step, m_draw, m_sound, m_stop, m_err, m_clr, m_shut
+};
+DP_MODULE_API int dp_module_describe(uint32_t hv, uint32_t *mv, const dp_module_api **oa) {
+  if (mv) *mv = DP_MODULE_ABI_VERSION;
+  if (hv != DP_MODULE_ABI_VERSION) { if (oa) *oa = NULL; return 0; }
+  if (oa) *oa = &API;
+  return 1;
+}
+`;
+
+function run(command, words, options = {}) {
+  const done = spawnSync(command, words, { encoding: 'utf8', maxBuffer: 1 << 26, ...options });
+  if (done.status !== 0) throw new Error(`${command} ${words.join(' ')} ended with ${done.status ?? done.signal}:\n${done.stderr || done.stdout}`);
+  return done;
+}
+
+/** The made-up games as modules, with their entries, in `work`. */
+function madeUpCatalog(work) {
+  const modules = join(work, 'modules');
+  const entries = join(work, 'entries');
+  mkdirSync(modules, { recursive: true });
+  const cc = process.env.CC || (process.platform === 'win32' ? 'gcc' : 'cc');
+  const shared = process.platform === 'win32' ? ['-shared'] : process.platform === 'darwin' ? ['-dynamiclib', '-fPIC', '-fvisibility=hidden'] : ['-shared', '-fPIC', '-fvisibility=hidden'];
+  for (const game of GAMES) {
+    const source = join(work, `${game.id}.c`);
+    writeFileSync(source, moduleSource(game));
+    run(cc, ['-std=c11', '-O2', ...shared, '-I', HERE, '-DDP_MODULE_BUILDING', source, '-o', join(modules, `${game.id}${sharedLibExt()}`)]);
+    mkdirSync(join(entries, game.id), { recursive: true });
+    writeFileSync(join(entries, game.id, 'entry.md'), ['---', `title: ${game.title}`, `platform: ${game.consoleName}`, `year: ${game.year}`, 'developer: Nobody', 'summary: A made-up game for the pictures of the launcher.', 'needs: A made-up copy', '---', ''].join('\n'));
+  }
+  return { modules, entries };
+}
+
+/** The last frame of a dump the launcher wrote: each frame is its width, its height, then its pixels. */
+function lastFrame(file) {
+  const bytes = readFileSync(file);
+  let at = 0;
+  let last = null;
+  while (at + 8 <= bytes.length) {
+    const width = bytes.readUInt32LE(at);
+    const height = bytes.readUInt32LE(at + 4);
+    const size = width * height * 4;
+    if (!width || !height || at + 8 + size > bytes.length) throw new Error(`${file} is not whole frames`);
+    last = { width, height, rgba: new Uint8Array(bytes.buffer, bytes.byteOffset + at + 8, size) };
+    at += 8 + size;
+  }
+  if (!last) throw new Error(`${file} holds no frame`);
+  const rgba = Uint8Array.from(last.rgba);
+  for (let i = 3; i < rgba.length; i += 4) rgba[i] = 255;
+  return { width: last.width, height: last.height, rgba };
+}
+
+/**
+ * One screen as the launcher draws it for a window of `width` by `height`.
+ * @returns {{ width: number, height: number, rgba: Uint8Array }}
+ */
+export function drawScreen(launcher, catalog, screen, work, { width = LOOK_WIDTH, height = LOOK_HEIGHT } = {}) {
+  const profile = join(work, `profile-${screen.name}`);
+  const dump = join(work, `${screen.name}.bin`);
+  rmSync(profile, { recursive: true, force: true });
+  rmSync(dump, { force: true });
+  run(launcher, [
+    '--allow-unsigned', '--ui-size', `${width}x${height}`, '--theme', screen.theme,
+    '--modules-dir', catalog.modules, '--entries-dir', catalog.entries, '--media-dir', join(work, 'no-media'),
+    '--profile', profile, ...(screen.words ?? []), `--dump-${screen.dump}`, dump, '--ui-keys', screen.keys,
+  ], {
+    timeout: 60_000,
+    // no window, no sound, and no controller that happens to be plugged in, whose keys the corners would show
+    env: { ...process.env, SDL_VIDEODRIVER: 'dummy', SDL_AUDIODRIVER: 'dummy', SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT: '0x0000/0x0000' },
+  });
+  return lastFrame(dump);
+}
+
+/**
+ * How a picture differs from its reference: the pixels further than the slack, and a picture of where,
+ * the reference dimmed with every such pixel in red.
+ */
+export function compare(now, kept) {
+  if (now.width !== kept.width || now.height !== kept.height) return { same: false, different: -1, where: null };
+  const where = new Uint8Array(now.rgba.length);
+  let different = 0;
+  for (let i = 0; i < now.rgba.length; i += 4) {
+    const far = Math.max(Math.abs(now.rgba[i] - kept.rgba[i]), Math.abs(now.rgba[i + 1] - kept.rgba[i + 1]), Math.abs(now.rgba[i + 2] - kept.rgba[i + 2]));
+    if (far > LOOK_CHANNEL_SLACK) {
+      different++;
+      where[i] = 255;
+      where[i + 1] = 0;
+      where[i + 2] = 0;
+    } else {
+      where[i] = 128 + (kept.rgba[i] >> 1);
+      where[i + 1] = 128 + (kept.rgba[i + 1] >> 1);
+      where[i + 2] = 128 + (kept.rgba[i + 2] >> 1);
+    }
+    where[i + 3] = 255;
+  }
+  return { same: different <= LOOK_PIXEL_SLACK, different, where };
+}
+
+/**
+ * Draws every screen and holds it to its reference, or keeps it as the reference with `write`.
+ * @returns {{ name: string, same: boolean, why: string }[]}
+ */
+export function checkLook({ write = false, launcher = null, work = join(LOCAL, 'tmp', 'launcher-look') } = {}) {
+  rmSync(work, { recursive: true, force: true });
+  mkdirSync(work, { recursive: true });
+  const program = launcher ?? buildLauncher(join(work, process.platform === 'win32' ? 'dreamports-launcher.exe' : 'dreamports-launcher'));
+  const catalog = madeUpCatalog(work);
+  const results = [];
+  for (const screen of SCREENS) {
+    const now = drawScreen(program, catalog, screen, work);
+    const file = join(LOOK_DIR, `${screen.name}.png`);
+    if (now.width !== LOOK_WIDTH || now.height !== LOOK_HEIGHT) {
+      results.push({ name: screen.name, same: false, why: `drawn at ${now.width} by ${now.height}, not ${LOOK_WIDTH} by ${LOOK_HEIGHT}` });
+      continue;
+    }
+    if (write) {
+      mkdirSync(LOOK_DIR, { recursive: true });
+      const kept = existsSync(file) ? readPng(readFileSync(file)) : null;
+      if (kept && compare(now, kept).different === 0) {
+        results.push({ name: screen.name, same: true, why: 'unchanged' });
+        continue;
+      }
+      writeFileSync(file, png(now.width, now.height, now.rgba));
+      results.push({ name: screen.name, same: true, why: kept ? 'rewritten' : 'new' });
+      continue;
+    }
+    if (!existsSync(file)) {
+      results.push({ name: screen.name, same: false, why: 'has no reference picture: node launcher/look.mjs --write' });
+      continue;
+    }
+    const found = compare(now, readPng(readFileSync(file)));
+    if (found.same) {
+      results.push({ name: screen.name, same: true, why: found.different ? `${found.different} pixels within the slack` : 'the same' });
+      continue;
+    }
+    writeFileSync(join(work, `${screen.name}.now.png`), png(now.width, now.height, now.rgba));
+    if (found.where) writeFileSync(join(work, `${screen.name}.where.png`), png(now.width, now.height, found.where));
+    results.push({
+      name: screen.name,
+      same: false,
+      why: found.different < 0 ? 'its reference is another size' : `${found.different} pixels differ: see ${join(work, `${screen.name}.now.png`)} and ${screen.name}.where.png`,
+    });
+  }
+  return results;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const write = process.argv.includes('--write');
+  const results = checkLook({ write });
+  for (const result of results) console.log(`${result.same ? 'ok  ' : 'DIFF'} ${result.name}: ${result.why}`);
+  const off = results.filter(result => !result.same);
+  if (off.length) {
+    console.log(`\n${off.length} of ${results.length} screens differ from their reference pictures. If the change to the look is meant, run node launcher/look.mjs --write and look at the pictures before committing them.`);
+    process.exit(1);
+  }
+}

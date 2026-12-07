@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { readReport, unpackSave } from '../../kit/gba/report.js';
+import { LOOK_HEIGHT, LOOK_PIXEL_SLACK, LOOK_WIDTH, SCREENS, checkLook, compare } from '../../launcher/look.mjs';
 import { LAUNCHER_DIR, buildLauncher, buildModule, buildWasm, cKit, gameModuleMeta, launcherNetLibs, moduleMetaHeader, sdl3Flags, sharedLibExt } from '../lib/c.mjs';
 import { LOCAL, REPO } from '../lib/paths.mjs';
 import { readAnyCopy } from '../lib/read-copy.mjs';
@@ -303,7 +304,10 @@ test('copy verification, streaming SHA-1 across cartridges and discs, and store 
       join(LAUNCHER_DIR, 'copies.c'),
       join(LAUNCHER_DIR, 'disc_hash.c'),
       join(LAUNCHER_DIR, 'setup_ui.c'),
+      join(LAUNCHER_DIR, 'font.c'),
+      join(LAUNCHER_DIR, 'ui_draw.c'),
       join(LAUNCHER_DIR, 'theme.c'),
+      '-lm',
     ]);
 
     const selfDir = join(work, 'self');
@@ -681,7 +685,7 @@ void game_sound(float *left, float *right, int count) {
     const dumpProfEnv = join(work, 'prof-env.bin');
     const profSetupPersist = spawnSync(launcher, [
       pinnedLib, '--allow-unsigned', '--headless', '--setup', '--profile', profDir,
-      '--ui-keys', 'UUUUADDDDP',
+      '--ui-keys', 'UADP',
       '--frames', '2',
     ], { encoding: 'utf8', env: envDummy });
     assert.equal(profSetupPersist.status, 0, profSetupPersist.stderr);
@@ -1011,11 +1015,14 @@ test('remappable keyboard and controller bindings persist in profile and drive i
       join(LAUNCHER_DIR, 'test_controls.c'),
       join(LAUNCHER_DIR, 'controls.c'),
       join(LAUNCHER_DIR, 'controls_ui.c'),
+      join(LAUNCHER_DIR, 'font.c'),
+      join(LAUNCHER_DIR, 'ui_draw.c'),
       join(LAUNCHER_DIR, 'profile.c'),
       join(LAUNCHER_DIR, 'copies.c'),
       join(LAUNCHER_DIR, 'disc_hash.c'),
       join(LAUNCHER_DIR, 'achievements.c'),
       join(LAUNCHER_DIR, 'theme.c'),
+      '-lm',
       ...libs,
     ]);
 
@@ -1313,14 +1320,18 @@ test('light and dark theme resolves system preference, updates UI screens, persi
       modPath, '--allow-unsigned', '--headless', '--profile', profDir, '--setup', '--dump-setup', setupDark, '--ui-keys', 'B',
     ], { encoding: 'utf8', env: envDummy });
     assert.equal(rSetupD.status, 0, rSetupD.stderr);
-    assert.equal(readFileSync(setupDark).readUInt32LE(8), PAGE_DARK);
+    const setupDarkBuf = readFileSync(setupDark);
+    assert.ok(isDarkCatalogPx(setupDarkBuf.readUInt32LE(8)));
+    assert.equal(setupDarkBuf.readUInt32LE(8 + (399 * 640 + 639) * 4), PAGE_DARK);
 
     const ctrlLight = join(work, 'ctrl-light.bin');
     const rCtrlL = spawnSync(launcher, [
       '--headless', '--profile', profDir, '--controls', '--theme', 'light', '--dump-controls', ctrlLight, '--ui-keys', 'B',
     ], { encoding: 'utf8', env: envDummy });
     assert.equal(rCtrlL.status, 0, rCtrlL.stderr);
-    assert.equal(readFileSync(ctrlLight).readUInt32LE(8), PAGE_LIGHT);
+    const ctrlLightBuf = readFileSync(ctrlLight);
+    assert.ok(isLightCatalogPx(ctrlLightBuf.readUInt32LE(8)));
+    assert.equal(ctrlLightBuf.readUInt32LE(8 + (399 * 640 + 639) * 4), PAGE_LIGHT);
 
     // 6. Invalid CLI theme flags fail cleanly with exit code 2
     const badTheme = spawnSync(launcher, ['--headless', '--theme', 'neon'], { encoding: 'utf8', env: envDummy });
@@ -1350,7 +1361,11 @@ test('kit_unlock across direct C, wasm2c, and WebAssembly packages static lists,
   mkdirSync(work, { recursive: true });
   try {
     const testAch = join(work, process.platform === 'win32' ? 'test_achievements.exe' : 'test_achievements');
-    const libs = ['-lm', ...(process.platform === 'win32' ? ['-lbcrypt'] : [])];
+    const libs = [
+      '-lm',
+      ...(process.platform === 'linux' ? ['-ldl'] : []),
+      ...(process.platform === 'win32' ? ['-lbcrypt'] : []),
+    ];
     runCompile([
       '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
       '-I', LAUNCHER_DIR,
@@ -1358,6 +1373,8 @@ test('kit_unlock across direct C, wasm2c, and WebAssembly packages static lists,
       join(LAUNCHER_DIR, 'test_achievements.c'),
       join(LAUNCHER_DIR, 'achievements.c'),
       join(LAUNCHER_DIR, 'achievements_ui.c'),
+      join(LAUNCHER_DIR, 'font.c'),
+      join(LAUNCHER_DIR, 'ui_draw.c'),
       join(LAUNCHER_DIR, 'theme.c'),
       ...libs,
     ]);
@@ -1557,7 +1574,11 @@ test('portable profile export and import exclude copy paths, back up differing s
   mkdirSync(work, { recursive: true });
   try {
     const testBin = join(work, process.platform === 'win32' ? 'test_profile_archive.exe' : 'test_profile_archive');
-    const libs = ['-lm', ...(process.platform === 'win32' ? ['-lbcrypt'] : [])];
+    const libs = [
+      '-lm',
+      ...(process.platform === 'linux' ? ['-ldl'] : []),
+      ...(process.platform === 'win32' ? ['-lbcrypt'] : []),
+    ];
     runCompile([
       '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
       '-I', LAUNCHER_DIR,
@@ -1565,6 +1586,8 @@ test('portable profile export and import exclude copy paths, back up differing s
       join(LAUNCHER_DIR, 'test_profile_archive.c'),
       join(LAUNCHER_DIR, 'profile_archive.c'),
       join(LAUNCHER_DIR, 'settings_ui.c'),
+      join(LAUNCHER_DIR, 'font.c'),
+      join(LAUNCHER_DIR, 'ui_draw.c'),
       join(LAUNCHER_DIR, 'media.c'),
       join(LAUNCHER_DIR, 'mark.c'),
       join(LAUNCHER_DIR, 'profile.c'),
@@ -1660,7 +1683,8 @@ test('portable profile export and import exclude copy paths, back up differing s
       '--theme', 'light', '--dump-settings', setDark, '--ui-keys', 'B',
     ], { encoding: 'utf8', env: envDummy });
     assert.equal(rDrop.status, 0, rDrop.stderr);
-    assert.equal(readFileSync(setDark).readUInt32LE(8), 0xFF240A05);
+    const setDarkBuf = readFileSync(setDark);
+    assert.equal(setDarkBuf.readUInt32LE(8 + (399 * 640 + 639) * 4), 0xFF240A05);
     assert.ok(readFileSync(join(dropProf, 'settings.tsv'), 'utf8').includes('theme\tdark'));
 
     const rLight = spawnSync(launcher, [
@@ -1668,7 +1692,9 @@ test('portable profile export and import exclude copy paths, back up differing s
       '--dump-settings', setLight, '--ui-keys', 'B',
     ], { encoding: 'utf8', env: envDummy });
     assert.equal(rLight.status, 0, rLight.stderr);
-    assert.equal(readFileSync(setLight).readUInt32LE(8), 0xFFFFFFFF);
+    const setLightBuf = readFileSync(setLight);
+    assert.equal(setLightBuf.readUInt32LE(8 + (399 * 640 + 639) * 4), 0xFFFFFFFF);
+    assert.notEqual(setDarkBuf.readUInt32LE(8), setLightBuf.readUInt32LE(8));
 
     // 6. Game Catalog opens Settings via 'G' shortcut and returns cleanly with 'B'
     const catDump = join(work, 'cat-set.bin');
@@ -2014,6 +2040,8 @@ test('problem reports record pre-session saves, pack RFC 1951 deflate-raw cleanl
     join(LAUNCHER_DIR, 'test_report.c'),
     join(LAUNCHER_DIR, 'report.c'),
     join(LAUNCHER_DIR, 'report_ui.c'),
+    join(LAUNCHER_DIR, 'font.c'),
+    join(LAUNCHER_DIR, 'ui_draw.c'),
     join(LAUNCHER_DIR, 'profile.c'),
     join(LAUNCHER_DIR, 'profile_archive.c'),
     join(LAUNCHER_DIR, 'achievements.c'),
@@ -2044,6 +2072,8 @@ test('problem reports record pre-session saves, pack RFC 1951 deflate-raw cleanl
         join(LAUNCHER_DIR, 'test_report.c'),
         join(LAUNCHER_DIR, 'report.c'),
         join(LAUNCHER_DIR, 'report_ui.c'),
+        join(LAUNCHER_DIR, 'font.c'),
+        join(LAUNCHER_DIR, 'ui_draw.c'),
         join(LAUNCHER_DIR, 'profile.c'),
         join(LAUNCHER_DIR, 'profile_archive.c'),
         join(LAUNCHER_DIR, 'achievements.c'),
@@ -2374,7 +2404,11 @@ test('in-memory asset viewer decodes ROM and ISO facts, pictures, and sounds wit
     const stackFlag = (process.platform !== 'darwin' && (/gcc/i.test(cc) || (process.platform === 'linux' && cc === 'cc')))
       ? ['-Wstack-usage=32768']
       : [];
-    const libs = ['-lm', ...(process.platform === 'win32' ? ['-lbcrypt'] : [])];
+    const libs = [
+      '-lm',
+      ...(process.platform === 'linux' ? ['-ldl'] : []),
+      ...(process.platform === 'win32' ? ['-lbcrypt'] : []),
+    ];
     runCompile([
       '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
       ...stackFlag,
@@ -2383,6 +2417,8 @@ test('in-memory asset viewer decodes ROM and ISO facts, pictures, and sounds wit
       join(LAUNCHER_DIR, 'test_viewer.c'),
       join(LAUNCHER_DIR, 'viewer.c'),
       join(LAUNCHER_DIR, 'viewer_ui.c'),
+      join(LAUNCHER_DIR, 'font.c'),
+      join(LAUNCHER_DIR, 'ui_draw.c'),
       join(LAUNCHER_DIR, 'disc_hash.c'),
       join(LAUNCHER_DIR, 'theme.c'),
       ...libs,
@@ -2858,6 +2894,8 @@ DP_MODULE_API int dp_module_describe(uint32_t host, uint32_t *mod, const dp_modu
       join(LAUNCHER_DIR, 'test_downloads.c'),
       join(LAUNCHER_DIR, 'downloads.c'),
       join(LAUNCHER_DIR, 'downloads_ui.c'),
+      join(LAUNCHER_DIR, 'font.c'),
+      join(LAUNCHER_DIR, 'ui_draw.c'),
       join(LAUNCHER_DIR, 'verify.c'),
       join(LAUNCHER_DIR, 'ed25519.c'),
       join(LAUNCHER_DIR, 'net.c'),
@@ -3396,6 +3434,8 @@ test('touch controls, button opacity, headless portrait overlay, and android sig
       join(LAUNCHER_DIR, 'touch_ui.c'),
       join(LAUNCHER_DIR, 'controls.c'),
       join(LAUNCHER_DIR, 'settings_ui.c'),
+      join(LAUNCHER_DIR, 'font.c'),
+      join(LAUNCHER_DIR, 'ui_draw.c'),
       join(LAUNCHER_DIR, 'media.c'),
       join(LAUNCHER_DIR, 'mark.c'),
       join(LAUNCHER_DIR, 'theme.c'),
@@ -3951,4 +3991,118 @@ test('PR 3 web-matching 1280x760 catalog UI handles Systems -> Games drilldown, 
   }
 });
 
+test('launcher overlay UIs and Inspect ViewBar render at native 1280x760 with Monocraft, hover, scroll, and zero leaks', () => {
+  const work = join(LOCAL, 'tmp', `launcher-overlay-native-${process.pid}`);
+  rmSync(work, { recursive: true, force: true });
+  mkdirSync(work, { recursive: true });
+  try {
+    const cc = process.env.CC || (process.platform === 'win32' ? 'gcc' : 'cc');
+    const stackFlag = (process.platform !== 'darwin' && (/gcc/i.test(cc) || (process.platform === 'linux' && cc === 'cc')))
+      ? ['-Wstack-usage=32768']
+      : [];
+    const libs = [
+      '-lm',
+      ...(process.platform === 'linux' ? ['-ldl'] : []),
+      ...(process.platform === 'win32' ? ['-lbcrypt'] : []),
+    ];
+    const srcs = [
+      join(LAUNCHER_DIR, 'test_overlay_native.c'),
+      join(LAUNCHER_DIR, 'catalog.c'),
+      join(LAUNCHER_DIR, 'catalog_ui.c'),
+      join(LAUNCHER_DIR, 'labels_bg.c'),
+      join(LAUNCHER_DIR, 'settings_ui.c'),
+      join(LAUNCHER_DIR, 'setup_ui.c'),
+      join(LAUNCHER_DIR, 'controls.c'),
+      join(LAUNCHER_DIR, 'controls_ui.c'),
+      join(LAUNCHER_DIR, 'achievements.c'),
+      join(LAUNCHER_DIR, 'achievements_ui.c'),
+      join(LAUNCHER_DIR, 'downloads.c'),
+      join(LAUNCHER_DIR, 'downloads_ui.c'),
+      join(LAUNCHER_DIR, 'viewer.c'),
+      join(LAUNCHER_DIR, 'viewer_ui.c'),
+      join(LAUNCHER_DIR, 'report.c'),
+      join(LAUNCHER_DIR, 'report_ui.c'),
+      join(LAUNCHER_DIR, 'font.c'),
+      join(LAUNCHER_DIR, 'ui_draw.c'),
+      join(LAUNCHER_DIR, 'media.c'),
+      join(LAUNCHER_DIR, 'mark.c'),
+      join(LAUNCHER_DIR, 'loader.c'),
+      join(LAUNCHER_DIR, 'verify.c'),
+      join(LAUNCHER_DIR, 'ed25519.c'),
+      join(LAUNCHER_DIR, 'profile.c'),
+      join(LAUNCHER_DIR, 'profile_archive.c'),
+      join(LAUNCHER_DIR, 'copies.c'),
+      join(LAUNCHER_DIR, 'disc_hash.c'),
+      join(LAUNCHER_DIR, 'net.c'),
+    ];
+    const out = join(work, process.platform === 'win32' ? 'test_overlay_native.exe' : 'test_overlay_native');
+    runCompile([
+      '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
+      ...stackFlag,
+      '-I', LAUNCHER_DIR,
+      '-o', out,
+      ...srcs,
+      join(LAUNCHER_DIR, 'theme.c'),
+      ...launcherNetLibs(),
+      ...libs,
+    ]);
+    const res = spawnSync(out, [], { encoding: 'utf8' });
+    assert.equal(res.status, 0, `${out} failed:\n${res.stdout}\n${res.stderr}`);
+    assert.ok(res.stdout.includes('overlay native 1280x760 tests passed'), res.stdout);
 
+    if (process.platform !== 'win32') {
+      const clangChk = spawnSync('clang', ['--version'], { encoding: 'utf8' });
+      if (clangChk.status === 0) {
+        const sanBin = join(work, 'test_overlay_native_san');
+        const sanBuild = spawnSync('clang', [
+          '-std=c11', '-O1', '-g', '-fsanitize=address,undefined', '-fno-omit-frame-pointer',
+          '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
+          '-I', LAUNCHER_DIR,
+          '-o', sanBin,
+          ...srcs,
+          join(LAUNCHER_DIR, 'theme.c'),
+          ...launcherNetLibs(),
+          ...libs,
+        ], { encoding: 'utf8' });
+        assert.equal(sanBuild.status, 0, `clang ASan+UBSan build failed:\n${sanBuild.stderr}`);
+        const sanRun = spawnSync(sanBin, [], { encoding: 'utf8' });
+        assert.equal(sanRun.status, 0, `clang ASan+UBSan run failed:\n${sanRun.stdout}\n${sanRun.stderr}`);
+        assert.ok(sanRun.stdout.includes('overlay native 1280x760 tests passed'), sanRun.stdout);
+      }
+    }
+
+    for (const f of ['settings_ui.c', 'setup_ui.c', 'controls_ui.c', 'achievements_ui.c', 'downloads_ui.c', 'viewer_ui.c', 'report_ui.c']) {
+      const s = readFileSync(join(LAUNCHER_DIR, f), 'utf8');
+      assert.equal(s.includes('FONT5X7'), false, `${f} must not use legacy 5x7 font`);
+    }
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test('the launcher draws its full-size screens with no window, and each matches its reference picture', () => {
+  if (!sdl3Flags()) return;
+  const work = join(LOCAL, 'tmp', 'launcher-look-test');
+  // a screen that differs stays in `work` beside a picture of where, which the launcher's workflow keeps
+  let differs = true;
+  try {
+    // every screen drawn as a window of 1280 by 760 shows it, held to launcher/look/<screen>.png
+    const results = checkLook({ work });
+    assert.equal(results.length, SCREENS.length);
+    differs = results.some(result => !result.same);
+    assert.deepEqual(results.filter(result => !result.same), [], 'a screen differs: node launcher/look.mjs says which, and --write keeps a change that is meant');
+
+    // a picture is found different by a moved edge, and not by a blend's last bit
+    const kept = { width: LOOK_WIDTH, height: LOOK_HEIGHT, rgba: new Uint8Array(LOOK_WIDTH * LOOK_HEIGHT * 4).fill(200) };
+    const lastBit = { ...kept, rgba: kept.rgba.map(v => v + 1) };
+    assert.equal(compare(lastBit, kept).same, true);
+    assert.equal(compare(lastBit, kept).different, 0);
+    const moved = { ...kept, rgba: Uint8Array.from(kept.rgba) };
+    for (let y = 100; y < 110; y++) for (let x = 100; x < 100 + LOOK_PIXEL_SLACK; x++) moved.rgba[(y * LOOK_WIDTH + x) * 4] = 20;
+    assert.equal(compare(moved, kept).same, false);
+    assert.equal(compare(moved, kept).different, 10 * LOOK_PIXEL_SLACK);
+    assert.equal(compare({ width: 640, height: 400, rgba: new Uint8Array(640 * 400 * 4) }, kept).same, false);
+  } finally {
+    if (!differs) rmSync(work, { recursive: true, force: true });
+  }
+});

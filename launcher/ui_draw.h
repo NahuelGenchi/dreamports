@@ -152,6 +152,19 @@ int dp_ui_draw_system_icon(
   const dp_theme_palette *pal
 );
 
+/** The same, drawn at `opacity` of 255, for a card that is seen through. */
+int dp_ui_draw_system_icon_opacity(
+  uint32_t *fb,
+  int fb_w,
+  int fb_h,
+  int x,
+  int y,
+  int size,
+  const char *console_id,
+  const dp_theme_palette *pal,
+  int opacity
+);
+
 #ifdef __cplusplus
 }
 #endif
