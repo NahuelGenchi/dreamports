@@ -286,10 +286,86 @@ static void test_mark_transitions_and_audio(void) {
   for (int k = 0; k < 3; k++) {
     dp_transition_render(
       dst, DP_CATALOG_WIDTH, DP_CATALOG_HEIGHT, menu, NULL, NULL,
-      200, 120, 220, 140, (dp_transition_kind)k, DP_FX_COVER, 0.5f
+      200, 120, 220, 140, 0xFFFCF4ECu, (dp_transition_kind)k, DP_FX_COVER, 0.5f
     );
     uint64_t mid_hash = hash_pixels(dst, (int)pxn);
     CHECK(mid_hash != hash_pixels(menu, (int)pxn), "transition mid-frame modifies pixels");
+  }
+
+  /* each move at the site's length, and its frames at chosen moments (src/scripts/launch-transitions.ts) */
+  {
+    const int TW = DP_CATALOG_WIDTH, TH = DP_CATALOG_HEIGHT;
+    const uint32_t MENU = px_rgba(0xECu, 0xF4u, 0xFCu, 255u);
+    const uint32_t NIGHT = px_rgba(0x05u, 0x0Au, 0x24u, 255u);
+    const uint32_t BLUE = px_rgba(0x1Fu, 0x5Fu, 0xD0u, 255u);
+    const uint32_t SKY = px_rgba(0x8Fu, 0xD1u, 0xFFu, 255u);
+    const uint32_t RED = px_rgba(0xFFu, 0x00u, 0x00u, 255u);
+    #define FX(kind, phase, t, pic) dp_transition_render(dst, TW, TH, menu, NULL, pic, 200, 120, 60, 30, MENU, kind, phase, t)
+    #define ALL(colour, ok) do { ok = 1; for (size_t i = 0u; i < pxn; i++) if ((dst[i] | 0xFF000000u) != (colour)) { ok = 0; break; } } while (0)
+    #define AT(x, y) (dst[(size_t)(y) * (size_t)TW + (size_t)(x)] | 0xFF000000u)
+    int ok = 0;
+    CHECK(dp_transition_ms(DP_TRANSITION_PIXELS, DP_FX_COVER) == 460u && dp_transition_ms(DP_TRANSITION_PIXELS, DP_FX_UNCOVER) == 460u, "Pixels takes 460 ms each way");
+    CHECK(dp_transition_ms(DP_TRANSITION_POWER, DP_FX_COVER) == 190u && dp_transition_ms(DP_TRANSITION_POWER, DP_FX_UNCOVER) == 260u, "Power's night takes 190 ms on and 260 off");
+    CHECK(dp_transition_ms(DP_TRANSITION_DIVE, DP_FX_COVER) == 590u && dp_transition_ms(DP_TRANSITION_DIVE, DP_FX_UNCOVER) == 680u, "Dive takes 590 ms in and 680 back");
+    CHECK(dp_transition_ms(DP_TRANSITION_FADE, DP_FX_COVER) == 180u && dp_transition_ms(DP_TRANSITION_FADE, DP_FX_UNCOVER) == 180u, "the fade takes 180 ms each way");
+
+    for (int k = 0; k < 4; k++) {
+      if (k == DP_TRANSITION_DIVE) continue;
+      FX((dp_transition_kind)k, DP_FX_COVER, 0.0f, NULL); ALL(MENU, ok); CHECK(ok, "a move to night starts from the menu whole");
+      FX((dp_transition_kind)k, DP_FX_COVER, 1.0f, NULL); ALL(NIGHT, ok); CHECK(ok, "and ends all night");
+      FX((dp_transition_kind)k, DP_FX_UNCOVER, 0.0f, NULL); ALL(NIGHT, ok); CHECK(ok, "the way back starts all night");
+      FX((dp_transition_kind)k, DP_FX_UNCOVER, 1.0f, NULL); ALL(MENU, ok); CHECK(ok, "and ends with the menu whole");
+    }
+
+    /* Pixels: 30 square cells across, so 19 rows of 21.33 in 640 by 400, only its three shades, the near corner first */
+    FX(DP_TRANSITION_PIXELS, DP_FX_COVER, 0.5f, NULL);
+    ok = 1;
+    int seen_sky = 0, seen_blue = 0, seen_night = 0, seen_menu = 0;
+    for (size_t i = 0u; i < pxn; i++) {
+      uint32_t c = dst[i] | 0xFF000000u;
+      if (c == SKY) seen_sky = 1; else if (c == BLUE) seen_blue = 1; else if (c == NIGHT) seen_night = 1; else if (c == MENU) seen_menu = 1; else ok = 0;
+    }
+    CHECK(ok && seen_sky && seen_blue && seen_night && seen_menu, "Pixels shows the menu, sky, blue and night, and nothing else");
+    CHECK(AT(2, 2) == NIGHT && AT(TW - 3, TH - 3) == MENU, "Pixels sweeps from the near corner");
+    CHECK(AT(0, 0) == AT(21, 21) && AT(22, 0) == AT(42, 21), "its squares are 21.33 wide and as high");
+    FX(DP_TRANSITION_PIXELS, DP_FX_UNCOVER, 0.5f, NULL);
+    CHECK(AT(2, 2) == NIGHT && AT(TW - 3, TH - 3) == MENU, "the way back clears from the far corner");
+    dp_transition_render(dst, 400, 400, menu, NULL, NULL, 0, 0, 0, 0, MENU, DP_TRANSITION_PIXELS, DP_FX_COVER, 0.5f);
+    CHECK(dst[0] == dst[28u * 400u + 28u] , "a narrow window has 14 squares across, 28.57 wide");
+
+    /* the fade and Power's night are half way at different moments: ease-in-out, ease-in, ease-out */
+    FX(DP_TRANSITION_FADE, DP_FX_COVER, 0.5f, NULL);
+    CHECK((AT(9, 9) & 0xFFu) >= 0x77u && (AT(9, 9) & 0xFFu) <= 0x7Au, "the fade is half night half way");
+    FX(DP_TRANSITION_POWER, DP_FX_COVER, 0.5f, NULL);
+    CHECK((AT(9, 9) & 0xFFu) > 0x9Au, "Power's night comes slowly at first");
+    FX(DP_TRANSITION_POWER, DP_FX_UNCOVER, 0.5f, NULL);
+    CHECK((AT(9, 9) & 0xFFu) > 0x9Au, "and comes off fast at first");
+
+    /* Dive: the picture holds on its place, glides to the largest box of its shape in the middle, and back */
+    uint32_t red[8];
+    for (int i = 0; i < 8; i++) red[i] = RED;
+    dp_media_frame pic = { red, 4, 2 };
+    FX(DP_TRANSITION_DIVE, DP_FX_COVER, 0.0f, &pic);
+    CHECK(AT(210, 130) == RED && AT(199, 130) == MENU && AT(260, 130) == MENU && AT(320, 300) == MENU, "Dive starts with the picture on its place and the menu whole");
+    FX(DP_TRANSITION_DIVE, DP_FX_COVER, 89.0f / 590.0f, &pic);
+    CHECK(AT(201, 121) == RED && AT(199, 130) != RED && AT(260, 130) != RED, "the picture holds 90 ms");
+    FX(DP_TRANSITION_DIVE, DP_FX_COVER, 1.0f, &pic);
+    CHECK(AT(320, 200) == RED && AT(1, 41) == RED && AT(TW - 2, TH - 42) == RED && AT(320, 39) == NIGHT && AT(320, TH - 39) == NIGHT, "and ends 640 by 320 in the middle, over night");
+    FX(DP_TRANSITION_DIVE, DP_FX_UNCOVER, 0.0f, &pic);
+    CHECK(AT(320, 200) == RED && AT(320, 39) == NIGHT, "the way back starts there");
+    FX(DP_TRANSITION_DIVE, DP_FX_UNCOVER, 500.0f / 680.0f, &pic);
+    CHECK(AT(210, 130) == RED && AT(199, 130) != RED && AT(320, 300) != RED, "it has landed after 500 ms");
+    FX(DP_TRANSITION_DIVE, DP_FX_UNCOVER, 1.0f, &pic);
+    ALL(MENU, ok);
+    CHECK(ok, "and fades off the menu, left whole");
+    /* with no picture to fly, Dive fades */
+    FX(DP_TRANSITION_DIVE, DP_FX_COVER, 0.5f, NULL);
+    uint64_t dive_plain = hash_pixels(dst, (int)pxn);
+    FX(DP_TRANSITION_FADE, DP_FX_COVER, 0.5f, NULL);
+    CHECK(dive_plain == hash_pixels(dst, (int)pxn), "Dive with no picture is the fade");
+    #undef FX
+    #undef ALL
+    #undef AT
   }
   free(menu);
   free(dst);

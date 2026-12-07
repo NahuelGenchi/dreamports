@@ -1279,6 +1279,8 @@ static void play_ui_sound(
   free(buf);
 }
 
+/* The menu's half of a transition: the way to night as a game starts, and the way back off the menu after it.
+   Told by the clock at the site's lengths (src/scripts/launch-transitions.ts); Calm fades through night. */
 static void play_catalog_transition(
   dp_host *host,
   const dp_frame *menu_frame,
@@ -1286,11 +1288,11 @@ static void play_catalog_transition(
   const dp_catalog_ui *ui,
   dp_transition_kind kind,
   dp_motion_pref motion,
+  dp_theme_mode mode,
   const launcher_opts *opts,
   int entering
 ) {
-  if (!host || !menu_frame || !menu_frame->pixels || !ui || !opts ||
-      motion == DP_MOTION_CALM || opts->headless || opts->ui_keys_script) {
+  if (!host || !menu_frame || !menu_frame->pixels || !ui || !opts || opts->headless || opts->ui_keys_script) {
     return;
   }
   int w = menu_frame->width > 0 ? menu_frame->width : DP_CATALOG_WIDTH;
@@ -1299,12 +1301,19 @@ static void play_catalog_transition(
   uint32_t *tmp = (uint32_t *)malloc(px_count * sizeof(uint32_t));
   if (!tmp) return;
 
-  const dp_media_frame *preview = (game && game->preview.frame_count > 0u) ? &game->preview.frames[0] : NULL;
+  if (motion == DP_MOTION_CALM) kind = DP_TRANSITION_FADE;
+  /* Dive flies the game's picture from its page; with none showing it fades */
+  const dp_media_frame *preview = (game && game->preview.frame_count > 0u && ui->show_w > 0 && ui->show_h > 0)
+    ? &game->preview.frames[0] : NULL;
   dp_fx_phase phase = entering ? DP_FX_COVER : DP_FX_UNCOVER;
-  const int steps = 8;
+  if (kind == DP_TRANSITION_DIVE && !preview) kind = DP_TRANSITION_FADE;
+  const double total_ms = (double)dp_transition_ms(kind, phase);
+  const dp_theme_palette *pal = dp_theme_palette_for(mode);
   uint64_t last_frame_ns = 0ULL;
-  for (int i = 0; i < steps; i++) {
-    float t = (float)(i + 1) / (float)steps;
+  const uint64_t began_ns = dp_host_now_ns();
+  for (;;) {
+    double ms = (double)(dp_host_now_ns() - began_ns) / 1000000.0;
+    float t = ms >= total_ms ? 1.0f : (float)(ms / total_ms);
     dp_transition_render(
       tmp,
       w,
@@ -1312,10 +1321,11 @@ static void play_catalog_transition(
       menu_frame->pixels,
       NULL,
       preview,
-      ui->card_rect_x,
-      ui->card_rect_y,
-      ui->card_rect_w,
-      ui->card_rect_h,
+      ui->show_x,
+      ui->show_y,
+      ui->show_w,
+      ui->show_h,
+      pal->page,
       kind,
       phase,
       t
@@ -1326,6 +1336,7 @@ static void play_catalog_transition(
     f.height = h;
     f.stride_pixels = w;
     if (!dp_host_present(host, &f)) break;
+    if (t >= 1.0f) break;
     dp_host_pace_ui_frame(host, &last_frame_ns, NULL);
   }
   free(tmp);
@@ -3453,7 +3464,7 @@ static int run_catalog_mode(
       if (should_play) {
         dp_transition_kind tkind = use_profile ? dp_transition_parse(profile->settings.transition, NULL) : DP_TRANSITION_PIXELS;
         dp_motion_pref tmot = use_profile ? dp_motion_parse(profile->settings.motion, NULL) : DP_MOTION_FULL;
-        play_catalog_transition(host, &frame, &cat.games[game_idx], ui, tkind, tmot, opts, 1);
+        play_catalog_transition(host, &frame, &cat.games[game_idx], ui, tkind, tmot, theme->mode, opts, 1);
         dp_host_set_native_ui(host, 0);
         int rc = launch_catalog_game(
           host, &cat.games[game_idx], profile, auth, use_profile, store_path, controls, achievements, theme, opts,
@@ -3478,7 +3489,7 @@ static int run_catalog_mode(
           dp_catalog_ui_set_size(ui, ww, wh);
         }
         dp_catalog_ui_render(ui, &cat, &frame);
-        play_catalog_transition(host, &frame, &cat.games[game_idx], ui, tkind, tmot, opts, 0);
+        play_catalog_transition(host, &frame, &cat.games[game_idx], ui, tkind, tmot, theme->mode, opts, 0);
         continue;
       }
       catalog_host_config(opts, theme, &hcfg);
@@ -3494,7 +3505,7 @@ static int run_catalog_mode(
       int closed = 0;
       dp_transition_kind tkind = use_profile ? dp_transition_parse(profile->settings.transition, NULL) : DP_TRANSITION_PIXELS;
       dp_motion_pref tmot = use_profile ? dp_motion_parse(profile->settings.motion, NULL) : DP_MOTION_FULL;
-      play_catalog_transition(host, &frame, &cat.games[game_idx], ui, tkind, tmot, opts, 1);
+      play_catalog_transition(host, &frame, &cat.games[game_idx], ui, tkind, tmot, theme->mode, opts, 1);
       dp_host_set_native_ui(host, 0);
       int rc = launch_catalog_game(
         host, &cat.games[game_idx], profile, auth, use_profile, store_path, controls, achievements, theme, opts,
@@ -3522,7 +3533,7 @@ static int run_catalog_mode(
         dp_catalog_ui_set_size(ui, ww, wh);
       }
       dp_catalog_ui_render(ui, &cat, &frame);
-      play_catalog_transition(host, &frame, &cat.games[game_idx], ui, tkind, tmot, opts, 0);
+      play_catalog_transition(host, &frame, &cat.games[game_idx], ui, tkind, tmot, theme->mode, opts, 0);
       last_frame_ns = 0ULL;
       dt_ms = 16u;
       continue;

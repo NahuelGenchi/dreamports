@@ -103,6 +103,7 @@ typedef struct dp_catalog_ui {
   int card_rect_y;
   int card_rect_w;
   int card_rect_h;
+  int show_x, show_y, show_w, show_h; /* a game's picture on its page, inside its frame; no width when no page shows */
   int prev_mouse_x;
   int prev_mouse_y;
   int drag_active;
