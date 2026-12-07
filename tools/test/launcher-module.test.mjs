@@ -4083,10 +4083,13 @@ test('launcher overlay UIs and Inspect ViewBar render at native 1280x760 with Mo
 test('the launcher draws its full-size screens with no window, and each matches its reference picture', () => {
   if (!sdl3Flags()) return;
   const work = join(LOCAL, 'tmp', 'launcher-look-test');
+  // a screen that differs stays in `work` beside a picture of where, which the launcher's workflow keeps
+  let differs = true;
   try {
     // every screen drawn as a window of 1280 by 760 shows it, held to launcher/look/<screen>.png
     const results = checkLook({ work });
     assert.equal(results.length, SCREENS.length);
+    differs = results.some(result => !result.same);
     assert.deepEqual(results.filter(result => !result.same), [], 'a screen differs: node launcher/look.mjs says which, and --write keeps a change that is meant');
 
     // a picture is found different by a moved edge, and not by a blend's last bit
@@ -4100,6 +4103,6 @@ test('the launcher draws its full-size screens with no window, and each matches 
     assert.equal(compare(moved, kept).different, 10 * LOOK_PIXEL_SLACK);
     assert.equal(compare({ width: 640, height: 400, rgba: new Uint8Array(640 * 400 * 4) }, kept).same, false);
   } finally {
-    rmSync(work, { recursive: true, force: true });
+    if (!differs) rmSync(work, { recursive: true, force: true });
   }
 });

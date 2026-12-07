@@ -144,8 +144,14 @@ static void draw_scene_tile(uint32_t *tile, int tw, int kind, uint32_t seed) {
         }
       }
     }
+    /*
+     * Each draw is named, last first: C leaves the order a call's own words are worked out in to the
+     * compiler, and Intel's and ARM's took opposite ones, so the stars, clouds and waves stood elsewhere.
+     */
     for (int i = 0; i < 18; i++) {
-      put_tile_px(tile, tw, rng_range(&s, 2, tw - 3), rng_range(&s, 2, hz - 4), 0xFFFFFFu);
+      int star_y = rng_range(&s, 2, hz - 4);
+      int star_x = rng_range(&s, 2, tw - 3);
+      put_tile_px(tile, tw, star_x, star_y, 0xFFFFFFu);
     }
   } else {
     int sx = rng_range(&s, 28, tw - 28);
@@ -157,8 +163,10 @@ static void draw_scene_tile(uint32_t *tile, int tw, int kind, uint32_t seed) {
     }
     int nc = rng_range(&s, 2, 3);
     for (int c = 0; c < nc; c++) {
-      draw_cloud(tile, tw, rng_range(&s, 18, tw - 18), rng_range(&s, 7, hz - 6), rng_range(&s, 6, 10),
-                 0xFFFFFFu, 0xC4D6F0u);
+      int cloud_rad = rng_range(&s, 6, 10);
+      int cloud_y = rng_range(&s, 7, hz - 6);
+      int cloud_x = rng_range(&s, 18, tw - 18);
+      draw_cloud(tile, tw, cloud_x, cloud_y, cloud_rad, 0xFFFFFFu, 0xC4D6F0u);
     }
   }
 
@@ -175,8 +183,10 @@ static void draw_scene_tile(uint32_t *tile, int tw, int kind, uint32_t seed) {
       }
     }
     for (int wv = 0; wv < 9; wv++) {
-      fill_tile_rect(tile, tw, rng_range(&s, 4, tw - 20), rng_range(&s, hz + 3, LABEL_ROW_H - 3),
-                     rng_range(&s, 8, 16), 1, 0xEEF8FFu);
+      int wave_w = rng_range(&s, 8, 16);
+      int wave_y = rng_range(&s, hz + 3, LABEL_ROW_H - 3);
+      int wave_x = rng_range(&s, 4, tw - 20);
+      fill_tile_rect(tile, tw, wave_x, wave_y, wave_w, 1, 0xEEF8FFu);
     }
     int bx = rng_range(&s, 40, tw - 50);
     for (int i = 0; i < 8; i++) fill_tile_rect(tile, tw, bx - i / 2, hz - 9 + i, 1 + i / 2, 1, 0xFBF6EAu);
