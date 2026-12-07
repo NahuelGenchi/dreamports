@@ -130,6 +130,31 @@ static int parse_glow_hex(const char *s, uint32_t *out_rgba) {
   return 0;
 }
 
+/* `controls: [keyboard, controller, touch]` as DP_CONTROLS_* bits: each word anywhere in the list counts once. */
+static uint32_t parse_controls(const char *s) {
+  uint32_t bits = 0u;
+  if (!s) return 0u;
+  char word[32];
+  size_t n = 0u;
+  for (const char *p = s;; p++) {
+    char c = *p;
+    int letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+    if (letter && n + 1u < sizeof word) {
+      word[n++] = (char)(c | 0x20);
+      continue;
+    }
+    if (n > 0u) {
+      word[n] = '\0';
+      if (strcmp(word, "keyboard") == 0) bits |= DP_CONTROLS_KEYBOARD;
+      else if (strcmp(word, "controller") == 0) bits |= DP_CONTROLS_CONTROLLER;
+      else if (strcmp(word, "touch") == 0) bits |= DP_CONTROLS_TOUCH;
+      n = 0u;
+    }
+    if (!c) break;
+  }
+  return bits;
+}
+
 static int is_regular_file(const char *path) {
   if (!path || !path[0]) return 0;
 #ifdef _WIN32
@@ -444,6 +469,7 @@ int dp_entry_parse_text(const char *text, size_t len, dp_entry_meta *out) {
       else if (strcmp(key, "publisher") == 0) copy_str(out->publisher, sizeof out->publisher, parsed);
       else if (strcmp(key, "summary") == 0) copy_str(out->summary, sizeof out->summary, parsed);
       else if (strcmp(key, "needs") == 0) copy_str(out->needs, sizeof out->needs, parsed);
+      else if (strcmp(key, "controls") == 0) out->controls = parse_controls(parsed);
       else if (strcmp(key, "glow") == 0) {
         if (parse_glow_hex(parsed, &out->glow_rgba)) out->has_glow = 1;
       } else if (strcmp(key, "early") == 0) {
@@ -522,6 +548,7 @@ int dp_entry_parse_text(const char *text, size_t len, dp_entry_meta *out) {
             if (strcmp(key, "name") == 0) copy_str(out->extras[cur_extra].name, sizeof out->extras[cur_extra].name, parsed);
             else if (strcmp(key, "text") == 0) copy_str(out->extras[cur_extra].text, sizeof out->extras[cur_extra].text, parsed);
             else if (strcmp(key, "needs") == 0) copy_str(out->extras[cur_extra].needs, sizeof out->extras[cur_extra].needs, parsed);
+            else if (strcmp(key, "icon") == 0) copy_str(out->extras[cur_extra].icon, sizeof out->extras[cur_extra].icon, parsed);
             continue;
           }
         }
@@ -549,6 +576,7 @@ int dp_entry_parse_text(const char *text, size_t len, dp_entry_meta *out) {
           if (strcmp(key, "name") == 0) copy_str(out->extras[cur_extra].name, sizeof out->extras[cur_extra].name, parsed);
           else if (strcmp(key, "text") == 0) copy_str(out->extras[cur_extra].text, sizeof out->extras[cur_extra].text, parsed);
           else if (strcmp(key, "needs") == 0) copy_str(out->extras[cur_extra].needs, sizeof out->extras[cur_extra].needs, parsed);
+          else if (strcmp(key, "icon") == 0) copy_str(out->extras[cur_extra].icon, sizeof out->extras[cur_extra].icon, parsed);
           continue;
         }
       }
@@ -897,6 +925,7 @@ static void inspect_module_file(
   } else if (info->copy_count > 0u && info->copies && info->copies[0].label) {
     copy_str(g->needs, sizeof g->needs, info->copies[0].label);
   }
+  g->controls = entry->controls;
   if (entry->own_copy_confirm[0]) {
     copy_str(g->own_copy_confirm, sizeof g->own_copy_confirm, entry->own_copy_confirm);
   } else {
@@ -920,11 +949,15 @@ static void inspect_module_file(
     dp_catalog_extra *ce = &g->extras[i];
     copy_str(ce->id, sizeof ce->id, ex->id);
     copy_str(ce->name, sizeof ce->name, (ex->name && ex->name[0]) ? ex->name : ex->id);
+    const dp_entry_extra *match = find_matching_entry_extra(entry, ex);
     if (ex->description && ex->description[0]) {
       copy_str(ce->description, sizeof ce->description, ex->description);
-    } else {
-      const dp_entry_extra *match = find_matching_entry_extra(entry, ex);
-      if (match && match->text[0]) copy_str(ce->description, sizeof ce->description, match->text);
+    } else if (match && match->text[0]) {
+      copy_str(ce->description, sizeof ce->description, match->text);
+    }
+    if (match) {
+      copy_str(ce->needs, sizeof ce->needs, match->needs);
+      copy_str(ce->icon, sizeof ce->icon, match->icon);
     }
     copy_str(ce->needs_copy, sizeof ce->needs_copy, ex->needs_copy);
     ce->default_on = ex->default_on ? 1 : 0;

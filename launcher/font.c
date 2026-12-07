@@ -121,8 +121,39 @@ static void draw_glyph(uint32_t *fb, int fb_w, int fb_h, int pen_x, int pen_y,
   }
 }
 
+/* A line's length in 64ths of a pixel: the letters of the sizes after the first four are not a whole number wide. */
+static int measure_q6(const dp_monocraft_face *face, const char *p, const char *end) {
+  int width = 0;
+  while (p < end && *p != '\0') {
+    uint32_t cp = decode_utf8(&p, end);
+    if (cp == 0u) break;
+    if (cp == (uint32_t)'\n' || cp == (uint32_t)'\r') continue;
+    const dp_monocraft_glyph *g = resolve_glyph(face, cp);
+    if (g) width += (int)g->x_adv_q6;
+  }
+  return width;
+}
+
+/*
+ * The nearest whole pixel to a length, which is where a pen at that length draws from and how wide a line is
+ * said to be: a width kept to a 64th is a little off its rule's, so rounding up would add a pixel to some lines.
+ */
+static int q6_round(int q6) { return (q6 + 32) >> 6; }
+
 int dp_font_line_height(dp_font_style style) {
   return get_face(style)->line_height;
+}
+
+int dp_font_line_top(dp_font_style style, int line) {
+  const dp_monocraft_face *face = get_face(style);
+  int left = line - face->css_ascent - face->css_descent;
+  /* a negative half rounds down too, as a browser's does */
+  int half = left >= 0 ? left / 2 : -((-left + 1) / 2);
+  return half + face->css_ascent - face->baseline;
+}
+
+int dp_font_baseline(dp_font_style style) {
+  return get_face(style)->baseline;
 }
 
 int dp_font_measure_n(dp_font_style style, const char *utf8, size_t max_bytes) {
@@ -130,15 +161,12 @@ int dp_font_measure_n(dp_font_style style, const char *utf8, size_t max_bytes) {
   const dp_monocraft_face *face = get_face(style);
   const char *p = utf8;
   const char *end = utf8 + max_bytes;
-  int width = 0;
-  while (p < end && *p != '\0') {
-    uint32_t cp = decode_utf8(&p, end);
-    if (cp == 0u) break;
-    if (cp == (uint32_t)'\n' || cp == (uint32_t)'\r') continue;
-    const dp_monocraft_glyph *g = resolve_glyph(face, cp);
-    if (g) width += (int)g->x_adv;
-  }
-  return width;
+  return q6_round(measure_q6(face, p, end));
+}
+
+double dp_font_ch(dp_font_style style) {
+  const dp_monocraft_glyph *g = resolve_glyph(get_face(style), (uint32_t)'0');
+  return g ? (double)g->x_adv_q6 / 64.0 : 0.0;
 }
 
 int dp_font_measure(dp_font_style style, const char *utf8) {
@@ -152,19 +180,19 @@ static void draw_span(uint32_t *fb, int fb_w, int fb_h, int x, int y,
   const dp_monocraft_face *face = get_face(style);
   const char *p = utf8;
   const char *end = utf8 + nbytes;
-  int pen_x = x;
+  int pen_q6 = 0;
   while (p < end && *p != '\0') {
     uint32_t cp = decode_utf8(&p, end);
     if (cp == 0u) break;
     if (cp == (uint32_t)'\n' || cp == (uint32_t)'\r') continue;
     const dp_monocraft_glyph *g = resolve_glyph(face, cp);
     if (!g) continue;
-    draw_glyph(fb, fb_w, fb_h, pen_x, y, g, rgba);
-    pen_x += (int)g->x_adv;
+    draw_glyph(fb, fb_w, fb_h, x + q6_round(pen_q6), y, g, rgba);
+    pen_q6 += (int)g->x_adv_q6;
   }
   if (append_ellipsis) {
     const dp_monocraft_glyph *eg = resolve_glyph(face, 0x2026u);
-    if (eg) draw_glyph(fb, fb_w, fb_h, pen_x, y, eg, rgba);
+    if (eg) draw_glyph(fb, fb_w, fb_h, x + q6_round(pen_q6), y, eg, rgba);
   }
 }
 
@@ -186,8 +214,9 @@ void dp_font_draw_clipped(uint32_t *fb, int fb_w, int fb_h, int x, int y,
   }
 
   const dp_monocraft_glyph *eg = resolve_glyph(face, 0x2026u);
-  int ell_w = eg ? (int)eg->x_adv : 0;
-  if (ell_w > max_w) return;
+  int ell_w = eg ? (int)eg->x_adv_q6 : 0;
+  int max_q6 = max_w * 64;
+  if (ell_w > max_q6) return;
 
   const char *p = utf8;
   const char *end = utf8 + len;
@@ -202,8 +231,8 @@ void dp_font_draw_clipped(uint32_t *fb, int fb_w, int fb_h, int x, int y,
       continue;
     }
     const dp_monocraft_glyph *g = resolve_glyph(face, cp);
-    int adv = g ? (int)g->x_adv : 0;
-    if (used_w + adv + ell_w > max_w) {
+    int adv = g ? (int)g->x_adv_q6 : 0;
+    if (used_w + adv + ell_w > max_q6) {
       fit_end = prev;
       break;
     }
@@ -268,8 +297,8 @@ int dp_font_draw_wrapped(uint32_t *fb, int fb_w, int fb_h, int x, int y,
         break;
       }
       const dp_monocraft_glyph *g = resolve_glyph(face, cp);
-      int adv = g ? (int)g->x_adv : 0;
-      if (width + adv > max_w && cur > line_start) {
+      int adv = g ? (int)g->x_adv_q6 : 0;
+      if (width + adv > max_w * 64 && cur > line_start) {
         if (last_space && last_space > line_start) {
           fit_end = last_space;
           p = after_space;

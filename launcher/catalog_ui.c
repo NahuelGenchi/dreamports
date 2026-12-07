@@ -12,11 +12,11 @@
 #include "font.h"
 
 #include <ctype.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#define VISIBLE_EXTRAS 4
 #define MAX_FILTER_CONSOLES 16
 #define DP_NAVY_INK 0xFF38170Au /* #0a1738 in RGBA32 */
 
@@ -38,13 +38,16 @@ typedef struct catalog_layout {
   int btn_r_x, btn_r_y, btn_r_w, btn_r_h;
   int tab0_x, tab0_y, tab0_w, tab0_h;
   int tab1_x, tab1_y, tab1_w, tab1_h;
-  int tabs_x, tabs_y, tabs_w, tabs_h, tabs_step, tabs_fade, tabs_ch;
+  int tabs_x, tabs_y, tabs_w, tabs_h, tabs_step, tabs_fade;
+  double tabs_ch;
 
   int search_x, search_y, search_w, search_h;
   int search_end_x, search_end_y, search_end_w, search_end_h;
   int btn_sound_x, btn_sound_y, btn_sound_w, btn_sound_h;
+  int sound_key, pad_x, pad_w; /* whether the sound's key is drawn, and the controller's icon, 0 wide when not */
 
   int np_x, np_y, np_w, np_h;
+  int np_key_w, np_text_x, np_text_y, np_text_w;
   int corner_y, corner_h;
   int btn_back_x, btn_back_w, show_back;
   int btn_set_x, btn_set_w;
@@ -52,10 +55,6 @@ typedef struct catalog_layout {
   int btn_troph_x, btn_troph_w, show_troph;
   int btn_find_x, btn_find_w;
 
-  /* Inspect card action row geometry */
-  int insp_x, insp_y, insp_w, insp_h;
-  int insp_bx[6], insp_bw[6], insp_by, insp_bh;
-  int insp_ex_x, insp_ex_y, insp_ex_w, insp_ex_step, insp_ex_h;
 } catalog_layout;
 
 static int point_in_box(int x, int y, int bx, int by, int bw, int bh) {
@@ -296,15 +295,10 @@ static int tile_height(double s) {
   return js_round((s - (double)(b * 2)) * 0.625 + (double)(b * 2));
 }
 
-/*
- * A corner button with no word on it, as wide as the site's (.corner.no-label): a 2px margin, 6px of
- * padding, its key, an 8px gap and a 15px icon.
- */
-static int corner_width(const char *key) {
-  int kw = dp_font_measure(DP_FONT_SM, key) + 8;
-  if (kw < 20) kw = 20;
-  return 2 + 6 + (kw + 4) + 8 + 15 + 6 + 2;
-}
+#define CORNER_ICON 15
+/* the label's lines (.np-name, .np-detail) */
+#define NP_NAME_LINE 18
+#define NP_DETAIL_LINE 14
 
 typedef struct slot_box {
   int x, y, w, h, bz;
@@ -366,16 +360,16 @@ static void compute_layout(
    * The tabs stand on a ring measured in the width of one letter, as the font is monospaced (.tabs in the
    * site's styles): the ring, the step from one tab to the next, and how far in its outer edge fades.
    */
-  int chw = dp_font_measure(DP_FONT_MD, "0");
-  if (chw < 1) chw = 1;
-  int ring2 = 70, step2 = 24, fade2 = 15; /* 35ch, 12ch and 7.5ch, doubled to stay whole */
-  if (w <= 315) { ring2 = 54; step2 = 20; fade2 = 11; }
-  else if (w <= 387) { ring2 = 62; step2 = 21; fade2 = 13; }
+  double chw = dp_font_ch(DP_FONT_13_5);
+  if (chw < 1.0) chw = 1.0;
+  double ring = 35.0, step = 12.0, fade = 7.5;
+  if (w <= 315) { ring = 27.0; step = 10.0; fade = 5.5; }
+  else if (w <= 387) { ring = 31.0; step = 10.5; fade = 6.5; }
   lay->tabs_ch = chw;
-  lay->tabs_w = (ring2 * chw) / 2;
+  lay->tabs_w = js_round(ring * chw);
   lay->tabs_h = 44;
-  lay->tabs_step = (step2 * chw) / 2;
-  lay->tabs_fade = (fade2 * chw) / 2;
+  lay->tabs_step = js_round(step * chw);
+  lay->tabs_fade = js_round(fade * chw);
   lay->tabs_x = cx - lay->tabs_w / 2;
   lay->tabs_y = (lay->top_h - lay->tabs_h) / 2;
 
@@ -389,8 +383,8 @@ static void compute_layout(
   lay->btn_r_x = lay->tabs_x + lay->tabs_w + 8;
   lay->btn_r_y = lay->btn_l_y;
 
-  int t0_w = dp_font_measure(DP_FONT_MD_BOLD, "Dreamports") + 14;
-  int t1_w = dp_font_measure(DP_FONT_MD_BOLD, "All games") + 14;
+  int t0_w = dp_font_measure(DP_FONT_13_5_BOLD, "Dreamports") + 14;
+  int t1_w = dp_font_measure(DP_FONT_13_5_BOLD, "All games") + 14;
   float slide = ui->tab_anim_offset;
   int shift = (int)(((float)(-ui->tab_idx) + slide) * (float)lay->tabs_step);
   lay->tab0_w = t0_w;
@@ -409,15 +403,24 @@ static void compute_layout(
   lay->search_h = 34;
   lay->search_x = cx - lay->search_w / 2;
   lay->search_y = (lay->top_h - lay->search_h) / 2;
-  lay->search_end_w = 58;
+  /* .search-end: its key, a 6px gap and an 11px cross, with 6px each side, 3px in from the field's edge */
+  lay->search_end_w = 6 + dp_ui_key_width("Esc") + 6 + 11 + 6;
   lay->search_end_h = 24;
-  lay->search_end_x = lay->search_x + lay->search_w - lay->search_end_w - 6;
+  lay->search_end_x = lay->search_x + lay->search_w - 2 - 3 - lay->search_end_w;
   lay->search_end_y = lay->search_y + (lay->search_h - lay->search_end_h) / 2;
 
-  lay->btn_sound_w = 54;
-  lay->btn_sound_h = 30;
-  lay->btn_sound_x = w - 18 - lay->btn_sound_w;
-  lay->btn_sound_y = (lay->top_h - lay->btn_sound_h) / 2;
+  /* .status, as every screen's top bar has it (ui_draw.c) */
+  {
+    dp_ui_status_box st;
+    dp_ui_status_layout(w, lay->top_h, ui->pad_connected, &st);
+    lay->sound_key = st.key;
+    lay->btn_sound_x = st.x;
+    lay->btn_sound_y = st.y;
+    lay->btn_sound_w = st.w;
+    lay->btn_sound_h = st.h;
+    lay->pad_x = st.pad_x;
+    lay->pad_w = st.pad_w;
+  }
 
   /* Auto-width Nameplate */
   console_entry systems[MAX_FILTER_CONSOLES];
@@ -430,29 +433,38 @@ static void compute_layout(
   format_nameplate_text(ui, cat, systems, sys_count, at_sys, vis, vis_count,
                       l1, sizeof l1, l2, sizeof l2, l3, sizeof l3);
 
-  int tw1 = l1[0] ? dp_font_measure(DP_FONT_MD, l1) : 0;
-  int tw2 = l2[0] ? dp_font_measure(DP_FONT_SM, l2) : 0;
-  int tw3 = l3[0] ? dp_font_measure(DP_FONT_SM, l3) : 0;
+  /*
+   * .nameplate: as wide as what it holds and no wider than the window less 36, at least 42 high, with 5px over
+   * and under, 8px before its key and 14px after its text, and 10px between the two. The name is 14px on an
+   * 18px line and each line under it 11.5px on a 14px line, 1px apart. With nothing to open there is no key and
+   * the text starts 14px in. Its frame is 2px outside all of that, as every frame is.
+   */
+  int tw1 = l1[0] ? dp_font_measure(DP_FONT_14, l1) : 0;
+  int tw2 = l2[0] ? dp_font_measure(DP_FONT_11_5, l2) : 0;
+  int tw3 = l3[0] ? dp_font_measure(DP_FONT_11_5, l3) : 0;
   int max_tw = tw1;
   if (tw2 > max_tw) max_tw = tw2;
   if (tw3 > max_tw) max_tw = tw3;
 
-  int lines = (l1[0] ? 1 : 0) + (l2[0] ? 1 : 0) + (l3[0] ? 1 : 0);
-  int key_w = (!at_sys && vis_count == 0) ? 0 : (dp_font_measure(DP_FONT_SM, "Enter") + 22);
-  int np_w = 10 + key_w + max_tw + 16;
-  int max_np_w = w - 40;
-  if (np_w > max_np_w) np_w = max_np_w;
-  if (np_w < 160) np_w = 160;
-  int np_h = 12 + (l1[0] ? dp_font_line_height(DP_FONT_MD) : 0)
-           + (l2[0] ? dp_font_line_height(DP_FONT_SM) + 2 : 0)
-           + (l3[0] ? dp_font_line_height(DP_FONT_SM) + 2 : 0);
-  if (np_h < 42) np_h = 42;
-  (void)lines;
+  int key_w = (!at_sys && vis_count == 0) ? 0 : dp_ui_key_width("Enter");
+  int before = key_w ? 8 + key_w + 10 : 14;
+  int box_w = before + max_tw + 14;
+  if (box_w > w - 36) box_w = w - 36;
+  int text_h = (l1[0] ? NP_NAME_LINE : 0);
+  if (l2[0]) text_h += (text_h ? 1 : 0) + NP_DETAIL_LINE;
+  if (l3[0]) text_h += (text_h ? 1 : 0) + NP_DETAIL_LINE;
+  int box_h = 5 + text_h + 5;
+  if (box_h < 42) box_h = 42;
 
-  lay->np_w = np_w;
-  lay->np_h = np_h;
-  lay->np_x = cx - np_w / 2;
-  lay->np_y = lay->row_y - lay->rise + ch / 2 + lay->cg + 16;
+  lay->np_w = box_w + 4;
+  lay->np_h = box_h + 4;
+  lay->np_x = cx - lay->np_w / 2;
+  /* 16 under the cursor, which is its gap under the card's own bottom edge */
+  lay->np_y = (lay->row_y - lay->rise - ch / 2) + ch + lay->cg + 16 - 2;
+  lay->np_key_w = key_w;
+  lay->np_text_x = lay->np_x + 2 + before;
+  lay->np_text_y = lay->np_y + 2 + (box_h - text_h) / 2;
+  lay->np_text_w = box_w - before - 14;
 
   /* Bottom corner buttons */
   lay->corner_h = 38;
@@ -462,52 +474,127 @@ static void compute_layout(
   int lx = 18;
   if (lay->show_back) {
     lay->btn_back_x = lx;
-    lay->btn_back_w = corner_width("Esc");
+    lay->btn_back_w = dp_ui_corner_width("Esc");
     lx += lay->btn_back_w + 10;
   }
   lay->btn_set_x = lx;
-  lay->btn_set_w = corner_width("S");
+  lay->btn_set_w = dp_ui_corner_width("S");
   lx += lay->btn_set_w + 10;
   lay->btn_get_x = lx;
-  lay->btn_get_w = corner_width("G");
+  lay->btn_get_w = dp_ui_corner_width("G");
 
   int rx = w - 18;
   if (!ui->search_active) {
-    lay->btn_find_w = corner_width("/");
+    lay->btn_find_w = dp_ui_corner_width("/");
     lay->btn_find_x = rx - lay->btn_find_w;
     rx -= lay->btn_find_w + 10;
   }
   lay->show_troph = (ui->pane == DP_CATALOG_VIEW_ROW && !at_sys && vis_count > 0);
   if (lay->show_troph) {
-    lay->btn_troph_w = corner_width("T");
+    lay->btn_troph_w = dp_ui_corner_width("T");
     lay->btn_troph_x = rx - lay->btn_troph_w;
   }
+}
 
-  /* Inspect card responsive geometry */
-  int iw = (w >= 960) ? 840 : (w - 36);
-  int ih = (h >= 580) ? 460 : (h - lay->top_h - lay->bot_h - 16);
-  if (iw < 580) iw = w - 24;
-  if (ih < 280) ih = h - lay->top_h - lay->bot_h - 8;
-  lay->insp_w = iw;
-  lay->insp_h = ih;
-  lay->insp_x = (w - iw) / 2;
-  lay->insp_y = lay->top_h + (h - lay->top_h - lay->bot_h - ih) / 2;
-  int pad = 20;
-  int thumb_h = (w >= 900) ? 150 : 114;
-  lay->insp_by = lay->insp_y + pad + thumb_h + 16;
-  lay->insp_bh = (w >= 900) ? 32 : 26;
-  int b_gap = 8;
-  int avail_w = iw - pad * 2 - b_gap * 5;
-  int bw = avail_w / 6;
-  for (int i = 0; i < 6; i++) {
-    lay->insp_bx[i] = lay->insp_x + pad + i * (bw + b_gap);
-    lay->insp_bw[i] = bw;
+/* ---------- How things move: the site's lengths and curves, told by the clock ---------- */
+
+#define MOVE_ROW_MS 420u      /* .slot's transform, on --glide */
+#define MOVE_GRAB_MS 380u     /* grab() */
+#define MOVE_GLOW_WAIT_MS 80u /* .slot.is-sel .glow's delay */
+#define MOVE_GLOW_MS 450u     /* .glow's opacity */
+#define MOVE_BUMP_MS 360u     /* bump() */
+#define MOVE_TAB_MS 400u      /* the tabs' ring */
+#define MOVE_PLATE_MS 300u    /* updatePlate()'s glide */
+#define MOVE_PLATE_TEXT_MS 240u
+#define MOVE_SWAP_OUT_MS 170u /* .row.out-l */
+#define MOVE_SWAP_IN_MS 450u  /* .row's translate */
+#define MOVE_SWAP_FADE_MS 300u /* .row's opacity */
+
+/* cubic-bezier(x1, y1, x2, y2) at `t` of the way through, as CSS has it */
+static double ease_bezier(double x1, double y1, double x2, double y2, double t) {
+  if (t <= 0.0) return 0.0;
+  if (t >= 1.0) return 1.0;
+  double lo = 0.0, hi = 1.0, s = t;
+  for (int i = 0; i < 24; i++) {
+    double x = 3.0 * (1.0 - s) * (1.0 - s) * s * x1 + 3.0 * (1.0 - s) * s * s * x2 + s * s * s;
+    if (x < t) lo = s; else hi = s;
+    s = (lo + hi) / 2.0;
   }
-  lay->insp_ex_x = lay->insp_x + pad;
-  lay->insp_ex_w = iw - pad * 2;
-  lay->insp_ex_y = lay->insp_by + lay->insp_bh + 32;
-  lay->insp_ex_h = (w >= 900) ? 40 : 30;
-  lay->insp_ex_step = lay->insp_ex_h + 6;
+  return 3.0 * (1.0 - s) * (1.0 - s) * s * y1 + 3.0 * (1.0 - s) * s * s * y2 + s * s * s;
+}
+
+static double ease_glide(double t) { return ease_bezier(0.22, 1.0, 0.36, 1.0, t); } /* --glide */
+static double ease_css(double t) { return ease_bezier(0.25, 0.1, 0.25, 1.0, t); }   /* ease */
+static double ease_out(double t) { return ease_bezier(0.0, 0.0, 0.58, 1.0, t); }    /* ease-out */
+static double ease_in(double t) { return ease_bezier(0.42, 0.0, 1.0, 1.0, t); }     /* ease-in */
+
+/* how strong the chosen card's light is, of 256: dark for 80 ms, then fading in over 450 */
+static int glow_level(const dp_catalog_ui *ui) {
+  if (ui->motion == DP_MOTION_CALM) return 256;
+  if (ui->glow_ms <= MOVE_GLOW_WAIT_MS) return 0;
+  return (int)(ease_css((double)(ui->glow_ms - MOVE_GLOW_WAIT_MS) / (double)MOVE_GLOW_MS) * 256.0 + 0.5);
+}
+
+/* how strong the light of the card just left still is, of 256 */
+static int glow_old_level(const dp_catalog_ui *ui) {
+  if (ui->glow_old < 0 || ui->motion == DP_MOTION_CALM) return 0;
+  double left = 1.0 - ease_css((double)ui->glow_old_ms / (double)MOVE_GLOW_MS);
+  return (int)((double)ui->glow_old_from * left + 0.5);
+}
+
+/* how far the row stands from its place while it bumps at an end: out and back, 0.07 of a card */
+static int bump_shift(const dp_catalog_ui *ui, const catalog_layout *lay) {
+  if (ui->bump_ms == 0u) return 0;
+  double p = ease_bezier(0.3, 0.7, 0.3, 1.0, (double)(ui->bump_ms - 1u) / (double)MOVE_BUMP_MS);
+  double there = p < 0.5 ? p * 2.0 : 2.0 - p * 2.0;
+  return js_round(-(double)ui->bump_dir * (double)lay->card_w * 0.07 * there);
+}
+
+/* what decides which row shows, taken from `ui` and put back into it */
+static void row_state_take(const dp_catalog_ui *ui, dp_catalog_row_state *s) {
+  s->tab_idx = ui->tab_idx;
+  s->in_system_view = ui->in_system_view;
+  s->search_active = ui->search_active;
+  s->selected = ui->selected;
+  s->sys_sel = ui->sys_sel;
+  s->cam_x = ui->cam_x;
+  memcpy(s->filter_console, ui->filter_console, sizeof s->filter_console);
+  memcpy(s->search_query, ui->search_query, sizeof s->search_query);
+}
+
+static void row_state_put(dp_catalog_ui *ui, const dp_catalog_row_state *s) {
+  ui->tab_idx = s->tab_idx;
+  ui->in_system_view = s->in_system_view;
+  ui->search_active = s->search_active;
+  ui->selected = s->selected;
+  ui->sys_sel = s->sys_sel;
+  ui->cam_x = s->cam_x;
+  memcpy(ui->filter_console, s->filter_console, sizeof ui->filter_console);
+  memcpy(ui->search_query, s->search_query, sizeof ui->search_query);
+}
+
+/* how strong the row shows, of 255, and how far to the side it stands, while it gives way to another: out to one
+   side and gone in 170 ms, then the new one in from the other side, 7% of the screen (.row.out-l, .row.in-r) */
+static void swap_place(const dp_catalog_ui *ui, int w, int *opacity, int *dx) {
+  *opacity = 255;
+  *dx = 0;
+  double far = (double)w * 0.07;
+  if (ui->swap_phase == 1) {
+    double t = ease_in((double)ui->swap_ms / (double)MOVE_SWAP_OUT_MS);
+    *opacity = (int)(255.0 * (1.0 - t) + 0.5);
+    *dx = js_round(-(double)ui->swap_dir * far * t);
+  } else if (ui->swap_phase == 2) {
+    *opacity = (int)(255.0 * ease_css((double)ui->swap_ms / (double)MOVE_SWAP_FADE_MS) + 0.5);
+    *dx = js_round((double)ui->swap_dir * far * (1.0 - ease_glide((double)ui->swap_ms / (double)MOVE_SWAP_IN_MS)));
+  }
+}
+
+/* the end of the row: it bumps, and nothing else moves (bump()) */
+static void bump_row(dp_catalog_ui *ui, int dir) {
+  ui->last_sound = DP_UI_SND_BACK;
+  if (ui->motion == DP_MOTION_CALM) return;
+  ui->bump_ms = 1u;
+  ui->bump_dir = dir;
 }
 
 /*
@@ -557,7 +644,8 @@ static void clamp_state(dp_catalog_ui *ui, const dp_catalog *cat) {
     ui->selected = 0;
     ui->list_scroll = 0;
     ui->detail_item = 0;
-    ui->extra_scroll = 0;
+    ui->extra_sel = 0;
+    ui->ins_scroll = 0;
     ui->pane = DP_CATALOG_VIEW_ROW;
     return;
   }
@@ -565,14 +653,12 @@ static void clamp_state(dp_catalog_ui *ui, const dp_catalog *cat) {
   ui->selected = vis[vpos];
   ui->list_scroll = vpos;
 
-  int max_detail = 5 + (int)cat->games[ui->selected].extra_count;
+  /* a game's page: its focus on one of its stops, and its picked extra one it has */
+  const dp_catalog_game *g = &cat->games[ui->selected];
+  int max_detail = 2 + (int)g->extra_count + (g->achievement_count > 0u ? 1 : 0) + 3 - 1;
   if (ui->detail_item < 0) ui->detail_item = 0;
   if (ui->detail_item > max_detail) ui->detail_item = max_detail;
-
-  int max_ex_scroll = (int)cat->games[ui->selected].extra_count - VISIBLE_EXTRAS;
-  if (max_ex_scroll < 0) max_ex_scroll = 0;
-  if (ui->extra_scroll < 0) ui->extra_scroll = 0;
-  if (ui->extra_scroll > max_ex_scroll) ui->extra_scroll = max_ex_scroll;
+  if (ui->extra_sel < 0 || (uint32_t)ui->extra_sel >= g->extra_count) ui->extra_sel = 0;
 }
 
 static uint32_t blend_over(uint32_t bg, uint32_t fg, uint8_t a) {
@@ -610,9 +696,11 @@ static void draw_glow_halo(
   int rx,
   int ry,
   uint32_t glow_col,
-  int max_alpha
+  int max_alpha,
+  int level /* how far its light has faded in, of 256 */
 ) {
-  if (rx <= 0 || ry <= 0 || max_alpha <= 0) return;
+  if (rx <= 0 || ry <= 0 || max_alpha <= 0 || level <= 0) return;
+  if (level > 256) level = 256;
   if (rx * 2 + 1 > DP_CATALOG_GLOW_MAX_W) rx = (DP_CATALOG_GLOW_MAX_W - 1) / 2;
   if (ry * 2 + 1 > DP_CATALOG_GLOW_MAX_H) ry = (DP_CATALOG_GLOW_MAX_H - 1) / 2;
   int gw = rx * 2 + 1;
@@ -646,8 +734,9 @@ static void draw_glow_halo(
         if (d2 >= 1.0f) {
           arow[ox + rx] = 0u;
         } else {
-          float fall = 1.0f - d2;
-          int a = (int)(fall * fall * (float)max_alpha);
+          /* radial-gradient(closest-side, var(--g), transparent): it fades evenly from the middle to the edge */
+          float fall = 1.0f - sqrtf(d2);
+          int a = (int)(fall * (float)max_alpha + 0.5f);
           arow[ox + rx] = a > 0 ? (uint8_t)a : 0u;
         }
       }
@@ -657,7 +746,7 @@ static void draw_glow_halo(
     const uint8_t *arow = slot->alpha + (size_t)(y - (cy - ry)) * (size_t)gw;
     uint32_t *row = fb + (size_t)y * (size_t)w;
     for (int x = x0; x <= x1; x++) {
-      uint8_t a = arow[x - (cx - rx)];
+      uint8_t a = (uint8_t)(((int)arow[x - (cx - rx)] * level) >> 8);
       if (a > 0u) row[x] = blend_over(row[x], glow_col, a);
     }
   }
@@ -788,17 +877,19 @@ static void draw_game_tile(
   const dp_catalog_game *g,
   const slot_box *box,
   int is_focused,
-  int opacity
+  int opacity,
+  int light /* its light's strength, of 256 */
 ) {
   int cx = box->x;
   int cy = box->y;
-  if (is_focused) {
+  if (light > 0) {
     uint32_t accent = g->has_glow ? g->glow_rgba : pal->sky;
     int max_a = (int)(pal->glow_o * 255.0f + 0.5f);
+    /* .glow: 32% past the card each side and 48% above and below, so half of that box is 0.82 and 0.98 of it */
     draw_glow_halo(ui, fb, lay->w, lay->h,
                    cx + box->w / 2, cy + box->h / 2,
-                   (box->w * 4) / 5, (box->h * 4) / 5,
-                   accent, max_a);
+                   js_round(box->w * 0.82), js_round(box->h * 0.98),
+                   accent, max_a, light);
   }
 
   /* a neighbour is seen through, as the site's is: what is behind it shows */
@@ -871,10 +962,18 @@ static void draw_corner_cursor(
   const catalog_layout *lay,
   const dp_theme_palette *pal,
   dp_motion_pref motion,
-  uint64_t anim_ms
+  uint64_t anim_ms,
+  uint32_t grab_ms
 ) {
   int gap = lay->cg;
   if (motion == DP_MOTION_FULL && ((anim_ms / 1000u) & 1u)) gap += 2;
+  if (motion == DP_MOTION_FULL && grab_ms > 0u) {
+    /* its corners pinch in by 0.035 of a card and spring back out past their place (grab()) */
+    int k = js_round((double)lay->card_w * 0.035);
+    if (k < 4) k = 4;
+    double back = ease_bezier(0.25, 1.6, 0.5, 1.0, (double)(grab_ms - 1u) / (double)MOVE_GRAB_MS);
+    gap -= js_round((double)k * (1.0 - back));
+  }
   int cx0 = lay->center_x - gap;
   int cy0 = (lay->row_y - lay->rise - lay->card_h / 2) - gap;
   int cw = lay->card_w + gap * 2;
@@ -896,27 +995,10 @@ static void draw_corner_cursor(
   dp_ui_fill_rect(fb, w, h, cx0 + cw - th, cy0 + ch - arm, th, arm, c);
 }
 
-static void draw_trophy_icon(uint32_t *fb, int fb_w, int fb_h, int x, int y, uint32_t col) {
-  static const uint16_t ROWS[9] = {
-    0x07E, 0x1FF, 0x1FF, 0x0FF, 0x07E, 0x018, 0x018, 0x03C, 0x07E
-  };
-  for (int ry = 0; ry < 9; ry++) {
-    uint16_t mask = ROWS[ry];
-    for (int rx = 0; rx < 9; rx++) {
-      if (mask & (1u << (8 - rx))) {
-        dp_ui_blend_rect(fb, fb_w, fb_h, x + rx, y + ry, 1, 1, col);
-      }
-    }
-  }
-}
-
-static void draw_down_arrow_icon(uint32_t *fb, int fb_w, int fb_h, int x, int y, uint32_t col) {
-  dp_ui_blend_rect(fb, fb_w, fb_h, x + 3, y + 0, 3, 5, col);
-  dp_ui_blend_rect(fb, fb_w, fb_h, x + 1, y + 4, 7, 1, col);
-  dp_ui_blend_rect(fb, fb_w, fb_h, x + 2, y + 5, 5, 1, col);
-  dp_ui_blend_rect(fb, fb_w, fb_h, x + 3, y + 6, 3, 1, col);
-  dp_ui_blend_rect(fb, fb_w, fb_h, x + 4, y + 7, 1, 1, col);
-  dp_ui_blend_rect(fb, fb_w, fb_h, x + 0, y + 8, 9, 1, col);
+/* A corner button's icon, 15 by 15 (.corner .c-icon), in the middle of the button's height. */
+static void corner_icon(uint32_t *fb, const catalog_layout *lay, int x, dp_ui_icon_id icon, uint32_t col) {
+  dp_ui_draw_pixel_icon_fit(fb, lay->w, lay->h, x, lay->corner_y + (lay->corner_h - CORNER_ICON) / 2,
+                            CORNER_ICON, CORNER_ICON, icon, col);
 }
 
 static void render_topbar(
@@ -929,11 +1011,14 @@ static void render_topbar(
   dp_mark_draw(fb, lay->w, lay->h, 20, (lay->top_h - mark_sz) / 2, mark_sz,
                ui->logo_pose, ui->logo_colour, ui->theme_mode, 1);
 
-  if (ui->search_active) {
+  if (ui->pane == DP_CATALOG_VIEW_INSPECT) {
+    /* a game's page shows no tabs */
+  } else if (ui->search_active) {
     dp_ui_draw_notched_box(fb, lay->w, lay->h, lay->search_x, lay->search_y,
                            lay->search_w, lay->search_h, pal->paper, pal->blue, 2);
-    dp_ui_draw_pixel_icon(fb, lay->w, lay->h, lay->search_x + 10,
-                          lay->search_y + (lay->search_h - 9) / 2, 1, DP_ICON_SEARCH, pal->dim);
+    /* .search: 10px, a 13px glass, 8px, then the words at 13.5px */
+    dp_ui_draw_pixel_icon_fit(fb, lay->w, lay->h, lay->search_x + 2 + 10,
+                              lay->search_y + (lay->search_h - 13) / 2, 13, 13, DP_ICON_SEARCH, pal->dim);
 
     char qbuf[96];
     int has_q = ui->search_query[0] != '\0';
@@ -943,10 +1028,11 @@ static void render_topbar(
     } else {
       snprintf(qbuf, sizeof qbuf, "Search %s", ui->tab_idx == 1 ? "All games" : "Dreamports");
     }
-    int ty = lay->search_y + (lay->search_h - dp_font_line_height(DP_FONT_MD)) / 2;
-    int max_qw = lay->search_end_x - (lay->search_x + 28) - 6;
-    dp_font_draw_clipped(fb, lay->w, lay->h, lay->search_x + 28, ty, max_qw,
-                         DP_FONT_MD, has_q ? pal->ink : pal->dim, qbuf);
+    int ty = lay->search_y + (lay->search_h - dp_font_line_height(DP_FONT_13_5)) / 2;
+    int qx = lay->search_x + 2 + 10 + 13 + 8;
+    int max_qw = lay->search_end_x - qx - 8;
+    dp_font_draw_clipped(fb, lay->w, lay->h, qx, ty, max_qw,
+                         DP_FONT_13_5, has_q ? pal->ink : pal->dim, qbuf);
 
     int end_hov = point_in_box(ui->hover_x, ui->hover_y, lay->search_end_x, lay->search_end_y,
                                lay->search_end_w, lay->search_end_h);
@@ -954,31 +1040,31 @@ static void render_topbar(
       dp_ui_fill_rect(fb, lay->w, lay->h, lay->search_end_x, lay->search_end_y,
                       lay->search_end_w, lay->search_end_h, pal->hover);
     }
-    int kw = dp_ui_draw_keycap(fb, lay->w, lay->h, lay->search_end_x + 2,
+    int kw = dp_ui_draw_keycap(fb, lay->w, lay->h, lay->search_end_x + 6,
                                lay->search_end_y + (lay->search_end_h - 22) / 2, "Esc", pal, 0);
-    dp_ui_draw_pixel_icon(fb, lay->w, lay->h, lay->search_end_x + 2 + kw + 5,
-                          lay->search_end_y + (lay->search_end_h - 7) / 2, 1, DP_ICON_CLOSE,
-                          end_hov ? pal->ink : pal->dim);
+    dp_ui_draw_pixel_icon_fit(fb, lay->w, lay->h, lay->search_end_x + 6 + kw + 6,
+                              lay->search_end_y + (lay->search_end_h - 11) / 2, 11, 11, DP_ICON_CLOSE,
+                              end_hov ? pal->ink : pal->dim);
   } else {
     int l_hov = point_in_box(ui->hover_x, ui->hover_y, lay->btn_l_x, lay->btn_l_y, lay->btn_l_w, lay->btn_l_h);
     dp_ui_draw_notched_box(fb, lay->w, lay->h, lay->btn_l_x + 2, lay->btn_l_y + 2,
                            lay->btn_l_w - 4, lay->btn_l_h - 4,
                            l_hov ? pal->sky : pal->chip,
                            l_hov ? pal->sky : pal->chip, 2);
-    int lw = dp_font_measure(DP_FONT_SM, "L");
+    int lw = dp_font_measure(DP_FONT_12_BOLD, "L");
     dp_font_draw(fb, lay->w, lay->h, lay->btn_l_x + (lay->btn_l_w - lw) / 2,
-                 lay->btn_l_y + (lay->btn_l_h - dp_font_line_height(DP_FONT_SM)) / 2,
-                 DP_FONT_SM, l_hov ? DP_NAVY_INK : pal->on_chip, "L");
+                 lay->btn_l_y + (lay->btn_l_h - 12) / 2 + dp_font_line_top(DP_FONT_12_BOLD, 12),
+                 DP_FONT_12_BOLD, l_hov ? DP_NAVY_INK : pal->on_chip, "L");
 
     int r_hov = point_in_box(ui->hover_x, ui->hover_y, lay->btn_r_x, lay->btn_r_y, lay->btn_r_w, lay->btn_r_h);
     dp_ui_draw_notched_box(fb, lay->w, lay->h, lay->btn_r_x + 2, lay->btn_r_y + 2,
                            lay->btn_r_w - 4, lay->btn_r_h - 4,
                            r_hov ? pal->sky : pal->chip,
                            r_hov ? pal->sky : pal->chip, 2);
-    int rw = dp_font_measure(DP_FONT_SM, "R");
+    int rw = dp_font_measure(DP_FONT_12_BOLD, "R");
     dp_font_draw(fb, lay->w, lay->h, lay->btn_r_x + (lay->btn_r_w - rw) / 2,
-                 lay->btn_r_y + (lay->btn_r_h - dp_font_line_height(DP_FONT_SM)) / 2,
-                 DP_FONT_SM, r_hov ? DP_NAVY_INK : pal->on_chip, "R");
+                 lay->btn_r_y + (lay->btn_r_h - 12) / 2 + dp_font_line_top(DP_FONT_12_BOLD, 12),
+                 DP_FONT_12_BOLD, r_hov ? DP_NAVY_INK : pal->on_chip, "R");
 
     static const char *const TAB_NAMES[2] = { "Dreamports", "All games" };
     int tx[2] = { lay->tab0_x, lay->tab1_x };
@@ -991,7 +1077,7 @@ static void render_topbar(
     int ring_r = ring_l + lay->tabs_w;
     for (int t = 0; t < 2; t++) {
       int sel = (ui->tab_idx == t);
-      dp_font_style fst = sel ? DP_FONT_MD_BOLD : DP_FONT_MD;
+      dp_font_style fst = sel ? DP_FONT_13_5_BOLD : DP_FONT_13_5;
       int lbl_w = dp_font_measure(fst, TAB_NAMES[t]);
       int cx_t = tx[t] + tw_arr[t] / 2;
       int hov = point_in_box(ui->hover_x, ui->hover_y, tx[t], ty_arr[t], tw_arr[t], th_arr[t]);
@@ -1011,31 +1097,16 @@ static void render_topbar(
       }
     }
 
-    int mark_w = (int)strlen(TAB_NAMES[ui->tab_idx]) * lay->tabs_ch + 14;
+    int mark_w = js_round((double)strlen(TAB_NAMES[ui->tab_idx]) * lay->tabs_ch) + 14;
     dp_ui_fill_rect(fb, lay->w, lay->h, lay->w / 2 - mark_w / 2, lay->tabs_y + lay->tabs_h - 11, mark_w, 4, pal->sky);
   }
 
   /* Right status: optional connected gamepad + [M speaker] menu sounds toggle */
-  int snd_hov = point_in_box(ui->hover_x, ui->hover_y, lay->btn_sound_x, lay->btn_sound_y,
-                             lay->btn_sound_w, lay->btn_sound_h);
-  if (snd_hov) {
-    dp_ui_fill_rect(fb, lay->w, lay->h, lay->btn_sound_x, lay->btn_sound_y,
-                    lay->btn_sound_w, lay->btn_sound_h, pal->hover);
-  }
-  int kw = dp_ui_draw_keycap(fb, lay->w, lay->h, lay->btn_sound_x + 4,
-                             lay->btn_sound_y + (lay->btn_sound_h - 22) / 2, "M", pal, ui->sound_on);
-  dp_ui_draw_pixel_icon(fb, lay->w, lay->h, lay->btn_sound_x + 4 + kw + 5,
-                        lay->btn_sound_y + (lay->btn_sound_h - 9) / 2, 1,
-                        ui->sound_on ? DP_ICON_SOUND_ON : DP_ICON_SOUND_OFF,
-                        ui->sound_on ? pal->ink : pal->dim);
-
-  if (ui->pad_connected) {
-    int pscale = (lay->h >= 520) ? 2 : 1;
-    int pw = 13 * pscale;
-    int ph = 8 * pscale;
-    dp_ui_draw_pixel_icon(fb, lay->w, lay->h, lay->btn_sound_x - 10 - pw,
-                          (lay->top_h - ph) / 2, pscale, DP_ICON_PAD, pal->ink);
-  }
+  dp_ui_status_box st = { lay->btn_sound_x, lay->btn_sound_y, lay->btn_sound_w, lay->btn_sound_h,
+                          lay->sound_key, lay->pad_x, lay->pad_w };
+  dp_ui_draw_status(fb, lay->w, lay->h, &st, lay->top_h, ui->sound_on,
+                    point_in_box(ui->hover_x, ui->hover_y, lay->btn_sound_x, lay->btn_sound_y,
+                                 lay->btn_sound_w, lay->btn_sound_h), pal);
 }
 
 static void render_corners(
@@ -1052,8 +1123,7 @@ static void render_corners(
     dp_ui_draw_notched_box(fb, lay->w, lay->h, lay->btn_back_x + 2, cy + 2,
                            lay->btn_back_w - 4, ch - 4, hov ? pal->hover : pal->paper, pal->line, 2);
     int kw = dp_ui_draw_keycap(fb, lay->w, lay->h, lay->btn_back_x + 8, cy + (ch - 22) / 2, "Esc", pal, 0);
-    dp_ui_draw_pixel_icon(fb, lay->w, lay->h, lay->btn_back_x + 8 + kw + 8 + 3, cy + (ch - 9) / 2,
-                          1, DP_ICON_BACK, pal->ink);
+    corner_icon(fb, lay, lay->btn_back_x + 8 + kw + 8, DP_ICON_BACK, pal->ink);
   }
 
   if (ui->pane == DP_CATALOG_VIEW_ROW) {
@@ -1062,8 +1132,7 @@ static void render_corners(
       dp_ui_draw_notched_box(fb, lay->w, lay->h, lay->btn_set_x + 2, cy + 2,
                              lay->btn_set_w - 4, ch - 4, hov ? pal->hover : pal->paper, pal->line, 2);
       int kw = dp_ui_draw_keycap(fb, lay->w, lay->h, lay->btn_set_x + 8, cy + (ch - 22) / 2, "S", pal, 0);
-      dp_ui_draw_pixel_icon(fb, lay->w, lay->h, lay->btn_set_x + 8 + kw + 8 + 3, cy + (ch - 9) / 2,
-                            1, DP_ICON_SETTINGS, pal->ink);
+      corner_icon(fb, lay, lay->btn_set_x + 8 + kw + 8, DP_ICON_SETTINGS, pal->ink);
     }
 
     {
@@ -1071,7 +1140,7 @@ static void render_corners(
       dp_ui_draw_notched_box(fb, lay->w, lay->h, lay->btn_get_x + 2, cy + 2,
                              lay->btn_get_w - 4, ch - 4, hov ? pal->hover : pal->paper, pal->line, 2);
       int kw = dp_ui_draw_keycap(fb, lay->w, lay->h, lay->btn_get_x + 8, cy + (ch - 22) / 2, "G", pal, 0);
-      draw_down_arrow_icon(fb, lay->w, lay->h, lay->btn_get_x + 8 + kw + 8 + 3, cy + (ch - 9) / 2, pal->ink);
+      corner_icon(fb, lay, lay->btn_get_x + 8 + kw + 8, DP_ICON_GET, pal->ink);
     }
 
     if (lay->show_troph) {
@@ -1079,7 +1148,7 @@ static void render_corners(
       dp_ui_draw_notched_box(fb, lay->w, lay->h, lay->btn_troph_x + 2, cy + 2,
                              lay->btn_troph_w - 4, ch - 4, hov ? pal->hover : pal->paper, pal->line, 2);
       int kw = dp_ui_draw_keycap(fb, lay->w, lay->h, lay->btn_troph_x + 8, cy + (ch - 22) / 2, "T", pal, 0);
-      draw_trophy_icon(fb, lay->w, lay->h, lay->btn_troph_x + 8 + kw + 8 + 3, cy + (ch - 9) / 2, pal->blue);
+      corner_icon(fb, lay, lay->btn_troph_x + 8 + kw + 8, DP_ICON_TROPHY, pal->blue);
     }
 
     if (!ui->search_active && lay->btn_find_w > 0) {
@@ -1087,8 +1156,861 @@ static void render_corners(
       dp_ui_draw_notched_box(fb, lay->w, lay->h, lay->btn_find_x + 2, cy + 2,
                              lay->btn_find_w - 4, ch - 4, hov ? pal->hover : pal->paper, pal->line, 2);
       int kw = dp_ui_draw_keycap(fb, lay->w, lay->h, lay->btn_find_x + 8, cy + (ch - 22) / 2, "/", pal, 0);
-      dp_ui_draw_pixel_icon(fb, lay->w, lay->h, lay->btn_find_x + 8 + kw + 8 + 3, cy + (ch - 9) / 2,
-                            1, DP_ICON_SEARCH, pal->ink);
+      corner_icon(fb, lay, lay->btn_find_x + 8 + kw + 8, DP_ICON_SEARCH, pal->ink);
+    }
+  }
+}
+
+/* ---------- A game's page: InspectCard.astro and its rules in global.css, one to one ---------- */
+
+/* the site's three ways of laying the page out: two halves, a phone held sideways with Back in a rail, and a phone */
+enum { INS_WIDE = 0, INS_SIDEWAYS = 1, INS_PHONE = 2 };
+
+/* what a key or a controller's button can land on, in the order the site's page has them */
+enum { STOP_OWN = 0, STOP_PLAY = 1, STOP_EXTRA = 2, STOP_TROPHIES = 3, STOP_LINK = 4, STOP_SWITCH = 5 };
+
+#define INS_LINKS 3
+#define INS_MAX_STOPS (2 + (int)DP_CATALOG_MAX_EXTRAS + 1 + INS_LINKS)
+#define INS_MAX_FACTS 3
+#define INS_MAX_TOKENS 48
+#define INS_MAX_LINES 16
+#define INS_WHEEL_STEP 48
+
+/* what only the launcher has, as links at the end of The game, as the site's own links are */
+static const char *const INS_LINK_LABEL[INS_LINKS] = { "Change controls", "Assets", "Report a problem" };
+static const int INS_LINK_ACT[INS_LINKS] = { DP_CATALOG_ACT_CONTROLS, DP_CATALOG_ACT_VIEWER, DP_CATALOG_ACT_REPORT };
+
+typedef struct ins_stop {
+  int kind;
+  int index;
+} ins_stop;
+
+static int ins_stops(const dp_catalog_game *g, ins_stop out[INS_MAX_STOPS]) {
+  int n = 0;
+  out[n].kind = STOP_OWN; out[n++].index = 0;
+  out[n].kind = STOP_PLAY; out[n++].index = 0;
+  for (uint32_t i = 0u; i < g->extra_count; i++) {
+    out[n].kind = STOP_EXTRA;
+    out[n++].index = (int)i;
+  }
+  if (g->achievement_count > 0u) {
+    out[n].kind = STOP_TROPHIES;
+    out[n++].index = 0;
+  }
+  for (int i = 0; i < INS_LINKS; i++) {
+    out[n].kind = STOP_LINK;
+    out[n++].index = i;
+  }
+  return n;
+}
+
+/* where a line of `style` in a line box `line` high (which may be a fraction) is drawn from, as dp_font_line_top */
+static int ins_line_top(dp_font_style style, double line) {
+  return dp_font_line_top(style, (int)floor(line));
+}
+
+/* Breaks `text` where its spaces are into lines no wider than `max_w`, as a browser wraps words: a word longer than
+   the line stands on its own. Each line is `start[i]` and `len[i]` bytes, without the space it broke at. */
+static int ins_wrap(dp_font_style style, const char *text, double max_w, int start[INS_MAX_LINES], int len[INS_MAX_LINES]) {
+  int n = 0;
+  if (!text || !text[0]) return 0;
+  const char *p = text;
+  while (*p && n < INS_MAX_LINES) {
+    while (*p == ' ') p++;
+    if (!*p) break;
+    const char *line = p;
+    const char *fit = NULL;
+    const char *q = p;
+    for (;;) {
+      const char *word_end = q;
+      while (*word_end && *word_end != ' ') word_end++;
+      double wpx = (double)dp_font_measure_n(style, line, (size_t)(word_end - line));
+      if (fit && wpx > max_w + 0.01) break;
+      fit = word_end;
+      if (!*word_end) break;
+      q = word_end;
+      while (*q == ' ') q++;
+      if (!*q) break;
+    }
+    start[n] = (int)(line - text);
+    len[n] = (int)(fit - line);
+    n++;
+    p = fit;
+  }
+  return n;
+}
+
+/* draws `n` bytes of `text`, as dp_font_draw draws a whole string */
+static void ins_draw_n(uint32_t *fb, int fw, int fh, int x, int y, dp_font_style style, uint32_t rgba, const char *text, int n) {
+  char buf[600];
+  if (n <= 0) return;
+  if (n > (int)sizeof buf - 1) n = (int)sizeof buf - 1;
+  memcpy(buf, text, (size_t)n);
+  buf[n] = '\0';
+  dp_font_draw(fb, fw, fh, x, y, style, rgba, buf);
+}
+
+/* lines of `text` wrapped to `max_w`, each `line` high from `y` */
+static void ins_draw_wrapped(uint32_t *fb, int fw, int fh, double x, double y, double max_w, double line,
+                             dp_font_style style, uint32_t rgba, const char *text) {
+  int st[INS_MAX_LINES], ln[INS_MAX_LINES];
+  int n = ins_wrap(style, text, max_w, st, ln);
+  for (int i = 0; i < n; i++) {
+    ins_draw_n(fb, fw, fh, js_round(x), js_round(y + line * i) + ins_line_top(style, line), style, rgba, text + st[i], ln[i]);
+  }
+}
+
+/* The game's name, word by word, with the word Dreamport in it as a tag (GameTitle.astro, .dp-tag). */
+typedef struct ins_title {
+  dp_font_style font, tag_font;
+  double line;               /* its line's height */
+  double tag_fs;             /* the tag's own size: half the name's, at least 11 */
+  int count;
+  const char *word[INS_MAX_TOKENS];
+  int word_n[INS_MAX_TOKENS];
+  int tag[INS_MAX_TOKENS];
+  double w[INS_MAX_TOKENS];
+  double space;
+  int line_of[INS_MAX_TOKENS];
+  int lines;
+} ins_title;
+
+/* how many lines the name takes no wider than `max_w`, keeping which line each word is on when `keep` */
+static int ins_title_lines_at(ins_title *t, double max_w, int keep) {
+  int line = 0;
+  double x = 0.0;
+  for (int i = 0; i < t->count; i++) {
+    double next = (x > 0.0 ? x + t->space : 0.0) + t->w[i];
+    if (x > 0.0 && next > max_w + 0.01) {
+      line++;
+      next = t->w[i];
+    }
+    x = next;
+    if (keep) t->line_of[i] = line;
+  }
+  if (keep) t->lines = t->count > 0 ? line + 1 : 0;
+  return t->count > 0 ? line + 1 : 0;
+}
+
+/* how wide `n` bytes of words are before rounding: the font's letters are all one width, as the site's are */
+static double ins_words_w(dp_font_style font, const char *p, int n) {
+  int letters = 0;
+  for (int i = 0; i < n; i++) {
+    if (((unsigned char)p[i] & 0xC0u) != 0x80u) letters++;
+  }
+  return dp_font_ch(font) * (double)letters;
+}
+
+static void ins_title_make(ins_title *t, const char *title, dp_font_style font, double px, double line, double max_w) {
+  memset(t, 0, sizeof *t);
+  t->font = font;
+  t->line = line;
+  t->tag_fs = px * 0.5 < 11.0 ? 11.0 : px * 0.5;
+  t->tag_font = t->tag_fs >= 15.0 ? DP_FONT_15 : DP_FONT_11;
+  t->space = dp_font_ch(font);
+  const char *p = title ? title : "";
+  while (*p && t->count < INS_MAX_TOKENS) {
+    while (*p == ' ') p++;
+    if (!*p) break;
+    const char *e = p;
+    while (*e && *e != ' ') e++;
+    int n = (int)(e - p);
+    int i = t->count++;
+    t->word[i] = p;
+    t->word_n[i] = n;
+    t->tag[i] = (n == 9 && memcmp(p, "Dreamport", 9) == 0);
+    t->w[i] = t->tag[i] ? t->tag_fs * 1.2 + ins_words_w(t->tag_font, "Dreamport", 9) : ins_words_w(font, p, n);
+    p = e;
+  }
+  /* text-wrap: balance: as narrow as it can be without taking another line */
+  int lines = ins_title_lines_at(t, max_w, 0);
+  double w = max_w;
+  if (lines > 1) {
+    double lo = 1.0, hi = max_w;
+    while (hi - lo > 1.0) {
+      double mid = (lo + hi) / 2.0;
+      if (ins_title_lines_at(t, mid, 0) <= lines) hi = mid;
+      else lo = mid;
+    }
+    w = hi;
+  }
+  ins_title_lines_at(t, w, 1);
+}
+
+static void ins_title_draw(uint32_t *fb, int fw, int fh, const ins_title *t, double x, double y,
+                           const dp_theme_palette *pal) {
+  double pen = x;
+  int at_line = -1;
+  for (int i = 0; i < t->count; i++) {
+    if (t->line_of[i] != at_line) {
+      at_line = t->line_of[i];
+      pen = x;
+    } else {
+      pen += t->space;
+    }
+    double top = y + t->line * at_line;
+    int draw_y = js_round(top) + ins_line_top(t->font, t->line);
+    double base = (double)(draw_y + dp_font_baseline(t->font));
+    if (t->tag[i]) {
+      /* an inline block raised 0.3 of its size, 0.15 of it over and under its words and 0.6 before and after,
+         on a line 1.5 of its size */
+      double fs = t->tag_fs;
+      double tag_line = fs * 1.5;
+      double tag_base = base - fs * 0.3;
+      int asc_half = ins_line_top(t->tag_font, tag_line) + dp_font_baseline(t->tag_font);
+      double box_top = tag_base - (double)asc_half - fs * 0.15;
+      double box_h = tag_line + fs * 0.3;
+      int bx0 = js_round(pen), bx1 = js_round(pen + t->w[i]);
+      int by0 = js_round(box_top), by1 = js_round(box_top + box_h);
+      dp_ui_fill_rect(fb, fw, fh, bx0, by0, bx1 - bx0, by1 - by0, pal->chip);
+      dp_font_draw(fb, fw, fh, js_round(pen + fs * 0.6), js_round(tag_base) - dp_font_baseline(t->tag_font),
+                   t->tag_font, pal->on_chip, "Dreamport");
+    } else {
+      ins_draw_n(fb, fw, fh, js_round(pen), draw_y, t->font, pal->ink, t->word[i], t->word_n[i]);
+    }
+    pen += t->w[i];
+  }
+}
+
+typedef struct ins_fact {
+  const char *label;
+  char value[300];
+  uint32_t controls;
+  double y, h;
+} ins_fact;
+
+typedef struct ins_layout {
+  int mode;
+  double view_y, view_h;     /* what the page's parts are cut to */
+  int scroll_all;            /* a phone's page moves up as one, picture and all */
+  int max_scroll;
+  int scroll;
+  /* the picture (.show-tile), and inside its frame the screen */
+  double tile_x, tile_y, tile_s, tile_h, bz;
+  /* the box to tick (.check) */
+  double check_x, check_y, check_w, check_h;
+  dp_font_style check_font;
+  double check_line;
+  /* Play (.btn) and the note under it (.gate-note) */
+  double btn_x, btn_y, btn_w, btn_h, btn_gap;
+  dp_font_style btn_font;
+  double btn_line;
+  double note_x, note_y, note_w;
+  /* the words (.ins-text): the box they scroll in, and their column */
+  double text_x, text_y, text_w, text_h, in_text_w;
+  double fade_top, fade_bottom;
+  int faded;
+  ins_title title;
+  double title_y;
+  /* every box under the name is 2 in from the column's sides, with 16 inside */
+  double box_x, box_w, in_x, in_w;
+  /* Extras */
+  int has_extras;
+  double ex_y, ex_h, ex_row_y, ex_tile, ex_step, ex_line_y, ex_panel_y, ex_panel_h;
+  int ex_cols;
+  /* Achievements */
+  double ach_y, ach_h, ach_head_y, ach_bar_y, ach_tiles_y, ach_tile;
+  int ach_scale, ach_shown, ach_more;
+  /* The game */
+  double facts_y, facts_h, facts_dl_y, links_y, dd_x;
+  ins_fact facts[INS_MAX_FACTS];
+  int fact_count;
+  /* Back */
+  int back_y;
+} ins_layout;
+
+static double ins_clamp(double v, double lo, double hi) {
+  return v < lo ? lo : (v > hi ? hi : v);
+}
+
+/* the switch an extra's words show beside its name, which only the launcher has: 36 by 20 */
+#define INS_SWITCH_W 36
+#define INS_SWITCH_H 20
+
+static const char *ins_extra_needs(const dp_catalog_extra *ex) {
+  return ex->needs[0] ? ex->needs : ex->needs_copy_label;
+}
+
+static double ins_extra_panel_h(const ins_layout *L, const dp_catalog_extra *ex) {
+  int st[INS_MAX_LINES], ln[INS_MAX_LINES];
+  int name_lines = ins_wrap(DP_FONT_15, ex->name, L->in_w - (ex->available ? INS_SWITCH_W + 12 : 0), st, ln);
+  if (name_lines < 1) name_lines = 1;
+  int text_lines = ins_wrap(DP_FONT_14, ex->description, L->in_w, st, ln);
+  double h = 24.0 * name_lines + 4.0 + 22.0 * text_lines;
+  if (ins_extra_needs(ex)[0]) h += 10.0 + 24.0;
+  return h;
+}
+
+static void ins_compute(const dp_catalog_ui *ui, const dp_catalog_game *g, const catalog_layout *lay, ins_layout *L) {
+  memset(L, 0, sizeof *L);
+  double w = (double)lay->w, h = (double)lay->h;
+  L->mode = (lay->w <= 640) ? INS_PHONE : (lay->h <= 500 ? INS_SIDEWAYS : INS_WIDE);
+  L->back_y = lay->corner_y;
+
+  double lx, left_w, rx, right_w;
+  double hero;
+  if (L->mode == INS_WIDE) {
+    /* under the top bar and over the bar along the bottom: the picture big on the left, the words on the right */
+    L->view_y = (double)lay->top_h;
+    L->view_h = h - (double)lay->top_h - (double)lay->bot_h;
+    double outer = w < 1240.0 ? w : 1240.0;
+    double x0 = (w - outer) / 2.0 + 24.0;
+    double cw = outer - 48.0;
+    double gap = ins_clamp(w * 0.04, 24.0, 56.0);
+    left_w = right_w = (cw - gap) / 2.0;
+    lx = x0;
+    rx = x0 + left_w + gap;
+    hero = w * 0.42;
+    if (hero > 540.0) hero = 540.0;
+    if (hero > (h - 320.0) * 1.6) hero = (h - 320.0) * 1.6;
+  } else if (L->mode == INS_SIDEWAYS) {
+    /* the whole height, with Back in a rail of its own on the left */
+    L->view_y = 0.0;
+    L->view_h = h;
+    double rail = 82.0;
+    hero = (w - 18.0 - 24.0 - rail) * 0.47;
+    if (hero > (h - 156.0) * 1.54) hero = (h - 156.0) * 1.54;
+    double outer = w < 1240.0 ? w : 1240.0;
+    lx = (w - outer) / 2.0 + 18.0 + rail;
+    left_w = hero;
+    rx = lx + hero + 28.0;
+    right_w = (w - outer) / 2.0 + outer - 24.0 - rx;
+    L->back_y = lay->h - 10 - lay->corner_h;
+  } else {
+    /* one column that moves up as one, over the bar along the bottom */
+    L->view_y = 0.0;
+    L->view_h = h - (double)lay->bot_h;
+    L->scroll_all = 1;
+    lx = rx = 16.0;
+    left_w = right_w = w - 32.0;
+    hero = w - 32.0;
+    if (hero > 460.0) hero = 460.0;
+  }
+  if (hero < 40.0) hero = 40.0;
+
+  /* the picture: 0.028 of its width all round, and its screen 16:10 inside that (.show-tile) */
+  L->tile_s = hero;
+  L->bz = hero * 0.028;
+  L->tile_h = (hero - L->bz * 2.0) * 0.625 + L->bz * 2.0;
+  L->tile_x = (L->mode == INS_SIDEWAYS) ? lx : lx + (left_w - hero) / 2.0;
+
+  /* the box to tick and Play, as wide as the picture (.gate-form) */
+  int sideways = (L->mode == INS_SIDEWAYS);
+  L->check_font = sideways ? DP_FONT_13_5 : DP_FONT_15;
+  L->check_line = sideways ? 18.0 : 24.0;
+  L->btn_font = sideways ? DP_FONT_13_5 : DP_FONT_15;
+  /* Play's padlock and name sit 12 apart on a line of 15; on a phone 8 apart on a line of 20, and sideways 6 on 18 */
+  L->btn_line = sideways ? 18.0 : (L->mode == INS_PHONE ? 20.0 : 15.0);
+  L->btn_h = sideways ? 42.0 : 48.0;
+  L->btn_gap = sideways ? 6.0 : (L->mode == INS_PHONE ? 8.0 : 12.0);
+  double form_w = hero < left_w ? hero : left_w;
+  L->check_x = L->tile_x;
+  L->check_w = form_w;
+  {
+    int st[INS_MAX_LINES], ln[INS_MAX_LINES];
+    int lines = ins_wrap(L->check_font, g->own_copy_confirm, form_w - 30.0, st, ln);
+    double words_h = L->check_line * (lines > 0 ? lines : 1);
+    L->check_h = words_h > 40.0 ? words_h : 40.0;
+  }
+  double form_gap = sideways ? 6.0 : 10.0;
+  double form_h = (L->check_h + 4.0) + form_gap + (L->btn_h + 4.0) + 8.0 + 20.0;
+  double tile_top;
+  double show_bottom = 0.0;
+  if (L->mode == INS_WIDE) {
+    double gap = ins_clamp(h * 0.034, 20.0, 32.0);
+    double stack = L->tile_h + gap + form_h;
+    tile_top = L->view_y + (L->view_h - 12.0 - stack) / 2.0;
+    L->tile_y = tile_top;
+    L->check_y = tile_top + L->tile_h + gap + 2.0;
+  } else if (L->mode == INS_SIDEWAYS) {
+    double stack = hero * 0.646 + 104.0;
+    double roof = (h - stack) / 2.0;
+    if (roof < 22.0) roof = 22.0;
+    L->tile_y = roof;
+    L->check_y = roof + L->tile_h + 12.0 + 2.0;
+  } else {
+    L->tile_y = 18.0;
+    L->check_y = 18.0 + L->tile_h + 18.0 + 2.0;
+  }
+  L->btn_x = L->check_x;
+  L->btn_w = form_w;
+  L->btn_y = L->check_y + L->check_h + 2.0 + form_gap + 2.0;
+  L->note_x = L->check_x;
+  L->note_w = form_w;
+  L->note_y = L->btn_y + L->btn_h + 2.0 + 8.0;
+  show_bottom = L->note_y + 20.0;
+
+  /* the words: 30 over them and 36 under on the right, faded at both ends; on a phone 24 over and 28 under */
+  double pad_top, pad_bottom, pad_right;
+  if (L->mode == INS_WIDE) {
+    L->text_y = L->view_y;
+    L->text_h = L->view_h;
+    pad_top = 30.0; pad_bottom = 36.0; pad_right = 6.0;
+    L->fade_top = 26.0; L->fade_bottom = 36.0;
+    L->faded = 1;
+  } else if (L->mode == INS_SIDEWAYS) {
+    L->text_y = 0.0;
+    L->text_h = h;
+    pad_top = L->tile_y; pad_bottom = 28.0; pad_right = 6.0;
+    L->fade_top = 14.0; L->fade_bottom = 28.0;
+    L->faded = 1;
+  } else {
+    L->text_y = show_bottom;
+    L->text_h = 0.0;
+    pad_top = 24.0; pad_bottom = 28.0; pad_right = 0.0;
+  }
+  L->text_x = rx;
+  L->text_w = right_w;
+  L->in_text_w = right_w - pad_right;
+
+  /* the name: 30 on a line of 40, 6 under the top; 22 on 30 on a phone, and sideways lifted to the picture's top */
+  double y = L->text_y + pad_top;
+  if (L->mode == INS_WIDE) {
+    ins_title_make(&L->title, g->title, DP_FONT_30, 30.0, 40.0, L->in_text_w);
+    L->title_y = y + 6.0;
+  } else {
+    ins_title_make(&L->title, g->title, DP_FONT_22, 22.0, 30.0, L->in_text_w);
+    L->title_y = y + (sideways ? -7.0 : 6.0);
+  }
+  y = L->title_y + L->title.line * L->title.lines;
+
+  L->box_x = L->text_x + 2.0;
+  L->box_w = L->in_text_w - 4.0;
+  L->in_x = L->box_x + 16.0;
+  L->in_w = L->box_w - 32.0;
+
+  /* Extras: their name, a row of squares, then under a line the words of the one picked (.extras) */
+  if (g->extra_count > 0u) {
+    L->has_extras = 1;
+    L->ex_y = y + 22.0;
+    L->ex_row_y = L->ex_y + 14.0 + 22.4 + 12.0;
+    L->ex_tile = (L->mode == INS_PHONE) ? 46.0 : 48.0;
+    L->ex_step = L->ex_tile + 4.0 + 8.0;
+    int cols = (int)floor((L->in_w - 4.0 + 8.0) / L->ex_step);
+    if (cols < 1) cols = 1;
+    L->ex_cols = cols;
+    int rows = ((int)g->extra_count + cols - 1) / cols;
+    double row_h = (L->ex_tile + 4.0) * rows + 8.0 * (rows - 1);
+    L->ex_line_y = L->ex_row_y + row_h + 14.0;
+    L->ex_panel_y = L->ex_line_y + 2.0 + 12.0;
+    for (uint32_t i = 0u; i < g->extra_count; i++) {
+      double ph = ins_extra_panel_h(L, &g->extras[i]);
+      if (ph > L->ex_panel_h) L->ex_panel_h = ph;
+    }
+    L->ex_h = L->ex_panel_y + L->ex_panel_h + 16.0 - L->ex_y;
+    y = L->ex_y + L->ex_h;
+  }
+
+  /* Achievements: how many, a bar, and a row of six squares of trophies, or None yet (Achievements.astro) */
+  L->ach_y = y + 24.0;
+  L->ach_head_y = L->ach_y + 14.0;
+  if (g->achievement_count > 0u) {
+    L->ach_bar_y = L->ach_head_y + 22.4 + 8.0;
+    L->ach_tiles_y = L->ach_bar_y + 10.0 + 14.0;
+    L->ach_tile = (L->in_w - 4.0 - 40.0) / 6.0;
+    if (L->ach_tile > 56.0) L->ach_tile = 56.0;
+    L->ach_scale = L->in_w <= 319.0 ? 2 : 3;
+    L->ach_shown = g->achievement_count > 6u ? 5 : (int)g->achievement_count;
+    L->ach_more = (int)g->achievement_count - L->ach_shown;
+    L->ach_h = L->ach_tiles_y + L->ach_tile + 2.0 + 16.0 - L->ach_y;
+  } else {
+    L->ach_h = 14.0 + 22.4 + 4.0 + 20.0 + 16.0;
+  }
+  y = L->ach_y + L->ach_h;
+
+  /* The game: a line each, a name and what it says, then the links (Facts.astro) */
+  L->facts_y = y + 24.0;
+  L->facts_dl_y = L->facts_y + 14.0 + 22.4 + 10.0;
+  L->dd_x = L->in_x + 13.5 * 7.4 + 16.0;
+  double dd_w = L->in_x + L->in_w - L->dd_x;
+  int nf = 0;
+  if (g->platform[0] || g->year[0]) {
+    L->facts[nf].label = "Original";
+    snprintf(L->facts[nf].value, sizeof L->facts[nf].value, "%s%s%s", g->platform,
+             (g->platform[0] && g->year[0]) ? ", " : "", g->year);
+    nf++;
+  }
+  if (g->needs[0]) {
+    L->facts[nf].label = "You need";
+    snprintf(L->facts[nf].value, sizeof L->facts[nf].value, "%s", g->needs);
+    nf++;
+  }
+  if (g->controls) {
+    L->facts[nf].label = "Controls";
+    L->facts[nf].controls = g->controls;
+    nf++;
+  }
+  L->fact_count = nf;
+  double fy = L->facts_dl_y;
+  for (int i = 0; i < nf; i++) {
+    double body = 24.0;
+    if (!L->facts[i].controls) {
+      int st[INS_MAX_LINES], ln[INS_MAX_LINES];
+      int lines = ins_wrap(DP_FONT_13_5, L->facts[i].value, dd_w, st, ln);
+      body = 20.0 * (lines > 0 ? lines : 1);
+    }
+    L->facts[i].y = fy;
+    L->facts[i].h = 2.0 + 8.0 + body + (i == nf - 1 ? 0.0 : 8.0);
+    fy += L->facts[i].h;
+  }
+  L->links_y = (nf > 0 ? fy : L->facts_y + 14.0 + 22.4) + 12.0;
+  L->facts_h = L->links_y + 20.0 * INS_LINKS + 6.0 * (INS_LINKS - 1) + 14.0 - L->facts_y;
+  double end = L->facts_y + L->facts_h + pad_bottom;
+
+  double room_end = L->view_y + L->view_h;
+  int max_scroll = (int)ceil(end - room_end);
+  L->max_scroll = max_scroll > 0 ? max_scroll : 0;
+  L->scroll = ui->ins_scroll < 0 ? 0 : (ui->ins_scroll > L->max_scroll ? L->max_scroll : ui->ins_scroll);
+}
+
+/* how far a stop's part of the page has moved up: the words always, the picture's side only on a phone */
+static double ins_dy(const ins_layout *L, int kind) {
+  if (kind == STOP_OWN || kind == STOP_PLAY) return L->scroll_all ? -(double)L->scroll : 0.0;
+  return -(double)L->scroll;
+}
+
+/* a stop's box before the page moves, to land on it, ring it and press it */
+static int ins_stop_box(const ins_layout *L, const dp_catalog_game *g, ins_stop s,
+                        double *x, double *y, double *bw, double *bh) {
+  switch (s.kind) {
+    case STOP_OWN:
+      *x = L->check_x + 2.0; *y = L->check_y + (L->check_h - 14.0) / 2.0; *bw = 14.0; *bh = 14.0;
+      return 1;
+    case STOP_PLAY:
+      *x = L->btn_x; *y = L->btn_y; *bw = L->btn_w; *bh = L->btn_h;
+      return 1;
+    case STOP_EXTRA: {
+      if (!L->has_extras || s.index < 0 || (uint32_t)s.index >= g->extra_count) return 0;
+      int col = s.index % L->ex_cols, row = s.index / L->ex_cols;
+      *x = L->in_x + 2.0 + 2.0 + L->ex_step * col;
+      *y = L->ex_row_y + 2.0 + (L->ex_tile + 4.0 + 8.0) * row;
+      *bw = L->ex_tile; *bh = L->ex_tile;
+      return 1;
+    }
+    case STOP_TROPHIES: {
+      if (g->achievement_count == 0u) return 0;
+      int tiles = L->ach_shown + (L->ach_more > 0 ? 1 : 0);
+      *x = L->in_x + 2.0; *y = L->ach_tiles_y;
+      *bw = L->ach_tile * tiles + 8.0 * (tiles - 1); *bh = L->ach_tile;
+      return 1;
+    }
+    case STOP_LINK:
+      if (s.index < 0 || s.index >= INS_LINKS) return 0;
+      *x = L->in_x;
+      *y = L->links_y + 26.0 * s.index + 3.0;
+      *bw = (double)dp_font_measure(DP_FONT_13_5, INS_LINK_LABEL[s.index]);
+      *bh = 14.0;
+      return 1;
+    case STOP_SWITCH: {
+      if (!L->has_extras) return 0;
+      *x = L->in_x + L->in_w - INS_SWITCH_W; *y = L->ex_panel_y + 2.0; *bw = INS_SWITCH_W; *bh = INS_SWITCH_H;
+      return 1;
+    }
+    default:
+      return 0;
+  }
+}
+
+static void ins_box_px(double x, double y, double bw, double bh, int *x0, int *y0, int *w0, int *h0) {
+  *x0 = js_round(x);
+  *y0 = js_round(y);
+  *w0 = js_round(x + bw) - *x0;
+  *h0 = js_round(y + bh) - *y0;
+}
+
+/* the screen's picture as the site's `object-fit: cover` shows it: as wide as the screen, its top and bottom cut */
+static void ins_draw_cover(dp_catalog_ui *ui, uint32_t *fb, int fw, int fh, int sx, int sy, int sw, int sh,
+                           const dp_media_frame *src) {
+  if (!src || !src->pixels || sw <= 0 || sh <= 0 || src->width <= 0 || src->height <= 0) return;
+  double want = (double)sh / (double)sw;
+  double has = (double)src->height / (double)src->width;
+  dp_media_frame view = *src;
+  if (has > want) {
+    int keep = js_round((double)src->width * want);
+    if (keep < 1) keep = 1;
+    int cut = (src->height - keep) / 2;
+    view.pixels = src->pixels + (size_t)cut * (size_t)src->width;
+    view.height = keep;
+  }
+  blit_thumb_opacity(ui, fb, fw, fh, sx, sy, sw, sh, &view, 255);
+}
+
+/* Play's padlock (.icon-lock), 8 by 7 squares drawn 2 pixels each */
+static void ins_draw_lock(uint32_t *fb, int fw, int fh, int x, int y, uint32_t col) {
+  static const int R[7][4] = {
+    { 2, 0, 4, 1 }, { 1, 1, 1, 2 }, { 6, 1, 1, 2 }, { 0, 3, 8, 1 }, { 0, 4, 3, 2 }, { 5, 4, 3, 2 }, { 0, 6, 8, 1 },
+  };
+  for (int i = 0; i < 7; i++) dp_ui_fill_rect(fb, fw, fh, x + R[i][0] * 2, y + R[i][1] * 2, R[i][2] * 2, R[i][3] * 2, col);
+}
+
+/* the ways to play, as the site's icons for them, 24 by 24 and 16 apart (.ctl) */
+static void ins_draw_controls(uint32_t *fb, int fw, int fh, int x, int y, uint32_t bits, uint32_t col) {
+  static const char *const ICON[3] = { "keyboard", "gamepad", "pointer" };
+  static const uint32_t BIT[3] = { DP_CONTROLS_KEYBOARD, DP_CONTROLS_CONTROLLER, DP_CONTROLS_TOUCH };
+  for (int i = 0; i < 3; i++) {
+    if (!(bits & BIT[i])) continue;
+    dp_ui_draw_px_icon(fb, fw, fh, x, y, 24, dp_ui_px_icon_find(ICON[i]), col);
+    x += 24 + 16;
+  }
+}
+
+/* Earned trophies first, as the site's page puts them (src/scripts/profile.ts). */
+static int ins_trophy_order(const dp_catalog_game *g, int out[6]) {
+  int n = 0;
+  for (int pass = 0; pass < 2 && n < 6; pass++) {
+    for (uint32_t i = 0u; i < g->achievement_count && n < 6; i++) {
+      int earned = g->achievements ? g->achievements[i].earned : 0;
+      if ((pass == 0) == (earned != 0)) out[n++] = earned;
+    }
+  }
+  return n;
+}
+
+/* the words' part of the page, cut to `clip_y0`..`clip_y1` of the window and moved up by the page's scroll */
+static void ins_draw_words(dp_catalog_ui *ui, const dp_catalog_game *g, const ins_layout *L,
+                           const dp_theme_palette *pal, uint32_t *fb, int W, int clip_y0, int clip_y1,
+                           const ins_stop *focus) {
+  uint32_t *cb = fb + (size_t)clip_y0 * (size_t)W;
+  int CH = clip_y1 - clip_y0;
+  if (CH <= 0) return;
+  double oy = -(double)L->scroll - (double)clip_y0;
+  int x0, y0, w0, h0;
+
+  ins_title_draw(cb, W, CH, &L->title, L->text_x, L->title_y + oy, pal);
+
+  if (L->has_extras) {
+    ins_box_px(L->box_x, L->ex_y + oy, L->box_w, L->ex_h, &x0, &y0, &w0, &h0);
+    dp_ui_draw_notched_box(cb, W, CH, x0, y0, w0, h0, pal->paper, pal->line, 2);
+    dp_font_draw(cb, W, CH, js_round(L->in_x), js_round(L->ex_y + 14.0 + oy) + ins_line_top(DP_FONT_16, 22.4),
+                 DP_FONT_16, pal->ink, "Extras");
+    int sel = ui->extra_sel;
+    if (sel < 0 || (uint32_t)sel >= g->extra_count) sel = 0;
+    for (uint32_t i = 0u; i < g->extra_count; i++) {
+      ins_stop s = { STOP_EXTRA, (int)i };
+      double tx, ty, tw, th;
+      ins_stop_box(L, g, s, &tx, &ty, &tw, &th);
+      ins_box_px(tx, ty + oy, tw, th, &x0, &y0, &w0, &h0);
+      int picked = ((int)i == sel);
+      int hov = point_in_box(ui->hover_x, ui->hover_y - clip_y0, x0, y0, w0, h0);
+      dp_ui_draw_notched_box(cb, W, CH, x0, y0, w0, h0, picked ? pal->sky : pal->hover, picked ? pal->sky : pal->line, 2);
+      int icon = dp_ui_px_icon_find(g->extras[i].icon);
+      uint32_t ink = picked ? DP_NAVY_INK : (hov ? pal->ink : pal->dim);
+      if (icon >= 0) {
+          dp_ui_draw_px_icon(cb, W, CH, x0 + (w0 - 24) / 2, y0 + (h0 - 24) / 2, 24, icon, ink);
+      } else {
+        /* an extra with no icon of the site's shows its first letter */
+        char one[2] = { g->extras[i].name[0] ? g->extras[i].name[0] : '?', '\0' };
+        int lw = dp_font_measure(DP_FONT_15, one);
+        dp_font_draw(cb, W, CH, x0 + (w0 - lw) / 2, y0 + (h0 - 24) / 2 + ins_line_top(DP_FONT_15, 24), DP_FONT_15, ink, one);
+      }
+    }
+    ins_box_px(L->in_x, L->ex_line_y + oy, L->in_w, 2.0, &x0, &y0, &w0, &h0);
+    dp_ui_fill_rect(cb, W, CH, x0, y0, w0, 2, pal->line);
+
+    const dp_catalog_extra *ex = &g->extras[sel];
+    double py = L->ex_panel_y + oy;
+    double name_w = L->in_w - (ex->available ? INS_SWITCH_W + 12 : 0);
+    int st[INS_MAX_LINES], ln[INS_MAX_LINES];
+    int name_lines = ins_wrap(DP_FONT_15, ex->name, name_w, st, ln);
+    ins_draw_wrapped(cb, W, CH, L->in_x, py, name_w, 24.0, DP_FONT_15, pal->ink, ex->name);
+    if (ex->available) {
+      ins_stop sw = { STOP_SWITCH, 0 };
+      double sx = 0.0, sy = 0.0, sww = 0.0, shh = 0.0;
+      ins_stop_box(L, g, sw, &sx, &sy, &sww, &shh);
+      dp_ui_draw_switch(cb, W, CH, js_round(sx), js_round(sy + oy), ex->enabled, pal);
+    }
+    py += 24.0 * (name_lines > 0 ? name_lines : 1) + 4.0;
+    int text_lines = ins_wrap(DP_FONT_14, ex->description, L->in_w, st, ln);
+    ins_draw_wrapped(cb, W, CH, L->in_x, py, L->in_w, 22.0, DP_FONT_14, pal->dim, ex->description);
+    py += 22.0 * text_lines;
+    const char *needs = ins_extra_needs(ex);
+    if (needs[0]) {
+      char chip[180];
+      snprintf(chip, sizeof chip, "Needs %s", needs);
+      double cw = 16.0 + (double)dp_font_measure(DP_FONT_12_5, chip);
+      if (cw > L->in_w) cw = L->in_w;
+      ins_box_px(L->in_x, py + 10.0, cw, 24.0, &x0, &y0, &w0, &h0);
+      dp_ui_fill_rect(cb, W, CH, x0, y0, w0, h0, pal->chip);
+      dp_font_draw_clipped(cb, W, CH, js_round(L->in_x + 8.0), js_round(py + 12.0) + ins_line_top(DP_FONT_12_5, 20.0),
+                           w0 - 16, DP_FONT_12_5, pal->on_chip, chip);
+    }
+  }
+
+  /* Achievements */
+  ins_box_px(L->box_x, L->ach_y + oy, L->box_w, L->ach_h, &x0, &y0, &w0, &h0);
+  dp_ui_draw_notched_box(cb, W, CH, x0, y0, w0, h0, pal->paper, pal->line, 2);
+  double hy = L->ach_head_y + oy;
+  dp_font_draw(cb, W, CH, js_round(L->in_x), js_round(hy) + ins_line_top(DP_FONT_16, 22.4), DP_FONT_16, pal->ink,
+               "Achievements");
+  if (g->achievement_count > 0u) {
+    char count[48];
+    snprintf(count, sizeof count, "%u / %u", (unsigned)g->achievements_earned, (unsigned)g->achievement_count);
+    /* beside the name, its letters standing on the name's line (align-items: baseline) */
+    int head_base = ins_line_top(DP_FONT_16, 22.4) + dp_font_baseline(DP_FONT_16);
+    int count_base = ins_line_top(DP_FONT_13_5, 20.0) + dp_font_baseline(DP_FONT_13_5);
+    int cw = dp_font_measure(DP_FONT_13_5, count);
+    dp_font_draw(cb, W, CH, js_round(L->in_x + L->in_w) - cw, js_round(hy + (double)(head_base - count_base)) +
+                 ins_line_top(DP_FONT_13_5, 20.0), DP_FONT_13_5, pal->dim, count);
+    ins_box_px(L->in_x, L->ach_bar_y + oy, L->in_w, 10.0, &x0, &y0, &w0, &h0);
+    dp_ui_fill_rect(cb, W, CH, x0, y0, w0, h0, pal->line);
+    double part = (double)g->achievements_earned / (double)g->achievement_count;
+    if (part > 1.0) part = 1.0;
+    int fill = js_round(L->in_x + L->in_w * part) - x0;
+    if (fill > 0) dp_ui_fill_rect(cb, W, CH, x0, y0, fill, h0, pal->blue);
+
+    int earned[6];
+    ins_trophy_order(g, earned);
+    int tiles = L->ach_shown + (L->ach_more > 0 ? 1 : 0);
+    for (int i = 0; i < tiles; i++) {
+      double tx = L->in_x + 2.0 + (L->ach_tile + 8.0) * i;
+      ins_box_px(tx, L->ach_tiles_y + oy, L->ach_tile, L->ach_tile, &x0, &y0, &w0, &h0);
+      int hov = point_in_box(ui->hover_x, ui->hover_y - clip_y0, x0, y0, w0, h0);
+      dp_ui_draw_notched_box(cb, W, CH, x0, y0, w0, h0, pal->hover, hov ? pal->sky : pal->line, 2);
+      if (i < L->ach_shown) {
+        int k = L->ach_scale;
+        double ix = tx + (L->ach_tile - DP_UI_TROPHY_W * k) / 2.0;
+        double iy = L->ach_tiles_y + (L->ach_tile - DP_UI_TROPHY_H * k) / 2.0 + oy;
+        dp_ui_draw_trophy(cb, W, CH, js_round(ix), js_round(iy), k, earned[i]);
+      } else {
+        char more[16];
+        snprintf(more, sizeof more, "+%d", L->ach_more);
+        int mw = dp_font_measure(DP_FONT_13_5, more);
+        /* the words in the middle of the square, on a line as tall as their size (line-height: 1) */
+        double line_y = L->ach_tiles_y + (L->ach_tile - 13.5) / 2.0 + oy;
+        dp_font_draw(cb, W, CH, js_round(tx + (L->ach_tile - mw) / 2.0), js_round(line_y) + ins_line_top(DP_FONT_13_5, 13.5),
+                     DP_FONT_13_5, pal->ink, more);
+      }
+    }
+  } else {
+    dp_font_draw(cb, W, CH, js_round(L->in_x), js_round(hy + 22.4 + 4.0) + ins_line_top(DP_FONT_13_5, 20.0),
+                 DP_FONT_13_5, pal->dim, "None yet.");
+  }
+
+  /* The game */
+  ins_box_px(L->box_x, L->facts_y + oy, L->box_w, L->facts_h, &x0, &y0, &w0, &h0);
+  dp_ui_draw_notched_box(cb, W, CH, x0, y0, w0, h0, pal->paper, pal->line, 2);
+  dp_font_draw(cb, W, CH, js_round(L->in_x), js_round(L->facts_y + 14.0 + oy) + ins_line_top(DP_FONT_16, 22.4),
+               DP_FONT_16, pal->ink, "The game");
+  double dd_w = L->in_x + L->in_w - L->dd_x;
+  for (int i = 0; i < L->fact_count; i++) {
+    const ins_fact *f = &L->facts[i];
+    ins_box_px(L->in_x, f->y + oy, L->in_w, 2.0, &x0, &y0, &w0, &h0);
+    dp_ui_fill_rect(cb, W, CH, x0, y0, w0, 2, pal->line);
+    double ry = f->y + 2.0 + 8.0 + oy;
+    dp_font_draw_clipped(cb, W, CH, js_round(L->in_x), js_round(ry) + ins_line_top(DP_FONT_13_5, 20.0),
+                         js_round(13.5 * 7.4), DP_FONT_13_5, pal->dim, f->label);
+    if (f->controls) {
+      ins_draw_controls(cb, W, CH, js_round(L->dd_x), js_round(ry), f->controls, pal->ink);
+    } else {
+      ins_draw_wrapped(cb, W, CH, L->dd_x, ry, dd_w, 20.0, DP_FONT_13_5, pal->ink, f->value);
+    }
+  }
+  for (int i = 0; i < INS_LINKS; i++) {
+    double ly = L->links_y + 26.0 * i + oy;
+    int lx = js_round(L->in_x);
+    int draw_y = js_round(ly) + ins_line_top(DP_FONT_13_5, 20.0);
+    dp_font_draw(cb, W, CH, lx, draw_y, DP_FONT_13_5, pal->blue, INS_LINK_LABEL[i]);
+    /* underlined 3 under the letters' line, 1 thick (a's text-underline-offset) */
+    dp_ui_fill_rect(cb, W, CH, lx, draw_y + dp_font_baseline(DP_FONT_13_5) + 3,
+                    dp_font_measure(DP_FONT_13_5, INS_LINK_LABEL[i]), 1, pal->blue);
+  }
+
+  /* focus, once a key or a button has been pressed: 2 wide, 4 outside (:focus-visible) */
+  if (focus && ui->keyed && focus->kind != STOP_OWN && focus->kind != STOP_PLAY) {
+    double fx, fy2, fw2, fh2;
+    if (ins_stop_box(L, g, *focus, &fx, &fy2, &fw2, &fh2)) {
+      ins_box_px(fx, fy2 + oy, fw2, fh2, &x0, &y0, &w0, &h0);
+      dp_ui_draw_outline(cb, W, CH, x0, y0, w0, h0, 4, 2, pal->blue);
+    }
+  }
+}
+
+/* the picture's side: its light, the picture, the box to tick, Play and the note under them */
+static void ins_draw_show(dp_catalog_ui *ui, const dp_catalog_game *g, const ins_layout *L,
+                          const dp_theme_palette *pal, uint32_t *fb, int W, int clip_y0, int clip_y1,
+                          const ins_stop *focus) {
+  uint32_t *cb = fb + (size_t)clip_y0 * (size_t)W;
+  int CH = clip_y1 - clip_y0;
+  if (CH <= 0) return;
+  double oy = (L->scroll_all ? -(double)L->scroll : 0.0) - (double)clip_y0;
+  int x0, y0, w0, h0;
+
+  /* its light: from 32% past each side and 48% over and under, fading from the middle (.glow) */
+  uint32_t accent = g->has_glow ? g->glow_rgba : pal->sky;
+  int max_a = (int)(pal->glow_o * 255.0f + 0.5f);
+  draw_glow_halo(ui, cb, W, CH, js_round(L->tile_x + L->tile_s / 2.0), js_round(L->tile_y + L->tile_h / 2.0 + oy),
+                 js_round(L->tile_s * 0.82), js_round(L->tile_h * 0.98), accent, max_a, 256);
+
+  ins_box_px(L->tile_x, L->tile_y + oy, L->tile_s, L->tile_h, &x0, &y0, &w0, &h0);
+  dp_ui_draw_notched_box(cb, W, CH, x0, y0, w0, h0, pal->paper, pal->line, 2);
+  int sx, sy, sw, sh;
+  ins_box_px(L->tile_x + L->bz, L->tile_y + L->bz + oy, L->tile_s - L->bz * 2.0, L->tile_h - L->bz * 2.0, &sx, &sy, &sw, &sh);
+  ui->card_rect_x = x0;
+  ui->card_rect_y = y0 + clip_y0;
+  ui->card_rect_w = w0;
+  ui->card_rect_h = h0;
+  dp_ui_fill_rect(cb, W, CH, sx, sy, sw, sh, DP_NAVY_INK);
+  if (g->preview.frame_count > 0u) {
+    uint32_t fi = 0u;
+    if (ui->motion == DP_MOTION_FULL && g->preview.frame_count > 1u) {
+      uint32_t d = g->preview.frame_delay_ms ? g->preview.frame_delay_ms : 110u;
+      fi = (uint32_t)((ui->anim_ms / (uint64_t)d) % (uint64_t)g->preview.frame_count);
+    }
+    ins_draw_cover(ui, cb, W, CH, sx, sy, sw, sh, &g->preview.frames[fi]);
+  } else {
+    draw_emblem_screen(cb, W, CH, sx, sy, sw, sh, 255);
+  }
+
+  /* the box to tick: ticked once the player's own copy is found, as only then can Play start */
+  int ready = g->copies_ready;
+  double bx = L->check_x + 2.0;
+  double by = L->check_y + (L->check_h - 14.0) / 2.0 + oy;
+  ins_box_px(bx, by, 14.0, 14.0, &x0, &y0, &w0, &h0);
+  /* ticked, it is blue inside a ring of paper 3 wide, in a blue frame (.check input:checked) */
+  dp_ui_draw_notched_box(cb, W, CH, x0, y0, w0, h0, pal->paper, ready ? pal->blue : pal->faint, 2);
+  if (ready) dp_ui_fill_rect(cb, W, CH, x0 + 3, y0 + 3, w0 - 6, h0 - 6, pal->blue);
+  {
+    int st[INS_MAX_LINES], ln[INS_MAX_LINES];
+    int lines = ins_wrap(L->check_font, g->own_copy_confirm, L->check_w - 30.0, st, ln);
+    double words_h = L->check_line * (lines > 0 ? lines : 1);
+    double wy = L->check_y + (L->check_h - words_h) / 2.0 + oy;
+    for (int i = 0; i < lines; i++) {
+      ins_draw_n(cb, W, CH, js_round(L->check_x + 30.0), js_round(wy + L->check_line * i) + ins_line_top(L->check_font, L->check_line),
+                 L->check_font, pal->ink, g->own_copy_confirm + st[i], ln[i]);
+    }
+  }
+
+  /* Play: locked with its padlock until the box is ticked */
+  ins_box_px(L->btn_x, L->btn_y + oy, L->btn_w, L->btn_h, &x0, &y0, &w0, &h0);
+  int hov = ready && point_in_box(ui->hover_x, ui->hover_y - clip_y0, x0, y0, w0, h0);
+  uint32_t bg = !ready ? pal->hover : (hov ? pal->act : pal->sky);
+  uint32_t frame = !ready ? pal->line : (hov ? pal->act : pal->sky);
+  uint32_t ink = !ready ? pal->faint : (hov ? pal->on_act : DP_NAVY_INK);
+  dp_ui_draw_notched_box(cb, W, CH, x0, y0, w0, h0, bg, frame, 2);
+  const char *go = "\xE2\x96\xB6"; /* ▶ */
+  double icon_w = ready ? (double)dp_font_measure(L->btn_font, go) : 16.0;
+  double label_w = (double)dp_font_measure(L->btn_font, "Play");
+  double cx = L->btn_x + (L->btn_w - (icon_w + L->btn_gap + label_w)) / 2.0;
+  double line_y = L->btn_y + (L->btn_h - L->btn_line) / 2.0 + oy;
+  int text_y = js_round(line_y) + ins_line_top(L->btn_font, L->btn_line);
+  if (ready) {
+    dp_font_draw(cb, W, CH, js_round(cx), text_y, L->btn_font, ink, go);
+  } else {
+    ins_draw_lock(cb, W, CH, js_round(cx), js_round(L->btn_y + (L->btn_h - 14.0) / 2.0 + oy), ink);
+  }
+  dp_font_draw(cb, W, CH, js_round(cx + icon_w + L->btn_gap), text_y, L->btn_font, ink, "Play");
+
+  /* what the launcher has to say about the game, in the note's line under Play (.gate-note) */
+  if (ui->note[0]) {
+    dp_font_draw_clipped(cb, W, CH, js_round(L->note_x + 2.0), js_round(L->note_y + oy) + ins_line_top(DP_FONT_13_5, 20.0),
+                         js_round(L->note_w - 4.0), DP_FONT_13_5, ui->note_is_error ? pal->err : pal->dim, ui->note);
+  }
+
+  if (focus && ui->keyed && (focus->kind == STOP_OWN || focus->kind == STOP_PLAY)) {
+    double fx, fy2, fw2, fh2;
+    if (ins_stop_box(L, g, *focus, &fx, &fy2, &fw2, &fh2)) {
+      ins_box_px(fx, fy2 + oy, fw2, fh2, &x0, &y0, &w0, &h0);
+      dp_ui_draw_outline(cb, W, CH, x0, y0, w0, h0, 4, 2, pal->blue);
     }
   }
 }
@@ -1101,143 +2023,66 @@ static void render_inspect_view(
   uint32_t *fb
 ) {
   const dp_catalog_game *g = &cat->games[ui->selected];
-  dp_ui_draw_notched_box(fb, lay->w, lay->h, lay->insp_x, lay->insp_y,
-                         lay->insp_w, lay->insp_h, pal->card, pal->line, 2);
+  ins_layout L;
+  ins_compute(ui, g, lay, &L);
+  ui->ins_scroll = L.scroll;
+  ins_stop stops[INS_MAX_STOPS];
+  int nstops = ins_stops(g, stops);
+  if (ui->detail_item < 0) ui->detail_item = 0;
+  if (ui->detail_item >= nstops) ui->detail_item = nstops - 1;
+  const ins_stop *focus = &stops[ui->detail_item];
 
-  int pad = 20;
-  int tw = (lay->w >= 900) ? 240 : 182;
-  int th = (lay->w >= 900) ? 150 : 114;
-  int tx = lay->insp_x + pad;
-  int ty = lay->insp_y + pad;
+  int W = lay->w;
+  int view_y0 = js_round(L.view_y);
+  int view_y1 = js_round(L.view_y + L.view_h);
 
-  ui->card_rect_x = tx;
-  ui->card_rect_y = ty;
-  ui->card_rect_w = tw;
-  ui->card_rect_h = th;
-
-  dp_ui_draw_notched_box(fb, lay->w, lay->h, tx, ty, tw, th, pal->paper, pal->line, 2);
-  if (g->preview.frame_count > 0u) {
-    blit_thumb_opacity(ui, fb, lay->w, lay->h, tx + 4, ty + 4, tw - 8, th - 8,
-                       &g->preview.frames[0], 255);
-  } else {
-    draw_emblem_screen(fb, lay->w, lay->h, tx + 4, ty + 4, tw - 8, th - 8, 255);
+  if (L.scroll_all) {
+    ins_draw_show(ui, g, &L, pal, fb, W, view_y0, view_y1, focus);
+    ins_draw_words(ui, g, &L, pal, fb, W, view_y0, view_y1, focus);
+    return;
   }
 
-  int mx = tx + tw + 20;
-  int mw = lay->insp_x + lay->insp_w - pad - mx;
-  int cy = ty;
-  dp_font_draw_clipped(fb, lay->w, lay->h, mx, cy, mw, DP_FONT_LG_BOLD, pal->ink, g->title);
-  cy += dp_font_line_height(DP_FONT_LG_BOLD) + 4;
+  ins_draw_show(ui, g, &L, pal, fb, W, 0, lay->h, focus);
 
-  char meta[512];
-  if (g->year[0] && g->developer[0]) {
-    snprintf(meta, sizeof meta, "%s \xC2\xB7 %s \xC2\xB7 %s", g->platform, g->year, g->developer);
-  } else if (g->year[0]) {
-    snprintf(meta, sizeof meta, "%s \xC2\xB7 %s", g->platform, g->year);
-  } else {
-    snprintf(meta, sizeof meta, "%s", g->platform);
-  }
-  dp_font_draw_clipped(fb, lay->w, lay->h, mx, cy, mw, DP_FONT_SM, pal->dim, meta);
-  cy += dp_font_line_height(DP_FONT_SM) + 8;
-
-  if (g->summary[0]) {
-    int used = dp_font_draw_wrapped(fb, lay->w, lay->h, mx, cy, mw, 2, 2, DP_FONT_MD, pal->ink, g->summary);
-    cy += used + 8;
-  }
-
-  char copy_line[300];
-  if (g->copies_ready) {
-    snprintf(copy_line, sizeof copy_line, "Ready: %s", g->own_copy_confirm);
-    dp_font_draw_clipped(fb, lay->w, lay->h, mx, cy, mw, DP_FONT_SM, pal->ok, copy_line);
-  } else if (g->missing_copies[0]) {
-    snprintf(copy_line, sizeof copy_line, "Copy needed: %s", g->missing_copies);
-    dp_font_draw_clipped(fb, lay->w, lay->h, mx, cy, mw, DP_FONT_SM, pal->warn, copy_line);
-  } else if (g->needs[0]) {
-    snprintf(copy_line, sizeof copy_line, "Needs: %s", g->needs);
-    dp_font_draw_clipped(fb, lay->w, lay->h, mx, cy, mw, DP_FONT_SM, pal->warn, copy_line);
-  }
-  cy += dp_font_line_height(DP_FONT_SM) + 4;
-
-  if (g->achievement_count > 0u) {
-    const char *st = (g->achievement_status == DP_GAME_STATUS_MASTERED)
-      ? " (Mastered)"
-      : ((g->achievement_status == DP_GAME_STATUS_BEATEN) ? " (Beaten)" : "");
-    char tline[128];
-    snprintf(tline, sizeof tline, "Trophies %u/%u%s",
-             (unsigned)g->achievements_earned, (unsigned)g->achievement_count, st);
-    dp_font_draw_clipped(fb, lay->w, lay->h, mx, cy, mw, DP_FONT_SM,
-                         g->achievement_status != DP_GAME_STATUS_NONE ? pal->ok : pal->blue, tline);
-  }
-
-  const char *BLABELS[6] = {
-    g->copies_ready ? "Play" : "Setup",
-    "Copies",
-    "Controls",
-    "Trophies",
-    "Assets",
-    "Report"
-  };
-  for (int i = 0; i < 6; i++) {
-    int foc = (ui->detail_item == i);
-    int hov = point_in_box(ui->hover_x, ui->hover_y, lay->insp_bx[i], lay->insp_by, lay->insp_bw[i], lay->insp_bh);
-    uint32_t bg = (i == 0 && g->copies_ready) ? pal->act : (hov ? pal->hover : pal->chip);
-    uint32_t fg = (i == 0 && g->copies_ready) ? pal->on_act : pal->on_chip;
-    uint32_t bd = foc ? pal->focus : ((i == 0 && g->copies_ready) ? pal->act : (hov ? pal->blue : pal->line));
-    dp_ui_draw_notched_box(fb, lay->w, lay->h, lay->insp_bx[i], lay->insp_by,
-                           lay->insp_bw[i], lay->insp_bh, bg, bd, 2);
-    int btw = dp_font_measure(DP_FONT_SM, BLABELS[i]);
-    int btx = lay->insp_bx[i] + (lay->insp_bw[i] - btw) / 2;
-    if (btx < lay->insp_bx[i] + 4) btx = lay->insp_bx[i] + 4;
-    dp_font_draw_clipped(fb, lay->w, lay->h, btx,
-                         lay->insp_by + (lay->insp_bh - dp_font_line_height(DP_FONT_SM)) / 2,
-                         lay->insp_bw[i] - 8, DP_FONT_SM, fg, BLABELS[i]);
-  }
-
-  dp_font_draw(fb, lay->w, lay->h, lay->insp_ex_x, lay->insp_by + lay->insp_bh + 12,
-               DP_FONT_SM, pal->dim, "Extras");
-  if (g->extra_count == 0u) {
-    dp_font_draw(fb, lay->w, lay->h, lay->insp_ex_x, lay->insp_ex_y + 4,
-                 DP_FONT_MD, pal->dim, "No extras available");
-  } else {
-    for (int row = 0; row < VISIBLE_EXTRAS; row++) {
-      uint32_t eidx = (uint32_t)(ui->extra_scroll + row);
-      if (eidx >= g->extra_count) break;
-      int ey = lay->insp_ex_y + row * lay->insp_ex_step;
-      if (ey + lay->insp_ex_h > lay->insp_y + lay->insp_h - 10) break;
-      const dp_catalog_extra *ex = &g->extras[eidx];
-      int foc = (ui->detail_item == 6 + (int)eidx);
-      int hov = point_in_box(ui->hover_x, ui->hover_y, lay->insp_ex_x, ey, lay->insp_ex_w, lay->insp_ex_h);
-      dp_ui_draw_notched_box(fb, lay->w, lay->h, lay->insp_ex_x, ey,
-                             lay->insp_ex_w, lay->insp_ex_h,
-                             ex->available ? (hov ? pal->hover : pal->paper) : pal->card_dim,
-                             foc ? pal->focus : (hov ? pal->blue : pal->line), 2);
-      dp_font_draw_clipped(fb, lay->w, lay->h, lay->insp_ex_x + 12, ey + 5,
-                           lay->insp_ex_w - 84, DP_FONT_MD, pal->ink, ex->name);
-      if (lay->insp_ex_h >= 36) {
-        if (!ex->available && ex->needs_copy_label[0]) {
-          char req[128];
-          snprintf(req, sizeof req, "Needs %s", ex->needs_copy_label);
-          dp_font_draw_clipped(fb, lay->w, lay->h, lay->insp_ex_x + 12, ey + 21,
-                               lay->insp_ex_w - 84, DP_FONT_SM, pal->warn, req);
-        } else if (ex->description[0]) {
-          dp_font_draw_clipped(fb, lay->w, lay->h, lay->insp_ex_x + 12, ey + 21,
-                               lay->insp_ex_w - 84, DP_FONT_SM, pal->dim, ex->description);
-        }
-      }
-      int sw_x = lay->insp_ex_x + lay->insp_ex_w - 48;
-      int sw_y = ey + (lay->insp_ex_h - 20) / 2;
-      if (!ex->available) {
-        dp_ui_draw_pixel_icon(fb, lay->w, lay->h, sw_x + 14, sw_y + 3, 2, DP_ICON_LOCK, pal->warn);
-      } else {
-        dp_ui_draw_switch(fb, lay->w, lay->h, sw_x, sw_y, ex->enabled, pal);
-      }
+  /* the words scroll in their own box, faded in at its top and out at its bottom (.ins-text's mask) */
+  int tx0 = js_round(L.text_x), tx1 = js_round(L.text_x + L.text_w);
+  if (tx0 < 0) tx0 = 0;
+  if (tx1 > W) tx1 = W;
+  int ft = js_round(L.fade_top), fbm = js_round(L.fade_bottom);
+  int ty0 = js_round(L.text_y), ty1 = js_round(L.text_y + L.text_h);
+  if (ty1 > lay->h) ty1 = lay->h;
+  int cols = tx1 - tx0;
+  uint32_t *saved = (cols > 0 && ft + fbm > 0) ? (uint32_t *)malloc((size_t)cols * (size_t)(ft + fbm) * sizeof(uint32_t)) : NULL;
+  if (saved) {
+    for (int r = 0; r < ft; r++) {
+      int y = ty0 + r;
+      if (y >= 0 && y < lay->h) memcpy(saved + (size_t)r * cols, fb + (size_t)y * W + tx0, (size_t)cols * sizeof(uint32_t));
     }
+    for (int r = 0; r < fbm; r++) {
+      int y = ty1 - fbm + r;
+      if (y >= 0 && y < lay->h) memcpy(saved + (size_t)(ft + r) * cols, fb + (size_t)y * W + tx0, (size_t)cols * sizeof(uint32_t));
+    }
+  }
+  ins_draw_words(ui, g, &L, pal, fb, W, ty0 < 0 ? 0 : ty0, ty1, focus);
+  if (saved) {
+    for (int r = 0; r < ft + fbm; r++) {
+      int y = r < ft ? ty0 + r : ty1 - fbm + (r - ft);
+      if (y < 0 || y >= lay->h) continue;
+      double a = r < ft ? ((double)r + 0.5) / (double)ft : ((double)(fbm - (r - ft)) - 0.5) / (double)fbm;
+      uint8_t keep = (uint8_t)js_round(ins_clamp(a, 0.0, 1.0) * 255.0);
+      uint32_t *row = fb + (size_t)y * W + tx0;
+      const uint32_t *under = saved + (size_t)r * cols;
+      for (int x = 0; x < cols; x++) row[x] = blend_over(under[x], row[x], keep);
+    }
+    free(saved);
   }
 }
 
 void dp_catalog_ui_init(dp_catalog_ui *ui, const dp_catalog *cat) {
   if (!ui) return;
   memset(ui, 0, sizeof *ui);
+  ui->glow_old = -1;
+  ui->glow_ms = MOVE_GLOW_WAIT_MS + MOVE_GLOW_MS; /* the first card's light is already on */
   ui->prev_mouse_x = -1;
   ui->prev_mouse_y = -1;
   ui->hover_x = -1;
@@ -1342,14 +2187,18 @@ void dp_catalog_ui_tick(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t dt_ms
     if (ui->motion == DP_MOTION_CALM) {
       ui->tab_anim_offset = 0.0f;
     } else {
-      float decay = 1.0f - (float)(dt_ms > 0u ? dt_ms : 16u) * 0.015f;
-      if (decay < 0.0f) decay = 0.0f;
-      ui->tab_anim_offset *= decay;
-      if (ui->tab_anim_offset > -0.01f && ui->tab_anim_offset < 0.01f) ui->tab_anim_offset = 0.0f;
+      /* the ring glides to the next tab in 400 ms on the site's curve */
+      ui->tab_ms += dt_ms;
+      ui->tab_anim_offset = ui->tab_ms >= MOVE_TAB_MS
+        ? 0.0f : ui->tab_dir * (float)(1.0 - ease_glide((double)ui->tab_ms / (double)MOVE_TAB_MS));
     }
   }
 
-  if (ui->drag_active && ui->drag_moved) return;
+  if (ui->grab_ms > 0u && (ui->grab_ms += dt_ms) > MOVE_GRAB_MS) ui->grab_ms = 0u;
+  if (ui->bump_ms > 0u && (ui->bump_ms += dt_ms) > MOVE_BUMP_MS) ui->bump_ms = 0u;
+  if (ui->np_ms > 0u && (ui->np_ms += dt_ms) > MOVE_PLATE_MS) ui->np_ms = 0u;
+  if (ui->glow_ms < MOVE_GLOW_WAIT_MS + MOVE_GLOW_MS) ui->glow_ms += dt_ms;
+  if (ui->glow_old >= 0 && (ui->glow_old_ms += dt_ms) >= MOVE_GLOW_MS) ui->glow_old = -1;
 
   catalog_layout lay;
   compute_layout(ui, cat, &lay);
@@ -1365,20 +2214,81 @@ void dp_catalog_ui_tick(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t dt_ms
     vpos = find_visible_pos(vis, vis_count, ui->selected);
     if (vpos < 0) vpos = 0;
   }
-  float target = (float)vpos * (float)lay.card_step;
-  if (ui->motion == DP_MOTION_CALM) {
-    ui->cam_x = target;
-  } else {
-    float diff = target - ui->cam_x;
-    if (diff > -0.5f && diff < 0.5f) {
-      ui->cam_x = target;
+
+  /* another card chosen in the same row: the cursor takes hold of it, its light fades in and the last one's out;
+     another row, or the first look, starts with everything at rest but the light */
+  int row = (at_sys ? 1 : 0) | (ui->tab_idx << 1) | (ui->search_active ? 4 : 0) | (ui->in_system_view ? 8 : 0);
+  if (ui->move_key != vpos + 1 || ui->move_row != row + 1) {
+    int first = (ui->move_key == 0);
+    int same_row = (ui->move_row == row + 1);
+    if (same_row && ui->motion != DP_MOTION_CALM) {
+      ui->glow_old_from = glow_level(ui);
+      ui->glow_old = ui->glow_old_from > 0 ? ui->move_key - 1 : -1;
+      ui->glow_old_ms = 0u;
+      ui->grab_ms = 1u;
     } else {
-      float k = (float)(dt_ms > 0u ? dt_ms : 16u) * (0.35f / 16.0f);
-      if (k < 0.05f) k = 0.05f;
-      if (k > 0.85f) k = 0.85f;
-      ui->cam_x += diff * k;
+      ui->glow_old = -1;
     }
+    ui->glow_ms = first ? MOVE_GLOW_WAIT_MS + MOVE_GLOW_MS : 0u;
+    ui->move_key = vpos + 1;
+    ui->move_row = row + 1;
   }
+
+  /* another row altogether, a system entered or left or the tab turned: the one that was showing leaves first */
+  if (ui->swap_phase == 1) {
+    ui->swap_ms += dt_ms;
+    if (ui->swap_ms >= MOVE_SWAP_OUT_MS) {
+      ui->swap_phase = 2;
+      ui->swap_ms -= MOVE_SWAP_OUT_MS;
+    }
+  } else if (ui->swap_phase == 2) {
+    ui->swap_ms += dt_ms;
+    if (ui->swap_ms >= MOVE_SWAP_IN_MS) ui->swap_phase = 0;
+  }
+  int level = (at_sys ? 1 : 0) | (ui->tab_idx << 1);
+  if (ui->swap_level != level + 1) {
+    if (ui->swap_level != 0 && ui->motion != DP_MOTION_CALM && ui->pane == DP_CATALOG_VIEW_ROW) {
+      int was_tab = (ui->swap_level - 1) >> 1;
+      ui->row_old = ui->row_now;
+      ui->swap_dir = ui->tab_idx != was_tab ? (ui->tab_idx > was_tab ? 1 : -1) : (at_sys ? -1 : 1);
+      ui->swap_phase = 1;
+      ui->swap_ms = 0u;
+    } else {
+      ui->swap_phase = 0;
+    }
+    ui->swap_level = level + 1;
+  }
+  if (ui->motion == DP_MOTION_CALM) ui->swap_phase = 0;
+
+  if (ui->drag_active && ui->drag_moved) {
+    row_state_take(ui, &ui->row_now);
+    ui->cam_last = ui->cam_x;
+    ui->cam_from = ui->cam_to = ui->cam_x;
+    return;
+  }
+
+  /* the row glides to the chosen card in 420 ms on the site's curve, from wherever it is; a place set from
+     outside, as entering a system sets it, is where it rests */
+  float target = (float)vpos * (float)lay.card_step;
+  if (ui->cam_x != ui->cam_last) {
+    ui->cam_from = ui->cam_to = ui->cam_x;
+    ui->cam_ms = MOVE_ROW_MS;
+  }
+  if (ui->motion == DP_MOTION_CALM) {
+    ui->cam_x = ui->cam_from = ui->cam_to = target;
+  } else {
+    if (target != ui->cam_to) {
+      ui->cam_from = ui->cam_x;
+      ui->cam_to = target;
+      ui->cam_ms = 0u;
+    }
+    if (ui->cam_ms < MOVE_ROW_MS) ui->cam_ms += dt_ms;
+    ui->cam_x = ui->cam_ms >= MOVE_ROW_MS
+      ? ui->cam_to
+      : ui->cam_from + (ui->cam_to - ui->cam_from) * (float)ease_glide((double)ui->cam_ms / (double)MOVE_ROW_MS);
+  }
+  ui->cam_last = ui->cam_x;
+  row_state_take(ui, &ui->row_now);
 }
 
 void dp_catalog_ui_set_note(dp_catalog_ui *ui, const char *note, int is_error) {
@@ -1427,12 +2337,28 @@ void dp_catalog_ui_render(dp_catalog_ui *ui, const dp_catalog *cat, dp_frame *ou
   }
   if (ui->managed_allocs) {
     dp_labels_bg_draw(ui->labels_bg, fb, W, H, lay.card_w, pal, ui->theme_mode,
-                      ui->motion, ui->anim_ms, ui->pane == DP_CATALOG_VIEW_ROW, &ui->bg_cache);
+                      ui->motion, ui->anim_ms, 1, &ui->bg_cache);
   } else {
     dp_ui_draw_page_bg(fb, W, H, pal, ui->theme_mode, NULL);
   }
 
-  render_topbar(ui, &lay, pal, fb);
+  /* a game's page keeps the top bar only when it is wide, and without its tabs; a phone's has none */
+  int ins_open = (ui->pane == DP_CATALOG_VIEW_INSPECT);
+  int ins_wide = (lay.w > 640 && lay.h > 500);
+  if (!ins_open || ins_wide) render_topbar(ui, &lay, pal, fb);
+
+  /* while the old row leaves, it and what stands with it, its nameplate and its system's name, are still the old
+     ones: the new row's arrive with it (swapRow()'s build) */
+  const catalog_layout lay_now = lay;
+  dp_catalog_row_state row_real;
+  int row_opacity = 255, row_dx = 0;
+  int row_is_old = (!ins_open && ui->swap_phase == 1);
+  if (!ins_open) swap_place(ui, W, &row_opacity, &row_dx);
+  if (row_is_old) {
+    row_state_take(ui, &row_real);
+    row_state_put(ui, &ui->row_old);
+    compute_layout(ui, cat, &lay);
+  }
 
   console_entry systems[MAX_FILTER_CONSOLES];
   int sys_count = 0;
@@ -1452,8 +2378,9 @@ void dp_catalog_ui_render(dp_catalog_ui *ui, const dp_catalog *cat, dp_frame *ou
         if ((pass == 0 && is_foc) || (pass == 1 && !is_foc)) continue;
         slot_box box;
         slot_place(&lay, si, ui->cam_x, &box);
+        box.x += bump_shift(ui, &lay) + row_dx;
         if (box.x + box.w < -32 || box.x > W + 32) continue;
-        int op = is_foc ? 255 : edge_opacity(box.x + box.w / 2, W, 140);
+        int op = (is_foc ? 255 : edge_opacity(box.x + box.w / 2, W, 140)) * row_opacity / 255;
         if (op <= 0) continue;
         draw_system_tile(fb, &lay, pal, &systems[si], &box, op);
         if (is_foc) {
@@ -1461,7 +2388,7 @@ void dp_catalog_ui_render(dp_catalog_ui *ui, const dp_catalog *cat, dp_frame *ou
           ui->card_rect_y = box.y;
           ui->card_rect_w = box.w;
           ui->card_rect_h = box.h;
-          draw_corner_cursor(fb, W, H, &lay, pal, ui->motion, ui->anim_ms);
+          draw_corner_cursor(fb, W, H, &lay, pal, ui->motion, ui->anim_ms, ui->grab_ms);
         }
       }
     }
@@ -1489,19 +2416,19 @@ void dp_catalog_ui_render(dp_catalog_ui *ui, const dp_catalog *cat, dp_frame *ou
       const char *hdr_cid = ui->filter_console[0] ? ui->filter_console
         : (sys_count > 0 ? systems[0].id : cat->games[vis[vpos]].console_id);
       const char *hdr_name = canonical_console_name(hdr_cid, cat->games[vis[vpos]].platform);
-      int tw = dp_font_measure(DP_FONT_MD_BOLD, hdr_name);
+      int tw = dp_font_measure(DP_FONT_14_BOLD, hdr_name);
       int icon_sz = 22;
       int has_ico = dp_ui_has_system_icon(hdr_cid);
       int total_w = (has_ico ? icon_sz + 8 : 0) + tw;
       int hx = (W - total_w) / 2;
       int cur_top = lay.row_y - lay.rise - lay.card_h / 2 - lay.cg;
-      int hy = cur_top - 8 - (icon_sz > dp_font_line_height(DP_FONT_MD_BOLD) ? icon_sz : dp_font_line_height(DP_FONT_MD_BOLD));
+      int hy = cur_top - 8 - icon_sz;
       if (has_ico) {
         dp_ui_draw_system_icon(fb, W, H, hx, hy, icon_sz, hdr_cid, pal);
         hx += icon_sz + 8;
       }
-      dp_font_draw(fb, W, H, hx, hy + (icon_sz - dp_font_line_height(DP_FONT_MD_BOLD)) / 2,
-                   DP_FONT_MD_BOLD, pal->ink, hdr_name);
+      dp_font_draw(fb, W, H, hx, hy + (icon_sz - dp_font_line_height(DP_FONT_14_BOLD)) / 2,
+                   DP_FONT_14_BOLD, pal->ink, hdr_name);
     }
 
     for (int pass = 0; pass < 2; pass++) {
@@ -1511,16 +2438,18 @@ void dp_catalog_ui_render(dp_catalog_ui *ui, const dp_catalog *cat, dp_frame *ou
         const dp_catalog_game *g = &cat->games[vis[vi]];
         slot_box box;
         slot_place(&lay, vi, ui->cam_x, &box);
+        box.x += bump_shift(ui, &lay) + row_dx;
         if (box.x + box.w < -32 || box.x > W + 32) continue;
-        int op = is_foc ? 255 : edge_opacity(box.x + box.w / 2, W, 140);
+        int op = (is_foc ? 255 : edge_opacity(box.x + box.w / 2, W, 140)) * row_opacity / 255;
         if (op <= 0) continue;
-        draw_game_tile(ui, fb, &lay, pal, g, &box, is_foc, op);
+        int light = (is_foc ? glow_level(ui) : (vi == ui->glow_old ? glow_old_level(ui) : 0)) * row_opacity / 255;
+        draw_game_tile(ui, fb, &lay, pal, g, &box, is_foc, op, light);
         if (is_foc) {
           ui->card_rect_x = box.x;
           ui->card_rect_y = box.y;
           ui->card_rect_w = box.w;
           ui->card_rect_h = box.h;
-          draw_corner_cursor(fb, W, H, &lay, pal, ui->motion, ui->anim_ms);
+          draw_corner_cursor(fb, W, H, &lay, pal, ui->motion, ui->anim_ms, ui->grab_ms);
         }
       }
     }
@@ -1532,35 +2461,76 @@ void dp_catalog_ui_render(dp_catalog_ui *ui, const dp_catalog *cat, dp_frame *ou
     format_nameplate_text(ui, cat, systems, sys_count, at_sys, vis, vis_count,
                           l1, sizeof l1, l2, sizeof l2, l3, sizeof l3);
     int hov = point_in_box(ui->hover_x, ui->hover_y, lay.np_x, lay.np_y, lay.np_w, lay.np_h);
-    dp_ui_draw_notched_box(fb, W, H, lay.np_x + 2, lay.np_y + 2, lay.np_w - 4, lay.np_h - 4,
-                           hov ? pal->hover : pal->paper, pal->line, 2);
-    int tx = lay.np_x + 10;
-    int ty = lay.np_y + 6;
-    if (at_sys || vis_count > 0) {
-      int kw = dp_ui_draw_keycap(fb, W, H, tx, lay.np_y + (lay.np_h - 22) / 2, "Enter", pal, 0);
-      tx += kw + 10;
-    } else {
-      tx += 4;
+    /* new words: the box glides from the size it had to the new one in 300 ms, and the words fade in
+       over 240, rising 6 (updatePlate()) */
+    uint32_t key = 2166136261u;
+    for (const char *s = l1; *s; s++) key = (key ^ (uint8_t)*s) * 16777619u;
+    key = (key ^ 0x1fu) * 16777619u;
+    for (const char *s = l2; *s; s++) key = (key ^ (uint8_t)*s) * 16777619u;
+    key = (key ^ 0x1fu) * 16777619u;
+    for (const char *s = l3; *s; s++) key = (key ^ (uint8_t)*s) * 16777619u;
+    if (key == 0u) key = 1u;
+    if (key != ui->np_key) {
+      if (ui->np_key != 0u && ui->motion != DP_MOTION_CALM) {
+        ui->np_from_w = ui->np_shown_w;
+        ui->np_from_h = ui->np_shown_h;
+        ui->np_ms = 1u;
+      } else {
+        ui->np_ms = 0u;
+      }
+      ui->np_key = key;
     }
-    int max_np_tw = lay.np_x + lay.np_w - 10 - tx;
+    int pw = lay.np_w, ph = lay.np_h, rise = 0, ta = 255;
+    if (ui->np_ms > 0u && ui->motion != DP_MOTION_CALM) {
+      double g = ease_glide((double)(ui->np_ms - 1u) / (double)MOVE_PLATE_MS);
+      double t = ease_out((double)(ui->np_ms - 1u) / (double)MOVE_PLATE_TEXT_MS);
+      pw = ui->np_from_w + js_round((double)(lay.np_w - ui->np_from_w) * g);
+      ph = ui->np_from_h + js_round((double)(lay.np_h - ui->np_from_h) * g);
+      rise = js_round(6.0 * (1.0 - t));
+      ta = (int)(255.0 * t + 0.5);
+    }
+    ui->np_shown_w = pw;
+    ui->np_shown_h = ph;
+    int px = lay.np_x + (lay.np_w - pw) / 2;
+    dp_ui_draw_notched_box(fb, W, H, px + 2, lay.np_y + 2, pw - 4, ph - 4,
+                           hov ? pal->hover : pal->paper, pal->line, 2);
+    if (lay.np_key_w > 0 && pw >= lay.np_key_w + 24) {
+      dp_ui_draw_keycap(fb, W, H, px + 2 + 8, lay.np_y + (ph - 22) / 2, "Enter", pal, 0);
+    }
+    /* each line's letters stand in the middle of its line's height */
+    int tx = lay.np_text_x - lay.np_x + px;
+    int ty = lay.np_text_y + (ph - lay.np_h) / 2 + rise;
+    int max_np_tw = lay.np_text_w - (lay.np_w - pw);
+    if (max_np_tw > lay.np_text_w) max_np_tw = lay.np_text_w;
+    if (max_np_tw < 0) max_np_tw = 0;
+    uint32_t np_ink = rgba_with_alpha(pal->ink, (uint8_t)ta);
+    uint32_t np_dim = rgba_with_alpha(pal->dim, (uint8_t)ta);
+    uint32_t np_blue = rgba_with_alpha(pal->blue, (uint8_t)ta);
     if (l1[0]) {
-      dp_font_draw_clipped(fb, W, H, tx, ty, max_np_tw, DP_FONT_MD,
-                           (at_sys || vis_count > 0) ? pal->ink : pal->dim, l1);
-      ty += dp_font_line_height(DP_FONT_MD) + 2;
+      dp_font_draw_clipped(fb, W, H, tx, ty + dp_font_line_top(DP_FONT_14, NP_NAME_LINE), max_np_tw,
+                           DP_FONT_14, lay.np_key_w > 0 ? np_ink : np_dim, l1);
+      ty += NP_NAME_LINE + 1;
     }
     if (l2[0]) {
-      dp_font_draw_clipped(fb, W, H, tx, ty, max_np_tw, DP_FONT_SM, pal->dim, l2);
-      ty += dp_font_line_height(DP_FONT_SM) + 2;
+      dp_font_draw_clipped(fb, W, H, tx, ty + dp_font_line_top(DP_FONT_11_5, NP_DETAIL_LINE), max_np_tw,
+                           DP_FONT_11_5, np_dim, l2);
+      ty += NP_DETAIL_LINE + 1;
     }
     if (l3[0]) {
-      dp_font_draw_clipped(fb, W, H, tx, ty, max_np_tw, DP_FONT_SM, pal->blue, l3);
+      dp_font_draw_clipped(fb, W, H, tx, ty + dp_font_line_top(DP_FONT_11_5, NP_DETAIL_LINE), max_np_tw,
+                           DP_FONT_11_5, np_blue, l3);
     }
   }
 
-  /* Quiet centered status note pill near top bar if active */
+  if (row_is_old) {
+    row_state_put(ui, &row_real);
+    lay = lay_now;
+  }
+
+  /* Quiet centered status note pill near top bar if active; a game's page says it under Play */
   const char *note_str = ui->note[0] ? ui->note : (cat && cat->warning_count > 0u ? cat->warnings[0] : "");
   int note_warn = (!ui->note[0] && cat && cat->warning_count > 0u);
-  if (note_str[0]) {
+  if (note_str[0] && !ins_open) {
     int ntw = dp_font_measure(DP_FONT_SM, note_str);
     int pw = ntw + 20;
     if (pw > W - 40) pw = W - 40;
@@ -1574,7 +2544,14 @@ void dp_catalog_ui_render(dp_catalog_ui *ui, const dp_catalog *cat, dp_frame *ou
                          pw - 20, DP_FONT_SM, fg, note_str);
   }
 
-  render_corners(ui, &lay, pal, fb);
+  if (ins_open && lay.w > 640 && lay.h <= 500) {
+    /* a phone held sideways keeps Back at the foot of a rail of its own */
+    catalog_layout rail = lay;
+    rail.corner_y = lay.h - 10 - lay.corner_h;
+    render_corners(ui, &rail, pal, fb);
+  } else {
+    render_corners(ui, &lay, pal, fb);
+  }
 
   if (out_frame) {
     out_frame->pixels = fb;
@@ -1606,6 +2583,8 @@ static void switch_carousel_tab(dp_catalog_ui *ui, const dp_catalog *cat, int ne
   int old = ui->tab_idx;
   ui->tab_idx = next_tab ? 1 : 0;
   ui->tab_anim_offset = (next_tab > old) ? 1.0f : -1.0f;
+  ui->tab_dir = ui->tab_anim_offset;
+  ui->tab_ms = 0u;
   ui->filter_idx = ui->tab_idx;
   ui->in_system_view = 0;
   ui->filter_console[0] = '\0';
@@ -1640,6 +2619,98 @@ static void cycle_tab_or_console(dp_catalog_ui *ui, const dp_catalog *cat) {
   ui->last_sound = DP_UI_SND_MOVE;
 }
 
+/* ---------- A game's page: what a press does ---------- */
+
+/* the part of the screen a stop's side of the page is cut to */
+static void ins_room(const ins_layout *L, int kind, double *top, double *bottom) {
+  if (L->scroll_all || kind == STOP_OWN || kind == STOP_PLAY) {
+    *top = L->view_y;
+    *bottom = L->view_y + L->view_h;
+  } else {
+    *top = L->text_y;
+    *bottom = L->text_y + L->text_h;
+  }
+}
+
+/* which stop a click lands on, or -1 */
+static int ins_hit(const ins_layout *L, const dp_catalog_game *g, const ins_stop *stops, int nstops, int mx, int my) {
+  double top, bottom;
+  for (int i = 0; i < nstops; i++) {
+    double x, y, bw, bh;
+    if (!ins_stop_box(L, g, stops[i], &x, &y, &bw, &bh)) continue;
+    /* the box to tick takes its words too, as a label does, and a link its whole line */
+    if (stops[i].kind == STOP_OWN) { x = L->check_x; y = L->check_y; bw = L->check_w; bh = L->check_h; }
+    if (stops[i].kind == STOP_LINK) { y -= 3.0; bh = 20.0; }
+    y += ins_dy(L, stops[i].kind);
+    ins_room(L, stops[i].kind, &top, &bottom);
+    if (my < top || my >= bottom) continue;
+    if (mx >= x && mx < x + bw && my >= y && my < y + bh) return i;
+  }
+  return -1;
+}
+
+/* the picked extra's switch, when it shows one */
+static int ins_hit_switch(const ins_layout *L, const dp_catalog_ui *ui, const dp_catalog_game *g, int mx, int my) {
+  if (!L->has_extras || ui->extra_sel < 0 || (uint32_t)ui->extra_sel >= g->extra_count) return 0;
+  if (!g->extras[ui->extra_sel].available) return 0;
+  ins_stop s = { STOP_SWITCH, 0 };
+  double x, y, bw, bh, top, bottom;
+  if (!ins_stop_box(L, g, s, &x, &y, &bw, &bh)) return 0;
+  y += ins_dy(L, STOP_SWITCH);
+  ins_room(L, STOP_SWITCH, &top, &bottom);
+  if (my < top || my >= bottom) return 0;
+  return mx >= x && mx < x + bw && my >= y && my < y + bh;
+}
+
+/* moves the page the least it takes to show the whole stop, as scrollIntoView({ block: 'nearest' }) does */
+static void ins_show_stop(dp_catalog_ui *ui, const ins_layout *L, const dp_catalog_game *g, ins_stop s) {
+  if (!L->scroll_all && (s.kind == STOP_OWN || s.kind == STOP_PLAY)) return;
+  double x, y, bw, bh, top, bottom;
+  if (!ins_stop_box(L, g, s, &x, &y, &bw, &bh)) return;
+  ins_room(L, s.kind, &top, &bottom);
+  double scroll = (double)L->scroll;
+  if (y - scroll < top) scroll = y - top;
+  else if (y + bh - scroll > bottom) scroll = y + bh - bottom;
+  int next = (int)floor(scroll + 0.5);
+  if (next < 0) next = 0;
+  if (next > L->max_scroll) next = L->max_scroll;
+  ui->ins_scroll = next;
+}
+
+/* Enter, A or a click on a stop */
+static int ins_press(dp_catalog_ui *ui, dp_catalog_game *g, ins_stop s, dp_profile *profile) {
+  switch (s.kind) {
+    case STOP_OWN:
+      ui->last_sound = DP_UI_SND_SELECT;
+      return DP_CATALOG_ACT_COPIES;
+    case STOP_PLAY:
+      ui->last_sound = DP_UI_SND_SELECT;
+      return g->copies_ready ? DP_CATALOG_ACT_PLAY : DP_CATALOG_ACT_SETUP_TO_PLAY;
+    case STOP_EXTRA:
+      ui->extra_sel = s.index;
+      toggle_extra_action(ui, g, s.index, profile);
+      return DP_CATALOG_ACT_NONE;
+    case STOP_TROPHIES:
+      ui->last_sound = DP_UI_SND_SELECT;
+      return DP_CATALOG_ACT_ACHIEVEMENTS;
+    case STOP_LINK:
+      if (s.index < 0 || s.index >= INS_LINKS) return DP_CATALOG_ACT_NONE;
+      ui->last_sound = DP_UI_SND_SELECT;
+      return INS_LINK_ACT[s.index];
+    default:
+      return DP_CATALOG_ACT_NONE;
+  }
+}
+
+/* a game's page opens at its top, on the box to tick */
+static void open_inspect(dp_catalog_ui *ui) {
+  ui->pane = DP_CATALOG_VIEW_INSPECT;
+  ui->detail_item = 0;
+  ui->extra_sel = 0;
+  ui->ins_scroll = 0;
+  ui->last_sound = DP_UI_SND_SELECT;
+}
+
 int dp_catalog_ui_step_input(
   dp_catalog_ui *ui,
   dp_catalog *cat,
@@ -1657,6 +2728,10 @@ int dp_catalog_ui_step_input(
     ui->hover_x = mouse_x;
     ui->hover_y = mouse_y;
   }
+
+  /* the ring round what a key lands on shows once a key is pressed, until the mouse is clicked (.keyed) */
+  if (ui_keys) ui->keyed = 1;
+  if (mouse_clicked) ui->keyed = 0;
 
   clamp_state(ui, cat);
   catalog_layout lay;
@@ -1679,9 +2754,7 @@ int dp_catalog_ui_step_input(
   if (ui->search_active && (ui_keys & DP_UI_ACTIVATE)) {
     ui->search_active = 0;
     if (vis_count > 0) {
-      ui->pane = DP_CATALOG_VIEW_INSPECT;
-      ui->detail_item = 0;
-      ui->last_sound = DP_UI_SND_SELECT;
+      open_inspect(ui);
       if (out_game_index) *out_game_index = ui->selected;
     }
     return DP_CATALOG_ACT_NONE;
@@ -1708,12 +2781,11 @@ int dp_catalog_ui_step_input(
   if (ui->search_active) {
     if (vis_count > 0) {
       int vpos = find_visible_pos(vis, vis_count, ui->selected);
-      if (ui_keys & (DP_UI_LEFT | DP_UI_UP)) {
-        vpos = (vpos + vis_count - 1) % vis_count;
-        ui->selected = vis[vpos];
-        ui->last_sound = DP_UI_SND_MOVE;
-      } else if (ui_keys & (DP_UI_RIGHT | DP_UI_DOWN)) {
-        vpos = (vpos + 1) % vis_count;
+      int dir = (ui_keys & (DP_UI_LEFT | DP_UI_UP)) ? -1 : ((ui_keys & (DP_UI_RIGHT | DP_UI_DOWN)) ? 1 : 0);
+      if (dir && (vpos + dir < 0 || vpos + dir >= vis_count)) {
+        bump_row(ui, dir);
+      } else if (dir) {
+        vpos += dir;
         ui->selected = vis[vpos];
         ui->last_sound = DP_UI_SND_MOVE;
       }
@@ -1763,11 +2835,14 @@ int dp_catalog_ui_step_input(
   }
 
   if (mouse_clicked) {
-    if (point_in_box(mouse_x, mouse_y, lay.btn_sound_x, lay.btn_sound_y, lay.btn_sound_w, lay.btn_sound_h)) {
+    /* a game's page keeps the top bar's sound only when it is wide, and its parts never */
+    int top_shown = ui->pane != DP_CATALOG_VIEW_INSPECT || (lay.w > 640 && lay.h > 500);
+    if (top_shown &&
+        point_in_box(mouse_x, mouse_y, lay.btn_sound_x, lay.btn_sound_y, lay.btn_sound_w, lay.btn_sound_h)) {
       ui->last_sound = DP_UI_SND_TOGGLE;
       return DP_CATALOG_ACT_TOGGLE_SOUND;
     }
-    if (!ui->search_active) {
+    if (!ui->search_active && ui->pane == DP_CATALOG_VIEW_ROW) {
       if (point_in_box(mouse_x, mouse_y, lay.btn_l_x, lay.btn_l_y, lay.btn_l_w, lay.btn_l_h)) {
         switch_carousel_tab(ui, cat, (ui->tab_idx + 1) % 2);
         return DP_CATALOG_ACT_NONE;
@@ -1786,7 +2861,10 @@ int dp_catalog_ui_step_input(
       }
     }
 
-    if (lay.show_back && point_in_box(mouse_x, mouse_y, lay.btn_back_x, lay.corner_y, lay.btn_back_w, lay.corner_h)) {
+    /* a phone held sideways keeps Back at the foot of a rail of its own */
+    int back_y = (ui->pane == DP_CATALOG_VIEW_INSPECT && lay.w > 640 && lay.h <= 500) ? lay.h - 10 - lay.corner_h
+                                                                                      : lay.corner_y;
+    if (lay.show_back && point_in_box(mouse_x, mouse_y, lay.btn_back_x, back_y, lay.btn_back_w, lay.corner_h)) {
       if (ui->pane == DP_CATALOG_VIEW_INSPECT) {
         ui->pane = DP_CATALOG_VIEW_ROW;
         dp_catalog_ui_set_note(ui, "", 0);
@@ -1839,14 +2917,14 @@ int dp_catalog_ui_step_input(
       ui->last_sound = DP_UI_SND_BACK;
       return DP_CATALOG_ACT_QUIT;
     }
-    if (ui_keys & (DP_UI_LEFT | DP_UI_UP)) {
-      ui->sys_sel = (ui->sys_sel + sys_count - 1) % sys_count;
-      ui->selected = systems[ui->sys_sel].first_game_idx;
-      ui->last_sound = DP_UI_SND_MOVE;
-      return DP_CATALOG_ACT_NONE;
-    }
-    if (ui_keys & (DP_UI_RIGHT | DP_UI_DOWN)) {
-      ui->sys_sel = (ui->sys_sel + 1) % sys_count;
+    if (ui_keys & (DP_UI_LEFT | DP_UI_UP | DP_UI_RIGHT | DP_UI_DOWN)) {
+      /* the row stops at its ends, and bumps there, as the site's does */
+      int dir = (ui_keys & (DP_UI_LEFT | DP_UI_UP)) ? -1 : 1;
+      if (ui->sys_sel + dir < 0 || ui->sys_sel + dir >= sys_count) {
+        bump_row(ui, dir);
+        return DP_CATALOG_ACT_NONE;
+      }
+      ui->sys_sel += dir;
       ui->selected = systems[ui->sys_sel].first_game_idx;
       ui->last_sound = DP_UI_SND_MOVE;
       return DP_CATALOG_ACT_NONE;
@@ -1927,10 +3005,7 @@ int dp_catalog_ui_step_input(
 
     if (mouse_clicked) {
       if (point_in_box(mouse_x, mouse_y, lay.np_x, lay.np_y, lay.np_w, lay.np_h)) {
-        ui->pane = DP_CATALOG_VIEW_INSPECT;
-        ui->detail_item = 0;
-        ui->extra_scroll = 0;
-        ui->last_sound = DP_UI_SND_SELECT;
+        open_inspect(ui);
         return DP_CATALOG_ACT_NONE;
       }
       for (int vi = 0; vi < vis_count; vi++) {
@@ -1938,14 +3013,12 @@ int dp_catalog_ui_step_input(
         slot_place(&lay, vi, ui->cam_x, &box);
         if (point_in_box(mouse_x, mouse_y, box.x, box.y, box.w, box.h)) {
           if (vi == vpos) {
-            ui->pane = DP_CATALOG_VIEW_INSPECT;
-            ui->detail_item = 0;
-            ui->extra_scroll = 0;
-            ui->last_sound = DP_UI_SND_SELECT;
+            open_inspect(ui);
           } else {
             ui->selected = vis[vi];
             ui->detail_item = 0;
-            ui->extra_scroll = 0;
+            ui->extra_sel = 0;
+            ui->ins_scroll = 0;
             ui->wake_ms = 1u;
             dp_catalog_ui_set_note(ui, "", 0);
             ui->last_sound = DP_UI_SND_MOVE;
@@ -1967,31 +3040,25 @@ int dp_catalog_ui_step_input(
       ui->last_sound = DP_UI_SND_BACK;
       return DP_CATALOG_ACT_QUIT;
     }
-    if (ui_keys & (DP_UI_LEFT | DP_UI_UP)) {
-      vpos = (vpos + vis_count - 1) % vis_count;
+    if (ui_keys & (DP_UI_LEFT | DP_UI_UP | DP_UI_RIGHT | DP_UI_DOWN)) {
+      /* the row stops at its ends, and bumps there, as the site's does */
+      int dir = (ui_keys & (DP_UI_LEFT | DP_UI_UP)) ? -1 : 1;
+      if (vpos + dir < 0 || vpos + dir >= vis_count) {
+        bump_row(ui, dir);
+        return DP_CATALOG_ACT_NONE;
+      }
+      vpos += dir;
       ui->selected = vis[vpos];
       ui->detail_item = 0;
-      ui->extra_scroll = 0;
-      ui->wake_ms = 1u;
-      dp_catalog_ui_set_note(ui, "", 0);
-      ui->last_sound = DP_UI_SND_MOVE;
-      return DP_CATALOG_ACT_NONE;
-    }
-    if (ui_keys & (DP_UI_RIGHT | DP_UI_DOWN)) {
-      vpos = (vpos + 1) % vis_count;
-      ui->selected = vis[vpos];
-      ui->detail_item = 0;
-      ui->extra_scroll = 0;
+      ui->extra_sel = 0;
+      ui->ins_scroll = 0;
       ui->wake_ms = 1u;
       dp_catalog_ui_set_note(ui, "", 0);
       ui->last_sound = DP_UI_SND_MOVE;
       return DP_CATALOG_ACT_NONE;
     }
     if (ui_keys & DP_UI_ACTIVATE) {
-      ui->pane = DP_CATALOG_VIEW_INSPECT;
-      ui->detail_item = 0;
-      ui->extra_scroll = 0;
-      ui->last_sound = DP_UI_SND_SELECT;
+      open_inspect(ui);
       return DP_CATALOG_ACT_NONE;
     }
     if (ui_keys & DP_UI_SECONDARY) {
@@ -2005,29 +3072,27 @@ int dp_catalog_ui_step_input(
     return DP_CATALOG_ACT_NONE;
   }
 
-  /* Inspect View interactions */
+  /* A game's page (InspectCard.astro): what a press lands on, in the site's page's order */
+  ins_layout L;
+  ins_compute(ui, g, &lay, &L);
+  ins_stop stops[INS_MAX_STOPS];
+  int nstops = ins_stops(g, stops);
+  if (ui->detail_item >= nstops) ui->detail_item = nstops - 1;
+
   if (mouse_clicked) {
-    static const int B_ACTS[6] = {
-      DP_CATALOG_ACT_PLAY, DP_CATALOG_ACT_COPIES, DP_CATALOG_ACT_CONTROLS,
-      DP_CATALOG_ACT_ACHIEVEMENTS, DP_CATALOG_ACT_VIEWER, DP_CATALOG_ACT_REPORT
-    };
-    for (int i = 0; i < 6; i++) {
-      if (point_in_box(mouse_x, mouse_y, lay.insp_bx[i], lay.insp_by, lay.insp_bw[i], lay.insp_bh)) {
-        ui->detail_item = i;
-        ui->last_sound = DP_UI_SND_SELECT;
-        if (i == 0) return g->copies_ready ? DP_CATALOG_ACT_PLAY : DP_CATALOG_ACT_SETUP_TO_PLAY;
-        return B_ACTS[i];
-      }
+    if (ins_hit_switch(&L, ui, g, mouse_x, mouse_y)) {
+      toggle_extra_action(ui, g, ui->extra_sel, profile);
+      return DP_CATALOG_ACT_NONE;
     }
-    for (int row = 0; row < VISIBLE_EXTRAS; row++) {
-      uint32_t eidx = (uint32_t)(ui->extra_scroll + row);
-      if (eidx >= g->extra_count) break;
-      int ey = lay.insp_ex_y + row * lay.insp_ex_step;
-      if (point_in_box(mouse_x, mouse_y, lay.insp_ex_x, ey, lay.insp_ex_w, lay.insp_ex_h)) {
-        ui->detail_item = 6 + (int)eidx;
-        toggle_extra_action(ui, g, (int)eidx, profile);
+    int hit = ins_hit(&L, g, stops, nstops, mouse_x, mouse_y);
+    if (hit >= 0) {
+      ui->detail_item = hit;
+      if (stops[hit].kind == STOP_EXTRA) {
+        ui->extra_sel = stops[hit].index;
+        ui->last_sound = DP_UI_SND_MOVE;
         return DP_CATALOG_ACT_NONE;
       }
+      return ins_press(ui, g, stops[hit], profile);
     }
   }
 
@@ -2037,38 +3102,19 @@ int dp_catalog_ui_step_input(
     ui->last_sound = DP_UI_SND_BACK;
     return DP_CATALOG_ACT_NONE;
   }
-  int max_detail = 5 + (int)g->extra_count;
-  if (ui_keys & DP_UI_LEFT) {
-    if (ui->detail_item <= 5) ui->detail_item = (ui->detail_item + 5) % 6;
-    else ui->detail_item = 0;
-    ui->last_sound = DP_UI_SND_MOVE;
-    return DP_CATALOG_ACT_NONE;
-  }
-  if (ui_keys & DP_UI_RIGHT) {
-    if (ui->detail_item <= 5) ui->detail_item = (ui->detail_item + 1) % 6;
-    else ui->detail_item = 5;
-    ui->last_sound = DP_UI_SND_MOVE;
-    return DP_CATALOG_ACT_NONE;
-  }
-  if (ui_keys & DP_UI_UP) {
-    if (ui->detail_item <= 5) ui->detail_item = max_detail;
-    else ui->detail_item--;
-    if (ui->detail_item >= 6) {
-      int ex = ui->detail_item - 6;
-      if (ex < ui->extra_scroll) ui->extra_scroll = ex;
+  /* every way moves on to the next or back to the one before, and stops at the ends, as a controller does on the
+     site's page */
+  int step = (ui_keys & (DP_UI_LEFT | DP_UI_UP)) ? -1 : ((ui_keys & (DP_UI_RIGHT | DP_UI_DOWN)) ? 1 : 0);
+  if (step) {
+    int next = ui->detail_item + step;
+    if (next < 0) next = 0;
+    if (next >= nstops) next = nstops - 1;
+    if (next != ui->detail_item) {
+      ui->detail_item = next;
+      if (stops[next].kind == STOP_EXTRA) ui->extra_sel = stops[next].index;
+      ins_show_stop(ui, &L, g, stops[next]);
+      ui->last_sound = DP_UI_SND_MOVE;
     }
-    ui->last_sound = DP_UI_SND_MOVE;
-    return DP_CATALOG_ACT_NONE;
-  }
-  if (ui_keys & DP_UI_DOWN) {
-    if (ui->detail_item <= 5) ui->detail_item = (g->extra_count > 0u) ? 6 : 0;
-    else if (ui->detail_item < max_detail) ui->detail_item++;
-    else ui->detail_item = 0;
-    if (ui->detail_item >= 6) {
-      int ex = ui->detail_item - 6;
-      if (ex >= ui->extra_scroll + VISIBLE_EXTRAS) ui->extra_scroll = ex - VISIBLE_EXTRAS + 1;
-    }
-    ui->last_sound = DP_UI_SND_MOVE;
     return DP_CATALOG_ACT_NONE;
   }
   if (ui_keys & DP_UI_PLAY) {
@@ -2079,21 +3125,10 @@ int dp_catalog_ui_step_input(
     ui->last_sound = DP_UI_SND_SELECT;
     return DP_CATALOG_ACT_COPIES;
   }
-  if (ui_keys & DP_UI_ACTIVATE) {
-    if (ui->detail_item == 0) {
-      ui->last_sound = DP_UI_SND_SELECT;
-      return g->copies_ready ? DP_CATALOG_ACT_PLAY : DP_CATALOG_ACT_SETUP_TO_PLAY;
-    }
-    if (ui->detail_item == 1) { ui->last_sound = DP_UI_SND_SELECT; return DP_CATALOG_ACT_COPIES; }
-    if (ui->detail_item == 2) { ui->last_sound = DP_UI_SND_SELECT; return DP_CATALOG_ACT_CONTROLS; }
-    if (ui->detail_item == 3) { ui->last_sound = DP_UI_SND_SELECT; return DP_CATALOG_ACT_ACHIEVEMENTS; }
-    if (ui->detail_item == 4) { ui->last_sound = DP_UI_SND_SELECT; return DP_CATALOG_ACT_VIEWER; }
-    if (ui->detail_item == 5) { ui->last_sound = DP_UI_SND_SELECT; return DP_CATALOG_ACT_REPORT; }
-    toggle_extra_action(ui, g, ui->detail_item - 6, profile);
-    return DP_CATALOG_ACT_NONE;
-  }
+  if (ui_keys & DP_UI_ACTIVATE) return ins_press(ui, g, stops[ui->detail_item], profile);
   return DP_CATALOG_ACT_NONE;
 }
+
 
 int dp_catalog_ui_scroll_wheel(dp_catalog_ui *ui, const dp_catalog *cat, int wheel_y) {
   if (!ui || wheel_y == 0 || !cat) return 0;
@@ -2107,7 +3142,11 @@ int dp_catalog_ui_scroll_wheel(dp_catalog_ui *ui, const dp_catalog *cat, int whe
   if (at_sys) {
     if (sys_count <= 1) return 0;
     int delta = wheel_y < 0 ? 1 : -1;
-    ui->sys_sel = (ui->sys_sel + delta + sys_count) % sys_count;
+    if (ui->sys_sel + delta < 0 || ui->sys_sel + delta >= sys_count) {
+      bump_row(ui, delta);
+      return 1;
+    }
+    ui->sys_sel += delta;
     ui->selected = systems[ui->sys_sel].first_game_idx;
     ui->last_sound = DP_UI_SND_MOVE;
     return 1;
@@ -2118,24 +3157,30 @@ int dp_catalog_ui_scroll_wheel(dp_catalog_ui *ui, const dp_catalog *cat, int whe
   if (vis_count <= 0) return 0;
 
   if (ui->pane == DP_CATALOG_VIEW_INSPECT) {
-    dp_catalog_game *g = &((dp_catalog *)cat)->games[ui->selected];
-    int max_ex = (int)g->extra_count - VISIBLE_EXTRAS;
-    if (max_ex <= 0) return 0;
-    int next = ui->extra_scroll + (wheel_y < 0 ? 1 : -1);
+    /* the page's words move, and on a phone the whole page */
+    catalog_layout lay;
+    compute_layout(ui, cat, &lay);
+    ins_layout L;
+    ins_compute(ui, &cat->games[ui->selected], &lay, &L);
+    int next = L.scroll + (wheel_y > 0 ? -INS_WHEEL_STEP : INS_WHEEL_STEP);
     if (next < 0) next = 0;
-    if (next > max_ex) next = max_ex;
-    if (next == ui->extra_scroll) return 0;
-    ui->extra_scroll = next;
-    ui->last_sound = DP_UI_SND_MOVE;
+    if (next > L.max_scroll) next = L.max_scroll;
+    if (next == L.scroll) return 0;
+    ui->ins_scroll = next;
     return 1;
   }
 
   if (vis_count <= 1) return 0;
   int vpos = find_visible_pos(vis, vis_count, ui->selected);
-  int next = (vpos + (wheel_y < 0 ? 1 : -1) + vis_count) % vis_count;
+  int next = vpos + (wheel_y < 0 ? 1 : -1);
+  if (next < 0 || next >= vis_count) {
+    bump_row(ui, next < 0 ? -1 : 1);
+    return 1;
+  }
   ui->selected = vis[next];
   ui->detail_item = 0;
-  ui->extra_scroll = 0;
+  ui->extra_sel = 0;
+  ui->ins_scroll = 0;
   ui->wake_ms = 1u;
   dp_catalog_ui_set_note(ui, "", 0);
   ui->last_sound = DP_UI_SND_MOVE;
@@ -2205,7 +3250,8 @@ int dp_catalog_ui_drag(
       } else if (ui->selected != vis[nearest]) {
         ui->selected = vis[nearest];
         ui->detail_item = 0;
-        ui->extra_scroll = 0;
+        ui->extra_sel = 0;
+        ui->ins_scroll = 0;
         ui->wake_ms = 1u;
         dp_catalog_ui_set_note(ui, "", 0);
       }

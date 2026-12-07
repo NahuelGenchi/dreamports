@@ -30,7 +30,9 @@ typedef enum dp_ui_icon_id {
   DP_ICON_SOUND_OFF = 7,
   DP_ICON_PAD = 8,
   DP_ICON_LOCK = 9,
-  DP_ICON_COUNT = 10
+  DP_ICON_GET = 10,
+  DP_ICON_TROPHY = 11,
+  DP_ICON_COUNT = 12
 } dp_ui_icon_id;
 
 typedef struct dp_ui_bg_cache {
@@ -130,6 +132,22 @@ void dp_ui_draw_pixel_icon(
   uint32_t rgba
 );
 
+/**
+ * Draws the same pixel icon to fit `w` by `h` at `(x, y)`, each square of its drawing ending on the nearest
+ * whole pixel: the site draws a 9 by 9 icon at 15, and a square is then 1 or 2 pixels.
+ */
+void dp_ui_draw_pixel_icon_fit(
+  uint32_t *fb,
+  int fb_w,
+  int fb_h,
+  int x,
+  int y,
+  int w,
+  int h,
+  dp_ui_icon_id icon,
+  uint32_t rgba
+);
+
 /** Returns intrinsic grid width and height of `icon` (at `scale == 1`). */
 void dp_ui_pixel_icon_size(dp_ui_icon_id icon, int *out_w, int *out_h);
 
@@ -164,6 +182,70 @@ int dp_ui_draw_system_icon_opacity(
   const dp_theme_palette *pal,
   int opacity
 );
+
+/* ---- What every screen shares with the site's menu: its corner buttons, the sound's status, focus ---- */
+
+/** A key's width with its 2px margin each side (.key): 11px letters, 4px of padding each side, at least 20 wide. */
+int dp_ui_key_width(const char *key);
+
+/** A corner button's width (.corner): a 2px margin, 6px of padding, its key, an 8px gap and a 15px icon. */
+int dp_ui_corner_width(const char *key);
+
+/** A corner button `w` by `h` at `x`,`y` (its margin included): its key and its icon, on the hover colour when `hover`. */
+void dp_ui_draw_corner(
+  uint32_t *fb,
+  int fb_w,
+  int fb_h,
+  int x,
+  int y,
+  int w,
+  int h,
+  const char *key,
+  dp_ui_icon_id icon,
+  int hover,
+  const dp_theme_palette *pal
+);
+
+/** Where the top bar's sound button and controller icon go (.status), for a window `w` wide whose top bar is `top_h`. */
+typedef struct dp_ui_status_box {
+  int x, y, w, h;
+  int key;   /* whether the sound's key is drawn */
+  int pad_x; /* the controller's icon, 0 wide when not drawn */
+  int pad_w;
+} dp_ui_status_box;
+
+void dp_ui_status_layout(int w, int top_h, int pad_connected, dp_ui_status_box *out);
+
+/** Draws the sound's button (its key and its icon) and the controller's icon, laid out by dp_ui_status_layout. */
+void dp_ui_draw_status(
+  uint32_t *fb,
+  int fb_w,
+  int fb_h,
+  const dp_ui_status_box *box,
+  int top_h,
+  int sound_on,
+  int hover,
+  const dp_theme_palette *pal
+);
+
+/**
+ * A focus ring as the site draws one (:focus-visible): a square line `thick` wide, `offset` pixels outside the box
+ * `x`,`y`,`w`,`h`.
+ */
+void dp_ui_draw_outline(uint32_t *fb, int fb_w, int fb_h, int x, int y, int w, int h, int offset, int thick, uint32_t rgba);
+
+/** Which of the site's pixel icons (src/lib/icons.ts, baked in pixel_icons.h) is called `name`, or -1. */
+int dp_ui_px_icon_find(const char *name);
+
+/** Draws the site's pixel icon `index` at `size` (24 or 48) by `size`, a square of its 24 by 24 grid each size/24. */
+void dp_ui_draw_px_icon(uint32_t *fb, int fb_w, int fb_h, int x, int y, int size, int index, uint32_t rgba);
+
+/** The trophy every Dreamport's achievements show (kit/gba/achievements/pixels.js), 12 by 10 squares. */
+#define DP_UI_TROPHY_W 12
+#define DP_UI_TROPHY_H 10
+
+/** Draws that trophy with squares `scale` pixels wide, gray until `earned` and gold from then on, as the site does. */
+void dp_ui_draw_trophy(uint32_t *fb, int fb_w, int fb_h, int x, int y, int scale, int earned);
 
 #ifdef __cplusplus
 }

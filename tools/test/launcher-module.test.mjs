@@ -953,7 +953,7 @@ test('game catalog, entry.md frontmatter, C-only extras filtering, and multi-gam
 
     // 2. Launch dreamports-launcher with NO <module.so> argument!
     // Sequence: S (open Copies on Alpha) -> B (back to Catalog) -> P (play Alpha 2f)
-    //        -> D (select Zeta) -> A (Inspect) -> D (extra 0) -> A (toggle palette ON)
+    //        -> D (select Zeta) -> A (its page) -> D (Play) -> D (extra 0) -> A (toggle palette ON)
     //        -> P (play Zeta 2f) -> B (back to Row) -> B (quit Catalog cleanly)
     const catDump = join(work, 'catalog.bin');
     const setupDump = join(work, 'cat-setup.bin');
@@ -968,7 +968,7 @@ test('game catalog, entry.md frontmatter, C-only extras filtering, and multi-gam
       '--dump-setup', setupDump,
       '--dump', gameDump,
       '--frames', '2',
-      '--ui-keys', 'SBPDADAPBB',
+      '--ui-keys', 'SBPDADDAPBB',
     ], { encoding: 'utf8', env: envDummy });
     assert.equal(e2e.status, 0, e2e.stderr);
 
@@ -2749,10 +2749,10 @@ test('launcher look: PNG decoder, La Plata dolphin mark, cards, clips, search, l
     assert.match(setTsv1, /\blogo_pose\tjump\n/);
     assert.match(setTsv1, /\blogo_colour\tsoft\n/);
 
-    // 3. Row 7 (Forget my choices) resets look choices to defaults while preserving saves and trophies.
+    // 3. Forget my choices (after the 20 settings) resets look choices to defaults while preserving saves and trophies.
     const forgetRes = spawnSync(launcher, [
       '--headless', '--settings', '--profile', prof,
-      '--ui-keys', 'DDDDDDDAB',
+      '--ui-keys', `${'D'.repeat(20)}AB`,
     ], { encoding: 'utf8', env: envDummy });
     assert.equal(forgetRes.status, 0, forgetRes.stderr || forgetRes.stdout);
     const setTsv2 = readFileSync(join(prof, 'settings.tsv'), 'utf8');
@@ -2915,9 +2915,23 @@ DP_MODULE_API int dp_module_describe(uint32_t host, uint32_t *mod, const dp_modu
     let activeManifestBytes = Buffer.alloc(0);
     let activeManifestSig = Buffer.alloc(0);
 
+    // every request the release server gets, to prove a folder is read with the web left alone
+    const serverHits = [];
     const serverHandler = (req, res) => {
       const reqUrl = new URL(req.url, `http://127.0.0.1:${port}`);
       const p = reqUrl.pathname;
+      serverHits.push(p);
+      // a copy of the releases kept somewhere else that has the signed list and none of the games' files
+      if (p === '/mirror/modules-manifest.json') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(activeManifestBytes);
+        return;
+      }
+      if (p === '/mirror/modules-manifest.json.sig') {
+        res.writeHead(200, { 'Content-Type': 'text/plain' });
+        res.end(activeManifestSig);
+        return;
+      }
       if (p === '/releases/latest/download/modules-manifest.json') {
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(activeManifestBytes);
@@ -3144,6 +3158,111 @@ __attribute__((constructor)) static void on_load(void) {
     assert.equal(existsSync(join(profTamper, 'modules', signedFilename)), false, 'tampered module must never reach modules/');
     const stage2 = join(profTamper, 'modules', '.staging');
     if (existsSync(stage2)) assert.deepEqual(readdirSync(stage2), []);
+
+    // 7. Any source will do (#2354). The release server serves the true files again from here on.
+    serveTamperedMod = false;
+    activeManifestBytes = readFileSync(join(releaseAssetsDir, 'modules-manifest.json'));
+    activeManifestSig = readFileSync(join(releaseAssetsDir, 'modules-manifest.json.sig'));
+    const install = (profDir, ...sources) => runAsync(launcher, [
+      '--headless', '--profile', profDir, ...sources.flatMap(src => ['--source', src]),
+      '--trust-pubkey', pubKeyHex, '--install-game', 'signed-demo',
+    ]);
+    const installed = profDir => existsSync(join(profDir, 'modules', signedFilename))
+      && readFileSync(join(profDir, 'modules', signedFilename)).equals(modBytesValid);
+
+    // 7a. A plain folder holding a release's files is a source, and the web is never asked for anything: the
+    // signed list inside it names the server's addresses, and none of them is read.
+    const profFolder = join(work, 'folder-prof');
+    mkdirSync(profFolder, { recursive: true });
+    serverHits.length = 0;
+    const fromFolder = await install(profFolder, releaseAssetsDir);
+    assert.equal(fromFolder.status, 0, fromFolder.stderr || fromFolder.stdout);
+    assert.ok(installed(profFolder), 'installed from a folder');
+    assert.ok(fromFolder.stdout.includes(`from ${releaseAssetsDir}`), fromFolder.stdout);
+    assert.deepEqual(serverHits, [], 'a folder is read with the web left alone');
+
+    // 7b. The sources given are the player's list from then on, kept beside the settings and out of them, so a
+    // profile's export, which carries settings.tsv, never carries a folder's path. The next run needs no --source.
+    assert.equal(readFileSync(join(profFolder, 'sources.tsv'), 'utf8'), `dp-sources-v1\n${releaseAssetsDir}\n`);
+    assert.equal(readFileSync(join(profFolder, 'settings.tsv'), 'utf8').includes(releaseAssetsDir), false);
+    rmSync(join(profFolder, 'modules'), { recursive: true, force: true });
+    const fromKept = await install(profFolder);
+    assert.equal(fromKept.status, 0, fromKept.stderr || fromKept.stdout);
+    assert.ok(installed(profFolder), 'installed from the kept source');
+    assert.deepEqual(serverHits, [], 'the kept folder is read with the web left alone');
+
+    // 7c. A source with no list in it is passed over for the next one, in the order given.
+    const emptyDir = join(work, 'empty-source');
+    mkdirSync(emptyDir, { recursive: true });
+    const profOrder = join(work, 'order-prof');
+    mkdirSync(profOrder, { recursive: true });
+    const afterEmpty = await install(profOrder, emptyDir, `file://${releaseAssetsDir}`);
+    assert.equal(afterEmpty.status, 0, afterEmpty.stderr || afterEmpty.stdout);
+    assert.ok(installed(profOrder), 'installed from the second source');
+    assert.equal(readFileSync(join(profOrder, 'sources.tsv'), 'utf8'), `dp-sources-v1\n${emptyDir}\n${releaseAssetsDir}\n`);
+
+    // 7d. A source whose list is not signed by the release key is never trusted: alone it fails, and before a
+    // good one it is passed over and named.
+    const forgedDir = join(work, 'forged-source');
+    mkdirSync(forgedDir, { recursive: true });
+    writeFileSync(join(forgedDir, 'modules-manifest.json'), readFileSync(join(releaseAssetsDir, 'modules-manifest.json')));
+    writeFileSync(join(forgedDir, 'modules-manifest.json.sig'), `${'ab'.repeat(64)}\n`);
+    writeFileSync(join(forgedDir, signedFilename), modBytesValid);
+    writeFileSync(join(forgedDir, `${signedFilename}.sig`), modSigValid);
+    const profForged = join(work, 'forged-prof');
+    mkdirSync(profForged, { recursive: true });
+    const forgedAlone = await install(profForged, forgedDir);
+    assert.notEqual(forgedAlone.status, 0, 'a list not signed by the release key installs nothing');
+    assert.equal(existsSync(join(profForged, 'modules', signedFilename)), false);
+    const forgedFirst = await install(profForged, forgedDir, releaseAssetsDir);
+    assert.equal(forgedFirst.status, 0, forgedFirst.stderr || forgedFirst.stdout);
+    assert.ok(installed(profForged), 'installed from the good source after the forged one');
+    assert.ok(forgedFirst.stderr.includes(`Passed over ${forgedDir}`), forgedFirst.stderr);
+    assert.ok(forgedFirst.stdout.includes(`from ${releaseAssetsDir}`), forgedFirst.stdout);
+
+    // 7e. A folder with the list and a game's file changed since it was signed installs nothing, and is not
+    // left for the web: the list's own addresses are for a web source only.
+    const staleDir = join(work, 'stale-source');
+    mkdirSync(staleDir, { recursive: true });
+    writeFileSync(join(staleDir, 'modules-manifest.json'), readFileSync(join(releaseAssetsDir, 'modules-manifest.json')));
+    writeFileSync(join(staleDir, 'modules-manifest.json.sig'), readFileSync(join(releaseAssetsDir, 'modules-manifest.json.sig')));
+    const changed = Buffer.from(modBytesValid);
+    changed[Math.floor(changed.length / 2)] ^= 0x55;
+    writeFileSync(join(staleDir, signedFilename), changed);
+    writeFileSync(join(staleDir, `${signedFilename}.sig`), modSigValid);
+    const profStale = join(work, 'stale-prof');
+    mkdirSync(profStale, { recursive: true });
+    serverHits.length = 0;
+    const fromStale = await install(profStale, staleDir);
+    assert.notEqual(fromStale.status, 0, 'a changed file in a folder installs nothing');
+    assert.equal(existsSync(join(profStale, 'modules', signedFilename)), false);
+    assert.deepEqual(serverHits, [], 'a folder is never left for the web');
+
+    // 7f. A web source that has the signed list and not the game's file: the file is read from the address
+    // inside the list, and checked against the list as any other.
+    const profMirror = join(work, 'mirror-prof');
+    mkdirSync(profMirror, { recursive: true });
+    serverHits.length = 0;
+    const fromMirror = await install(profMirror, `http://127.0.0.1:${port}/mirror`);
+    assert.equal(fromMirror.status, 0, fromMirror.stderr || fromMirror.stdout);
+    assert.ok(installed(profMirror), 'installed through a source that has only the list');
+    assert.ok(serverHits.includes(`/mirror/${signedFilename}`), 'the source is asked for the file first');
+    assert.ok(serverHits.includes(`/releases/latest/download/${signedFilename}`), 'then the address inside the list');
+
+    // 7g. `--source default` forgets the player's list, so the built-in sources are tried again. Settings opens
+    // and closes here with no source asked for anything.
+    assert.equal(existsSync(join(profFolder, 'sources.tsv')), true);
+    const forgot = await runAsync(launcher, [
+      '--headless', '--profile', profFolder, '--source', 'default', '--settings', '--ui-keys', 'B',
+    ]);
+    assert.equal(forgot.status, 0, forgot.stderr || forgot.stdout);
+    assert.equal(existsSync(join(profFolder, 'sources.tsv')), false, 'the kept list is gone');
+
+    // 7h. A source is a web address or a folder's full path, and nothing else.
+    const badSource = await install(profMirror, 'relative/folder');
+    assert.equal(badSource.status, 2, 'a path that is not full is refused');
+    const badScheme = await install(profMirror, 'http://example.com/releases');
+    assert.equal(badScheme.status, 2, 'plain http to another computer is refused');
   } finally {
     if (server) server.close();
     rmSync(work, { recursive: true, force: true });
@@ -3554,14 +3673,14 @@ test('touch controls, button opacity, headless portrait overlay, and android sig
     const profDir = join(work, 'profile');
     const setRes = spawnSync(launcher, [
       '--headless', '--profile', profDir, '--settings',
-      '--ui-keys', `${'D'.repeat(20)}RRRB`,
+      '--ui-keys', `${'D'.repeat(10)}RRRB`,
     ], { encoding: 'utf8', env: envDummy });
     assert.equal(setRes.status, 0, setRes.stderr || setRes.stdout);
     assert.match(readFileSync(join(profDir, 'settings.tsv'), 'utf8'), /^touch_opacity\t75$/m);
 
     const fgtRes = spawnSync(launcher, [
       '--headless', '--profile', profDir, '--settings',
-      '--ui-keys', `${'D'.repeat(7)}AB`,
+      '--ui-keys', `${'D'.repeat(20)}AB`,
     ], { encoding: 'utf8', env: envDummy });
     assert.equal(fgtRes.status, 0, fgtRes.stderr || fgtRes.stdout);
     assert.match(readFileSync(join(profDir, 'settings.tsv'), 'utf8'), /^touch_opacity\t60$/m);
@@ -3909,13 +4028,56 @@ test('PR 3 web-matching 1280x760 catalog UI handles Systems -> Games drilldown, 
         assert(frame.width == 1280 && frame.height == 760 && frame.stride_pixels == 1280);
         assert(ui->in_system_view == 0 && ui->sys_sel == 0);
 
-        /* Right moves to NES card, Enter drills into NES games row */
+        /* The row stops at its first card and bumps there for 360 ms, as the site's does, and nothing is chosen anew */
         int gidx = -1;
+        dp_catalog_ui_tick(ui, cat, 16u);
+        assert(dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_LEFT, -1, -1, 0, &gidx) == DP_CATALOG_ACT_NONE);
+        assert(ui->sys_sel == 0 && ui->bump_ms == 1u && ui->bump_dir == -1 && ui->cam_x == 0.0f);
+        for (int i = 0; i < 22; i++) dp_catalog_ui_tick(ui, cat, 16u);
+        assert(ui->bump_ms > 0u);
+        dp_catalog_ui_tick(ui, cat, 16u);
+        assert(ui->bump_ms == 0u);
+
+        /* Right moves to NES card: the row glides there in 420 ms, fastest at first, the cursor takes hold for 380 */
         assert(dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_RIGHT, -1, -1, 0, &gidx) == DP_CATALOG_ACT_NONE);
         assert(ui->sys_sel == 1 && strcmp(cat->games[ui->selected].console_id, "nes") == 0);
+        dp_catalog_ui_tick(ui, cat, 16u);
+        assert(ui->cam_to > 0.0f && ui->cam_x > 0.0f && ui->cam_x < ui->cam_to && ui->grab_ms > 0u);
+        for (int i = 0; i < 12; i++) dp_catalog_ui_tick(ui, cat, 16u);
+        assert(ui->cam_x > ui->cam_to * 0.9f && ui->cam_x < ui->cam_to); /* half the time, nearly all the way */
+        for (int i = 0; i < 12; i++) dp_catalog_ui_tick(ui, cat, 16u);
+        assert(ui->cam_x < ui->cam_to && ui->grab_ms == 0u);
+        dp_catalog_ui_tick(ui, cat, 16u);
+        dp_catalog_ui_tick(ui, cat, 16u);
+        assert(ui->cam_x == ui->cam_to);
+
+        /* and at its last card it stops and bumps the other way; Calm keeps it still */
+        assert(dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_RIGHT, -1, -1, 0, &gidx) == DP_CATALOG_ACT_NONE);
+        assert(ui->sys_sel == 1 && ui->bump_ms == 1u && ui->bump_dir == 1);
+        ui->bump_ms = 0u;
+        ui->motion = DP_MOTION_CALM;
+        assert(dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_RIGHT, -1, -1, 0, &gidx) == DP_CATALOG_ACT_NONE);
+        assert(ui->sys_sel == 1 && ui->bump_ms == 0u);
+        ui->motion = DP_MOTION_FULL;
         assert(dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, &gidx) == DP_CATALOG_ACT_NONE);
         assert(ui->in_system_view == 1 && strcmp(ui->filter_console, "nes") == 0);
         assert(ui->pane == DP_CATALOG_VIEW_ROW);
+
+        /* The systems' row gives way to the system's: out to the left for 170 ms, drawn as it was, then the new
+           one in from the right for 450; Calm cuts */
+        dp_catalog_ui_tick(ui, cat, 16u);
+        assert(ui->swap_phase == 1 && ui->swap_dir == 1 && ui->swap_ms == 0u);
+        assert(ui->row_old.in_system_view == 0 && ui->row_old.sys_sel == 1);
+        dp_catalog_ui_render(ui, cat, &frame);
+        assert(ui->in_system_view == 1 && strcmp(ui->filter_console, "nes") == 0); /* drawing the old row leaves the new one be */
+        for (int i = 0; i < 10; i++) dp_catalog_ui_tick(ui, cat, 16u);
+        assert(ui->swap_phase == 1);
+        dp_catalog_ui_tick(ui, cat, 16u);
+        assert(ui->swap_phase == 2 && ui->swap_ms == 6u);
+        for (int i = 0; i < 27; i++) dp_catalog_ui_tick(ui, cat, 16u);
+        assert(ui->swap_phase == 2);
+        dp_catalog_ui_tick(ui, cat, 16u);
+        assert(ui->swap_phase == 0);
 
         /* Bottom-left [Esc <-] corner button at x=18..82 returns to Systems row */
         dp_catalog_ui_render(ui, cat, &frame);

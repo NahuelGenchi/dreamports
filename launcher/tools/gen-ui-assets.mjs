@@ -2,6 +2,7 @@
  * Generates baked UI asset C headers for the native launcher:
  *   - launcher/monocraft_font.h (Monocraft 12px/14px Regular + 14px/20px Bold glyph atlas)
  *   - launcher/systems_icons.h (96x96 RLE alpha masks for all 12 public/systems SVGs)
+ *   - launcher/pixel_icons.h (the site's 24x24 pixel icons from src/lib/icons.ts, as bit rows)
  *
  * SPDX-License-Identifier: MIT
  */
@@ -23,20 +24,41 @@ const SYSTEMS_DIR = join(REPO, 'public', 'systems');
 
 const OUT_FONT_H = join(LAUNCHER_DIR, 'monocraft_font.h');
 const OUT_ICONS_H = join(LAUNCHER_DIR, 'systems_icons.h');
+const OUT_PIXEL_ICONS_H = join(LAUNCHER_DIR, 'pixel_icons.h');
+const PIXEL_ICONS_TS = join(REPO, 'src', 'lib', 'icons.ts');
 
 const CODEPOINTS = (() => {
   const list = [];
   for (let cp = 0x20; cp <= 0x7e; cp++) list.push(cp);
-  list.push(0x00b7, 0x00d7, 0x2026, 0x2190, 0x2192);
+  // the middle dot, the times sign, the ellipsis, the arrows, the closing quote of a game's words, and Play's triangle
+  list.push(0x00b7, 0x00d7, 0x2019, 0x2026, 0x2190, 0x2192, 0x25b6);
   list.sort((a, b) => a - b);
   return list;
 })();
 
+// The first four are the sizes every screen began with, each letter a whole number of pixels wide. Those after them
+// are the sizes the site's rules give the screens brought over from it (launcher/catalog_ui.c, settings_ui.c), each letter's width kept to a 64th of a pixel,
+// so a line is as long as its rule makes it. New sizes go at the end: the order is the order of dp_font_style.
 const STYLES = [
-  { enumName: 'DP_FONT_SM', prefix: 'sm', family: 'MonocraftReg', weight: 400, size: 12 },
-  { enumName: 'DP_FONT_MD', prefix: 'md', family: 'MonocraftReg', weight: 400, size: 14 },
-  { enumName: 'DP_FONT_MD_BOLD', prefix: 'md_bold', family: 'MonocraftBold', weight: 700, size: 14 },
-  { enumName: 'DP_FONT_LG_BOLD', prefix: 'lg_bold', family: 'MonocraftBold', weight: 700, size: 20 },
+  { enumName: 'DP_FONT_SM', prefix: 'sm', family: 'MonocraftReg', weight: 400, size: 12, whole: true },
+  { enumName: 'DP_FONT_MD', prefix: 'md', family: 'MonocraftReg', weight: 400, size: 14, whole: true },
+  { enumName: 'DP_FONT_MD_BOLD', prefix: 'md_bold', family: 'MonocraftBold', weight: 700, size: 14, whole: true },
+  { enumName: 'DP_FONT_LG_BOLD', prefix: 'lg_bold', family: 'MonocraftBold', weight: 700, size: 20, whole: true },
+  { enumName: 'DP_FONT_11', prefix: 's11', family: 'MonocraftReg', weight: 400, size: 11 },
+  { enumName: 'DP_FONT_11_5', prefix: 's11_5', family: 'MonocraftReg', weight: 400, size: 11.5 },
+  { enumName: 'DP_FONT_12_BOLD', prefix: 's12_bold', family: 'MonocraftBold', weight: 700, size: 12 },
+  { enumName: 'DP_FONT_13_5', prefix: 's13_5', family: 'MonocraftReg', weight: 400, size: 13.5 },
+  { enumName: 'DP_FONT_13_5_BOLD', prefix: 's13_5_bold', family: 'MonocraftBold', weight: 700, size: 13.5 },
+  { enumName: 'DP_FONT_14', prefix: 's14', family: 'MonocraftReg', weight: 400, size: 14 },
+  { enumName: 'DP_FONT_14_BOLD', prefix: 's14_bold', family: 'MonocraftBold', weight: 700, size: 14 },
+  // Settings' names (.set-label) and its title (.card-title)
+  { enumName: 'DP_FONT_15', prefix: 's15', family: 'MonocraftReg', weight: 400, size: 15 },
+  { enumName: 'DP_FONT_24', prefix: 's24', family: 'MonocraftReg', weight: 400, size: 24 },
+  // a game's page: its name (.ins-title), on a phone, its boxes' headings (.facts h3), and what an extra needs (.x-needs)
+  { enumName: 'DP_FONT_30', prefix: 's30', family: 'MonocraftReg', weight: 400, size: 30 },
+  { enumName: 'DP_FONT_22', prefix: 's22', family: 'MonocraftReg', weight: 400, size: 22 },
+  { enumName: 'DP_FONT_16', prefix: 's16', family: 'MonocraftReg', weight: 400, size: 16 },
+  { enumName: 'DP_FONT_12_5', prefix: 's12_5', family: 'MonocraftReg', weight: 400, size: 12.5 },
 ];
 
 const SYSTEM_IDS = [
@@ -120,7 +142,7 @@ async function rasterizeFonts() {
               }
             }
           }
-          const adv = Math.max(1, Math.round(metrics.width));
+          const adv = st.whole ? Math.max(1, Math.round(metrics.width)) * 64 : Math.max(1, Math.round(metrics.width * 64));
           if (maxX >= minX) {
             const above = BY - minY;
             const below = (maxY + 1) - BY;
@@ -140,8 +162,13 @@ async function rasterizeFonts() {
           }
         }
         const span = maxAbove + maxBelow;
-        const lineHeight = Math.max(st.size, span);
+        const lineHeight = Math.max(Math.round(st.size), span);
         const baseline = maxAbove + Math.floor((lineHeight - span) / 2);
+        // what a browser lays a line of this size out with: its whole-pixel ascent and descent, as Chrome rounds them
+        ctx.font = st.weight + ' ' + st.size + 'px "' + st.family + '"';
+        const fm = ctx.measureText('H');
+        const cssAscent = Math.round(fm.fontBoundingBoxAscent);
+        const cssDescent = Math.round(fm.fontBoundingBoxDescent);
         const topCanvasY = BY - baseline;
         const glyphs = rawGlyphs.map(g => ({
           cp: g.cp,
@@ -149,10 +176,11 @@ async function rasterizeFonts() {
           h: g.gh,
           x_off: g.gw > 0 ? (g.minX - OX) : 0,
           y_off: g.gw > 0 ? (g.minY - topCanvasY) : 0,
-          x_adv: g.adv,
+          x_adv_q6: g.adv,
           alpha: g.alpha,
         }));
-        results.push({ enumName: st.enumName, prefix: st.prefix, size: st.size, weight: st.weight, lineHeight, glyphs });
+        results.push({ enumName: st.enumName, prefix: st.prefix, size: st.size, weight: st.weight, lineHeight, baseline,
+          cssAscent, cssDescent, glyphs });
       }
       return results;
     })()`);
@@ -180,7 +208,7 @@ function writeFontHeader(fontStyles) {
       const off = alphaBytes.length;
       for (const a of g.alpha) alphaBytes.push(a);
       rows.push(
-        `  { ${g.cp}u, ${g.w}u, ${g.h}u, ${g.x_off}, ${g.y_off}, ${g.x_adv}, ${off}u },`
+        `  { ${g.cp}u, ${g.w}u, ${g.h}u, ${g.x_off}, ${g.y_off}, ${g.x_adv_q6}, ${off}u },`
       );
     }
     glyphTables.push(
@@ -190,12 +218,15 @@ function writeFontHeader(fontStyles) {
       table: `dp_monocraft_${st.prefix}_glyphs`,
       count: st.glyphs.length,
       lineHeight: st.lineHeight,
+      baseline: st.baseline,
+      cssAscent: st.cssAscent,
+      cssDescent: st.cssDescent,
       startIdx,
     });
   }
 
   const faceLines = styleStructs.map(
-    s => `  { ${s.table}, ${s.count}u, ${s.lineHeight} },`
+    s => `  { ${s.table}, ${s.count}u, ${s.lineHeight}, ${s.baseline}, ${s.cssAscent}, ${s.cssDescent} },`
   );
 
   const out = [
@@ -218,7 +249,7 @@ function writeFontHeader(fontStyles) {
     '  uint16_t height;',
     '  int16_t x_off;',
     '  int16_t y_off;',
-    '  int16_t x_adv;',
+    '  int16_t x_adv_q6; /* how far the pen moves on, in 64ths of a pixel */',
     '  uint32_t data_off;',
     '} dp_monocraft_glyph;',
     '',
@@ -226,6 +257,9 @@ function writeFontHeader(fontStyles) {
     '  const dp_monocraft_glyph *glyphs;',
     '  size_t count;',
     '  int line_height;',
+    '  int baseline;    /* how far under the top a line is drawn from its letters stand */',
+    '  int css_ascent;  /* the ascent and descent a browser lays a line of this size out with */',
+    '  int css_descent;',
     '} dp_monocraft_face;',
     '',
     formatByteArray('dp_monocraft_alpha', alphaBytes),
@@ -341,10 +375,75 @@ async function generateSystemIconsHeader() {
   return { count: entries.length, rleSize: allRle.length };
 }
 
+/*
+ * The site's pixel icons (src/lib/icons.ts), each a 24 by 24 grid drawn with whole-pixel paths, as one row of bits per
+ * line: bit x of a row is the square x along it.
+ */
+async function generatePixelIconsHeader() {
+  const source = readFileSync(PIXEL_ICONS_TS, 'utf8');
+  const icons = [...source.matchAll(/^\s+'?([a-z-]+)'?: \[((?:\s*"[^"]*",?)+)\],?$/gm)].map((m) => ({
+    name: m[1],
+    paths: [...m[2].matchAll(/"([^"]*)"/g)].map((p) => p[1]),
+  }));
+  if (icons.length === 0) throw new Error('found no icons in src/lib/icons.ts');
+  const lines = [];
+  for (const icon of icons) {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" shape-rendering="crispEdges">${
+      icon.paths.map((d) => `<path d="${d}" fill="#000"/>`).join('')}</svg>`;
+    const { data, info } = await sharp(Buffer.from(svg)).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    if (info.width !== 24 || info.height !== 24) throw new Error(`${icon.name} drew at ${info.width}x${info.height}`);
+    const rows = [];
+    let on = 0;
+    for (let y = 0; y < 24; y++) {
+      let bits = 0;
+      for (let x = 0; x < 24; x++) {
+        if (data[(y * 24 + x) * 4 + 3] >= 128) {
+          bits |= 1 << x;
+          on++;
+        }
+      }
+      rows.push(`0x${(bits >>> 0).toString(16).padStart(6, '0')}u`);
+    }
+    if (on === 0) throw new Error(`${icon.name} drew nothing`);
+    lines.push(`  { "${icon.name}", { ${rows.join(', ')} } },`);
+  }
+  const out = [
+    '/*',
+    ' * The site\'s pixel icons (src/lib/icons.ts) as 24x24 bit rows, generated by launcher/tools/gen-ui-assets.mjs.',
+    ' * Pixelarticons by Gerrit Halfmann (https://github.com/halfmage/pixelarticons), under the MIT License',
+    ' * (public/licenses/pixelarticons-MIT.txt).',
+    ' * Code structure SPDX-License-Identifier: MIT',
+    ' */',
+    '',
+    '#ifndef DP_LAUNCHER_PIXEL_ICONS_H',
+    '#define DP_LAUNCHER_PIXEL_ICONS_H',
+    '',
+    '#include <stdint.h>',
+    '',
+    'typedef struct dp_pixel_icon_entry {',
+    '  const char *name;',
+    '  uint32_t rows[24]; /* bit x of a row is the square x along it */',
+    '} dp_pixel_icon_entry;',
+    '',
+    `static const dp_pixel_icon_entry dp_pixel_icons[${icons.length}] = {`,
+    ...lines,
+    '};',
+    '',
+    `#define DP_PIXEL_ICON_COUNT ${icons.length}`,
+    '',
+    '#endif',
+    '',
+  ].join('\n');
+  writeFileSync(OUT_PIXEL_ICONS_H, out, 'utf8');
+  return icons.length;
+}
+
 const fontStyles = await rasterizeFonts();
 const fontStats = writeFontHeader(fontStyles);
 const iconStats = await generateSystemIconsHeader();
+const pixelIconCount = await generatePixelIconsHeader();
 console.log(
-  `generated monocraft_font.h (${fontStats.glyphCount} glyphs x ${fontStyles.length} styles, ${fontStats.alphaSize} alpha bytes) ` +
-  `and systems_icons.h (${iconStats.count} icons at ${ICON_SIZE}x${ICON_SIZE}, ${iconStats.rleSize} RLE bytes)`
+  `generated monocraft_font.h (${fontStats.glyphCount} glyphs x ${fontStyles.length} styles, ${fontStats.alphaSize} alpha bytes), ` +
+  `systems_icons.h (${iconStats.count} icons at ${ICON_SIZE}x${ICON_SIZE}, ${iconStats.rleSize} RLE bytes) ` +
+  `and pixel_icons.h (${pixelIconCount} icons at 24x24)`
 );

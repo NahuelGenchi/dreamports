@@ -193,12 +193,14 @@ test('ELF64 parser, DT_NEEDED allowlist, toolchain discovery, PNG icon generator
     '/sdk/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang',
     '/sdk/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip',
   ]);
+  // Discovery builds paths with path.join, which writes \ on Windows: compare them with /.
+  const slashed = p => p.replaceAll('\\', '/');
   const tc = discoverAndroidToolchain(
     { ANDROID_HOME: '/sdk', ANDROID_NDK_LATEST_HOME: '/sdk/ndk/27.2.12479018' },
     {
       abi: 'arm64-v8a',
-      existsFn: p => existing.has(p),
-      readdirFn: p => tree[p] ?? [],
+      existsFn: p => existing.has(slashed(p)),
+      readdirFn: p => tree[slashed(p)] ?? [],
     }
   );
   assert.equal(tc.platformApi, 34);

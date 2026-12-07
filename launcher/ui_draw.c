@@ -8,6 +8,7 @@
 #include "ui_draw.h"
 #include "font.h"
 #include "systems_icons.h"
+#include "pixel_icons.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -207,7 +208,8 @@ int dp_ui_draw_keycap(
 ) {
   if (!pal) return 0;
   const char *text = label ? label : "";
-  int tw = dp_font_measure(DP_FONT_SM, text);
+  /* .key in the site's styles: 11px letters with 4px each side, at least 20 wide, 18 high, in a 2px margin */
+  int tw = dp_font_measure(DP_FONT_11, text);
   int w = tw + 8;
   if (w < 20) w = 20;
   int h = 18;
@@ -216,10 +218,10 @@ int dp_ui_draw_keycap(
 
   /* Outer border occupies [x-2, x+w+2), so place inner box at x+2, y+2. */
   dp_ui_draw_notched_box(fb, fb_w, fb_h, x + 2, y + 2, w, h, bg, bg, 2);
-  int lh = dp_font_line_height(DP_FONT_SM);
   int tx = x + 2 + (w - tw) / 2;
-  int ty = y + 2 + (h - lh) / 2;
-  dp_font_draw(fb, fb_w, fb_h, tx, ty, DP_FONT_SM, fg, text);
+  /* its line, 11px/1, in the middle of 18: three and a half pixels down, which the site's letters show as four */
+  int ty = y + 2 + (h - 11 + 1) / 2 + dp_font_line_top(DP_FONT_11, 11);
+  dp_font_draw(fb, fb_w, fb_h, tx, ty, DP_FONT_11, fg, text);
   return w + 4;
 }
 
@@ -338,6 +340,13 @@ static const pixel_rect ICON_LOCK_R[] = {
   {2,0,4,1}, {1,1,1,2}, {6,1,1,2}, {0,3,8,1}, {0,4,3,2}, {5,4,3,2}, {0,6,8,1}
 };
 
+static const pixel_rect ICON_GET_R[] = {
+  {3,0,3,5}, {1,4,7,1}, {2,5,5,1}, {3,6,3,1}, {4,7,1,1}, {0,8,9,1}
+};
+static const pixel_rect ICON_TROPHY_R[] = {
+  {2,0,6,1}, {0,1,9,2}, {1,3,8,1}, {2,4,6,1}, {4,5,2,2}, {3,7,4,1}, {2,8,6,1}
+};
+
 static const pixel_icon_def PIXEL_ICONS[DP_ICON_COUNT] = {
   /* BACK      */ {  9, 9, 7, 0, ICON_BACK_R, NULL },
   /* SETTINGS  */ {  9, 9, 6, 0, ICON_SETTINGS_R, NULL },
@@ -348,7 +357,9 @@ static const pixel_icon_def PIXEL_ICONS[DP_ICON_COUNT] = {
   /* SOUND_ON  */ { 11, 9, 6, 0, ICON_SOUND_ON_R, NULL },
   /* SOUND_OFF */ { 11, 9, 13, 0, ICON_SOUND_OFF_R, NULL },
   /* PAD       */ { 13, 8, 7, 5, ICON_PAD_R, ICON_PAD_NEG },
-  /* LOCK      */ {  8, 7, 7, 0, ICON_LOCK_R, NULL }
+  /* LOCK      */ {  8, 7, 7, 0, ICON_LOCK_R, NULL },
+  /* GET       */ {  9, 9, 6, 0, ICON_GET_R, NULL },
+  /* TROPHY    */ {  9, 9, 7, 0, ICON_TROPHY_R, NULL }
 };
 
 void dp_ui_pixel_icon_size(dp_ui_icon_id icon, int *out_w, int *out_h) {
@@ -362,28 +373,12 @@ void dp_ui_pixel_icon_size(dp_ui_icon_id icon, int *out_w, int *out_h) {
   if (out_h) *out_h = PIXEL_ICONS[idx].h;
 }
 
-void dp_ui_draw_pixel_icon(
-  uint32_t *fb,
-  int fb_w,
-  int fb_h,
-  int x,
-  int y,
-  int scale,
-  dp_ui_icon_id icon,
-  uint32_t rgba
-) {
+/* The icon's drawing on a small grid, so overlapping parts and holes are drawn once. */
+static const pixel_icon_def *pixel_icon_mask(dp_ui_icon_id icon, uint8_t mask[16][16]) {
   int idx = (int)icon;
-  if (!fb || scale <= 0 || idx < 0 || idx >= (int)DP_ICON_COUNT) return;
+  if (idx < 0 || idx >= (int)DP_ICON_COUNT) return NULL;
   const pixel_icon_def *def = &PIXEL_ICONS[idx];
-  uint32_t a = (rgba >> 24) & 0xFFu;
-  if (a == 0u) return;
-  uint32_t fg_r = rgba & 0xFFu;
-  uint32_t fg_g = (rgba >> 8) & 0xFFu;
-  uint32_t fg_b = (rgba >> 16) & 0xFFu;
-
-  /* Draw on tiny 16x16 bitmap mask so overlapping rects & holes blend exactly once. */
-  uint8_t mask[16][16];
-  memset(mask, 0, sizeof mask);
+  memset(mask, 0, 16u * 16u);
   for (uint8_t i = 0u; i < def->count; i++) {
     const pixel_rect *r = &def->rects[i];
     for (int py = r->y; py < (int)r->y + (int)r->h && py < 16; py++) {
@@ -400,14 +395,53 @@ void dp_ui_draw_pixel_icon(
       }
     }
   }
+  return def;
+}
 
-  for (int gy = 0; gy < (int)def->h; gy++) {
-    for (int gx = 0; gx < (int)def->w; gx++) {
+void dp_ui_draw_pixel_icon(
+  uint32_t *fb,
+  int fb_w,
+  int fb_h,
+  int x,
+  int y,
+  int scale,
+  dp_ui_icon_id icon,
+  uint32_t rgba
+) {
+  if (scale <= 0) return;
+  int gw = 0, gh = 0;
+  dp_ui_pixel_icon_size(icon, &gw, &gh);
+  dp_ui_draw_pixel_icon_fit(fb, fb_w, fb_h, x, y, gw * scale, gh * scale, icon, rgba);
+}
+
+void dp_ui_draw_pixel_icon_fit(
+  uint32_t *fb,
+  int fb_w,
+  int fb_h,
+  int x,
+  int y,
+  int w,
+  int h,
+  dp_ui_icon_id icon,
+  uint32_t rgba
+) {
+  if (!fb || w <= 0 || h <= 0 || ((rgba >> 24) & 0xFFu) == 0u) return;
+  uint8_t mask[16][16];
+  const pixel_icon_def *def = pixel_icon_mask(icon, mask);
+  if (!def) return;
+  int gw = (int)def->w;
+  int gh = (int)def->h;
+  /* each square of the drawing ends on the nearest whole pixel, as a browser draws it with crisp edges */
+  for (int gy = 0; gy < gh; gy++) {
+    int y0 = (gy * h * 2 + gh) / (gh * 2);
+    int y1 = ((gy + 1) * h * 2 + gh) / (gh * 2);
+    if (y1 <= y0) continue;
+    for (int gx = 0; gx < gw; gx++) {
       if (!mask[gy][gx]) continue;
-      int rx0 = x + gx * scale;
-      int ry0 = y + gy * scale;
-      dp_ui_blend_rect(fb, fb_w, fb_h, rx0, ry0, scale, scale,
-                       (a << 24) | (fg_b << 16) | (fg_g << 8) | fg_r);
+      int x0 = (gx * w * 2 + gw) / (gw * 2);
+      int x1 = ((gx + 1) * w * 2 + gw) / (gw * 2);
+      if (x1 <= x0) continue;
+      dp_ui_blend_rect(fb, fb_w, fb_h, x + x0, y + y0, x1 - x0, y1 - y0, rgba);
     }
   }
 }
@@ -531,4 +565,143 @@ int dp_ui_draw_system_icon_opacity(
 
   free(alpha);
   return 1;
+}
+
+int dp_ui_key_width(const char *key) {
+  int kw = dp_font_measure(DP_FONT_11, key ? key : "") + 8;
+  if (kw < 20) kw = 20;
+  return kw + 4;
+}
+
+#define CORNER_ICON 15
+
+int dp_ui_corner_width(const char *key) {
+  return 2 + 6 + dp_ui_key_width(key) + 8 + CORNER_ICON + 6 + 2;
+}
+
+void dp_ui_draw_corner(
+  uint32_t *fb,
+  int fb_w,
+  int fb_h,
+  int x,
+  int y,
+  int w,
+  int h,
+  const char *key,
+  dp_ui_icon_id icon,
+  int hover,
+  const dp_theme_palette *pal
+) {
+  if (!fb || !pal) return;
+  dp_ui_draw_notched_box(fb, fb_w, fb_h, x + 2, y + 2, w - 4, h - 4, hover ? pal->hover : pal->paper, pal->line, 2);
+  int kw = dp_ui_draw_keycap(fb, fb_w, fb_h, x + 8, y + (h - 22) / 2, key, pal, 0);
+  dp_ui_draw_pixel_icon_fit(fb, fb_w, fb_h, x + 8 + kw + 8, y + (h - CORNER_ICON) / 2, CORNER_ICON, CORNER_ICON, icon,
+                            pal->ink);
+}
+
+/* the sound's and the controller's icons, 13 high and as wide as their drawings make them (.status svg) */
+#define SOUND_ICON_W 16
+#define PAD_ICON_W 21
+#define STATUS_ICON_H 13
+
+void dp_ui_status_layout(int w, int top_h, int pad_connected, dp_ui_status_box *out) {
+  if (!out) return;
+  /*
+   * .status: the sound's key, a 6px gap and its icon 13 high, with 8px each side, reaching 6px into the bar's
+   * 18px of padding. With little room the key goes first, sooner beside a controller's icon, and then that icon.
+   */
+  out->key = !(w <= 519) && !(pad_connected && w <= 619);
+  out->w = 8 + (out->key ? dp_ui_key_width("M") + 6 : 0) + SOUND_ICON_W + 8;
+  out->h = 30;
+  out->x = w - 12 - out->w;
+  out->y = (top_h - out->h) / 2;
+  out->pad_w = (pad_connected && w > 437) ? PAD_ICON_W : 0;
+  out->pad_x = out->x - 4 - out->pad_w;
+}
+
+void dp_ui_draw_status(
+  uint32_t *fb,
+  int fb_w,
+  int fb_h,
+  const dp_ui_status_box *box,
+  int top_h,
+  int sound_on,
+  int hover,
+  const dp_theme_palette *pal
+) {
+  if (!fb || !box || !pal) return;
+  if (hover) dp_ui_fill_rect(fb, fb_w, fb_h, box->x, box->y, box->w, box->h, pal->hover);
+  int sx = box->x + 8;
+  if (box->key) sx += dp_ui_draw_keycap(fb, fb_w, fb_h, sx, box->y + (box->h - 22) / 2, "M", pal, sound_on) + 6;
+  dp_ui_draw_pixel_icon_fit(fb, fb_w, fb_h, sx, box->y + (box->h - STATUS_ICON_H) / 2, SOUND_ICON_W, STATUS_ICON_H,
+                            sound_on ? DP_ICON_SOUND_ON : DP_ICON_SOUND_OFF, sound_on ? pal->ink : pal->dim);
+  if (box->pad_w > 0) {
+    dp_ui_draw_pixel_icon_fit(fb, fb_w, fb_h, box->pad_x, (top_h - STATUS_ICON_H) / 2, box->pad_w, STATUS_ICON_H,
+                              DP_ICON_PAD, pal->ink);
+  }
+}
+
+void dp_ui_draw_outline(uint32_t *fb, int fb_w, int fb_h, int x, int y, int w, int h, int offset, int thick, uint32_t rgba) {
+  if (!fb || w <= 0 || h <= 0 || thick <= 0) return;
+  int ox = x - offset - thick, oy = y - offset - thick;
+  int ow = w + 2 * (offset + thick), oh = h + 2 * (offset + thick);
+  dp_ui_fill_rect(fb, fb_w, fb_h, ox, oy, ow, thick, rgba);
+  dp_ui_fill_rect(fb, fb_w, fb_h, ox, oy + oh - thick, ow, thick, rgba);
+  dp_ui_fill_rect(fb, fb_w, fb_h, ox, oy + thick, thick, oh - 2 * thick, rgba);
+  dp_ui_fill_rect(fb, fb_w, fb_h, ox + ow - thick, oy + thick, thick, oh - 2 * thick, rgba);
+}
+
+int dp_ui_px_icon_find(const char *name) {
+  if (!name || !name[0]) return -1;
+  for (int i = 0; i < DP_PIXEL_ICON_COUNT; i++) {
+    if (strcmp(dp_pixel_icons[i].name, name) == 0) return i;
+  }
+  return -1;
+}
+
+void dp_ui_draw_px_icon(uint32_t *fb, int fb_w, int fb_h, int x, int y, int size, int index, uint32_t rgba) {
+  if (!fb || index < 0 || index >= DP_PIXEL_ICON_COUNT || size < 24) return;
+  int k = size / 24;
+  const uint32_t *rows = dp_pixel_icons[index].rows;
+  for (int gy = 0; gy < 24; gy++) {
+    uint32_t bits = rows[gy];
+    int gx = 0;
+    while (gx < 24) {
+      if (!(bits & (1u << gx))) {
+        gx++;
+        continue;
+      }
+      int run = gx;
+      while (run < 24 && (bits & (1u << run))) run++;
+      dp_ui_blend_rect(fb, fb_w, fb_h, x + gx * k, y + gy * k, (run - gx) * k, k, rgba);
+      gx = run;
+    }
+  }
+}
+
+void dp_ui_draw_trophy(uint32_t *fb, int fb_w, int fb_h, int x, int y, int scale, int earned) {
+  /* '.' clear, 'G' gold, 'S' shade, 'L' light, and the colours each one takes (.ach-tile, .ach-tile.is-on) */
+  static const char *const TROPHY[DP_UI_TROPHY_H] = {
+    "..GGGGGGGG..",
+    "GGGLGGGGSGGG",
+    "G.GLGGGGSG.G",
+    "G.GLGGGGSG.G",
+    ".GGGLGGSGGG.",
+    "...GLGGSG...",
+    "....GGSG....",
+    ".....GS.....",
+    "....GGGS....",
+    "....GLLS....",
+  };
+  uint32_t g = earned ? 0xFF10C5FFu : 0xFFA6938Bu; /* #ffc510, #8b93a6 */
+  uint32_t sh = earned ? 0xFF0873B5u : 0xFF78655Du; /* #b57308, #5d6578 */
+  uint32_t l = earned ? 0xFFA5FFFFu : 0xFFD6C9C3u; /* #ffffa5, #c3c9d6 */
+  if (!fb || scale <= 0) return;
+  for (int ty = 0; ty < DP_UI_TROPHY_H; ty++) {
+    for (int tx = 0; tx < DP_UI_TROPHY_W; tx++) {
+      char c = TROPHY[ty][tx];
+      uint32_t col = c == 'G' ? g : (c == 'S' ? sh : (c == 'L' ? l : 0u));
+      if (col) dp_ui_fill_rect(fb, fb_w, fb_h, x + tx * scale, y + ty * scale, scale, scale, col);
+    }
+  }
 }

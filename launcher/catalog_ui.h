@@ -28,8 +28,9 @@ extern "C" {
 #define DP_CATALOG_THUMB_MAX_W 528
 #define DP_CATALOG_THUMB_MAX_H 330
 #define DP_CATALOG_GLOW_SLOTS 2
-#define DP_CATALOG_GLOW_MAX_W 640
-#define DP_CATALOG_GLOW_MAX_H 440
+/* as big as the light round a game's picture on its page, 1.64 by 1.96 of a picture up to 540 wide */
+#define DP_CATALOG_GLOW_MAX_W 900
+#define DP_CATALOG_GLOW_MAX_H 700
 
 typedef struct dp_catalog_thumb_slot {
   const uint32_t *src_pixels;
@@ -70,13 +71,23 @@ typedef enum dp_catalog_view_mode {
   DP_CATALOG_VIEW_INSPECT = 1
 } dp_catalog_view_mode;
 
+/** What decides which row shows and where it stands: kept so a row that has given way can still be drawn as it leaves. */
+typedef struct {
+  int tab_idx, in_system_view, search_active, selected, sys_sel;
+  float cam_x;
+  char filter_console[24];
+  char search_query[64];
+} dp_catalog_row_state;
+
 typedef struct dp_catalog_ui {
   uint32_t pixels[DP_CATALOG_WIDTH * DP_CATALOG_HEIGHT];
   int selected;
   int list_scroll;
   int pane;
-  int detail_item;
-  int extra_scroll;
+  int detail_item;  /* on a game's page: which of what a key or a controller's button can land on has focus */
+  int extra_sel;    /* on a game's page: the extra whose words show under the squares */
+  int ins_scroll;   /* on a game's page: how far its words (a phone's whole page) have moved up, in pixels */
+  int keyed;        /* a key or a controller's button has been pressed, so focus shows (the site's .keyed) */
   int filter_idx;
   char filter_console[24];
   int search_active;
@@ -123,6 +134,28 @@ typedef struct dp_catalog_ui {
   int hover_y;
   uint32_t wake_ms;
   uint32_t note_ms;
+  /* how the main screen moves, each told by the clock as the site's are (src/scripts/launcher.ts) */
+  float cam_from, cam_to, cam_last; /* the row's glide from one place to the next, 420 ms */
+  uint32_t cam_ms;
+  int move_key, move_row;           /* what was chosen and in which row when last looked at */
+  uint32_t grab_ms;                 /* the cursor's corners pinching in, 380 ms; 0 when at rest */
+  uint32_t glow_ms;                 /* how long the chosen card has had its light: 80 ms dark, then 450 ms fading in */
+  int glow_old;                     /* the card whose light is fading out, or -1 */
+  uint32_t glow_old_ms;
+  int glow_old_from;                /* that light's strength when it was left, of 256 */
+  uint32_t bump_ms;                 /* the row bumping at its end, 360 ms; 0 when at rest */
+  int bump_dir;
+  uint32_t tab_ms;                  /* the tabs' ring gliding to the next tab, 400 ms */
+  float tab_dir;
+  /* a row giving way to another (swapRow()): the old one leaves in 170 ms, then the new one comes in over 450 */
+  dp_catalog_row_state row_now, row_old;
+  int swap_level;                   /* which row was showing when last looked at, plus one */
+  int swap_phase;                   /* 0 at rest, 1 the old row leaving, 2 the new one coming in */
+  int swap_dir;                     /* 1 when the old row leaves to the left */
+  uint32_t swap_ms;
+  uint32_t np_key;                  /* the nameplate's words, to tell when they change */
+  uint32_t np_ms;                   /* the nameplate gliding to its new size, 300 ms; 0 when at rest */
+  int np_from_w, np_from_h, np_shown_w, np_shown_h;
   dp_ui_bg_cache bg_cache;
   dp_labels_bg *labels_bg;
 } dp_catalog_ui;

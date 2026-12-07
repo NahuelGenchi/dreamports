@@ -16,12 +16,39 @@ typedef enum dp_font_style {
   DP_FONT_MD = 1,
   DP_FONT_MD_BOLD = 2,
   DP_FONT_LG_BOLD = 3,
-  DP_FONT_STYLE_COUNT = 4
+  /* the main screen's sizes, named by their pixels: a letter of these is not a whole number of pixels wide */
+  DP_FONT_11 = 4,
+  DP_FONT_11_5 = 5,
+  DP_FONT_12_BOLD = 6,
+  DP_FONT_13_5 = 7,
+  DP_FONT_13_5_BOLD = 8,
+  DP_FONT_14 = 9,
+  DP_FONT_14_BOLD = 10,
+  /* Settings' names and title */
+  DP_FONT_15 = 11,
+  DP_FONT_24 = 12,
+  /* a game's page: its name, its name on a phone, its boxes' headings, and what an extra needs */
+  DP_FONT_30 = 13,
+  DP_FONT_22 = 14,
+  DP_FONT_16 = 15,
+  DP_FONT_12_5 = 16,
+  DP_FONT_STYLE_COUNT = 17
 } dp_font_style;
 
 int dp_font_line_height(dp_font_style style);
+/*
+ * Where to draw a line of `style` so that it stands where a browser puts it in a line box `line` high (CSS
+ * line-height): the browser's half of what is left (rounded down) and its ascent, less the letters' own baseline.
+ * Add it to the line box's top.
+ */
+int dp_font_line_top(dp_font_style style, int line);
 int dp_font_measure(dp_font_style style, const char *utf8);
+/* How far below the `y` a line of `style` is drawn at its letters stand on: add it to that `y` for the baseline. */
+int dp_font_baseline(dp_font_style style);
 int dp_font_measure_n(dp_font_style style, const char *utf8, size_t max_bytes);
+
+/* The width of one letter of `style` in pixels, which the site's rules call 1ch. */
+double dp_font_ch(dp_font_style style);
 
 void dp_font_draw(uint32_t *fb, int fb_w, int fb_h, int x, int y,
                   dp_font_style style, uint32_t rgba, const char *utf8);

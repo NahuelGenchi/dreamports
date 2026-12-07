@@ -20,6 +20,8 @@ extern "C" {
 #define DP_PROFILE_PATH_MAX 4096u
 #define DP_PROFILE_MAX_EXTRAS 256u
 #define DP_PROFILE_MAX_UNKNOWN 256u
+#define DP_PROFILE_MAX_SOURCES 8u
+#define DP_PROFILE_SOURCE_MAX 512u
 #define DP_PROFILE_DEFAULT_SERVER "https://dreamports.net"
 #define DP_PROFILE_DEFAULT_RELEASES "https://dreamports.net/releases"
 
@@ -65,6 +67,12 @@ typedef struct dp_profile_settings {
   int sync_enabled;
   char server_url[256];
   char releases_url[256];
+  /*
+   * Where signed releases are looked for, in the player's order: web addresses and plain folders. With none,
+   * `releases_url` is the only one when it is not the default, and the built-in ones are tried otherwise.
+   */
+  char sources[DP_PROFILE_MAX_SOURCES][DP_PROFILE_SOURCE_MAX];
+  uint32_t source_count;
   dp_profile_extra_pref extras[DP_PROFILE_MAX_EXTRAS];
   uint32_t extra_count;
   dp_profile_kv unknown[DP_PROFILE_MAX_UNKNOWN];
@@ -149,6 +157,22 @@ int dp_profile_normalize_server_url(const char *raw, char *out, size_t out_size)
 
 /** Validates and normalizes `raw` release base URL (`https://host[/path]` or loopback `http://...`). */
 int dp_profile_normalize_releases_url(const char *raw, char *out, size_t out_size);
+
+/**
+ * Validates and normalizes one source of signed releases: a release base URL as above, or a folder given as
+ * an absolute path or a `file://` address, with no line breaks in it and no slash at its end.
+ */
+int dp_profile_normalize_source(const char *raw, char *out, size_t out_size);
+
+/** Whether a normalized source is a web address, not a folder. */
+int dp_profile_source_is_web(const char *source);
+
+/**
+ * Writes `profile->settings.sources` to `<profile>/sources.tsv`, or removes that file when there are none.
+ * They are loaded with the settings but kept out of settings.tsv, so a profile's export never carries a
+ * folder's path, and saving or importing settings leaves them alone.
+ */
+int dp_profile_save_sources(const dp_profile *profile, char *err, size_t err_size);
 
 /** Loads `<profile>/auth.tsv` cleanly; clears `out` and returns 1 when absent/invalid. */
 int dp_profile_load_auth(const dp_profile *profile, dp_profile_auth *out, char *err, size_t err_size);
