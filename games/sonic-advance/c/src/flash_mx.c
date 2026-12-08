@@ -26,12 +26,14 @@ u16 ProgramFlashSector_MX(u16 sectorNum, void *src) {
     result = ProgramByte(src, dest);
     if (result != 0) break;
     TIME(0x080994F8, 0x080994FE, 0x080994E1);
+    // (the count is read and lowered before it is stored, and a frame can end in between)
+    TIME(0x080994E0, 0x080994E2, 0x080994E5, IW);
     gFlashNumRemainingBytes--;
     src++;
     dest++;
 #ifndef MATCHING
-    if (gFlashNumRemainingBytes > 0) TIME(0x080994E0, 0x080994F6, 0x080992E5, IW, IW, IW);
-    else TIME(0x080994E0, 0x080994EE, 0x08099501, IW, IW, IW);
+    if (gFlashNumRemainingBytes > 0) TIME(0x080994E4, 0x080994F6, 0x080992E5, IW, IW);
+    else TIME(0x080994E4, 0x080994EE, 0x08099501, IW, IW);
 #endif
   }
   REG_WRITE16(REG_WAITCNT, (REG_READ16(REG_WAITCNT) & ~3) | 3);

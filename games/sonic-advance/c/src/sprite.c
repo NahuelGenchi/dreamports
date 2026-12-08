@@ -3,6 +3,16 @@
 #include "sprite.h"
 #include "time.h"
 
+// A frame's size or offset, a halfword, read by the original's load at `pc` (in Thumb code). A sprite made in memory
+// a finished task left still has that one's frame until its animation gives it one, and the pointer can lead where the
+// console has no memory, where the load reads the code after it (kit/gba/c/README.md, Where the console has no memory).
+#ifdef MATCHING
+#define FRAME_SIZE(at, pc) (*(at))
+#else
+#include "bus.h"
+#define FRAME_SIZE(at, pc) ((u16)gba_load16((u32)(at), (pc) | 1))
+#endif
+
 /** animCmd_JumpBack, 0x08004AF0: the animation goes back as many words as the command says, and goes on. */
 s32 animCmd_JumpBack(void *cursor, struct Sprite *s) {
   struct ACmdJumpBack *cmd = cursor;
@@ -206,22 +216,24 @@ void TransformSprite(struct Sprite *s, struct SpriteTransform *transform) {
        (u32)scaleX, IW, IW, IW, (u32)scaleY, IW, IW, IW, (u32)scaleY, IW, IW, IW, IW, IW, tAt, tAt);
 
   // the frame's offset, from its other side when it's flipped
-  width = dims->width;
   if (transform->scaleX > 0) {
-    fromX = dims->offsetX;
+    fromX = (s16)FRAME_SIZE(&dims->offsetX, 0x0800397C);
+    width = FRAME_SIZE(&dims->width, 0x0800397E);
   } else {
-    fromX = (s16)(width - dims->offsetX);
+    width = FRAME_SIZE(&dims->width, 0x08003992);
+    fromX = (s16)(width - FRAME_SIZE(&dims->offsetX, 0x08003994));
   }
 #ifndef MATCHING
   if (transform->scaleX > 0) TIME(0x0800397A, 0x08003980, 0x0800399F, dAt, dAt);
   else TIME(0x08003990, 0x0800399C, 0x0800399F, dAt, dAt);
   TIME(0x0800399E, 0x080039A4, transform->scaleY > 0 ? 0x080039A7 : 0x080039AF);
 #endif
-  height = dims->height;
   if (transform->scaleY > 0) {
-    fromY = dims->offsetY;
+    fromY = (s16)FRAME_SIZE(&dims->offsetY, 0x080039A8);
+    height = FRAME_SIZE(&dims->height, 0x080039AA);
   } else {
-    fromY = (s16)(height - dims->offsetY);
+    height = FRAME_SIZE(&dims->height, 0x080039B0);
+    fromY = (s16)(height - FRAME_SIZE(&dims->offsetY, 0x080039B2));
   }
 #ifndef MATCHING
   if (transform->scaleY > 0) TIME(0x080039A6, 0x080039AC, 0x080039BD, dAt, dAt);

@@ -55,13 +55,14 @@ void GoToNextLevel(void) {
          0x040000DE, 0x040000DE, 0x040000DE, 0x040000DE);
     WriteSaveGame();
   }
-  TIME(0x0803D7BA, 0x0803D7CE, 0x08097E65, 0x04000200, 0x04000200, 0x04000208, 0x04000208, 0x04000004, 0x04000004);
+  // (written before their stores are timed, which take them as they run)
   REG_WRITE16(REG_IE, irqEnable);
   REG_READ16(REG_IE);
   REG_WRITE16(REG_IME, irqMasterEnable);
   REG_READ16(REG_IME);
   REG_WRITE16(REG_DISPSTAT, dispStat);
   REG_READ16(REG_DISPSTAT);
+  TIME(0x0803D7BA, 0x0803D7CE, 0x08097E65, 0x04000200, 0x04000200, 0x04000208, 0x04000208, 0x04000004, 0x04000004);
   m4aSoundVSyncOn();
   gFlags &= ~FLAGS_8000;
 

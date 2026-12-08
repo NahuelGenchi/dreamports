@@ -5,6 +5,7 @@
 #include "sprite.h"
 #include "stage_init.h"
 #include "task.h"
+#include "time.h"
 
 // the player's states
 #define MOVESTATE_IN_AIR 0x2
@@ -136,18 +137,31 @@ void Task_8017244(void) {
 /** StageInit_Zone3Act1, 0x0803D854: Casino Paradise act 1's own start, made as Secret Base act 2 ends: its eleven
  *  background animations, one of them twice, and its song. */
 void StageInit_Zone3Act1(void) {
+  TIME(0x0803D854, 0x0803D866, 0x0800CF05);
   sub_800CF04(0x2000, 0x330, 0, NULL);
+  TIME(0x0803D868, 0x0803D872, 0x0800CF05);
   sub_800CF04(0x2000, 0x331, 0, NULL);
+  TIME(0x0803D874, 0x0803D87E, 0x0800CF05);
   sub_800CF04(0x2000, 0x332, 0, NULL);
+  TIME(0x0803D880, 0x0803D88C, 0x0800CF05);
   sub_800CF04(0x2000, 0x338, 0, NULL);
+  TIME(0x0803D88E, 0x0803D898, 0x0800CF05);
   sub_800CF04(0x2000, 0x339, 0, NULL);
+  TIME(0x0803D89A, 0x0803D8A6, 0x0800CF05);
   sub_800CF04(0x2000, 0x33B, 0, NULL);
+  TIME(0x0803D8A8, 0x0803D8B2, 0x0800CF05);
   sub_800CF04(0x2000, 0x33B, 0, NULL);
+  TIME(0x0803D8B4, 0x0803D8C0, 0x0800CF05);
   sub_800CF04(0x2000, 0x33C, 0, NULL);
+  TIME(0x0803D8C2, 0x0803D8CC, 0x0800CF05);
   sub_800CF04(0x2000, 0x34B, 0, NULL);
+  TIME(0x0803D8CE, 0x0803D8DA, 0x0800CF05);
   sub_800CF04(0x2000, 0x34C, 0, NULL);
+  TIME(0x0803D8DC, 0x0803D8E6, 0x0800CF05);
   sub_800CF04(0x2000, 0x33A, 0, NULL);
+  TIME(0x0803D8E8, 0x0803D8EC, 0x080977E5);
   m4aSongNumStart(16);
+  TIME(0x0803D8EE, 0x0803D8F2, BACK);
 }
 
 /** StageBgUpdate_Zone2Act2, 0x0803F86C: Secret Base act 2's background: the walls inside all the way, as act 1's
@@ -157,6 +171,8 @@ void StageBgUpdate_Zone2Act2(s32 x, s32 y) {
 
   x -= cam->unk10;
   y -= cam->unk12;
+  TIME(0x0803F86C, 0x0803F87E, 0x0803E845, IW, IW);
 
   StageBgUpdate_Zone2_Interior(x, y);
+  TIME(0x0803F880, 0x0803F884, BACK);
 }
