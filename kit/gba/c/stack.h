@@ -123,4 +123,14 @@ void gba_stack_asm_unpaired(void);
  *  afterwards, and the lowest it went is as far down as the BIOS took it. */
 void gba_stack_swi(int number, uint64_t r2);
 
+// The BIOS's addresses, 0 to 0x3FFF, which the console's processor reads from code that isn't the BIOS's as the last
+// instruction it fetched from the BIOS, as the processor last left it. The stack follows each time it does, as its
+// start, each swi and each interrupt above say: a build whose own values start above those addresses, as a game's
+// does, keeps that word at each of them, so the game's C reads there what the console's code reads (stack.c).
+
+/** The swi said last goes back to the game's code, after an interrupt its wait took, whose handler went back into the
+ *  BIOS: said by the clock as it times the BIOS's way back (gba_clock_on_swi_back, clock.h), or by a wait that takes
+ *  interrupts without it. */
+void gba_stack_swi_back(void);
+
 #endif

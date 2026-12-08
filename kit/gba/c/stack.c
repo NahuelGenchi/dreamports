@@ -17,6 +17,38 @@ static int started;
 static uint32_t low;
 static uint32_t (*console_address)(uint32_t pointer);
 
+// What the console's processor reads at the BIOS's addresses, 0 to 0x3FFF, from code that isn't the BIOS's own: the
+// last instruction it fetched from the BIOS, which the reference emulator keeps as the processor leaves the BIOS
+// (mGBA 0.10.5's GBASetActiveRegion and its loads from the BIOS), the instruction two words on from the one that left.
+// Its BIOS (hle-bios.s) leaves at four places: at power-on, its jump to the cartridge's start (resetBase's bxne lr),
+// which leaves 0xE59E1000; an interrupt's jump to the game's handler (irqBase's ldr pc), 0xE25EF004; the handler's way
+// back to the code the interrupt stopped (subs pc, lr, #4), 0xE55EC002; and a swi's way back to the game (swiBase's
+// movs pc, lr), 0xE3A02004, which the emulator also leaves after a call it works out by itself (GBASwi16). An
+// interrupt that stopped the BIOS's own code, as a swi's wait, goes back into the BIOS, and that swi's way back is the
+// next to leave it.
+#define BUS_POWER_ON 0xE59E1000u
+#define BUS_HANDLER 0xE25EF004u
+#define BUS_HANDLED 0xE55EC002u
+#define BUS_SWI 0xE3A02004u
+#define BIOS_BYTES 0x4000u
+static uint32_t bus;
+#ifdef __wasm__
+// where the module's own values start: a game's build has them above the BIOS's addresses (tools/lib/c.mjs)
+extern char __global_base;
+#endif
+
+// The processor leaves the BIOS with `word` the last it fetched there. A module with the BIOS's addresses its own has
+// the word at each of them, so the game's C reads there what the console's code reads: the word, either of its
+// halfwords by where it reads, and its bytes the same.
+static void bus_left(uint32_t word) {
+  if (word == bus) return;
+  bus = word;
+#ifdef __wasm__
+  if ((uintptr_t)&__global_base < BIOS_BYTES) return;
+  for (uint32_t at = 0; at < BIOS_BYTES; at += 4) *(volatile uint32_t *)(uintptr_t)at = word;
+#endif
+}
+
 // each function running: the stack pointer, the registers and the return address as it was called, and for a routine
 // in assembly its table and the last of its anchors its twin reached
 // the code each interrupt being taken stopped: its stack pointer and registers
@@ -48,6 +80,7 @@ void gba_stack_start(uint32_t start) {
   depth = 0;
   interrupts = 0;
   gaps = 0;
+  bus_left(BUS_POWER_ON);
 }
 
 void gba_stack_begin(uint32_t start) {
@@ -70,6 +103,8 @@ void gba_stack_reset(uint32_t start) {
   return_known = 0;
   depth = 0;
   interrupts = 0;
+  // and the soft reset is a swi the emulator works out by itself
+  bus_left(BUS_SWI);
 }
 
 void gba_stack_addresses(uint32_t (*console)(uint32_t pointer)) { console_address = console; }
@@ -218,6 +253,7 @@ void gba_stack_interrupt(uint32_t stack, uint32_t back) {
   known &= (uint16_t) ~0x100Fu;
   return_address = back;
   return_known = 1;
+  bus_left(BUS_HANDLER);
 }
 
 void gba_stack_interrupted(void) {
@@ -229,6 +265,7 @@ void gba_stack_interrupted(void) {
     known = stopped[interrupts].known;
   }
   return_known = 0;
+  bus_left(BUS_HANDLED);
 }
 
 // A swi. The reference emulator's BIOS (mGBA's hle-bios.s, swiBase) switches to the mode the game runs in and pushes r2
@@ -250,6 +287,8 @@ static uint32_t pushed(uint32_t at, int has, uint32_t v) {
 
 void gba_stack_swi(int number, uint64_t r2) {
   if (!started) return;
+  // the swi's way back, as nothing of the game's runs before it
+  bus_left(BUS_SWI);
   // a stub that gives no r2 hands the swi r2 as it was called, which its instructions leave as it is, and which the
   // call said where the game's C gives it (#2120)
   if (r2 == GBA_STACK_NONE) r2 = gba_stack_asm_caller(2);
@@ -267,6 +306,10 @@ void gba_stack_swi(int number, uint64_t r2) {
     at = pushed(at, 0, 0);
     at = pushed(at, r2 != GBA_STACK_NONE, (uint32_t)r2);
   }
+}
+
+void gba_stack_swi_back(void) {
+  if (started) bus_left(BUS_SWI);
 }
 
 uint32_t gba_stack_sp(void) { return sp; }
