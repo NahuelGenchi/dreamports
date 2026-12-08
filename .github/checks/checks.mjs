@@ -73,14 +73,16 @@ export const PARTS = [
   // frame and the whole work memory the same in mGBA and in a browser (tools/README.md); and an NES library of
   // the project's own, found in a second made-up program by its short hash and proven there; and the GBA kit's
   // clock, measured against mGBA an instruction at a time on a made-up program's power-on; and the console's
-  // stack in a Dreamport, which has to leave the same words as mGBA where a later function reads them unset;
-  // and the kit as the sound hardware of a game that runs the sound engine itself
+  // stack in a Dreamport, which has to leave the same words as mGBA where a later function reads them unset, and
+  // has to read the BIOS's addresses as mGBA's code does; and the kit as the sound hardware of a game that runs the
+  // sound engine itself
   {
     part: 'functions',
     commands: [
       { run: 'npm run test:twin', of: ['gba'] },
       { run: 'npm run test:clock', of: ['gba'] },
       { run: 'npm run test:stack', of: ['gba'] },
+      { run: 'npm run test:bios-bus', of: ['gba'] },
       { run: 'npm run test:sound-console', of: ['gba'] },
       { run: 'npm run test:match', of: ['gba'] },
       { run: 'npm run test:rebuild', of: ['gba'] },
