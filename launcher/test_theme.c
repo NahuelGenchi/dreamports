@@ -188,8 +188,8 @@ static void test_ui_screens_render_and_toggle(void) {
   int pick = -1;
   CHECK(dp_setup_ui_step_input(setup_ui, &copies, DP_UI_THEME, -1, -1, 0, &pick) == DP_SETUP_ACT_THEME,
         "setup DP_UI_THEME returns theme action");
-  CHECK(dp_setup_ui_step_input(setup_ui, &copies, 0u, 520, 20, 1, &pick) == DP_SETUP_ACT_THEME,
-        "setup click on Theme pill triggers theme action");
+  CHECK(dp_setup_ui_step_input(setup_ui, &copies, 0u, 595, 28, 1, &pick) == DP_SETUP_ACT_SOUND,
+        "setup click on top-right sound button triggers sound action");
   free(setup_ui);
 
   /* 3. Controls UI */

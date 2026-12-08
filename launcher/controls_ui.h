@@ -1,6 +1,7 @@
 /*
  * Interactive pixel-font Controls remapping screen for the Dreamports native
- * launcher. Renders at native window resolution (defaulting to 640x400) with zero SDL3 dependencies.
+ * launcher, styled to match launcher/settings_ui.c and src/styles/global.css.
+ * Renders at native window resolution with zero SDL3 dependencies.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -9,6 +10,7 @@
 #define DREAMPORTS_LAUNCHER_CONTROLS_UI_H
 
 #include "controls.h"
+#include "mark.h"
 #include "module.h"
 #include "setup_ui.h"
 #include "theme.h"
@@ -24,7 +26,8 @@ extern "C" {
 typedef enum dp_controls_action {
   DP_CONTROLS_ACT_NONE = 0,
   DP_CONTROLS_ACT_BACK = 1,
-  DP_CONTROLS_ACT_THEME = 2
+  DP_CONTROLS_ACT_THEME = 2,
+  DP_CONTROLS_ACT_SOUND = 3
 } dp_controls_action;
 
 typedef struct dp_controls_ui {
@@ -37,8 +40,10 @@ typedef struct dp_controls_ui {
   int focus_row;
   int focus_col;
   int scroll_top;
+  int max_scroll;
   int listening;
   int dirty;
+  int keyed;
   int prev_mouse_x;
   int prev_mouse_y;
   int hover_x;
@@ -48,6 +53,10 @@ typedef struct dp_controls_ui {
   dp_theme_pref theme_pref;
   dp_theme_mode theme_mode;
   dp_ui_input_mode input_mode;
+  dp_logo_pose logo_pose;
+  dp_logo_colour logo_colour;
+  int menu_sounds;
+  int pad_connected;
 } dp_controls_ui;
 
 /** Initializes controls remapping UI state for `cc`. */
@@ -68,10 +77,19 @@ void dp_controls_ui_set_theme(dp_controls_ui *ui, dp_theme_pref pref, dp_theme_m
 /** Updates the active input hint mode (keys, controller, or touch). */
 void dp_controls_ui_set_input_mode(dp_controls_ui *ui, dp_ui_input_mode mode);
 
+/** Updates the shared top bar state (dolphin logo pose/colour, menu sounds, and controller indicator). */
+void dp_controls_ui_set_bar(
+  dp_controls_ui *ui,
+  dp_logo_pose pose,
+  dp_logo_colour colour,
+  int menu_sounds,
+  int pad_connected
+);
+
 /** Sets the footer status message shown on the controls screen. */
 void dp_controls_ui_set_note(dp_controls_ui *ui, const char *note, int is_error);
 
-/** Renders the per-button Keyboard/Controller grid, Reset defaults, and Back buttons at 640x400 RGBA. */
+/** Renders the per-button Keyboard/Controller grid, Reset defaults, and Back buttons. */
 void dp_controls_ui_render(dp_controls_ui *ui, const dp_console_controls *cc, dp_frame *out_frame);
 
 /**

@@ -287,8 +287,9 @@ static int run_self_tests(const char *tmp_dir) {
   CHECK(dp_report_ui_step_input(ui, DP_UI_DOWN, -1, -1, 0) == DP_REPORT_ACT_NONE, "move focus down");
   CHECK(dp_report_ui_step_input(ui, DP_UI_ACTIVATE, -1, -1, 0) == DP_REPORT_ACT_NONE, "select reason 1");
   CHECK(ui->reason == DP_REPORT_REASON_SOUNDED, "reason updated to sounded");
-  CHECK(dp_report_ui_step_input(ui, 0u, 160, 241, 1) == DP_REPORT_ACT_SAVE_FILE, "click Save as file");
-  CHECK(dp_report_ui_step_input(ui, 0u, 414, 241, 1) == DP_REPORT_ACT_SEND, "click Send report");
+  CHECK(dp_report_ui_step_input(ui, 0u, 120, 300, 1) == DP_REPORT_ACT_SAVE_FILE, "click Save as file");
+  CHECK(dp_report_ui_step_input(ui, 0u, 380, 300, 1) == DP_REPORT_ACT_SEND, "click Send report");
+  CHECK(dp_report_ui_step_input(ui, 0u, 595, 28, 1) == DP_REPORT_ACT_SOUND, "click top-right sound button");
   CHECK(dp_report_ui_step_input(ui, DP_UI_BACK, -1, -1, 0) == DP_REPORT_ACT_BACK, "back returns act_back");
   free(ui);
 
