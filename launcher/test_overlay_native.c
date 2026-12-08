@@ -164,24 +164,58 @@ static void test_settings_web_parity(const dp_theme_palette *light) {
   uint32_t h_sw2 = hash_frame(&f_sw2);
   CHECK(h_sw0 != h_sw1 && h_sw1 != h_sw2, "switch knob steps smoothly over 120 ms");
 
+  /* 760 ms shape morph (Leap -> Sleep, mid-morph interrupt -> Jump, settles at 760 ms) */
   view.logo_pose = DP_LOGO_POSE_SLEEP;
-  dp_frame f_m0, f_m1, f_m2;
+  dp_frame f_m0, f_m1, f_m2, f_m3;
   dp_settings_ui_render(ui, &view, &f_m0);
   uint32_t h_m0 = hash_frame(&f_m0);
-  dp_settings_ui_tick(ui, 55u);
-  dp_settings_ui_tick(ui, 55u);
+  for (int i = 0; i < 4; i++) dp_settings_ui_tick(ui, 95u); /* 380 ms mid-morph */
   dp_settings_ui_render(ui, &view, &f_m1);
   uint32_t h_m1 = hash_frame(&f_m1);
-  for (int i = 0; i < 3; i++) dp_settings_ui_tick(ui, 50u);
+  CHECK(h_m0 != h_m1 && dp_mark_morph_active(ui->mark_morph), "logo morphs smoothly mid-flight");
+
+  /* Mid-morph interrupt to Jump settles cleanly after 760 ms */
+  view.logo_pose = DP_LOGO_POSE_JUMP;
   dp_settings_ui_render(ui, &view, &f_m2);
-  uint32_t h_m2 = hash_frame(&f_m2);
-  CHECK(h_m0 != h_m1 && h_m1 != h_m2, "logo crossfades over 220 ms");
+  for (int i = 0; i < 8; i++) dp_settings_ui_tick(ui, 100u); /* 800 ms >= 760 ms */
+  CHECK(!dp_mark_morph_active(ui->mark_morph), "logo morph settles after 760 ms");
+  dp_settings_ui_render(ui, &view, &f_m3);
+  uint32_t h_m3 = hash_frame(&f_m3);
+  CHECK(h_m3 != h_m1 && h_m3 != h_m0, "interrupted logo morph lands on Jump");
+
+  /* 500 ms CSS ease colour flow (Deep -> Lagoon) */
+  view.logo_colour = DP_LOGO_COLOUR_LAGOON;
+  dp_frame f_col0, f_col1, f_col2;
+  dp_settings_ui_render(ui, &view, &f_col0);
+  uint32_t h_col0 = hash_frame(&f_col0);
+  for (int i = 0; i < 3; i++) dp_settings_ui_tick(ui, 80u); /* 240 ms */
+  dp_settings_ui_render(ui, &view, &f_col1);
+  uint32_t h_col1 = hash_frame(&f_col1);
+  for (int i = 0; i < 4; i++) dp_settings_ui_tick(ui, 80u); /* 560 ms >= 500 ms */
+  dp_settings_ui_render(ui, &view, &f_col2);
+  uint32_t h_col2 = hash_frame(&f_col2);
+  CHECK(h_col0 != h_col1 && h_col1 != h_col2 && !dp_mark_morph_active(ui->mark_morph),
+        "logo colour flows smoothly over 500 ms");
+
+  /* Calm motion: 150 ms fade-out -> swap -> 140 ms fade-in */
+  view.motion = DP_MOTION_CALM;
+  view.logo_pose = DP_LOGO_POSE_LEAP;
+  view.logo_colour = DP_LOGO_COLOUR_DEEP;
+  dp_frame f_cm0, f_cm1, f_cm2;
+  dp_settings_ui_render(ui, &view, &f_cm0);
+  dp_settings_ui_tick(ui, 80u); /* mid fade-out */
+  dp_settings_ui_render(ui, &view, &f_cm1);
+  uint32_t h_cm1 = hash_frame(&f_cm1);
+  for (int i = 0; i < 4; i++) dp_settings_ui_tick(ui, 80u); /* past 150+140 ms */
+  dp_settings_ui_render(ui, &view, &f_cm2);
+  uint32_t h_cm2 = hash_frame(&f_cm2);
+  CHECK(h_cm1 != h_cm2 && !dp_mark_morph_active(ui->mark_morph),
+        "calm pose change fades out and back in");
+  view.motion = DP_MOTION_FULL;
 
   /* Live memory note differs between System default and remembered choice */
   dp_settings_ui_set_theme(ui, DP_THEME_SYSTEM, DP_THEME_MODE_LIGHT);
   view.menu_sounds = 0;
-  view.logo_pose = DP_LOGO_POSE_LEAP;
-  for (int i = 0; i < 4; i++) dp_settings_ui_tick(ui, 80u);
   ui->scroll_px = 4000;
   dp_frame f_note_def, f_note_rem;
   dp_settings_ui_render(ui, &view, &f_note_def);
@@ -193,7 +227,7 @@ static void test_settings_web_parity(const dp_theme_palette *light) {
 
   /* Open / close view transition against a menu underlay (Full and Calm) */
   ui->scroll_px = 0;
-  for (int i = 0; i < 4; i++) dp_settings_ui_tick(ui, 80u);
+  for (int i = 0; i < 9; i++) dp_settings_ui_tick(ui, 100u); /* settle any switch/colour animation */
   dp_frame f_settled;
   dp_settings_ui_render(ui, &view, &f_settled);
   uint32_t h_settled = hash_frame(&f_settled);
