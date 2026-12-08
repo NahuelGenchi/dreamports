@@ -150,8 +150,8 @@ bool32 sub_800C934(struct Sprite *s, s32 x, s32 y, struct Box *player, u32 stood
     return FALSE;
   }
 
-  TIME(0x0800C9F6, 0x0800C9FA, inverted ? 0x0800CA21 : 0x0800C9FD);
   if (!inverted) {
+    TIME(0x0800C9F6, 0x0800C9FA, 0x0800C9FD);
     TIME(0x0800C9FC, 0x0800CA00, (p->y >> 8) > middleY ? 0x0800CA03 : 0x0800CA29);
     if ((p->y >> 8) > middleY) {
       s32 posY = (s->hitboxes[0].bottom + y - player->top) << 8;
@@ -164,6 +164,7 @@ bool32 sub_800C934(struct Sprite *s, s32 x, s32 y, struct Box *player, u32 stood
       goto under;
     }
   } else {
+    TIME(0x0800C9F6, 0x0800C9FA, 0x0800CA21);
     TIME(0x0800CA20, 0x0800CA24, (p->y >> 8) < middleY ? 0x0800CA27 : 0x0800CA29);
     if ((p->y >> 8) < middleY) {
       TIME(0x0800CA26, 0x0800CA26, 0x0800CB39);
@@ -177,11 +178,12 @@ bool32 sub_800C934(struct Sprite *s, s32 x, s32 y, struct Box *player, u32 stood
 #else
     s32 posY;
 #endif
-    TIME(0x0800CA28, 0x0800CA2C, inverted ? 0x0800CA3F : 0x0800CA2F);
     if (!inverted) {
+      TIME(0x0800CA28, 0x0800CA2C, 0x0800CA2F);
       TIME(0x0800CA2E, 0x0800CA3C, 0x0800CA51, sAt, IW);
       posY = s->hitboxes[0].top + y - player->bottom;
     } else {
+      TIME(0x0800CA28, 0x0800CA2C, 0x0800CA3F);
       TIME(0x0800CA3E, 0x0800CA4E, 0x0800CA51, sAt, IW);
       posY = s->hitboxes[0].bottom + y + player->bottom;
     }
@@ -398,7 +400,7 @@ bool32 sub_800CBBC(struct Sprite *s, s32 x, s32 y, struct Box *player, u32 unuse
     s32 bottom0 = top0 + (s->hitboxes[0].bottom - s->hitboxes[0].top), bottom1 = top1 + (player->bottom - player->top);
     // whether it goes on to test the player's far side against the object's near one
     bool32 beyond = left0 > left1;
-    bool32 across = TRUE;
+    bool32 meets = TRUE;
 
     TIME(0x0800CC04, 0x0800CC18, beyond ? 0x0800CC2B : 0x0800CC1B, IW, IW);
     if (!beyond) {
@@ -408,7 +410,7 @@ bool32 sub_800CBBC(struct Sprite *s, s32 x, s32 y, struct Box *player, u32 unuse
         TIME(0x0800CC24, 0x0800CC26, beyond ? 0x0800CC2B : 0x0800CC29);
         if (!beyond) {
           TIME(0x0800CC28, 0x0800CC28, 0x0800CE21);
-          across = FALSE;
+          meets = FALSE;
         }
       }
     }
@@ -416,11 +418,11 @@ bool32 sub_800CBBC(struct Sprite *s, s32 x, s32 y, struct Box *player, u32 unuse
       TIME(0x0800CC2A, 0x0800CC36, right1 >= left0 ? 0x0800CC3B : 0x0800CC39, IW);
       if (right1 < left0) {
         TIME(0x0800CC38, 0x0800CC38, 0x0800CE21);
-        across = FALSE;
+        meets = FALSE;
       }
     }
 
-    if (across) {
+    if (meets) {
       beyond = top0 > top1;
       TIME(0x0800CC3A, 0x0800CC5A, beyond ? 0x0800CC77 : 0x0800CC5D, sAt, IW, IW);
       if (!beyond) {
@@ -428,29 +430,36 @@ bool32 sub_800CBBC(struct Sprite *s, s32 x, s32 y, struct Box *player, u32 unuse
         if (bottom0 < top1) {
           beyond = top0 >= top1;
           TIME(0x0800CC70, 0x0800CC72, beyond ? 0x0800CC77 : 0x0800CC75);
-          if (!beyond) TIME(0x0800CC74, 0x0800CC74, 0x0800CE21);
+          if (!beyond) {
+            TIME(0x0800CC74, 0x0800CC74, 0x0800CE21);
+            meets = FALSE;
+          }
         }
       }
       if (beyond) {
         TIME(0x0800CC76, 0x0800CC82, bottom1 >= top0 ? 0x0800CC87 : 0x0800CC85, IW);
-        if (bottom1 < top0) TIME(0x0800CC84, 0x0800CC84, 0x0800CE21);
+        if (bottom1 < top0) {
+          TIME(0x0800CC84, 0x0800CC84, 0x0800CE21);
+          meets = FALSE;
+        }
       }
     }
+    // where they don't meet it goes back here, so the two ifs below only give back, as the stack's copy reads the
+    // player's place again after the second (tools/gba/stack.mjs, fieldRead)
+    if (!meets) TIME(0x0800CE20, 0x0800CE30, BACK);
   }
 #endif
 
   if (!BOXES_MEET_X(x, s->hitboxes[0], p->x >> 8, *player)) {
-    TIME(0x0800CE20, 0x0800CE30, BACK);
     return FALSE;
   }
 
   if (!BOXES_MEET_Y(y, s->hitboxes[0], p->y >> 8, *player)) {
-    TIME(0x0800CE20, 0x0800CE30, BACK);
     return FALSE;
   }
 
-  TIME(0x0800CC86, 0x0800CC8E, (p->x >> 8) > middleX ? 0x0800CD59 : 0x0800CC91);
   if ((p->x >> 8) <= middleX) {
+    TIME(0x0800CC86, 0x0800CC8E, 0x0800CC91);
     TIME(0x0800CC90, 0x0800CCBC, 0x0803FA41, sAt, IW, IW);
     at = x + s->hitboxes[0].left - player->right;
     if (PlayerSensorCast(at, p->y >> 8, p->unk27, -8, NULL, CODE(GetTileWidthAndRotation)) >= 0) {
@@ -504,6 +513,7 @@ bool32 sub_800CBBC(struct Sprite *s, s32 x, s32 y, struct Box *player, u32 unuse
     TIME(0x0800CE22, 0x0800CE30, BACK);
     return TRUE;
   } else {
+    TIME(0x0800CC86, 0x0800CC8E, 0x0800CD59);
     TIME(0x0800CD58, 0x0800CD82, 0x0803FA41, sAt, IW);
     at = x + s->hitboxes[0].right - player->left + 1;
     if (PlayerSensorCast(at, p->y >> 8, p->unk27, 8, NULL, CODE(GetTileWidthAndRotation)) >= 0) {
