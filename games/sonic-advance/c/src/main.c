@@ -38,6 +38,15 @@
 #include "bosses.h"
 #include "secret_base.h"
 #include "secret_base_act_2.h"
+#include "bosses_shared.h"
+#include "egg_press.h"
+#include "special_spring.h"
+#include "curler.h"
+#include "fireball_sparks.h"
+#include "party_balloon.h"
+#include "steam_exhaust.h"
+#include "marble_track_pipe.h"
+#include "conveyor_belt.h"
 // the shared sound engine the game takes from the kit (kit/gba/c/lib/m4a/, proof/libraries.json)
 #include "m4a_internal.h"
 
