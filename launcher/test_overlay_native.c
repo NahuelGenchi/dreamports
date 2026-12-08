@@ -137,6 +137,8 @@ static void test_setup_native(const dp_theme_palette *light, const dp_theme_pale
   dp_setup_ui_render(ui, copies, 0, &f_hov);
   CHECK(hash_frame(&f_hov) != h0, "setup hover changes pixels");
 
+  CHECK(dp_setup_ui_step_input(ui, copies, 0u, 1235, 28, 1, &pick) == DP_SETUP_ACT_SOUND, "setup top-right sound click");
+  CHECK(dp_setup_ui_step_input(ui, copies, DP_UI_SOUND, -1, -1, 0, &pick) == DP_SETUP_ACT_SOUND, "setup DP_UI_SOUND");
   CHECK(dp_setup_ui_step_input(ui, copies, 0u, 42, 726, 1, &pick) == DP_SETUP_ACT_QUIT, "setup ViewBar Esc quit");
 
   dp_setup_ui_free(ui);
@@ -166,7 +168,7 @@ static void test_controls_native(const dp_theme_palette *light, const dp_theme_p
   CHECK(hash_frame(&f_dark) != h0, "controls light vs dark differ");
 
   dp_controls_ui_set_theme(ui, DP_THEME_LIGHT, DP_THEME_MODE_LIGHT);
-  dp_controls_ui_step_input(ui, NULL, &cc, NULL, 0u, DP_KEY_NONE, DP_PAD_NONE, 640, 160, 0);
+  dp_controls_ui_step_input(ui, NULL, &cc, NULL, 0u, DP_KEY_NONE, DP_PAD_NONE, 640, 210, 0);
   dp_controls_ui_render(ui, &cc, &f_hov);
   CHECK(hash_frame(&f_hov) != h0, "controls hover changes pixels");
 
@@ -175,6 +177,10 @@ static void test_controls_native(const dp_theme_palette *light, const dp_theme_p
     CHECK(dp_controls_ui_scroll_wheel(ui, &cc, 1) == 1 && ui->scroll_top == 0, "controls wheel up");
   }
 
+  CHECK(dp_controls_ui_step_input(ui, NULL, &cc, NULL, 0u, DP_KEY_NONE, DP_PAD_NONE, 1235, 28, 1) == DP_CONTROLS_ACT_SOUND,
+        "controls top-right sound click");
+  CHECK(dp_controls_ui_step_input(ui, NULL, &cc, NULL, DP_UI_SOUND, DP_KEY_NONE, DP_PAD_NONE, -1, -1, 0) == DP_CONTROLS_ACT_SOUND,
+        "controls DP_UI_SOUND");
   CHECK(dp_controls_ui_step_input(ui, NULL, &cc, NULL, 0u, DP_KEY_NONE, DP_PAD_NONE, 42, 726, 1) == DP_CONTROLS_ACT_BACK,
         "controls ViewBar Esc back");
 
@@ -215,13 +221,17 @@ static void test_achievements_native(const dp_theme_palette *light, const dp_the
   CHECK(hash_frame(&f_dark) != h0, "ach light vs dark differ");
 
   dp_achievements_ui_set_theme(ui, DP_THEME_LIGHT, DP_THEME_MODE_LIGHT);
-  dp_achievements_ui_step_input(ui, cg, 0u, 640, 200, 0);
+  dp_achievements_ui_step_input(ui, cg, 0u, 640, 300, 0);
   dp_achievements_ui_render(ui, cg, NULL, &f_hov);
   CHECK(hash_frame(&f_hov) != h0, "ach hover changes pixels");
 
   CHECK(dp_achievements_ui_scroll_wheel(ui, cg, -1) == 1 && ui->scroll > 0, "ach wheel down");
   CHECK(dp_achievements_ui_scroll_wheel(ui, cg, 1) == 1 && ui->scroll == 0, "ach wheel up");
 
+  CHECK(dp_achievements_ui_step_input(ui, cg, 0u, 1235, 28, 1) == DP_ACHIEVEMENTS_ACT_SOUND,
+        "ach top-right sound click");
+  CHECK(dp_achievements_ui_step_input(ui, cg, DP_UI_SOUND, -1, -1, 0) == DP_ACHIEVEMENTS_ACT_SOUND,
+        "ach DP_UI_SOUND");
   CHECK(dp_achievements_ui_step_input(ui, cg, 0u, 42, 726, 1) == DP_ACHIEVEMENTS_ACT_BACK,
         "ach ViewBar Esc back");
 
@@ -298,6 +308,10 @@ static void test_downloads_native(const dp_theme_palette *light, const dp_theme_
   CHECK(dp_downloads_ui_scroll_wheel(ui, list, -1) == 1 && ui->scroll > 0, "dl wheel down");
   CHECK(dp_downloads_ui_scroll_wheel(ui, list, 1) == 1 && ui->scroll == 0, "dl wheel up");
 
+  CHECK(dp_downloads_ui_step_input(ui, list, 0u, 1235, 28, 1, &out_idx) == DP_DOWNLOADS_ACT_SOUND,
+        "dl top-right sound click");
+  CHECK(dp_downloads_ui_step_input(ui, list, DP_UI_SOUND, -1, -1, 0, &out_idx) == DP_DOWNLOADS_ACT_SOUND,
+        "dl DP_UI_SOUND");
   CHECK(dp_downloads_ui_step_input(ui, list, 0u, 42, 726, 1, &out_idx) == DP_DOWNLOADS_ACT_BACK,
         "dl ViewBar Esc back");
 
@@ -343,6 +357,10 @@ static void test_viewer_native(const dp_theme_palette *light, const dp_theme_pal
   dp_viewer_ui_render(ui, doc, &f_hov);
   CHECK(hash_frame(&f_hov) != h0, "viewer hover/scroll changes pixels");
 
+  CHECK(dp_viewer_ui_step_input(ui, doc, 0u, 1235, 28, 1, 0) == DP_VIEWER_ACT_SOUND,
+        "viewer top-right sound click");
+  CHECK(dp_viewer_ui_step_input(ui, doc, DP_UI_SOUND, -1, -1, 0, 0) == DP_VIEWER_ACT_SOUND,
+        "viewer DP_UI_SOUND");
   CHECK(dp_viewer_ui_step_input(ui, doc, 0u, 42, 726, 1, 0) == DP_VIEWER_ACT_BACK,
         "viewer ViewBar Esc back");
 
@@ -370,10 +388,14 @@ static void test_report_native(const dp_theme_palette *light, const dp_theme_pal
   CHECK(hash_frame(&f_dark) != h0, "report light vs dark differ");
 
   dp_report_ui_set_theme(ui, DP_THEME_LIGHT, DP_THEME_MODE_LIGHT);
-  dp_report_ui_step_input(ui, 0u, 640, 170, 0);
+  dp_report_ui_step_input(ui, 0u, 640, 210, 0);
   dp_report_ui_render(ui, NULL, &f_hov);
   CHECK(hash_frame(&f_hov) != h0, "report hover changes pixels");
 
+  CHECK(dp_report_ui_step_input(ui, 0u, 1235, 28, 1) == DP_REPORT_ACT_SOUND,
+        "report top-right sound click");
+  CHECK(dp_report_ui_step_input(ui, DP_UI_SOUND, -1, -1, 0) == DP_REPORT_ACT_SOUND,
+        "report DP_UI_SOUND");
   CHECK(dp_report_ui_step_input(ui, 0u, 42, 726, 1) == DP_REPORT_ACT_BACK,
         "report ViewBar Esc back");
 

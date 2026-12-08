@@ -30,9 +30,10 @@ export const DIVIDES = { Share: 0x08000540, ShareTo: 0x08000D40 };
 // one that reads the display's control through the kit's display registers, in a file of their own (register.c)
 export const REGISTER = { Shift: 0x080005E0, Await: 0x08000620, Bias: 0x08000680, Fetch: 0x08000940, Ready: 0x08000980, Mode: 0x08000A60, Picture: 0x08000AC0 };
 // what only play reaches, in a file of its own (play.c): a function that reads what play makes, the game itself,
-// which the cartridge starts, one that runs code play put in the work memory, and the value play keeps the stage in
-// (Play, which grew with Spare, after every other function, where it has room)
-export const PLAYED = { Shine: 0x08000400, Play: 0x08000B00, Glow: 0x08000800, Spare: 0x08000880 };
+// which the cartridge starts, one that runs code play put in the work memory, one that tests a place play keeps in
+// 256ths against a box, and the value play keeps the stage in (Play, which grew with Spare, after every other
+// function, where it has room)
+export const PLAYED = { Shine: 0x08000400, Play: 0x08000B00, Glow: 0x08000800, Spare: 0x08000880, Meet: 0x080008C0 };
 NAMED.set('gStage', 0x03000060);
 // a function that gives back what its caller keeps, and that caller, in a file of their own (gives.c)
 export const GIVES = { Count: 0x08000580, Keep: 0x080005A0 };
@@ -89,6 +90,9 @@ NAMED.set('gCarrier', 0x03000120).set('gEdge', 0x03000128).set('gChain', 0x03000
 // a function that tests a value worked out by multiplying three values read from memory, in a file of its own
 // (multiplied.c)
 export const MULTIPLIED = { Slope: 0x08001580 };
+// a function that tests whether a little added to a total passes a step, by two divisions through the BIOS, in a file
+// of its own (stepped.c)
+export const STEPPED = { Step: 0x08001600 };
 
 // The made-up cartridge, from the assembly the compiler wrote: a header and a loop that does nothing, each function's
 // bytes where FUNCTIONS says, with each place the assembler left filled in, and the few bytes the program doesn't define.
@@ -217,6 +221,13 @@ export function withMultiplied(rom, assembly) {
   const multiplied = Buffer.from(rom);
   place(multiplied, assembly, MULTIPLIED);
   return multiplied;
+}
+
+// The same cartridge with the function of twin/stepped.c, which tests two divisions' answers against each other.
+export function withStepped(rom, assembly) {
+  const stepped = Buffer.from(rom);
+  place(stepped, assembly, STEPPED);
+  return stepped;
 }
 
 // The same cartridge with the function of twin/shown.c, which reads a register through a pointer.

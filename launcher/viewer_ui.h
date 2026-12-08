@@ -1,6 +1,7 @@
 /*
  * Interactive pixel-font split-pane Asset Viewer UI for the Dreamports native
- * launcher. Renders at native window resolution (defaulting to 640x400) with zero SDL3 headers.
+ * launcher, matching launcher/settings_ui.c and src/styles/global.css. Renders
+ * at native window resolution with zero SDL3 headers.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -8,6 +9,7 @@
 #ifndef DREAMPORTS_LAUNCHER_VIEWER_UI_H
 #define DREAMPORTS_LAUNCHER_VIEWER_UI_H
 
+#include "mark.h"
 #include "setup_ui.h"
 #include "theme.h"
 #include "ui_draw.h"
@@ -27,7 +29,8 @@ typedef enum dp_viewer_ui_action {
   DP_VIEWER_ACT_PICK_FILE = 3,
   DP_VIEWER_ACT_TOGGLE_PLAY = 4,
   DP_VIEWER_ACT_STOP_AUDIO = 5,
-  DP_VIEWER_ACT_UPDATE_SHEET = 6
+  DP_VIEWER_ACT_UPDATE_SHEET = 6,
+  DP_VIEWER_ACT_SOUND = 7
 } dp_viewer_ui_action;
 
 typedef struct dp_viewer_ui {
@@ -49,6 +52,7 @@ typedef struct dp_viewer_ui {
   int palette_idx;
   int bpp_mode;
   uint32_t offset_page;
+  int keyed;
   int prev_mouse_x;
   int prev_mouse_y;
   int hover_x;
@@ -58,6 +62,10 @@ typedef struct dp_viewer_ui {
   dp_theme_pref theme_pref;
   dp_theme_mode theme_mode;
   dp_ui_input_mode input_mode;
+  dp_logo_pose logo_pose;
+  dp_logo_colour logo_colour;
+  int menu_sounds;
+  int pad_connected;
 } dp_viewer_ui;
 
 /** Initializes Asset Viewer UI state cleanly. */
@@ -75,13 +83,22 @@ void dp_viewer_ui_set_theme(dp_viewer_ui *ui, dp_theme_pref pref, dp_theme_mode 
 /** Updates the active input hint mode (keys, controller, or touch). */
 void dp_viewer_ui_set_input_mode(dp_viewer_ui *ui, dp_ui_input_mode mode);
 
+/** Updates the shared top bar state (dolphin logo pose/colour, menu sounds, and controller indicator). */
+void dp_viewer_ui_set_bar(
+  dp_viewer_ui *ui,
+  dp_logo_pose pose,
+  dp_logo_colour colour,
+  int menu_sounds,
+  int pad_connected
+);
+
 /** Sets the footer status message rendered on the Asset Viewer screen. */
 void dp_viewer_ui_set_note(dp_viewer_ui *ui, const char *note, int is_error);
 
 /** Marks which sound index is currently playing (`-1` when stopped). */
 void dp_viewer_ui_set_playing(dp_viewer_ui *ui, int sound_index);
 
-/** Renders the split-pane Asset Viewer at 640x400 RGBA into `ui->pixels` and fills `out_frame`. */
+/** Renders the split-pane Asset Viewer into `ui->pixels` (or viewport buffer) and fills `out_frame`. */
 void dp_viewer_ui_render(
   dp_viewer_ui *ui,
   const dp_viewer_doc *doc,

@@ -119,6 +119,9 @@ void dp_settings_ui_set_viewport(dp_settings_ui *ui, int w, int h);
 /** Moves the page by a mouse wheel's notches (`wheel_y > 0` moves it down, to what is above). */
 int dp_settings_ui_scroll_wheel(dp_settings_ui *ui, int wheel_y);
 
+/** Moves the page vertically by `dy` pixels (for controller right stick). Returns 1 when changed. */
+int dp_settings_ui_scroll_pixels(dp_settings_ui *ui, int dy);
+
 /** Updates the active theme preference and resolved mode rendered on screen. */
 void dp_settings_ui_set_theme(dp_settings_ui *ui, dp_theme_pref pref, dp_theme_mode mode);
 

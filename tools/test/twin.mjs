@@ -42,7 +42,7 @@ import { typesOfFile } from '../gba/twin-shapes.mjs';
 import { IMAGE, inImage } from '../gba/twin-memory.mjs';
 import { callsFolder, keepCall, readCall } from '../lib/twin-calls.mjs';
 import { memoriesKey, openMemories, takeMemories } from '../gba/twin-memories.mjs';
-import { AIMED, BIOS, cartridge, CHAIN, compiler, DIVIDES, FUNCTIONS, GIVES, INSIDE, KEPT, LINKED, LINKED_LENGTH, NAMED, PEEK, PEEK_LENGTH, PLAYED, REGISTER, SETTLED, SPILL_LENGTH, STACK_ARGS, TABLE, THROUGH, TURN, TURN_LENGTH, TWICE, TWICE_PIECES, VIA, VIDEO, withAimed, withChain, withDivision, withGives, withInside, withKept, withLinked, withPeek, withPlay, withRegister, withSettled, withStackArgs, withTable, withThrough, withTurn, withTwice, withVideo, withWrapped, WRAPPED, withStamped, STAMPED, withAnswered, ANSWERED, withShown, SHOWN, withMultiplied, MULTIPLIED } from './twin/cartridge.mjs';
+import { AIMED, BIOS, cartridge, CHAIN, compiler, DIVIDES, FUNCTIONS, GIVES, INSIDE, KEPT, LINKED, LINKED_LENGTH, NAMED, PEEK, PEEK_LENGTH, PLAYED, REGISTER, SETTLED, SPILL_LENGTH, STACK_ARGS, TABLE, THROUGH, TURN, TURN_LENGTH, TWICE, TWICE_PIECES, VIA, VIDEO, withAimed, withChain, withDivision, withGives, withInside, withKept, withLinked, withPeek, withPlay, withRegister, withSettled, withStackArgs, withTable, withThrough, withTurn, withTwice, withVideo, withWrapped, WRAPPED, withStamped, STAMPED, withAnswered, ANSWERED, withShown, SHOWN, withMultiplied, MULTIPLIED, withStepped, STEPPED } from './twin/cartridge.mjs';
 
 const HERE = fileURLToPath(new URL('./twin/', import.meta.url));
 const work = join(LOCAL, 'tmp', 'twin-test');
@@ -171,8 +171,14 @@ const multiplying = await matchFile({
   sizeOf: () => null, original: (address, bytes) => ({ bytes: Buffer.alloc(bytes) }),
 });
 check(!multiplying.error && multiplying.functions.find(f => f.name === 'Slope')?.length <= 0x80 && /\tmul\t/.test(readFileSync(join(work, 'built', 'multiplied.s'), 'utf8')), `the function that tests a product builds with ${compiler.name}, multiplies and fits its place${multiplying.error ? `: ${multiplying.error}` : ''}`);
+// and a function that tests two divisions' answers against each other, from a file of its own
+const stepping = await matchFile({
+  file: join(HERE, 'stepped.c'), compiler, work: join(work, 'built', 'stepped'), addressOf: name => addressOf(name) ?? null,
+  sizeOf: () => null, original: (address, bytes) => ({ bytes: Buffer.alloc(bytes) }),
+});
+check(!stepping.error && stepping.functions.find(f => f.name === 'Step')?.length <= 0x80 && (readFileSync(join(work, 'built', 'stepped.s'), 'utf8').match(/bl\tDiv/g) ?? []).length === 2, `the function that tests two divisions builds with ${compiler.name}, divides twice through the BIOS and fits its place${stepping.error ? `: ${stepping.error}` : ''}`);
 const copy = join(work, 'cartridge.gba');
-writeFileSync(copy, withMultiplied(withChain(withStackArgs(withShown(withAnswered(withStamped(withWrapped(withSettled(withKept(withLinked(withInside(withTable(withThrough(withPeek(withTwice(withTurn(withAimed(withRegister(withVideo(withGives(withDivision(cartridge(assembly), readFileSync(join(work, 'built', 'bios.s'), 'utf8')), readFileSync(join(work, 'built', 'gives.s'), 'utf8')), readFileSync(join(work, 'built', 'video.s'), 'utf8')), readFileSync(join(work, 'built', 'register.s'), 'utf8')), readFileSync(join(work, 'built', 'aim.s'), 'utf8'))))), readFileSync(join(work, 'built', 'through.s'), 'utf8')), readFileSync(join(work, 'built', 'table.s'), 'utf8')), readFileSync(join(work, 'built', 'inside.s'), 'utf8'))), readFileSync(join(work, 'built', 'kept.s'), 'utf8')), readFileSync(join(work, 'built', 'settled.s'), 'utf8')), readFileSync(join(work, 'built', 'wrapped.s'), 'utf8')), readFileSync(join(work, 'built', 'stamped.s'), 'utf8')), readFileSync(join(work, 'built', 'answered.s'), 'utf8')), readFileSync(join(work, 'built', 'shown.s'), 'utf8')), readFileSync(join(work, 'built', 'stacked.s'), 'utf8')), readFileSync(join(work, 'built', 'chain.s'), 'utf8')), readFileSync(join(work, 'built', 'multiplied.s'), 'utf8')));
+writeFileSync(copy, withStepped(withMultiplied(withChain(withStackArgs(withShown(withAnswered(withStamped(withWrapped(withSettled(withKept(withLinked(withInside(withTable(withThrough(withPeek(withTwice(withTurn(withAimed(withRegister(withVideo(withGives(withDivision(cartridge(assembly), readFileSync(join(work, 'built', 'bios.s'), 'utf8')), readFileSync(join(work, 'built', 'gives.s'), 'utf8')), readFileSync(join(work, 'built', 'video.s'), 'utf8')), readFileSync(join(work, 'built', 'register.s'), 'utf8')), readFileSync(join(work, 'built', 'aim.s'), 'utf8'))))), readFileSync(join(work, 'built', 'through.s'), 'utf8')), readFileSync(join(work, 'built', 'table.s'), 'utf8')), readFileSync(join(work, 'built', 'inside.s'), 'utf8'))), readFileSync(join(work, 'built', 'kept.s'), 'utf8')), readFileSync(join(work, 'built', 'settled.s'), 'utf8')), readFileSync(join(work, 'built', 'wrapped.s'), 'utf8')), readFileSync(join(work, 'built', 'stamped.s'), 'utf8')), readFileSync(join(work, 'built', 'answered.s'), 'utf8')), readFileSync(join(work, 'built', 'shown.s'), 'utf8')), readFileSync(join(work, 'built', 'stacked.s'), 'utf8')), readFileSync(join(work, 'built', 'chain.s'), 'utf8')), readFileSync(join(work, 'built', 'multiplied.s'), 'utf8')), readFileSync(join(work, 'built', 'stepped.s'), 'utf8')));
 
 // what git says has changed in the repository, to see that nothing the check keeps is among it
 const changed = () => execFileSync('git', ['status', '--porcelain', '--untracked-files=all'], { cwd: REPO, encoding: 'utf8' });
@@ -195,7 +201,7 @@ const program = (...replaced) => {
   return join(folder, 'program.c');
 };
 // how long the cartridge's functions are, as a game's code map says it
-const lengths = new Map([...multiplying.functions.filter(f => MULTIPLIED[f.name]).map(f => [MULTIPLIED[f.name], f.length]), ...chained.functions.filter(f => CHAIN[f.name]).map(f => [CHAIN[f.name], f.length]), ...stackArgs.functions.filter(f => STACK_ARGS[f.name]).map(f => [STACK_ARGS[f.name], f.length]), ...showing.functions.filter(f => SHOWN[f.name]).map(f => [SHOWN[f.name], f.length]), ...answering.functions.filter(f => ANSWERED[f.name]).map(f => [ANSWERED[f.name], f.length]), ...stamping.functions.filter(f => STAMPED[f.name]).map(f => [STAMPED[f.name], f.length]), ...wrapping.functions.filter(f => WRAPPED[f.name]).map(f => [WRAPPED[f.name], f.length]), ...settling.functions.filter(f => SETTLED[f.name]).map(f => [SETTLED[f.name], f.length]), ...stashing.functions.filter(f => KEPT[f.name]).map(f => [KEPT[f.name], f.length]), ...spilled.functions.filter(f => INSIDE[f.name]).map(f => [INSIDE[f.name], f.length]), ...listed.functions.filter(f => THROUGH[f.name]).map(f => [THROUGH[f.name], f.length]), ...tabled.functions.filter(f => TABLE[f.name]).map(f => [TABLE[f.name], f.length]), ...rare.functions.filter(f => AIMED[f.name]).map(f => [AIMED[f.name], f.length]), ...first.functions.map(f => [FUNCTIONS[f.name], f.length]), ...divides.functions.filter(f => DIVIDES[f.name]).map(f => [DIVIDES[f.name], f.length]), ...gives.functions.filter(f => GIVES[f.name]).map(f => [GIVES[f.name], f.length]), ...looks.functions.filter(f => VIDEO[f.name]).map(f => [VIDEO[f.name], f.length]), ...shifts.functions.filter(f => REGISTER[f.name]).map(f => [REGISTER[f.name], f.length])]);
+const lengths = new Map([...stepping.functions.filter(f => STEPPED[f.name]).map(f => [STEPPED[f.name], f.length]), ...multiplying.functions.filter(f => MULTIPLIED[f.name]).map(f => [MULTIPLIED[f.name], f.length]), ...chained.functions.filter(f => CHAIN[f.name]).map(f => [CHAIN[f.name], f.length]), ...stackArgs.functions.filter(f => STACK_ARGS[f.name]).map(f => [STACK_ARGS[f.name], f.length]), ...showing.functions.filter(f => SHOWN[f.name]).map(f => [SHOWN[f.name], f.length]), ...answering.functions.filter(f => ANSWERED[f.name]).map(f => [ANSWERED[f.name], f.length]), ...stamping.functions.filter(f => STAMPED[f.name]).map(f => [STAMPED[f.name], f.length]), ...wrapping.functions.filter(f => WRAPPED[f.name]).map(f => [WRAPPED[f.name], f.length]), ...settling.functions.filter(f => SETTLED[f.name]).map(f => [SETTLED[f.name], f.length]), ...stashing.functions.filter(f => KEPT[f.name]).map(f => [KEPT[f.name], f.length]), ...spilled.functions.filter(f => INSIDE[f.name]).map(f => [INSIDE[f.name], f.length]), ...listed.functions.filter(f => THROUGH[f.name]).map(f => [THROUGH[f.name], f.length]), ...tabled.functions.filter(f => TABLE[f.name]).map(f => [TABLE[f.name], f.length]), ...rare.functions.filter(f => AIMED[f.name]).map(f => [AIMED[f.name], f.length]), ...first.functions.map(f => [FUNCTIONS[f.name], f.length]), ...divides.functions.filter(f => DIVIDES[f.name]).map(f => [DIVIDES[f.name], f.length]), ...gives.functions.filter(f => GIVES[f.name]).map(f => [GIVES[f.name], f.length]), ...looks.functions.filter(f => VIDEO[f.name]).map(f => [VIDEO[f.name], f.length]), ...shifts.functions.filter(f => REGISTER[f.name]).map(f => [REGISTER[f.name], f.length])]);
 const sizeOf = address => lengths.get(address) ?? null;
 const checking = async (file, options = {}, more = {}) => {
   const result = await checkFile({
@@ -499,6 +505,17 @@ try {
   writeFileSync(join(offSlope, 'multiplied.c'), readFileSync(join(HERE, 'multiplied.c'), 'utf8').replace('gBall.hits = 51;', 'gBall.hits = 52;'));
   const reslid = await checking(join(offSlope, 'multiplied.c'));
   check(reslid.by.Slope?.kind === 'differs' && /at 0x0300010[67], in the work memory/.test(reslid.by.Slope.line), `and a twin wrong on that way alone is found: ${reslid.by.Slope?.line ?? reslid.error}`);
+  // Step goes by whether two divisions through the BIOS give the same answer, which compares nothing the check can see
+  // inside them, so its inner way needs the total set just under the number it's divided by (#2385)
+  const unstepped = await checking(join(HERE, 'stepped.c'), { aim: false });
+  check(unstepped.by.Step?.kind === 'same' && unstepped.by.Step.whole === false && /left out/.test(unstepped.by.Step.line), `without aiming, the step is left out: ${unstepped.by.Step?.line ?? unstepped.error}`);
+  const passed = await checking(join(HERE, 'stepped.c'));
+  check(passed.by.Step?.kind === 'same' && passed.by.Step.whole === true && /aimed at a branch way/.test(passed.by.Step.line), `aimed at the number the division turns at, its calls take every path, and it's proven: ${passed.by.Step?.line ?? passed.error}`);
+  const offStep = join(work, `changed-${++variants}`);
+  cpSync(HERE, offStep, { recursive: true });
+  writeFileSync(join(offStep, 'stepped.c'), readFileSync(join(HERE, 'stepped.c'), 'utf8').replace('gBall.hits = 53;', 'gBall.hits = 54;'));
+  const restepped = await checking(join(offStep, 'stepped.c'));
+  check(restepped.by.Step?.kind === 'differs' && /at 0x0300010[67], in the work memory/.test(restepped.by.Step.line), `and a twin wrong on that way alone is found: ${restepped.by.Step?.line ?? restepped.error}`);
   // Ask goes by what Judge gives back, which only two values that fit each other give, so its inner way needs Judge's own
   // comparisons aimed at from outside it, one after another (#2185)
   const unasked = await checking(join(HERE, 'answered.c'), { calls: 2000, aim: false });
@@ -772,7 +789,7 @@ writeFileSync(played, withPlay(readFileSync(copy), readFileSync(join(work, 'buil
 // 150 frames of someone's play, a bit for each button held: nothing, then A, which makes the stage, then B for a while
 const held = frame => (frame >= 20 && frame < 30 ? 1 : 0) | (frame >= 60 && frame < 90 ? 2 : 0);
 const plays = [{ name: 'made-up-play', buttons: Array.from({ length: 150 }, (_, frame) => held(frame)), sets: [] }];
-const addresses = [...Object.values(FUNCTIONS), PLAYED.Shine, PLAYED.Glow, PLAYED.Spare];
+const addresses = [...Object.values(FUNCTIONS), PLAYED.Shine, PLAYED.Glow, PLAYED.Spare, PLAYED.Meet];
 const taking = async name => {
   const folder = join(work, name);
   const taken = await takeMemories({ open: () => openCaller(played), addresses, plays, folder, key: memoriesKey({ sha1: 'made up', addresses, plays }) });
@@ -780,16 +797,16 @@ const taking = async name => {
 };
 const kept = await taking('memories');
 const own = kept.memories.of(PLAYED.Shine);
-check(kept.taken.functions === 3 && own.length >= 2 && own.length <= 5 && kept.memories.of(PLAYED.Glow).length >= 2, `the play gives Shine ${own.length} memories of its own, Glow and Spare some too, and the functions it never ran none`);
+check(kept.taken.functions === 4 && own.length >= 2 && own.length <= 5 && kept.memories.of(PLAYED.Glow).length >= 2, `the play gives Shine ${own.length} memories of its own, Glow, Spare and Meet some too, and the functions it never ran none`);
 // the play's last frame is where it got to, so each function it ran then has a memory of it besides (#2150)
 check([PLAYED.Shine, PLAYED.Glow].every(address => kept.memories.of(address).filter(memory => memory.frame === plays[0].buttons.length - 1).length === 1), 'Shine and Glow each have one memory of the play\'s last frame, which no count by threes fell on');
 check(own.every(memory => memory.frame >= 20 && memory.image().readUInt32LE(0x40060) === 0x02000400 && [1, 7].includes(memory.arg(0))), 'each from a frame after the stage was made, with the stage in it and what Shine was given');
 
 // how long Shine is in the cartridge, as a game's code map says it, so the check can say which of its paths ran
-const shineLength = play.functions.find(f => f.name === 'Shine').length, glowLength = play.functions.find(f => f.name === 'Glow').length, spareLength = play.functions.find(f => f.name === 'Spare').length;
+const shineLength = play.functions.find(f => f.name === 'Shine').length, glowLength = play.functions.find(f => f.name === 'Glow').length, spareLength = play.functions.find(f => f.name === 'Spare').length, meetLength = play.functions.find(f => f.name === 'Meet').length;
 const second = await openOriginal(played, 2);
 const shining = async (file, options = {}, memories = null, more = {}) => {
-  const result = await checkFile({ original: second.original, start: second.start, copy: played, file, addressOf, memories, sizeOf: address => (address === PLAYED.Shine ? shineLength : address === PLAYED.Glow ? glowLength : address === PLAYED.Spare ? spareLength : null), options: { calls: CALLS, seconds: 1, ...options }, ...more });
+  const result = await checkFile({ original: second.original, start: second.start, copy: played, file, addressOf, memories, sizeOf: address => (address === PLAYED.Shine ? shineLength : address === PLAYED.Glow ? glowLength : address === PLAYED.Spare ? spareLength : address === PLAYED.Meet ? meetLength : null), options: { calls: CALLS, seconds: 1, ...options }, ...more });
   return { ...result, by: Object.fromEntries((result.functions ?? []).map(f => [f.name, f])) };
 };
 // play.c as it is, or with one thing replaced, in a folder of its own
@@ -817,6 +834,15 @@ try {
   // Spare's own memories never have a spare room, and the room another memory of play has is what a call is aimed with
   check(kept.memories.of(PLAYED.Spare).length >= 2 && kept.memories.of(PLAYED.Spare).every(memory => memory.image().readUInt32LE(0x408) === 0), 'Spare\'s own memories of play have no spare room');
   check(warm.by.Spare?.kind === 'same' && warm.by.Spare.whole === true, `and its calls still take both ways, aimed with the room the game kept there in another memory (#1709): ${warm.by.Spare?.line ?? warm.error}`);
+  // Meet's own memories have the stage's place above the box or below it, never inside, and a word play kept there
+  // passes one edge of the box and misses the other, so only the number next to an edge takes its calls inside (#2391)
+  const places = kept.memories.of(PLAYED.Meet).map(memory => memory.image().readInt32LE(0x410) >> 8);
+  check(places.length >= 2 && places.includes(0) && places.includes(200) && places.every(at => at === 0 || at === 200), `Meet's own memories of play have the place above the box and below it, never inside: ${places.join(', ')}`);
+  const unmet = await shining(playFile(), { aim: false }, kept.memories);
+  check(unmet.by.Meet?.kind === 'same' && unmet.by.Meet.whole === false && /left out/.test(unmet.by.Meet.line), `without aiming, the way inside the box is left out: ${unmet.by.Meet?.line ?? unmet.error}`);
+  check(warm.by.Meet?.kind === 'same' && warm.by.Meet.whole === true && /aimed at a branch way/.test(warm.by.Meet.line), `aimed, the place lands just inside the box's edge, its calls take every path, and it's proven: ${warm.by.Meet?.line ?? warm.error}`);
+  const unmatched = await shining(playFile(['stage->room->lamp->lit += 3;', 'stage->room->lamp->lit += 4;']), {}, kept.memories);
+  check(unmatched.by.Meet?.kind === 'differs' && /at 0x0200044[0-3], in the work memory/.test(unmatched.by.Meet.line), `and a twin wrong on that way alone is found: ${unmatched.by.Meet?.line ?? unmatched.error}`);
   const one = await shining(playFile(), { calls: 1 }, kept.memories);
   check(one.by.Shine?.kind === 'same' && one.by.Shine.whole === false && /left out/.test(one.by.Shine.line), `and a single call from a memory of play, which can't take a branch both ways, is the same and no proof: ${one.by.Shine?.line}`);
   const others = await checkFile({ original: second.original, start: second.start, copy: played, file: program(), addressOf, memories: kept.memories, options: { calls: CALLS, seconds: 1 } });

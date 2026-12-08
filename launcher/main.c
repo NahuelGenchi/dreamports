@@ -156,6 +156,30 @@ typedef struct launcher_opts {
   int hold_pad_count;
 } launcher_opts;
 
+static int s_menu_sounds;
+static dp_logo_pose s_logo_pose = DP_LOGO_POSE_LEAP;
+static dp_logo_colour s_logo_colour = DP_LOGO_COLOUR_DEEP;
+static dp_profile *s_ui_profile;
+static int s_ui_use_profile;
+static const launcher_opts *s_ui_opts;
+static void play_ui_sound(dp_host *host, int menu_sounds, const launcher_opts *opts, int kind);
+
+static void toggle_ui_menu_sounds(dp_host *host, const launcher_opts *opts) {
+  if (s_menu_sounds) {
+    /* Play 'off' before turning menu sounds off, matching launcher.ts toggleSound(). */
+    play_ui_sound(host, 1, opts, DP_UI_SND_OFF);
+    s_menu_sounds = 0;
+  } else {
+    s_menu_sounds = 1;
+    play_ui_sound(host, 1, opts, DP_UI_SND_ON);
+  }
+  if (s_ui_use_profile && s_ui_profile) {
+    s_ui_profile->settings.menu_sounds = s_menu_sounds;
+    char serr[256];
+    (void)dp_profile_save_settings(s_ui_profile, serr, sizeof serr);
+  }
+}
+
 static int parse_kv(const char *arg, kv_arg *out) {
   const char *eq = strchr(arg, '=');
   if (!eq || eq == arg) return 0;
@@ -437,7 +461,9 @@ static int run_setup_screen(
       dp_setup_ui_set_viewport(ui, ww, wh);
     }
     if (ev.mouse_wheel_y != 0) (void)dp_setup_ui_scroll_wheel(ui, ev.mouse_wheel_y);
+    if (ev.pad_scroll_y != 0) (void)dp_setup_ui_scroll_wheel(ui, ev.pad_scroll_y > 0 ? -1 : 1);
 
+    int prev_focus = ui->focus;
     int pick_slot = -1;
     int act = dp_setup_ui_step_input(ui, copies, keys, ev.mouse_x, ev.mouse_y, ev.mouse_clicked, &pick_slot);
     if (act == DP_SETUP_ACT_THEME && theme) {
@@ -445,8 +471,20 @@ static int run_setup_screen(
       theme_state_cycle(theme, host, tnote, sizeof tnote);
       dp_setup_ui_set_theme(ui, theme->pref, theme->mode);
       dp_setup_ui_set_note(ui, tnote, 0);
+      play_ui_sound(host, s_menu_sounds, s_ui_opts, DP_UI_SND_TICK);
+    } else if (act == DP_SETUP_ACT_SOUND) {
+      toggle_ui_menu_sounds(host, s_ui_opts);
+      dp_setup_ui_set_note(ui, s_menu_sounds ? "Menu sounds: On" : "Menu sounds: Off", 0);
+    } else if (act == DP_SETUP_ACT_PLAY || act == DP_SETUP_ACT_CONTROLS || act == DP_SETUP_ACT_VIEWER ||
+               act == DP_SETUP_ACT_PICK_FILE) {
+      play_ui_sound(host, s_menu_sounds, s_ui_opts, DP_UI_SND_OPEN);
+    } else if (act == DP_SETUP_ACT_QUIT) {
+      play_ui_sound(host, s_menu_sounds, s_ui_opts, DP_UI_SND_CLOSE);
+    } else if (ui->focus != prev_focus && keys != 0u) {
+      play_ui_sound(host, s_menu_sounds, s_ui_opts, DP_UI_SND_MOVE);
     }
 
+    dp_setup_ui_set_bar(ui, s_logo_pose, s_logo_colour, s_menu_sounds, dp_host_gamepad_connected(host));
     dp_frame frame;
     dp_setup_ui_render(ui, copies, ev.drag_hover, &frame);
     if (!dp_host_present(host, &frame)) {
@@ -642,7 +680,9 @@ static int run_controls_screen(
       dp_controls_ui_set_viewport(ui, ww, wh);
     }
     if (ev.mouse_wheel_y != 0) (void)dp_controls_ui_scroll_wheel(ui, &cc, ev.mouse_wheel_y);
+    if (ev.pad_scroll_y != 0) (void)dp_controls_ui_scroll_wheel(ui, &cc, ev.pad_scroll_y > 0 ? -1 : 1);
 
+    int prev_row = ui->focus_row, prev_col = ui->focus_col, prev_listen = ui->listening;
     int act = dp_controls_ui_step_input(
       ui, store, &cc, controls_path, keys,
       ev.captured_key, ev.captured_pad,
@@ -653,8 +693,19 @@ static int run_controls_screen(
       theme_state_cycle(theme, host, tnote, sizeof tnote);
       dp_controls_ui_set_theme(ui, theme->pref, theme->mode);
       dp_controls_ui_set_note(ui, tnote, 0);
+      play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_TICK);
+    } else if (act == DP_CONTROLS_ACT_SOUND) {
+      toggle_ui_menu_sounds(host, opts);
+      dp_controls_ui_set_note(ui, s_menu_sounds ? "Menu sounds: On" : "Menu sounds: Off", 0);
+    } else if (act == DP_CONTROLS_ACT_BACK) {
+      play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_CLOSE);
+    } else if (ui->listening != prev_listen) {
+      play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_TICK);
+    } else if ((ui->focus_row != prev_row || ui->focus_col != prev_col) && keys != 0u) {
+      play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_MOVE);
     }
 
+    dp_controls_ui_set_bar(ui, s_logo_pose, s_logo_colour, s_menu_sounds, dp_host_gamepad_connected(host));
     dp_frame frame;
     dp_controls_ui_render(ui, &cc, &frame);
     if (!dp_host_present(host, &frame)) {
@@ -772,13 +823,23 @@ static int run_achievements_screen(
       dp_achievements_ui_set_viewport(ui, ww, wh);
     }
     if (ev.mouse_wheel_y != 0) (void)dp_achievements_ui_scroll_wheel(ui, game, ev.mouse_wheel_y);
+    if (ev.pad_scroll_y != 0) (void)dp_achievements_ui_scroll_wheel(ui, game, ev.pad_scroll_y > 0 ? -1 : 1);
 
+    int prev_sel = ui->selected, prev_fb = ui->focus_back;
     int act = dp_achievements_ui_step_input(ui, game, keys, ev.mouse_x, ev.mouse_y, ev.mouse_clicked);
     if (act == DP_ACHIEVEMENTS_ACT_THEME && theme) {
       theme_state_cycle(theme, host, NULL, 0u);
       dp_achievements_ui_set_theme(ui, theme->pref, theme->mode);
+      play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_TICK);
+    } else if (act == DP_ACHIEVEMENTS_ACT_SOUND) {
+      toggle_ui_menu_sounds(host, opts);
+    } else if (act == DP_ACHIEVEMENTS_ACT_BACK) {
+      play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_CLOSE);
+    } else if ((ui->selected != prev_sel || ui->focus_back != prev_fb) && keys != 0u) {
+      play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_MOVE);
     }
 
+    dp_achievements_ui_set_bar(ui, s_logo_pose, s_logo_colour, s_menu_sounds, dp_host_gamepad_connected(host));
     dp_frame frame;
     dp_achievements_ui_render(ui, game, achievements, &frame);
     if (!dp_host_present(host, &frame)) {
@@ -881,6 +942,7 @@ static int run_viewer_screen(
   }
 
   char verr[256];
+  verr[0] = '\0';
   const dp_copy_slot_state *slot = pick_viewer_slot(copies);
   (void)dp_viewer_load(doc, info, slot, assets_fn, verr, sizeof verr);
   dp_viewer_ui_init(ui, doc);
@@ -996,19 +1058,35 @@ static int run_viewer_screen(
       dp_viewer_ui_set_viewport(ui, ww, wh);
     }
 
-    int act = dp_viewer_ui_step_input(ui, doc, keys, ev.mouse_x, ev.mouse_y, ev.mouse_clicked, ev.mouse_wheel_y);
+    int wheel_y = ev.mouse_wheel_y != 0 ? ev.mouse_wheel_y : (ev.pad_scroll_y != 0 ? (ev.pad_scroll_y > 0 ? -1 : 1) : 0);
+    int prev_part = ui->part_idx, prev_snd = ui->sound_idx, prev_zoom = ui->zoom;
+    int act = dp_viewer_ui_step_input(ui, doc, keys, ev.mouse_x, ev.mouse_y, ev.mouse_clicked, wheel_y);
     if (act == DP_VIEWER_ACT_THEME && theme) {
       char tnote[128];
       theme_state_cycle(theme, host, tnote, sizeof tnote);
       dp_viewer_ui_set_theme(ui, theme->pref, theme->mode);
       dp_viewer_ui_set_note(ui, tnote, 0);
+      if (playing_sound < 0) play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_TICK);
+    } else if (act == DP_VIEWER_ACT_SOUND) {
+      if (playing_sound < 0) toggle_ui_menu_sounds(host, opts);
+      else {
+        s_menu_sounds = !s_menu_sounds;
+        if (s_ui_use_profile && s_ui_profile) {
+          s_ui_profile->settings.menu_sounds = s_menu_sounds;
+          char serr[256];
+          (void)dp_profile_save_settings(s_ui_profile, serr, sizeof serr);
+        }
+      }
+      dp_viewer_ui_set_note(ui, s_menu_sounds ? "Menu sounds: On" : "Menu sounds: Off", 0);
     } else if (act == DP_VIEWER_ACT_PICK_FILE && copies && copies->slot_count > 0u) {
+      if (playing_sound < 0) play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_OPEN);
       int tag = 0;
       const char *ext = copies->info ? copies->info->copies[tag].extensions : NULL;
       int allow_many = copies->slot_count > 1u || copies->slots[tag].kind == DP_COPY_DISC;
       dp_host_open_file_dialog(host, copies->slots[tag].label, ext, allow_many, tag);
     } else if (act == DP_VIEWER_ACT_UPDATE_SHEET) {
       (void)dp_viewer_update_sheet(doc, ui->palette_idx, ui->bpp_mode, ui->offset_page);
+      if (playing_sound < 0) play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_TICK);
     } else if (act == DP_VIEWER_ACT_STOP_AUDIO) {
       playing_sound = -1;
       play_phase = 0.0;
@@ -1026,6 +1104,12 @@ static int run_viewer_screen(
         play_phase = 0.0;
         dp_viewer_ui_set_playing(ui, playing_sound);
       }
+    } else if (act == DP_VIEWER_ACT_BACK) {
+      if (playing_sound < 0) play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_CLOSE);
+    } else if (playing_sound < 0 && ui->zoom != prev_zoom) {
+      play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_TICK);
+    } else if (playing_sound < 0 && (ui->part_idx != prev_part || ui->sound_idx != prev_snd) && keys != 0u) {
+      play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_MOVE);
     }
 
     if (playing_sound >= 0 && (uint32_t)playing_sound < doc->sound_count) {
@@ -1038,6 +1122,7 @@ static int run_viewer_screen(
       }
     }
 
+    dp_viewer_ui_set_bar(ui, s_logo_pose, s_logo_colour, s_menu_sounds, dp_host_gamepad_connected(host));
     dp_frame frame;
     dp_viewer_ui_render(ui, doc, &frame);
     if (!dp_host_present(host, &frame)) {
@@ -1131,13 +1216,21 @@ static int run_report_screen(
       dp_host_window_size(host, &ww, &wh);
       dp_report_ui_set_viewport(ui, ww, wh);
     }
+    if (ev.mouse_wheel_y != 0) (void)dp_report_ui_scroll_wheel(ui, ev.mouse_wheel_y);
+    if (ev.pad_scroll_y != 0) (void)dp_report_ui_scroll_wheel(ui, ev.pad_scroll_y > 0 ? -1 : 1);
 
+    int prev_focus = ui->focus;
+    dp_report_reason prev_reason = ui->reason;
     int act = dp_report_ui_step_input(ui, keys, ev.mouse_x, ev.mouse_y, ev.mouse_clicked);
     if (act == DP_REPORT_ACT_THEME && theme) {
       char tnote[128];
       theme_state_cycle(theme, host, tnote, sizeof tnote);
       dp_report_ui_set_theme(ui, theme->pref, theme->mode);
       dp_report_ui_set_note(ui, tnote, 0);
+      play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_TICK);
+    } else if (act == DP_REPORT_ACT_SOUND) {
+      toggle_ui_menu_sounds(host, opts);
+      dp_report_ui_set_note(ui, s_menu_sounds ? "Menu sounds: On" : "Menu sounds: Off", 0);
     } else if (act == DP_REPORT_ACT_SAVE_FILE) {
       char saved[DP_PROFILE_PATH_MAX];
       char serr[256];
@@ -1146,8 +1239,10 @@ static int run_report_screen(
         char msg[256];
         snprintf(msg, sizeof msg, "Saved: %.235s", saved);
         dp_report_ui_set_note(ui, msg, 0);
+        play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_ON);
       } else {
         dp_report_ui_set_note(ui, serr[0] ? serr : "Could not save report.", 1);
+        play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_EMPTY);
       }
     } else if (act == DP_REPORT_ACT_SEND) {
       dp_report_send_result sres;
@@ -1155,8 +1250,16 @@ static int run_report_screen(
       const char *dir = (use_profile && profile && profile->reports_dir[0]) ? profile->reports_dir : NULL;
       (void)dp_report_send(session, ui->reason, srv, dir, &sres);
       dp_report_ui_set_note(ui, sres.message, sres.status != DP_REPORT_SEND_OK);
+      play_ui_sound(host, s_menu_sounds, opts, sres.status == DP_REPORT_SEND_OK ? DP_UI_SND_ON : DP_UI_SND_EMPTY);
+    } else if (act == DP_REPORT_ACT_BACK) {
+      play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_CLOSE);
+    } else if (ui->reason != prev_reason) {
+      play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_TICK);
+    } else if (ui->focus != prev_focus && keys != 0u) {
+      play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_MOVE);
     }
 
+    dp_report_ui_set_bar(ui, s_logo_pose, s_logo_colour, s_menu_sounds, dp_host_gamepad_connected(host));
     dp_frame frame;
     dp_report_ui_render(ui, session, &frame);
     if (!dp_host_present(host, &frame)) {
@@ -1277,7 +1380,7 @@ static void play_ui_sound(
   if (!host || !menu_sounds || !opts || opts->muted || opts->headless || opts->ui_keys_script || kind < 0) {
     return;
   }
-  enum { UI_SND_CAP = 3072 };
+  enum { UI_SND_CAP = 16384 };
   float *buf = (float *)malloc((size_t)UI_SND_CAP * 2u * sizeof(float));
   if (!buf) return;
   float *l = buf;
@@ -1611,13 +1714,19 @@ static int run_settings_screen(
       dp_settings_ui_set_viewport(ui, ww, wh);
     }
     if (ev.mouse_wheel_y != 0) (void)dp_settings_ui_scroll_wheel(ui, ev.mouse_wheel_y);
+    if (ev.pad_scroll_y != 0) (void)dp_settings_ui_scroll_pixels(ui, ev.pad_scroll_y);
 
+    int prev_focus = ui->focus;
     int act = dp_settings_ui_step_input(ui, keys, ev.mouse_x, ev.mouse_y, ev.mouse_clicked);
+    if (act == DP_SETTINGS_ACT_NONE && ui->focus != prev_focus && keys != 0u) {
+      play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_MOVE);
+    }
     if (act == DP_SETTINGS_ACT_THEME && theme) {
       char tnote[128];
       theme_state_cycle(theme, host, tnote, sizeof tnote);
       dp_settings_ui_set_theme(ui, theme->pref, theme->mode);
       dp_settings_ui_set_note(ui, tnote, 0);
+      play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_TICK);
     } else if (act == DP_SETTINGS_ACT_VOLUME_DOWN || act == DP_SETTINGS_ACT_VOLUME_UP) {
       float step = (act == DP_SETTINGS_ACT_VOLUME_DOWN) ? -0.10f : 0.10f;
       int pct = (int)((opts->volume + step) * 100.0f + 0.5f);
@@ -1629,6 +1738,7 @@ static int run_settings_screen(
         profile->settings.volume = opts->volume;
         (void)dp_profile_save_settings(profile, err, sizeof err);
       }
+      play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_TICK);
       char vnote[128];
       snprintf(vnote, sizeof vnote, "Sound volume: %d%%", pct);
       dp_settings_ui_set_note(ui, vnote, 0);
@@ -1639,6 +1749,7 @@ static int run_settings_screen(
         profile->settings.muted = opts->muted;
         (void)dp_profile_save_settings(profile, err, sizeof err);
       }
+      if (!opts->muted) play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_ON);
       dp_settings_ui_set_note(ui, opts->muted ? "Sound muted" : "Sound unmuted", 0);
     } else if (act == DP_SETTINGS_ACT_SCALE_TOGGLE) {
       opts->integer_scale = !opts->integer_scale;
@@ -1650,9 +1761,11 @@ static int run_settings_screen(
       if (!dp_host_reconfigure(host, &mcfg, err, sizeof err)) {
         dp_settings_ui_set_note(ui, err, 1);
       } else {
+        play_ui_sound(host, look.menu_sounds, opts, opts->integer_scale ? DP_UI_SND_ON : DP_UI_SND_OFF);
         dp_settings_ui_set_note(ui, opts->integer_scale ? "Integer pixel scaling: ON" : "Integer pixel scaling: OFF", 0);
       }
     } else if (act == DP_SETTINGS_ACT_CONTROLS) {
+      play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_OPEN);
       const char *cid = (opts->console_arg && opts->console_arg[0]) ? opts->console_arg : "gba";
       uint32_t bcnt = 0u;
       const char *const *btns = dp_controls_console_buttons(cid, &bcnt);
@@ -1774,12 +1887,19 @@ static int run_settings_screen(
         dp_settings_ui_set_note(ui, err[0] ? err : "Failed clearing sign-in credential.", 1);
       }
     } else if (act == DP_SETTINGS_ACT_MENU_SOUNDS_TOGGLE) {
-      look.menu_sounds = !look.menu_sounds;
+      if (look.menu_sounds) {
+        /* Play 'off' before turning menu sounds off, matching launcher.ts toggleSound(). */
+        play_ui_sound(host, 1, opts, DP_UI_SND_OFF);
+        look.menu_sounds = 0;
+      } else {
+        look.menu_sounds = 1;
+        play_ui_sound(host, 1, opts, DP_UI_SND_ON);
+      }
+      s_menu_sounds = look.menu_sounds;
       if (use_profile) {
         profile->settings.menu_sounds = look.menu_sounds;
         (void)dp_profile_save_settings(profile, err, sizeof err);
       }
-      play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_TOGGLE);
       dp_settings_ui_set_note(ui, look.menu_sounds ? "Menu sounds: On" : "Menu sounds: Off", 0);
     } else if (act == DP_SETTINGS_ACT_MOTION_TOGGLE) {
       look.motion = (look.motion == DP_MOTION_FULL) ? DP_MOTION_CALM : DP_MOTION_FULL;
@@ -1787,7 +1907,7 @@ static int run_settings_screen(
         snprintf(profile->settings.motion, sizeof profile->settings.motion, "%.15s", dp_motion_id(look.motion));
         (void)dp_profile_save_settings(profile, err, sizeof err);
       }
-      play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_TOGGLE);
+      play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_TICK);
       char mnote[96];
       snprintf(mnote, sizeof mnote, "Motion: %s", dp_motion_label(look.motion));
       dp_settings_ui_set_note(ui, mnote, 0);
@@ -1797,7 +1917,7 @@ static int run_settings_screen(
         profile->settings.early_dreamports = look.early_dreamports;
         (void)dp_profile_save_settings(profile, err, sizeof err);
       }
-      play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_TOGGLE);
+      play_ui_sound(host, look.menu_sounds, opts, look.early_dreamports ? DP_UI_SND_ON : DP_UI_SND_OFF);
       dp_settings_ui_set_note(ui, look.early_dreamports ? "Early Dreamports: Shown" : "Early Dreamports: Hidden", 0);
     } else if (act == DP_SETTINGS_ACT_TRANSITION_NEXT || act == DP_SETTINGS_ACT_TRANSITION_PREV) {
       int dir = (act == DP_SETTINGS_ACT_TRANSITION_NEXT) ? 1 : 2;
@@ -1806,33 +1926,36 @@ static int run_settings_screen(
         snprintf(profile->settings.transition, sizeof profile->settings.transition, "%.15s", dp_transition_id(look.transition));
         (void)dp_profile_save_settings(profile, err, sizeof err);
       }
-      play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_TOGGLE);
+      play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_TICK);
       char tnote[96];
       snprintf(tnote, sizeof tnote, "Transition: %s", dp_transition_label(look.transition));
       dp_settings_ui_set_note(ui, tnote, 0);
     } else if (act == DP_SETTINGS_ACT_POSE_NEXT || act == DP_SETTINGS_ACT_POSE_PREV) {
       int dir = (act == DP_SETTINGS_ACT_POSE_NEXT) ? 1 : 2;
       look.pose = (dp_logo_pose)(((int)look.pose + dir) % 3);
+      s_logo_pose = look.pose;
       if (use_profile) {
         snprintf(profile->settings.logo_pose, sizeof profile->settings.logo_pose, "%.15s", dp_logo_pose_id(look.pose));
         (void)dp_profile_save_settings(profile, err, sizeof err);
       }
-      play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_TOGGLE);
+      play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_TICK);
       char pnote[96];
       snprintf(pnote, sizeof pnote, "Logo pose: %s", dp_logo_pose_label(look.pose));
       dp_settings_ui_set_note(ui, pnote, 0);
     } else if (act == DP_SETTINGS_ACT_COLOUR_NEXT || act == DP_SETTINGS_ACT_COLOUR_PREV) {
       int dir = (act == DP_SETTINGS_ACT_COLOUR_NEXT) ? 1 : 2;
       look.colour = (dp_logo_colour)(((int)look.colour + dir) % 3);
+      s_logo_colour = look.colour;
       if (use_profile) {
         snprintf(profile->settings.logo_colour, sizeof profile->settings.logo_colour, "%.15s", dp_logo_colour_id(look.colour));
         (void)dp_profile_save_settings(profile, err, sizeof err);
       }
-      play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_TOGGLE);
+      play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_TICK);
       char cnote[96];
       snprintf(cnote, sizeof cnote, "Logo colour: %s", dp_logo_colour_label(look.colour));
       dp_settings_ui_set_note(ui, cnote, 0);
     } else if (act == DP_SETTINGS_ACT_FORGET_CHOICES) {
+      if (look.menu_sounds) play_ui_sound(host, 1, opts, DP_UI_SND_OFF);
       if (use_profile) {
         dp_profile_forget_choices(&profile->settings);
         (void)dp_profile_save_settings(profile, err, sizeof err);
@@ -1840,6 +1963,9 @@ static int run_settings_screen(
       opts->touch_opacity = DP_TOUCH_OPACITY_DEFAULT;
       dp_host_set_touch_opacity(host, opts->touch_opacity);
       settings_look_sync(&look, profile, 0);
+      s_menu_sounds = look.menu_sounds;
+      s_logo_pose = look.pose;
+      s_logo_colour = look.colour;
       if (theme) {
         theme->pref = DP_THEME_SYSTEM;
         theme_state_refresh(theme);
@@ -1856,10 +1982,12 @@ static int run_settings_screen(
         (void)dp_profile_save_settings(profile, err, sizeof err);
       }
       dp_host_set_touch_opacity(host, next);
-      play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_TOGGLE);
+      play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_TICK);
       char onote[64];
       snprintf(onote, sizeof onote, "Button opacity: %d%%", next);
       dp_settings_ui_set_note(ui, onote, 0);
+    } else if (act == DP_SETTINGS_ACT_BACK) {
+      play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_CLOSE);
     }
 
     dp_settings_view view;
@@ -3074,7 +3202,9 @@ static int run_downloads_screen(
       dp_downloads_ui_set_viewport(ui, ww, wh);
     }
     if (ev.mouse_wheel_y != 0) (void)dp_downloads_ui_scroll_wheel(ui, list, ev.mouse_wheel_y);
+    if (ev.pad_scroll_y != 0) (void)dp_downloads_ui_scroll_wheel(ui, list, ev.pad_scroll_y > 0 ? -1 : 1);
 
+    int prev_sel = ui->selected, prev_fb = ui->focus_back, prev_fr = ui->focus_refresh;
     int idx = -1;
     dp_downloads_action act = dp_downloads_ui_step_input(
       ui, list, keys, ev.mouse_x, ev.mouse_y, ev.mouse_clicked, &idx
@@ -3084,7 +3214,12 @@ static int run_downloads_screen(
       theme_state_cycle(theme, host, tnote, sizeof tnote);
       dp_downloads_ui_set_theme(ui, theme->pref, theme->mode);
       dp_downloads_ui_set_note(ui, tnote, 0);
+      play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_TICK);
+    } else if (act == DP_DOWNLOADS_ACT_SOUND) {
+      toggle_ui_menu_sounds(host, opts);
+      dp_downloads_ui_set_note(ui, s_menu_sounds ? "Menu sounds: On" : "Menu sounds: Off", 0);
     } else if (act == DP_DOWNLOADS_ACT_REFRESH) {
+      play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_TICK);
       if (dp_downloads_fetch_manifest(releases_url, pol, list, err, sizeof err)) {
         dp_downloads_compare_installed(list, modules_dir);
         char note[256];
@@ -3101,11 +3236,18 @@ static int run_downloads_screen(
         snprintf(note, sizeof note, "Installed %s (Ed25519 verified).",
                  list->items[idx].title[0] ? list->items[idx].title : list->items[idx].game_id);
         dp_downloads_ui_set_note(ui, note, 0);
+        play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_ON);
       } else {
         dp_downloads_ui_set_note(ui, err[0] ? err : "Signature verification failed.", 1);
+        play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_EMPTY);
       }
+    } else if (act == DP_DOWNLOADS_ACT_BACK) {
+      play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_CLOSE);
+    } else if ((ui->selected != prev_sel || ui->focus_back != prev_fb || ui->focus_refresh != prev_fr) && keys != 0u) {
+      play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_MOVE);
     }
 
+    dp_downloads_ui_set_bar(ui, s_logo_pose, s_logo_colour, s_menu_sounds, dp_host_gamepad_connected(host));
     dp_frame frame;
     dp_downloads_ui_render(ui, list, pol->target_triple, &frame);
     if (!dp_host_present(host, &frame)) {
@@ -3312,6 +3454,7 @@ static int run_catalog_mode(
   for (;;) {
     dp_host_events ev;
     dp_host_poll(host, &ev);
+    local_menu_sounds = s_menu_sounds;
     theme_state_sync_from_host(theme, host, &ev);
     if (theme) dp_catalog_ui_set_theme(ui, theme->pref, theme->mode);
     if (ev.quit) break;
@@ -3330,6 +3473,11 @@ static int run_catalog_mode(
         if (dp_profile_import(profile, dp, &sum, note, sizeof note)) {
           reload_profile_live(profile, use_profile, opts, theme, controls, achievements, ach_store_path, &cat, host);
           local_menu_sounds = (use_profile && profile) ? (profile->settings.menu_sounds ? 1 : 0) : local_menu_sounds;
+          s_menu_sounds = local_menu_sounds;
+          if (use_profile && profile) {
+            s_logo_pose = dp_logo_pose_parse(profile->settings.logo_pose, NULL);
+            s_logo_colour = dp_logo_colour_parse(profile->settings.logo_colour, NULL);
+          }
           if (theme) dp_catalog_ui_set_theme(ui, theme->pref, theme->mode);
           sync_catalog_ui_look(ui, profile, use_profile);
           format_archive_note("imported", &sum, note, sizeof note);
@@ -3357,7 +3505,12 @@ static int run_catalog_mode(
 
     int suppress_click = 0;
     (void)dp_catalog_ui_drag(ui, &cat, ev.mouse_x, ev.mouse_y, ev.mouse_down, &suppress_click);
-    if (ev.mouse_wheel_y != 0) (void)dp_catalog_ui_scroll_wheel(ui, &cat, ev.mouse_wheel_y);
+    if (ui->last_sound >= 0) play_ui_sound(host, local_menu_sounds, opts, ui->last_sound);
+    if (ev.mouse_wheel_y != 0) {
+      (void)dp_catalog_ui_scroll_wheel(ui, &cat, ev.mouse_wheel_y);
+      if (ui->last_sound >= 0) play_ui_sound(host, local_menu_sounds, opts, ui->last_sound);
+    }
+    if (ev.pad_scroll_y != 0) (void)dp_catalog_ui_scroll_pixels(ui, &cat, ev.pad_scroll_y);
     int eff_clicked = suppress_click ? 0 : ev.mouse_clicked;
 
     int game_idx = -1;
@@ -3374,14 +3527,22 @@ static int run_catalog_mode(
     }
     dp_catalog_ui_tick(ui, &cat, (opts->headless || opts->ui_keys_script) ? 16u : dt_ms);
     if (act == DP_CATALOG_ACT_TOGGLE_SOUND) {
-      local_menu_sounds = !local_menu_sounds;
+      if (local_menu_sounds) {
+        /* Play 'off' before turning menu sounds off, matching launcher.ts toggleSound(). */
+        play_ui_sound(host, 1, opts, DP_UI_SND_OFF);
+        local_menu_sounds = 0;
+      } else {
+        local_menu_sounds = 1;
+        play_ui_sound(host, 1, opts, DP_UI_SND_ON);
+      }
+      s_menu_sounds = local_menu_sounds;
       if (use_profile && profile) {
         profile->settings.menu_sounds = local_menu_sounds;
         char serr[256];
         (void)dp_profile_save_settings(profile, serr, sizeof serr);
       }
       dp_catalog_ui_set_status(ui, local_menu_sounds, dp_host_gamepad_connected(host));
-  dp_catalog_ui_set_input_mode(ui, dp_host_input_mode(host));
+      dp_catalog_ui_set_input_mode(ui, dp_host_input_mode(host));
       dp_catalog_ui_set_note(ui, local_menu_sounds ? "Menu sounds: On" : "Menu sounds: Off", 0);
     }
     if (ui->last_sound >= 0) {
@@ -4094,6 +4255,13 @@ static int dp_launcher_main(int argc, char **argv) {
     rc = op_ok ? 0 : 1;
     goto done;
   }
+
+  s_ui_opts = opts;
+  s_ui_profile = profile;
+  s_ui_use_profile = use_profile;
+  s_menu_sounds = (use_profile && profile) ? (profile->settings.menu_sounds ? 1 : 0) : 0;
+  s_logo_pose = (use_profile && profile) ? dp_logo_pose_parse(profile->settings.logo_pose, NULL) : DP_LOGO_POSE_LEAP;
+  s_logo_colour = (use_profile && profile) ? dp_logo_colour_parse(profile->settings.logo_colour, NULL) : DP_LOGO_COLOUR_DEEP;
 
   controls = (dp_controls_store *)calloc(1u, sizeof *controls);
   if (!controls) {

@@ -1,6 +1,7 @@
 /*
- * Interactive pixel-font copy setup screen for the Dreamports native launcher.
- * Renders at native window resolution (defaulting to 640x400) with zero SDL3 dependencies.
+ * Interactive pixel-font copy setup screen for the Dreamports native launcher,
+ * matching launcher/settings_ui.c and src/styles/global.css. Renders at native
+ * window resolution with zero SDL3 dependencies.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -9,6 +10,7 @@
 #define DREAMPORTS_LAUNCHER_SETUP_UI_H
 
 #include "copies.h"
+#include "mark.h"
 #include "theme.h"
 #include "ui_draw.h"
 
@@ -35,7 +37,8 @@ typedef enum dp_setup_action {
   DP_SETUP_ACT_PICK_FILE = 3,
   DP_SETUP_ACT_CONTROLS = 4,
   DP_SETUP_ACT_THEME = 5,
-  DP_SETUP_ACT_VIEWER = 6
+  DP_SETUP_ACT_VIEWER = 6,
+  DP_SETUP_ACT_SOUND = 7
 } dp_setup_action;
 
 typedef struct dp_setup_ui {
@@ -48,6 +51,7 @@ typedef struct dp_setup_ui {
   int focus;
   int scroll_top;
   int max_scroll;
+  int keyed;
   int hover_x;
   int hover_y;
   int item_count;
@@ -58,6 +62,10 @@ typedef struct dp_setup_ui {
   dp_theme_pref theme_pref;
   dp_theme_mode theme_mode;
   dp_ui_input_mode input_mode;
+  dp_logo_pose logo_pose;
+  dp_logo_colour logo_colour;
+  int menu_sounds;
+  int pad_connected;
 } dp_setup_ui;
 
 /** Initializes copy setup screen state and sets initial focus cleanly. */
@@ -78,10 +86,19 @@ void dp_setup_ui_set_theme(dp_setup_ui *ui, dp_theme_pref pref, dp_theme_mode mo
 /** Updates the active input hint mode (keys, controller, or touch). */
 void dp_setup_ui_set_input_mode(dp_setup_ui *ui, dp_ui_input_mode mode);
 
-/** Updates the footer status line shown above/beside the Play button. */
+/** Updates the shared top bar state (dolphin logo pose/colour, menu sounds, and controller indicator). */
+void dp_setup_ui_set_bar(
+  dp_setup_ui *ui,
+  dp_logo_pose pose,
+  dp_logo_colour colour,
+  int menu_sounds,
+  int pad_connected
+);
+
+/** Updates the footer status line shown below the action buttons. */
 void dp_setup_ui_set_note(dp_setup_ui *ui, const char *note, int is_error);
 
-/** Renders the copy setup UI (at 640x400 RGBA) into `ui->pixels` and fills `out_frame`. */
+/** Renders the copy setup UI into `ui->pixels` (or viewport buffer) and fills `out_frame`. */
 void dp_setup_ui_render(dp_setup_ui *ui, const dp_copies_state *copies, int drag_hover, dp_frame *out_frame);
 
 /**
@@ -121,7 +138,11 @@ enum {
   DP_UI_PAGE_NEXT = 1u << 18,
   DP_UI_SEARCH = 1u << 19,
   DP_UI_GET_GAMES = 1u << 20,
-  DP_UI_SOUND = 1u << 21
+  DP_UI_SOUND = 1u << 21,
+  DP_UI_HOME = 1u << 22,
+  DP_UI_END = 1u << 23,
+  DP_UI_TAB_PREV = 1u << 24,
+  DP_UI_TAB_NEXT = 1u << 25
 };
 
 #ifdef __cplusplus

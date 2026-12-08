@@ -678,7 +678,7 @@ static void swap_place(const dp_catalog_ui *ui, int w, int *opacity, int *dx) {
 
 /* the end of the row: it bumps, and nothing else moves (bump()) */
 static void bump_row(dp_catalog_ui *ui, int dir) {
-  ui->last_sound = DP_UI_SND_BACK;
+  ui->last_sound = DP_UI_SND_EDGE;
   if (ui->motion == DP_MOTION_CALM) return;
   ui->bump_ms = 1u;
   ui->bump_dir = dir;
@@ -2879,19 +2879,20 @@ static void toggle_extra_action(
   if (!ui || !g || extra_idx < 0 || (uint32_t)extra_idx >= g->extra_count) return;
   char msg[256];
   if (dp_catalog_toggle_extra(g, (uint32_t)extra_idx, profile, msg, sizeof msg)) {
-    ui->last_sound = DP_UI_SND_TOGGLE;
+    ui->last_sound = g->extras[extra_idx].enabled ? DP_UI_SND_ON : DP_UI_SND_OFF;
     dp_catalog_ui_set_note(ui, msg, 0);
   } else {
-    ui->last_sound = DP_UI_SND_BACK;
+    ui->last_sound = DP_UI_SND_EMPTY;
     dp_catalog_ui_set_note(ui, msg[0] ? msg : "Extra unavailable.", 1);
   }
 }
 
-static void switch_carousel_tab(dp_catalog_ui *ui, const dp_catalog *cat, int next_tab) {
+static void switch_carousel_tab(dp_catalog_ui *ui, const dp_catalog *cat, int next_tab, int dir) {
   if (next_tab == ui->tab_idx) return;
   int old = ui->tab_idx;
+  if (dir == 0) dir = (next_tab > old) ? 1 : -1;
   ui->tab_idx = next_tab ? 1 : 0;
-  ui->tab_anim_offset = (next_tab > old) ? 1.0f : -1.0f;
+  ui->tab_anim_offset = (float)dir;
   ui->tab_dir = ui->tab_anim_offset;
   ui->tab_ms = 0u;
   ui->filter_idx = ui->tab_idx;
@@ -2900,7 +2901,7 @@ static void switch_carousel_tab(dp_catalog_ui *ui, const dp_catalog *cat, int ne
   ui->pane = DP_CATALOG_VIEW_ROW;
   ui->cam_x = 0.0f;
   clamp_state(ui, cat);
-  ui->last_sound = DP_UI_SND_MOVE;
+  ui->last_sound = (dir > 0) ? DP_UI_SND_FILTER_NEXT : DP_UI_SND_FILTER_PREV;
 }
 
 static void cycle_tab_or_console(dp_catalog_ui *ui, const dp_catalog *cat) {
@@ -3073,7 +3074,7 @@ int dp_catalog_ui_step_input(
     if (!ui->search_active) ui->search_query[0] = '\0';
     ui->pane = DP_CATALOG_VIEW_ROW;
     clamp_state(ui, cat);
-    ui->last_sound = DP_UI_SND_TOGGLE;
+    ui->last_sound = ui->search_active ? DP_UI_SND_OPEN : DP_UI_SND_CLOSE;
     return DP_CATALOG_ACT_NONE;
   }
 
@@ -3082,20 +3083,32 @@ int dp_catalog_ui_step_input(
     ui->search_active = 0;
     ui->search_query[0] = '\0';
     clamp_state(ui, cat);
-    ui->last_sound = DP_UI_SND_BACK;
+    ui->last_sound = DP_UI_SND_CLOSE;
     return DP_CATALOG_ACT_NONE;
   }
 
   if (ui->search_active) {
     if (vis_count > 0) {
       int vpos = find_visible_pos(vis, vis_count, ui->selected);
-      int dir = (ui_keys & (DP_UI_LEFT | DP_UI_UP)) ? -1 : ((ui_keys & (DP_UI_RIGHT | DP_UI_DOWN)) ? 1 : 0);
-      if (dir && (vpos + dir < 0 || vpos + dir >= vis_count)) {
-        bump_row(ui, dir);
-      } else if (dir) {
-        vpos += dir;
-        ui->selected = vis[vpos];
-        ui->last_sound = DP_UI_SND_MOVE;
+      if (ui_keys & DP_UI_HOME) {
+        if (vpos != 0) {
+          ui->selected = vis[0];
+          ui->last_sound = DP_UI_SND_MOVE;
+        }
+      } else if (ui_keys & DP_UI_END) {
+        if (vpos != vis_count - 1) {
+          ui->selected = vis[vis_count - 1];
+          ui->last_sound = DP_UI_SND_MOVE;
+        }
+      } else {
+        int dir = (ui_keys & (DP_UI_LEFT | DP_UI_UP)) ? -1 : ((ui_keys & (DP_UI_RIGHT | DP_UI_DOWN)) ? 1 : 0);
+        if (dir && (vpos + dir < 0 || vpos + dir >= vis_count)) {
+          bump_row(ui, dir);
+        } else if (dir) {
+          vpos += dir;
+          ui->selected = vis[vpos];
+          ui->last_sound = DP_UI_SND_MOVE;
+        }
       }
       if (out_game_index) *out_game_index = ui->selected;
     }
@@ -3104,7 +3117,7 @@ int dp_catalog_ui_step_input(
 
   /* Global shortcuts & top-bar/corner clicks */
   if (ui_keys & DP_UI_SOUND) {
-    ui->last_sound = DP_UI_SND_TOGGLE;
+    ui->last_sound = -1; /* main.c plays DP_UI_SND_ON or DP_UI_SND_OFF around the toggle */
     return DP_CATALOG_ACT_TOGGLE_SOUND;
   }
   if (ui_keys & DP_UI_SETTINGS) {
@@ -3147,24 +3160,24 @@ int dp_catalog_ui_step_input(
     int top_shown = ui->pane != DP_CATALOG_VIEW_INSPECT || (lay.w > 640 && lay.h > 500);
     if (top_shown &&
         point_in_box(mouse_x, mouse_y, lay.btn_sound_x, lay.btn_sound_y, lay.btn_sound_w, lay.btn_sound_h)) {
-      ui->last_sound = DP_UI_SND_TOGGLE;
+      ui->last_sound = -1; /* main.c plays DP_UI_SND_ON or DP_UI_SND_OFF around the toggle */
       return DP_CATALOG_ACT_TOGGLE_SOUND;
     }
     if (!ui->search_active && ui->pane == DP_CATALOG_VIEW_ROW) {
       if (point_in_box(mouse_x, mouse_y, lay.btn_l_x, lay.btn_l_y, lay.btn_l_w, lay.btn_l_h)) {
-        switch_carousel_tab(ui, cat, (ui->tab_idx + 1) % 2);
+        switch_carousel_tab(ui, cat, (ui->tab_idx + 1) % 2, -1);
         return DP_CATALOG_ACT_NONE;
       }
       if (point_in_box(mouse_x, mouse_y, lay.btn_r_x, lay.btn_r_y, lay.btn_r_w, lay.btn_r_h)) {
-        switch_carousel_tab(ui, cat, (ui->tab_idx + 1) % 2);
+        switch_carousel_tab(ui, cat, (ui->tab_idx + 1) % 2, 1);
         return DP_CATALOG_ACT_NONE;
       }
       if (point_in_box(mouse_x, mouse_y, lay.tab0_x, lay.tab0_y, lay.tab0_w, lay.tab0_h)) {
-        switch_carousel_tab(ui, cat, 0);
+        switch_carousel_tab(ui, cat, 0, 0);
         return DP_CATALOG_ACT_NONE;
       }
       if (point_in_box(mouse_x, mouse_y, lay.tab1_x, lay.tab1_y, lay.tab1_w, lay.tab1_h)) {
-        switch_carousel_tab(ui, cat, 1);
+        switch_carousel_tab(ui, cat, 1, 0);
         return DP_CATALOG_ACT_NONE;
       }
     }
@@ -3205,7 +3218,7 @@ int dp_catalog_ui_step_input(
           point_in_box(mouse_x, mouse_y, lay.btn_find_x, lay.corner_y, lay.btn_find_w, lay.corner_h)) {
         ui->search_active = 1;
         ui->pane = DP_CATALOG_VIEW_ROW;
-        ui->last_sound = DP_UI_SND_TOGGLE;
+        ui->last_sound = DP_UI_SND_OPEN;
         return DP_CATALOG_ACT_NONE;
       }
     }
@@ -3213,8 +3226,12 @@ int dp_catalog_ui_step_input(
 
   /* Two-level Systems row interaction */
   if (at_sys) {
-    if (ui_keys & (DP_UI_PREV_PART | DP_UI_NEXT_PART)) {
-      switch_carousel_tab(ui, cat, (ui->tab_idx + 1) % 2);
+    if (ui_keys & (DP_UI_PREV_PART | DP_UI_TAB_PREV)) {
+      switch_carousel_tab(ui, cat, (ui->tab_idx + 1) % 2, -1);
+      return DP_CATALOG_ACT_NONE;
+    }
+    if (ui_keys & (DP_UI_NEXT_PART | DP_UI_TAB_NEXT)) {
+      switch_carousel_tab(ui, cat, (ui->tab_idx + 1) % 2, 1);
       return DP_CATALOG_ACT_NONE;
     }
     if (ui_keys & DP_UI_NEXT_PANE) {
@@ -3222,8 +3239,24 @@ int dp_catalog_ui_step_input(
       return DP_CATALOG_ACT_NONE;
     }
     if (ui_keys & DP_UI_BACK) {
-      ui->last_sound = DP_UI_SND_BACK;
+      ui->last_sound = DP_UI_SND_CLOSE;
       return DP_CATALOG_ACT_QUIT;
+    }
+    if (ui_keys & DP_UI_HOME) {
+      if (ui->sys_sel != 0) {
+        ui->sys_sel = 0;
+        ui->selected = systems[0].first_game_idx;
+        ui->last_sound = DP_UI_SND_MOVE;
+      }
+      return DP_CATALOG_ACT_NONE;
+    }
+    if (ui_keys & DP_UI_END) {
+      if (ui->sys_sel != sys_count - 1) {
+        ui->sys_sel = sys_count - 1;
+        ui->selected = systems[ui->sys_sel].first_game_idx;
+        ui->last_sound = DP_UI_SND_MOVE;
+      }
+      return DP_CATALOG_ACT_NONE;
     }
     if (ui_keys & (DP_UI_LEFT | DP_UI_UP | DP_UI_RIGHT | DP_UI_DOWN)) {
       /* the row stops at its ends, and bumps there, as the site's does */
@@ -3286,11 +3319,19 @@ int dp_catalog_ui_step_input(
     if (mouse_clicked &&
         (point_in_box(mouse_x, mouse_y, lay.center_x, lay.row_y - lay.rise - lay.card_h / 2, lay.card_w, lay.card_h) ||
          point_in_box(mouse_x, mouse_y, lay.np_x, lay.np_y, lay.np_w, lay.np_h))) {
-      ui->last_sound = DP_UI_SND_SELECT;
+      ui->last_sound = DP_UI_SND_OPEN;
       return DP_CATALOG_ACT_GET_GAMES;
     }
-    if (ui_keys & (DP_UI_PREV_PART | DP_UI_NEXT_PART)) {
-      switch_carousel_tab(ui, cat, (ui->tab_idx + 1) % 2);
+    if (ui_keys & (DP_UI_PREV_PART | DP_UI_TAB_PREV)) {
+      switch_carousel_tab(ui, cat, (ui->tab_idx + 1) % 2, -1);
+      return DP_CATALOG_ACT_NONE;
+    }
+    if (ui_keys & (DP_UI_NEXT_PART | DP_UI_TAB_NEXT)) {
+      switch_carousel_tab(ui, cat, (ui->tab_idx + 1) % 2, 1);
+      return DP_CATALOG_ACT_NONE;
+    }
+    if (ui_keys & DP_UI_ACTIVATE) {
+      ui->last_sound = DP_UI_SND_EMPTY;
       return DP_CATALOG_ACT_NONE;
     }
     if (ui_keys & DP_UI_BACK) return DP_CATALOG_ACT_QUIT;
@@ -3302,12 +3343,40 @@ int dp_catalog_ui_step_input(
   if (out_game_index) *out_game_index = ui->selected;
 
   if (ui->pane == DP_CATALOG_VIEW_ROW) {
-    if (ui_keys & (DP_UI_PREV_PART | DP_UI_NEXT_PART)) {
-      switch_carousel_tab(ui, cat, (ui->tab_idx + 1) % 2);
+    if (ui_keys & (DP_UI_PREV_PART | DP_UI_TAB_PREV)) {
+      switch_carousel_tab(ui, cat, (ui->tab_idx + 1) % 2, -1);
+      return DP_CATALOG_ACT_NONE;
+    }
+    if (ui_keys & (DP_UI_NEXT_PART | DP_UI_TAB_NEXT)) {
+      switch_carousel_tab(ui, cat, (ui->tab_idx + 1) % 2, 1);
       return DP_CATALOG_ACT_NONE;
     }
     if (ui_keys & DP_UI_NEXT_PANE) {
       cycle_tab_or_console(ui, cat);
+      return DP_CATALOG_ACT_NONE;
+    }
+    if (ui_keys & DP_UI_HOME) {
+      if (vpos != 0) {
+        ui->selected = vis[0];
+        ui->detail_item = 0;
+        ui->extra_sel = 0;
+        ui->ins_scroll = 0;
+        ui->wake_ms = 1u;
+        dp_catalog_ui_set_note(ui, "", 0);
+        ui->last_sound = DP_UI_SND_MOVE;
+      }
+      return DP_CATALOG_ACT_NONE;
+    }
+    if (ui_keys & DP_UI_END) {
+      if (vpos != vis_count - 1) {
+        ui->selected = vis[vis_count - 1];
+        ui->detail_item = 0;
+        ui->extra_sel = 0;
+        ui->ins_scroll = 0;
+        ui->wake_ms = 1u;
+        dp_catalog_ui_set_note(ui, "", 0);
+        ui->last_sound = DP_UI_SND_MOVE;
+      }
       return DP_CATALOG_ACT_NONE;
     }
 
@@ -3397,7 +3466,7 @@ int dp_catalog_ui_step_input(
       ui->detail_item = hit;
       if (stops[hit].kind == STOP_EXTRA) {
         ui->extra_sel = stops[hit].index;
-        ui->last_sound = DP_UI_SND_MOVE;
+        ui->last_sound = DP_UI_SND_TICK;
         return DP_CATALOG_ACT_NONE;
       }
       return ins_press(ui, g, stops[hit], profile);
@@ -3407,7 +3476,22 @@ int dp_catalog_ui_step_input(
   if (ui_keys & DP_UI_BACK) {
     ui->pane = DP_CATALOG_VIEW_ROW;
     dp_catalog_ui_set_note(ui, "", 0);
-    ui->last_sound = DP_UI_SND_BACK;
+    ui->last_sound = DP_UI_SND_CLOSE;
+    return DP_CATALOG_ACT_NONE;
+  }
+  if ((ui_keys & (DP_UI_HOME | DP_UI_END)) && stops[ui->detail_item].kind == STOP_EXTRA && g->extra_count > 0u) {
+    int want_ex = (ui_keys & DP_UI_HOME) ? 0 : ((int)g->extra_count - 1);
+    for (int i = 0; i < nstops; i++) {
+      if (stops[i].kind == STOP_EXTRA && stops[i].index == want_ex) {
+        if (ui->detail_item != i || ui->extra_sel != want_ex) {
+          ui->detail_item = i;
+          ui->extra_sel = want_ex;
+          ins_show_stop(ui, &L, g, stops[i]);
+          ui->last_sound = DP_UI_SND_TICK;
+        }
+        break;
+      }
+    }
     return DP_CATALOG_ACT_NONE;
   }
   /* every way moves on to the next or back to the one before, and stops at the ends, as a controller does on the
@@ -3419,9 +3503,13 @@ int dp_catalog_ui_step_input(
     if (next >= nstops) next = nstops - 1;
     if (next != ui->detail_item) {
       ui->detail_item = next;
-      if (stops[next].kind == STOP_EXTRA) ui->extra_sel = stops[next].index;
+      if (stops[next].kind == STOP_EXTRA) {
+        ui->extra_sel = stops[next].index;
+        ui->last_sound = DP_UI_SND_TICK;
+      } else {
+        ui->last_sound = DP_UI_SND_MOVE;
+      }
       ins_show_stop(ui, &L, g, stops[next]);
-      ui->last_sound = DP_UI_SND_MOVE;
     }
     return DP_CATALOG_ACT_NONE;
   }
@@ -3438,10 +3526,33 @@ int dp_catalog_ui_step_input(
 }
 
 
+int dp_catalog_ui_scroll_pixels(dp_catalog_ui *ui, const dp_catalog *cat, int dy) {
+  if (!ui || dy == 0 || !cat || ui->pane != DP_CATALOG_VIEW_INSPECT) return 0;
+  clamp_state(ui, cat);
+  catalog_layout lay;
+  compute_layout(ui, cat, &lay);
+  ins_layout L;
+  ins_compute(ui, &cat->games[ui->selected], &lay, &L);
+  int next = L.scroll + dy;
+  if (next < 0) next = 0;
+  if (next > L.max_scroll) next = L.max_scroll;
+  if (next == L.scroll) return 0;
+  ui->ins_scroll = next;
+  return 1;
+}
+
 int dp_catalog_ui_scroll_wheel(dp_catalog_ui *ui, const dp_catalog *cat, int wheel_y) {
   if (!ui || wheel_y == 0 || !cat) return 0;
   ui->last_sound = -1;
   clamp_state(ui, cat);
+
+  if (ui->pane == DP_CATALOG_VIEW_INSPECT) {
+    /* the page's words move, and on a phone the whole page */
+    return dp_catalog_ui_scroll_pixels(ui, cat, wheel_y > 0 ? -INS_WHEEL_STEP : INS_WHEEL_STEP);
+  }
+
+  /* Row wheel pacing matching src/scripts/launcher.ts: at most one move per 130 ms. */
+  if (ui->wheel_has_last && ui->anim_ms < ui->wheel_last_ms + 130u) return 0;
 
   console_entry systems[MAX_FILTER_CONSOLES];
   int sys_count = 0;
@@ -3449,6 +3560,8 @@ int dp_catalog_ui_scroll_wheel(dp_catalog_ui *ui, const dp_catalog *cat, int whe
 
   if (at_sys) {
     if (sys_count <= 1) return 0;
+    ui->wheel_has_last = 1;
+    ui->wheel_last_ms = ui->anim_ms;
     int delta = wheel_y < 0 ? 1 : -1;
     if (ui->sys_sel + delta < 0 || ui->sys_sel + delta >= sys_count) {
       bump_row(ui, delta);
@@ -3462,23 +3575,9 @@ int dp_catalog_ui_scroll_wheel(dp_catalog_ui *ui, const dp_catalog *cat, int whe
 
   int vis[256];
   int vis_count = collect_visible_games(ui, cat, vis, 256);
-  if (vis_count <= 0) return 0;
-
-  if (ui->pane == DP_CATALOG_VIEW_INSPECT) {
-    /* the page's words move, and on a phone the whole page */
-    catalog_layout lay;
-    compute_layout(ui, cat, &lay);
-    ins_layout L;
-    ins_compute(ui, &cat->games[ui->selected], &lay, &L);
-    int next = L.scroll + (wheel_y > 0 ? -INS_WHEEL_STEP : INS_WHEEL_STEP);
-    if (next < 0) next = 0;
-    if (next > L.max_scroll) next = L.max_scroll;
-    if (next == L.scroll) return 0;
-    ui->ins_scroll = next;
-    return 1;
-  }
-
   if (vis_count <= 1) return 0;
+  ui->wheel_has_last = 1;
+  ui->wheel_last_ms = ui->anim_ms;
   int vpos = find_visible_pos(vis, vis_count, ui->selected);
   int next = vpos + (wheel_y < 0 ? 1 : -1);
   if (next < 0 || next >= vis_count) {
@@ -3505,6 +3604,7 @@ int dp_catalog_ui_drag(
 ) {
   if (out_suppress_click) *out_suppress_click = 0;
   if (!ui) return 0;
+  ui->last_sound = -1;
   ui->hover_x = mouse_x;
   ui->hover_y = mouse_y;
   if (!cat || ui->pane != DP_CATALOG_VIEW_ROW || ui->search_active) {
@@ -3527,35 +3627,58 @@ int dp_catalog_ui_drag(
     return 0;
   }
 
+  double drag_span = (double)lay.card_w * 0.8;
+  if (drag_span < 40.0) drag_span = 40.0;
+  int cur_sel = at_sys ? ui->sys_sel : find_visible_pos(vis, vis_count, ui->selected);
+  if (cur_sel < 0) cur_sel = 0;
+
   if (mouse_down) {
     if (!ui->drag_active) {
       if (mouse_y >= lay.top_h && mouse_y < lay.h - lay.bot_h && mouse_x >= 0 && mouse_x < lay.w) {
         ui->drag_active = 1;
         ui->drag_moved = 0;
         ui->drag_start_x = mouse_x;
+        ui->drag_start_y = mouse_y;
         ui->drag_last_x = mouse_x;
+        ui->drag_start_sel = cur_sel;
         ui->drag_start_cam_x = ui->cam_x;
+        ui->drag_start_frac = (double)cur_sel;
+        ui->drag_frac = (double)cur_sel;
+        ui->drag_v = 0.0;
+        ui->drag_last_ms = ui->anim_ms;
       }
       return 0;
     }
     int dx = mouse_x - ui->drag_start_x;
-    if (!ui->drag_moved && (dx >= 8 || dx <= -8)) ui->drag_moved = 1;
-    if (ui->drag_moved) {
+    int dy = mouse_y - ui->drag_start_y;
+    int adx = dx < 0 ? -dx : dx;
+    int ady = dy < 0 ? -dy : dy;
+    if (!ui->drag_moved) {
+      if (adx < 8 || adx < ady) return 0;
+      ui->drag_moved = 1;
+    }
+    double dt = (ui->anim_ms > ui->drag_last_ms) ? (double)(ui->anim_ms - ui->drag_last_ms) : 16.0;
+    if (mouse_x != ui->drag_last_x || ui->anim_ms > ui->drag_last_ms) {
+      ui->drag_v = 0.75 * ui->drag_v + 0.25 * ((double)(mouse_x - ui->drag_last_x) / dt);
       ui->drag_last_x = mouse_x;
-      float next_cam = ui->drag_start_cam_x - (float)dx;
-      float max_cam = (float)(count - 1) * (float)lay.card_step;
-      if (next_cam < 0.0f) next_cam = 0.0f;
-      if (next_cam > max_cam) next_cam = max_cam;
-      ui->cam_x = next_cam;
-      int nearest = (int)((ui->cam_x + (float)lay.card_step * 0.5f) / (float)lay.card_step);
-      if (nearest < 0) nearest = 0;
-      if (nearest >= count) nearest = count - 1;
+      ui->drag_last_ms = ui->anim_ms;
+    }
+    /* Match launcher.ts: frac = start - dx / (S * 0.8), rubber-banded by 0.3 past either end. */
+    double max_f = (double)(count - 1);
+    double frac = ui->drag_start_frac - (double)dx / drag_span;
+    if (frac < 0.0) frac *= 0.3;
+    if (frac > max_f) frac = max_f + (frac - max_f) * 0.3;
+    ui->drag_frac = frac;
+    ui->cam_x = (float)(frac * (double)lay.card_step);
+
+    int nearest = js_round(frac);
+    if (nearest < 0) nearest = 0;
+    if (nearest >= count) nearest = count - 1;
+    if (nearest != cur_sel) {
       if (at_sys) {
-        if (ui->sys_sel != nearest) {
-          ui->sys_sel = nearest;
-          ui->selected = systems[nearest].first_game_idx;
-        }
-      } else if (ui->selected != vis[nearest]) {
+        ui->sys_sel = nearest;
+        ui->selected = systems[nearest].first_game_idx;
+      } else {
         ui->selected = vis[nearest];
         ui->detail_item = 0;
         ui->extra_sel = 0;
@@ -3563,16 +3686,50 @@ int dp_catalog_ui_drag(
         ui->wake_ms = 1u;
         dp_catalog_ui_set_note(ui, "", 0);
       }
-      return 1;
+      ui->last_sound = DP_UI_SND_MOVE;
     }
-    return 0;
+    return 1;
   }
 
   if (ui->drag_active) {
     int was_moved = ui->drag_moved;
     ui->drag_active = 0;
     ui->drag_moved = 0;
-    if (was_moved && out_suppress_click) *out_suppress_click = 1;
+    if (was_moved) {
+      if (out_suppress_click) *out_suppress_click = 1;
+      /* Match launcher.ts endDrag(): fling = clamp((-v * 260) / (S * 0.8), -3, 3). */
+      double fling = (-ui->drag_v * 260.0) / drag_span;
+      if (fling < -3.0) fling = -3.0;
+      if (fling > 3.0) fling = 3.0;
+      int goal = js_round(ui->drag_frac + fling);
+      if (goal < 0) goal = 0;
+      if (goal >= count) goal = count - 1;
+      if (goal != cur_sel) {
+        if (at_sys) {
+          ui->sys_sel = goal;
+          ui->selected = systems[goal].first_game_idx;
+        } else {
+          ui->selected = vis[goal];
+          ui->detail_item = 0;
+          ui->extra_sel = 0;
+          ui->ins_scroll = 0;
+          ui->wake_ms = 1u;
+          dp_catalog_ui_set_note(ui, "", 0);
+        }
+        ui->last_sound = DP_UI_SND_MOVE;
+      }
+      float goal_cam = (float)goal * (float)lay.card_step;
+      if (ui->motion == DP_MOTION_CALM) {
+        ui->cam_x = ui->cam_from = ui->cam_to = ui->cam_last = goal_cam;
+        ui->cam_ms = MOVE_ROW_MS;
+      } else {
+        ui->cam_from = ui->cam_x;
+        ui->cam_to = goal_cam;
+        ui->cam_last = ui->cam_x;
+        ui->cam_ms = 0u;
+        if (goal != ui->drag_start_sel) ui->grab_ms = 1u;
+      }
+    }
   }
   return 0;
 }
