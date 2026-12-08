@@ -882,8 +882,11 @@ export function sourceFor(held, bytes, now, steps, wanted, other, seen = [], ano
     for (let bit = 0; bit < 32; bit++) if (wanted(throughSteps(read((held ^ 2 ** bit) >>> 0), steps))) return (held ^ 2 ** bit) >>> 0;
   }
   // a word the game itself kept there in a memory of play, as a pointer to one of its own things, which no number
-  // near another is: a pointer compared with 0 is then used (#1709)
-  for (const value of seen) if (value !== held && wanted(throughSteps(read(value), steps))) return value >>> 0;
+  // near another is: a pointer compared with 0 is then used (#1709). Not one shifted down before it's compared, as a
+  // place kept in 256ths of a pixel is, which is no pointer: one from play can pass the test of one edge of a box and
+  // miss the next, as 0, a character's place where they aren't in play, is far above the box, where what's next to the
+  // edge passes both (#2391)
+  if (!steps.some(([kind]) => kind === 3 || kind === 4)) for (const value of seen) if (value !== held && wanted(throughSteps(read(value), steps))) return value >>> 0;
   // a word through its steps worked backwards from a value the comparison wants: a number added taken away, a turning
   // round turned back, a shift down shifted up and one up shifted down, and a mask's other bits as the word held them,
   // as a position kept in 256ths is compared in whole pixels (#2170), and kept only where the steps give it back
