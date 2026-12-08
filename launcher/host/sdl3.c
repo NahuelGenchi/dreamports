@@ -732,16 +732,16 @@ const char *dp_host_android_native_lib_dir(void) {
 #endif
 }
 
-/* Non-directional controller menu buttons matching src/scripts/launcher.ts (with native X/Y kept until Profile/About). */
+/* Non-directional controller menu buttons matching src/scripts/launcher.ts (X=Profile, Y=About, Start=Settings, Select=Search). */
 static uint32_t sample_gamepad_ui_keys(SDL_Gamepad *pad) {
   if (!pad) return 0u;
   uint32_t held = 0u;
   if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_SOUTH)) held |= DP_UI_ACTIVATE;
-  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_WEST)) held |= DP_UI_SECONDARY;
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_WEST)) held |= (DP_UI_PROFILE | DP_UI_SECONDARY);
   if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_START)) held |= DP_UI_SETTINGS;
   if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_EAST)) held |= DP_UI_BACK;
   if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_BACK)) held |= DP_UI_SEARCH;
-  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_NORTH)) held |= DP_UI_TROPHIES;
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_NORTH)) held |= DP_UI_ABOUT;
   if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_RIGHT_STICK)) held |= DP_UI_SOUND;
   if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER)) held |= (DP_UI_TAB_PREV | DP_UI_PREV_PART);
   if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER)) held |= (DP_UI_TAB_NEXT | DP_UI_NEXT_PART);
@@ -1017,7 +1017,8 @@ static uint32_t ui_key_from_scancode(SDL_Scancode sc) {
     case SDL_SCANCODE_SPACE: return DP_UI_ACTIVATE;
     case SDL_SCANCODE_BACKSPACE:
     case SDL_SCANCODE_DELETE: return DP_UI_SECONDARY;
-    case SDL_SCANCODE_P: return DP_UI_PLAY;
+    case SDL_SCANCODE_A: return DP_UI_ABOUT;
+    case SDL_SCANCODE_P: return DP_UI_PROFILE | DP_UI_PLAY;
     case SDL_SCANCODE_ESCAPE: return DP_UI_BACK;
     case SDL_SCANCODE_TAB: return DP_UI_NEXT_PANE;
     case SDL_SCANCODE_M: return DP_UI_THEME;
@@ -1880,6 +1881,12 @@ void dp_host_clear_dialog(dp_host *host) {
 int dp_host_open_url(dp_host *host, const char *url) {
   if (!host || host->headless || !url || !url[0]) return 0;
   return SDL_OpenURL(url) ? 1 : 0;
+}
+
+int dp_host_set_clipboard_text(dp_host *host, const char *text) {
+  if (!host || !text) return 0;
+  if (host->headless) return 1;
+  return SDL_SetClipboardText(text) ? 1 : 0;
 }
 
 void dp_host_set_text_input(dp_host *host, int enabled) {

@@ -133,8 +133,10 @@ export const SCREENS = [
   { name: 'games-bump-light', theme: 'light', dump: 'catalog', keys: `A${'.'.repeat(44)}L.....` },
   { name: 'settings-light', theme: 'light', dump: 'settings', keys: '........', words: ['--settings'] },
   { name: 'settings-dark', theme: 'dark', dump: 'settings', keys: '........', words: ['--settings'] },
-  // the bottom of Settings, its launcher's own rows and Forget my choices with focus on it
-  { name: 'settings-end-light', theme: 'light', dump: 'settings', keys: 'DDDDDDDDDDDDDDDDDDDD', words: ['--settings'] },
+  // the bottom of Settings, its launcher's own rows, Forget my choices, and Your privacy
+  { name: 'settings-end-light', theme: 'light', dump: 'settings', keys: 'DDDDDDDDDDDD', words: ['--settings'] },
+  { name: 'about-light', theme: 'light', dump: 'about', keys: '........', words: ['--about'] },
+  { name: 'profile-light', theme: 'light', dump: 'profile', keys: '........', words: ['--show-profile'] },
   { name: 'controls-light', theme: 'light', dump: 'controls', keys: '........', words: ['--controls'] },
   { name: 'trophies-light', theme: 'light', dump: 'achievements', keys: `A${'.'.repeat(44)}Y....` },
 ];

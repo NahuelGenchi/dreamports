@@ -565,10 +565,10 @@ static int test_settings_ui(void) {
   CHECK(dp_settings_ui_step_input(ui, DP_UI_LEFT, -1, -1, 0) == DP_SETTINGS_ACT_TOUCH_OPACITY_DOWN, "opacity down");
   CHECK(dp_settings_ui_step_input(ui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE, "move controls row");
   CHECK(dp_settings_ui_step_input(ui, DP_UI_ACTIVATE, -1, -1, 0) == DP_SETTINGS_ACT_CONTROLS, "controls");
-  CHECK(dp_settings_ui_step_input(ui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE, "move export row");
-  CHECK(dp_settings_ui_step_input(ui, DP_UI_ACTIVATE, -1, -1, 0) == DP_SETTINGS_ACT_EXPORT, "export");
-  CHECK(dp_settings_ui_step_input(ui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE, "move import row");
-  CHECK(dp_settings_ui_step_input(ui, DP_UI_ACTIVATE, -1, -1, 0) == DP_SETTINGS_ACT_IMPORT, "import");
+  CHECK(dp_settings_ui_step_input(ui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE, "move forget row");
+  CHECK(dp_settings_ui_step_input(ui, DP_UI_ACTIVATE, -1, -1, 0) == DP_SETTINGS_ACT_FORGET_CHOICES, "forget choices");
+  CHECK(dp_settings_ui_step_input(ui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE, "move privacy row");
+  CHECK(dp_settings_ui_step_input(ui, DP_UI_ACTIVATE, -1, -1, 0) == DP_SETTINGS_ACT_PRIVACY, "your privacy");
   CHECK(dp_settings_ui_step_input(ui, DP_UI_THEME, -1, -1, 0) == DP_SETTINGS_ACT_THEME, "M theme shortcut");
   CHECK(dp_settings_ui_step_input(ui, DP_UI_BACK, -1, -1, 0) == DP_SETTINGS_ACT_BACK, "back shortcut");
   CHECK(dp_settings_ui_step_input(ui, 0u, 42, 376, 1) == DP_SETTINGS_ACT_BACK, "mouse back click");

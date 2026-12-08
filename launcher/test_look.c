@@ -436,8 +436,8 @@ static void test_forget_choices_and_settings_ui(void) {
   CHECK(dp_settings_ui_step_input(sui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE, "move to motion");
   CHECK(dp_settings_ui_step_input(sui, DP_UI_ACTIVATE, -1, -1, 0) == DP_SETTINGS_ACT_MOTION_TOGGLE, "row 2 motion");
   /* Forget my choices is under the box, after every setting, as on the site */
-  for (int i = 0; i < 18; i++) dp_settings_ui_step_input(sui, DP_UI_DOWN, -1, -1, 0);
-  CHECK(sui->focus == 20, "focus on Forget my choices");
+  for (int i = 0; i < 10; i++) dp_settings_ui_step_input(sui, DP_UI_DOWN, -1, -1, 0);
+  CHECK(sui->focus == 12, "focus on Forget my choices");
   CHECK(dp_settings_ui_step_input(sui, DP_UI_ACTIVATE, -1, -1, 0) == DP_SETTINGS_ACT_FORGET_CHOICES,
         "Forget my choices triggers forget choices");
 

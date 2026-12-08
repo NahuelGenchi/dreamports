@@ -19,7 +19,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* What focus moves through, in order: each setting, then Forget my choices, then Back. */
+/* What focus moves through, in order: each setting, Forget my choices, Your privacy, then Back. */
 enum {
   ROW_MENU_SOUNDS = 0,
   ROW_THEME = 1,
@@ -33,23 +33,16 @@ enum {
   ROW_SCALE = 9,
   ROW_TOUCH_OPACITY = 10,
   ROW_CONTROLS = 11,
-  ROW_EXPORT = 12,
-  ROW_IMPORT = 13,
-  ROW_SYNC_TOGGLE = 14,
-  ROW_SERVER = 15,
-  ROW_SIGN_IN_BROWSER = 16,
-  ROW_SIGN_IN_CODE = 17,
-  ROW_SYNC_NOW = 18,
-  ROW_SIGN_OUT = 19,
-  ROW_FORGET = 20,
-  ROW_BACK = 21,
-  SETTINGS_FOCUS_COUNT = 22
+  ROW_FORGET = 12,
+  ROW_PRIVACY = 13,
+  ROW_BACK = 14,
+  SETTINGS_FOCUS_COUNT = 15
 };
 
 /* The rows of the box: the logo's pose and colour share one. */
 enum {
   BOX_LOGO = 5,
-  BOX_COUNT = 19
+  BOX_COUNT = 11
 };
 
 /* what a row holds on its right */
@@ -125,12 +118,12 @@ static uint32_t *settings_fb(dp_settings_ui *ui, int *out_w, int *out_h) {
   return ui->dyn_pixels;
 }
 
-/* which row of the box a focus stop is in, or -1 for Forget my choices and Back */
+/* which row of the box a focus stop is in, or -1 for Forget my choices, Your privacy, and Back */
 static int box_of(int focus) {
   if (focus < 0) return -1;
   if (focus <= ROW_TRANSITION) return focus;
   if (focus <= ROW_LOGO_COLOUR) return BOX_LOGO;
-  if (focus <= ROW_SIGN_OUT) return focus - 1;
+  if (focus <= ROW_CONTROLS) return focus - 1;
   return -1;
 }
 
@@ -147,7 +140,6 @@ static int box_kind(int box) {
     case ROW_EARLY:
     case ROW_MUTE:
     case ROW_SCALE:
-    case ROW_SYNC_TOGGLE:
       return KIND_SWITCH;
     case ROW_THEME:
     case ROW_MOTION:
@@ -158,19 +150,15 @@ static int box_kind(int box) {
     case ROW_VOLUME:
     case ROW_TOUCH_OPACITY:
       return KIND_STEP;
-    case ROW_EXPORT:
-    case ROW_SIGN_IN_BROWSER:
-    case ROW_SYNC_NOW:
-      return KIND_BTN;
     default:
       return KIND_BTN_ALT;
   }
 }
 
-/* rows whose second line says something that changes, as the site's profile card has them */
+/* Settings rows have no description lines (#1328); Profile and Sync rows live in Profile. */
 static int box_has_desc(int box) {
-  int f = focus_of_box(box);
-  return f == ROW_EXPORT || f == ROW_SYNC_TOGGLE || f == ROW_SERVER;
+  (void)box;
+  return 0;
 }
 
 static int control_h(int kind) {
@@ -345,7 +333,6 @@ static int switch_slot_for_row(int row) {
     case ROW_EARLY: return 1;
     case ROW_MUTE: return 2;
     case ROW_SCALE: return 3;
-    case ROW_SYNC_TOGGLE: return 4;
     default: return -1;
   }
 }
@@ -590,7 +577,7 @@ static void show_focus(dp_settings_ui *ui, const settings_layout *lay) {
     ui->scroll_px = 0;
     return;
   }
-  if (ui->focus == ROW_FORGET) {
+  if (ui->focus == ROW_FORGET || ui->focus == ROW_PRIVACY) {
     ui->scroll_px = lay->max_scroll;
     return;
   }
@@ -731,7 +718,6 @@ typedef struct row_text {
 static void row_text_of(const dp_settings_ui *ui, const dp_settings_view *v, int box, row_text *t) {
   memset(t, 0, sizeof *t);
   t->active = -1;
-  const char *srv = (v->server_url && v->server_url[0]) ? v->server_url : "https://dreamports.net";
   switch (focus_of_box(box)) {
     case ROW_MENU_SOUNDS: t->label = "Menu sounds"; t->on = v->menu_sounds; break;
     case ROW_THEME:
@@ -773,41 +759,6 @@ static void row_text_of(const dp_settings_ui *ui, const dp_settings_view *v, int
       break;
     }
     case ROW_CONTROLS: t->label = "Controls"; t->labels[0] = "Customize"; break;
-    case ROW_EXPORT:
-      t->label = "Export profile";
-      t->labels[0] = "Export";
-      snprintf(t->desc, sizeof t->desc, "%u save%s, %u troph%s", (unsigned)v->save_count,
-               v->save_count == 1u ? "" : "s", (unsigned)v->achievement_count,
-               v->achievement_count == 1u ? "y" : "ies");
-      break;
-    case ROW_IMPORT: t->label = "Import profile"; t->labels[0] = "Import"; break;
-    case ROW_SYNC_TOGGLE:
-      t->label = "Sync achievements";
-      t->on = v->sync_enabled;
-      if (v->signed_in && v->player_name && v->player_name[0]) {
-        snprintf(t->desc, sizeof t->desc, "Signed in as %.40s on %.96s", v->player_name, srv);
-      } else {
-        snprintf(t->desc, sizeof t->desc, "Not signed in");
-      }
-      break;
-    case ROW_SERVER:
-      t->label = "Server address";
-      t->labels[0] = strcmp(srv, "https://dreamports.net") == 0 ? "Default" : "Reset";
-      snprintf(t->desc, sizeof t->desc, "%.160s", srv);
-      break;
-    case ROW_SIGN_IN_BROWSER:
-      t->label = "Sign in (browser)";
-      t->labels[0] = v->signed_in ? "Reconnect" : "Open browser";
-      break;
-    case ROW_SIGN_IN_CODE: t->label = "Sign in with code"; t->labels[0] = "Get code"; break;
-    case ROW_SYNC_NOW:
-      t->label = "Sync now";
-      t->labels[0] = v->signed_in ? "Sync now" : "Sign in";
-      break;
-    case ROW_SIGN_OUT:
-      t->label = "Sign out";
-      t->labels[0] = v->signed_in ? "Sign out" : "Signed out";
-      break;
     default: t->label = ""; break;
   }
   if (box_kind(box) == KIND_STEP) {
@@ -1122,13 +1073,24 @@ static void draw_part_note(
                          DP_FONT_13_5, pal->dim, mem);
   }
   const char *forget = "Forget my choices";
+  const char *sep = " \xC2\xB7 ";
+  const char *priv = "Your privacy";
   int fw_ = dp_font_measure(DP_FONT_13_5, forget);
+  int sw_ = dp_font_measure(DP_FONT_13_5, sep);
+  int pw_ = dp_font_measure(DP_FONT_13_5, priv);
   int fy = text_y(lay->links_y + oy, NOTE_LINE, DP_FONT_13_5);
-  dp_font_draw(band, W, BH, lay->x0 + 2, fy, DP_FONT_13_5, pal->blue, forget);
+  int fx = lay->x0 + 2;
+  int px = fx + fw_ + sw_;
+  dp_font_draw(band, W, BH, fx, fy, DP_FONT_13_5, pal->blue, forget);
   /* .linkish: underlined 3px under the words */
-  dp_ui_fill_rect(band, W, BH, lay->x0 + 2, fy + dp_font_line_height(DP_FONT_13_5) + 1, fw_, 1, pal->blue);
+  dp_ui_fill_rect(band, W, BH, fx, fy + dp_font_line_height(DP_FONT_13_5) + 1, fw_, 1, pal->blue);
+  dp_font_draw(band, W, BH, fx + fw_, fy, DP_FONT_13_5, pal->dim, sep);
+  dp_font_draw(band, W, BH, px, fy, DP_FONT_13_5, pal->blue, priv);
+  dp_ui_fill_rect(band, W, BH, px, fy + dp_font_line_height(DP_FONT_13_5) + 1, pw_, 1, pal->blue);
   if (ui->keyed && ui->focus == ROW_FORGET) {
-    dp_ui_draw_outline(band, W, BH, lay->x0 + 2, lay->links_y + oy + 2, fw_, NOTE_LINE - 4, 4, 2, pal->blue);
+    dp_ui_draw_outline(band, W, BH, fx, lay->links_y + oy + 2, fw_, NOTE_LINE - 4, 4, 2, pal->blue);
+  } else if (ui->keyed && ui->focus == ROW_PRIVACY) {
+    dp_ui_draw_outline(band, W, BH, px, lay->links_y + oy + 2, pw_, NOTE_LINE - 4, 4, 2, pal->blue);
   }
 }
 
@@ -1333,18 +1295,11 @@ static int action_for_row(int row, int delta) {
     case ROW_LOGO_POSE: return delta < 0 ? DP_SETTINGS_ACT_POSE_PREV : DP_SETTINGS_ACT_POSE_NEXT;
     case ROW_LOGO_COLOUR: return delta < 0 ? DP_SETTINGS_ACT_COLOUR_PREV : DP_SETTINGS_ACT_COLOUR_NEXT;
     case ROW_FORGET: return DP_SETTINGS_ACT_FORGET_CHOICES;
+    case ROW_PRIVACY: return DP_SETTINGS_ACT_PRIVACY;
     case ROW_VOLUME: return delta < 0 ? DP_SETTINGS_ACT_VOLUME_DOWN : DP_SETTINGS_ACT_VOLUME_UP;
     case ROW_MUTE: return DP_SETTINGS_ACT_MUTE_TOGGLE;
     case ROW_SCALE: return DP_SETTINGS_ACT_SCALE_TOGGLE;
     case ROW_CONTROLS: return DP_SETTINGS_ACT_CONTROLS;
-    case ROW_EXPORT: return DP_SETTINGS_ACT_EXPORT;
-    case ROW_IMPORT: return DP_SETTINGS_ACT_IMPORT;
-    case ROW_SYNC_TOGGLE: return DP_SETTINGS_ACT_SYNC_TOGGLE;
-    case ROW_SERVER: return DP_SETTINGS_ACT_SERVER_RESET;
-    case ROW_SIGN_IN_BROWSER: return DP_SETTINGS_ACT_SIGN_IN_BROWSER;
-    case ROW_SIGN_IN_CODE: return DP_SETTINGS_ACT_SIGN_IN_CODE;
-    case ROW_SYNC_NOW: return DP_SETTINGS_ACT_SYNC_NOW;
-    case ROW_SIGN_OUT: return DP_SETTINGS_ACT_SIGN_OUT;
     case ROW_TOUCH_OPACITY: return delta < 0 ? DP_SETTINGS_ACT_TOUCH_OPACITY_DOWN : DP_SETTINGS_ACT_TOUCH_OPACITY_UP;
     case ROW_BACK: return DP_SETTINGS_ACT_BACK;
     default: return DP_SETTINGS_ACT_NONE;
@@ -1354,13 +1309,13 @@ static int action_for_row(int row, int delta) {
 static int row_accepts_lr(int row) {
   return row == ROW_MENU_SOUNDS || row == ROW_THEME || row == ROW_MOTION || row == ROW_EARLY ||
          row == ROW_TRANSITION || row == ROW_LOGO_POSE || row == ROW_LOGO_COLOUR ||
-         row == ROW_VOLUME || row == ROW_MUTE || row == ROW_SCALE || row == ROW_SYNC_TOGGLE ||
+         row == ROW_VOLUME || row == ROW_MUTE || row == ROW_SCALE ||
          row == ROW_TOUCH_OPACITY;
 }
 
 /*
  * What the pointer is over: only the actual interactive control (switch, exact radio label,
- * stepper -/+, button, Forget my choices link, Back corner, or top-right sound button).
+ * stepper -/+, button, Forget my choices / Your privacy links, Back corner, or top-right sound button).
  * Clicking an already-picked radio label is a no-op, matching <input type="radio"> on the site.
  */
 static int pointer_target(const dp_settings_ui *ui, const settings_layout *lay, int mx, int my, int *out_click) {
@@ -1376,9 +1331,15 @@ static int pointer_target(const dp_settings_ui *ui, const settings_layout *lay, 
   if (my < lay->band_y || my >= lay->band_y + lay->band_h) return -1;
   int py = my - lay->band_y + ui->scroll_px;
   int fw = dp_font_measure(DP_FONT_13_5, "Forget my choices");
+  int sw = dp_font_measure(DP_FONT_13_5, " \xC2\xB7 ");
+  int pw = dp_font_measure(DP_FONT_13_5, "Your privacy");
   if (point_in_box(mx, py, lay->x0 + 2, lay->links_y, fw, NOTE_LINE)) {
     *out_click = DP_SETTINGS_ACT_FORGET_CHOICES;
     return ROW_FORGET;
+  }
+  if (point_in_box(mx, py, lay->x0 + 2 + fw + sw, lay->links_y, pw, NOTE_LINE)) {
+    *out_click = DP_SETTINGS_ACT_PRIVACY;
+    return ROW_PRIVACY;
   }
   dp_settings_view cur;
   memset(&cur, 0, sizeof cur);
