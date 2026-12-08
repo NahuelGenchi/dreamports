@@ -454,6 +454,7 @@ static void test_forget_choices_and_settings_ui(void) {
   dp_settings_ui_render(sui, &sview, &f);
   CHECK(f.width == DP_SETTINGS_UI_WIDTH && f.height == DP_SETTINGS_UI_HEIGHT && f.pixels != NULL,
         "settings frame rendered");
+  dp_settings_ui_free(sui);
   free(sui);
 }
 

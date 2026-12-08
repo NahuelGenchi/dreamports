@@ -132,12 +132,8 @@ typedef struct dp_settings_ui {
   uint8_t sw_from[5];
   uint8_t sw_to[5];
   uint32_t sw_ms[5];
-  /* 220 ms crossfade for the 96px Settings logo when pose or colour changes */
-  int mark_anim_init;
-  dp_logo_pose mark_from_pose;
-  dp_logo_colour mark_from_colour;
-  uint32_t mark_ms;
-  uint32_t *mark_scratch;
+  /* 760 ms shape morph / 150 ms calm fade / 500 ms colour flow for the 96px Settings logo */
+  dp_mark_morph *mark_morph;
   /* site-matching view open/close animation (0 settled, 1 opening, 2 closing, 3 closed) */
   int view_phase;
   uint32_t view_ms;
