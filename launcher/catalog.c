@@ -421,12 +421,27 @@ int dp_entry_parse_text(const char *text, size_t len, dp_entry_meta *out) {
 
   out->has_frontmatter = 1;
 
-  enum { SEC_TOP = 0, SEC_OWN_COPY = 1, SEC_EXTRAS = 2, SEC_IGNORE = 3 } section = SEC_TOP;
+  /* Capture optional markdown body text after the closing `---` line */
+  if (pos < len) {
+    while (pos < len && (text[pos] == '\r' || text[pos] == '\n' || text[pos] == ' ' || text[pos] == '\t')) pos++;
+    size_t blen = len - pos;
+    while (blen > 0u && (text[pos + blen - 1u] == '\r' || text[pos + blen - 1u] == '\n' ||
+                         text[pos + blen - 1u] == ' ' || text[pos + blen - 1u] == '\t')) {
+      blen--;
+    }
+    if (blen > 0u) {
+      if (blen >= sizeof out->body) blen = sizeof out->body - 1u;
+      memcpy(out->body, text + pos, blen);
+      out->body[blen] = '\0';
+    }
+  }
+
+  enum { SEC_TOP = 0, SEC_OWN_COPY = 1, SEC_EXTRAS = 2, SEC_FACTS = 3, SEC_SOURCES = 4, SEC_IGNORE = 5 } section = SEC_TOP;
   size_t section_indent = 0u;
-  size_t extra_item_indent = 0u;
-  size_t extra_field_indent = 0u;
-  int have_extra_field_indent = 0;
-  int cur_extra = -1;
+  size_t item_indent = 0u;
+  size_t field_indent = 0u;
+  int have_field_indent = 0;
+  int cur_item = -1;
 
   size_t i = 0u;
   while (i < nlines) {
@@ -444,7 +459,7 @@ int dp_entry_parse_text(const char *text, size_t len, dp_entry_meta *out) {
 
     if (ln->indent == 0u && content[0] != '-') {
       section = SEC_TOP;
-      cur_extra = -1;
+      cur_item = -1;
       char key[64];
       const char *val = NULL;
       size_t vlen = 0u;
@@ -469,6 +484,10 @@ int dp_entry_parse_text(const char *text, size_t len, dp_entry_meta *out) {
       else if (strcmp(key, "publisher") == 0) copy_str(out->publisher, sizeof out->publisher, parsed);
       else if (strcmp(key, "summary") == 0) copy_str(out->summary, sizeof out->summary, parsed);
       else if (strcmp(key, "needs") == 0) copy_str(out->needs, sizeof out->needs, parsed);
+      else if (strcmp(key, "lead") == 0) copy_str(out->lead, sizeof out->lead, parsed);
+      else if (strcmp(key, "kit") == 0) copy_str(out->kit, sizeof out->kit, parsed);
+      else if (strcmp(key, "preview") == 0) copy_str(out->preview, sizeof out->preview, parsed);
+      else if (strcmp(key, "issue") == 0) out->issue = atoi(parsed);
       else if (strcmp(key, "controls") == 0) out->controls = parse_controls(parsed);
       else if (strcmp(key, "glow") == 0) {
         if (parse_glow_hex(parsed, &out->glow_rgba)) out->has_glow = 1;
@@ -485,9 +504,21 @@ int dp_entry_parse_text(const char *text, size_t len, dp_entry_meta *out) {
       } else if (strcmp(key, "extras") == 0 && !parsed[0]) {
         section = SEC_EXTRAS;
         section_indent = 0u;
-        extra_item_indent = 0u;
-        have_extra_field_indent = 0;
-        cur_extra = -1;
+        item_indent = 0u;
+        have_field_indent = 0;
+        cur_item = -1;
+      } else if (strcmp(key, "facts") == 0 && !parsed[0]) {
+        section = SEC_FACTS;
+        section_indent = 0u;
+        item_indent = 0u;
+        have_field_indent = 0;
+        cur_item = -1;
+      } else if (strcmp(key, "sources") == 0 && !parsed[0]) {
+        section = SEC_SOURCES;
+        section_indent = 0u;
+        item_indent = 0u;
+        have_field_indent = 0;
+        cur_item = -1;
       } else if (!parsed[0]) {
         section = SEC_IGNORE;
         section_indent = 0u;
@@ -517,41 +548,60 @@ int dp_entry_parse_text(const char *text, size_t len, dp_entry_meta *out) {
       continue;
     }
 
-    if (section == SEC_EXTRAS) {
+    if (section == SEC_EXTRAS || section == SEC_FACTS || section == SEC_SOURCES) {
       if (content[0] == '-' && (clen == 1u || content[1] == ' ' || content[1] == '\t')) {
-        if (extra_item_indent == 0u || ln->indent <= extra_item_indent) {
-          extra_item_indent = ln->indent;
-          have_extra_field_indent = 0;
-          if (out->extra_count < DP_ENTRY_MAX_EXTRAS) {
-            cur_extra = (int)out->extra_count++;
-            memset(&out->extras[cur_extra], 0, sizeof out->extras[cur_extra]);
+        if (item_indent == 0u || ln->indent <= item_indent) {
+          item_indent = ln->indent;
+          have_field_indent = 0;
+          if (section == SEC_EXTRAS) {
+            if (out->extra_count < DP_ENTRY_MAX_EXTRAS) {
+              cur_item = (int)out->extra_count++;
+              memset(&out->extras[cur_item], 0, sizeof out->extras[cur_item]);
+            } else cur_item = -1;
+          } else if (section == SEC_FACTS) {
+            if (out->fact_count < DP_ENTRY_MAX_FACTS) {
+              cur_item = (int)out->fact_count++;
+              memset(&out->facts[cur_item], 0, sizeof out->facts[cur_item]);
+            } else cur_item = -1;
           } else {
-            cur_extra = -1;
+            if (out->source_count < DP_ENTRY_MAX_SOURCES) {
+              cur_item = (int)out->source_count++;
+              memset(&out->sources[cur_item], 0, sizeof out->sources[cur_item]);
+            } else cur_item = -1;
           }
           const char *rest = content + 1u;
           size_t rlen = clen - 1u;
           while (rlen > 0u && (*rest == ' ' || *rest == '\t')) {
-            extra_field_indent = (size_t)(rest - ln->text) + 1u;
+            field_indent = (size_t)(rest - ln->text) + 1u;
             rest++;
             rlen--;
           }
-          have_extra_field_indent = (rlen > 0u) ? 1 : 0;
+          have_field_indent = (rlen > 0u) ? 1 : 0;
           char key[64];
           const char *val = NULL;
           size_t vlen = 0u;
-          if (cur_extra >= 0 && split_kv(rest, rlen, key, sizeof key, &val, &vlen)) {
+          if (cur_item >= 0 && split_kv(rest, rlen, key, sizeof key, &val, &vlen)) {
             char parsed[512];
             int block_mode = 0;
             parse_scalar_value(val, vlen, parsed, sizeof parsed, &block_mode);
-            if (block_mode != 0) {
-              i = collect_block_scalar(lines, nlines, i + 1u, extra_field_indent, parsed, sizeof parsed);
+            if (block_mode != 0) i = collect_block_scalar(lines, nlines, i + 1u, field_indent, parsed, sizeof parsed);
+            else i++;
+            if (section == SEC_EXTRAS) {
+              if (strcmp(key, "name") == 0) copy_str(out->extras[cur_item].name, sizeof out->extras[cur_item].name, parsed);
+              else if (strcmp(key, "text") == 0) copy_str(out->extras[cur_item].text, sizeof out->extras[cur_item].text, parsed);
+              else if (strcmp(key, "needs") == 0) copy_str(out->extras[cur_item].needs, sizeof out->extras[cur_item].needs, parsed);
+              else if (strcmp(key, "icon") == 0) copy_str(out->extras[cur_item].icon, sizeof out->extras[cur_item].icon, parsed);
+            } else if (section == SEC_FACTS) {
+              if (strcmp(key, "label") == 0) copy_str(out->facts[cur_item].label, sizeof out->facts[cur_item].label, parsed);
+              else if (strcmp(key, "value") == 0) copy_str(out->facts[cur_item].value, sizeof out->facts[cur_item].value, parsed);
+              else if (strcmp(key, "href") == 0) copy_str(out->facts[cur_item].href, sizeof out->facts[cur_item].href, parsed);
+              else if (strcmp(key, "note") == 0) copy_str(out->facts[cur_item].note, sizeof out->facts[cur_item].note, parsed);
             } else {
-              i++;
+              if (strcmp(key, "name") == 0) copy_str(out->sources[cur_item].name, sizeof out->sources[cur_item].name, parsed);
+              else if (strcmp(key, "href") == 0) copy_str(out->sources[cur_item].href, sizeof out->sources[cur_item].href, parsed);
+              else if (strcmp(key, "license") == 0) copy_str(out->sources[cur_item].license, sizeof out->sources[cur_item].license, parsed);
+              else if (strcmp(key, "use") == 0) copy_str(out->sources[cur_item].use, sizeof out->sources[cur_item].use, parsed);
             }
-            if (strcmp(key, "name") == 0) copy_str(out->extras[cur_extra].name, sizeof out->extras[cur_extra].name, parsed);
-            else if (strcmp(key, "text") == 0) copy_str(out->extras[cur_extra].text, sizeof out->extras[cur_extra].text, parsed);
-            else if (strcmp(key, "needs") == 0) copy_str(out->extras[cur_extra].needs, sizeof out->extras[cur_extra].needs, parsed);
-            else if (strcmp(key, "icon") == 0) copy_str(out->extras[cur_extra].icon, sizeof out->extras[cur_extra].icon, parsed);
             continue;
           }
         }
@@ -559,10 +609,10 @@ int dp_entry_parse_text(const char *text, size_t len, dp_entry_meta *out) {
         continue;
       }
 
-      if (cur_extra >= 0 && (!have_extra_field_indent || ln->indent == extra_field_indent)) {
-        if (!have_extra_field_indent && ln->indent > extra_item_indent) {
-          extra_field_indent = ln->indent;
-          have_extra_field_indent = 1;
+      if (cur_item >= 0 && (!have_field_indent || ln->indent == field_indent)) {
+        if (!have_field_indent && ln->indent > item_indent) {
+          field_indent = ln->indent;
+          have_field_indent = 1;
         }
         char key[64];
         const char *val = NULL;
@@ -571,15 +621,24 @@ int dp_entry_parse_text(const char *text, size_t len, dp_entry_meta *out) {
           char parsed[512];
           int block_mode = 0;
           parse_scalar_value(val, vlen, parsed, sizeof parsed, &block_mode);
-          if (block_mode != 0) {
-            i = collect_block_scalar(lines, nlines, i + 1u, ln->indent, parsed, sizeof parsed);
+          if (block_mode != 0) i = collect_block_scalar(lines, nlines, i + 1u, ln->indent, parsed, sizeof parsed);
+          else i++;
+          if (section == SEC_EXTRAS) {
+            if (strcmp(key, "name") == 0) copy_str(out->extras[cur_item].name, sizeof out->extras[cur_item].name, parsed);
+            else if (strcmp(key, "text") == 0) copy_str(out->extras[cur_item].text, sizeof out->extras[cur_item].text, parsed);
+            else if (strcmp(key, "needs") == 0) copy_str(out->extras[cur_item].needs, sizeof out->extras[cur_item].needs, parsed);
+            else if (strcmp(key, "icon") == 0) copy_str(out->extras[cur_item].icon, sizeof out->extras[cur_item].icon, parsed);
+          } else if (section == SEC_FACTS) {
+            if (strcmp(key, "label") == 0) copy_str(out->facts[cur_item].label, sizeof out->facts[cur_item].label, parsed);
+            else if (strcmp(key, "value") == 0) copy_str(out->facts[cur_item].value, sizeof out->facts[cur_item].value, parsed);
+            else if (strcmp(key, "href") == 0) copy_str(out->facts[cur_item].href, sizeof out->facts[cur_item].href, parsed);
+            else if (strcmp(key, "note") == 0) copy_str(out->facts[cur_item].note, sizeof out->facts[cur_item].note, parsed);
           } else {
-            i++;
+            if (strcmp(key, "name") == 0) copy_str(out->sources[cur_item].name, sizeof out->sources[cur_item].name, parsed);
+            else if (strcmp(key, "href") == 0) copy_str(out->sources[cur_item].href, sizeof out->sources[cur_item].href, parsed);
+            else if (strcmp(key, "license") == 0) copy_str(out->sources[cur_item].license, sizeof out->sources[cur_item].license, parsed);
+            else if (strcmp(key, "use") == 0) copy_str(out->sources[cur_item].use, sizeof out->sources[cur_item].use, parsed);
           }
-          if (strcmp(key, "name") == 0) copy_str(out->extras[cur_extra].name, sizeof out->extras[cur_extra].name, parsed);
-          else if (strcmp(key, "text") == 0) copy_str(out->extras[cur_extra].text, sizeof out->extras[cur_extra].text, parsed);
-          else if (strcmp(key, "needs") == 0) copy_str(out->extras[cur_extra].needs, sizeof out->extras[cur_extra].needs, parsed);
-          else if (strcmp(key, "icon") == 0) copy_str(out->extras[cur_extra].icon, sizeof out->extras[cur_extra].icon, parsed);
           continue;
         }
       }
@@ -873,27 +932,362 @@ static int proof_ported(proof_functions *fns, const char *port_map_path, size_t 
   return total > 0.0 ? (int)(ported / total * 10000.0 + 0.5) : 0;
 }
 
-/* Gameplay proven as progress.json has it where the tools see the original's instructions run: the lower of its code
- * played and its content read, or -1 where it is measured by parts, which this does not read. */
-static double proof_gameplay(const char *progress_path) {
-  size_t len = 0u;
-  char *text = proof_file(progress_path, &len);
-  if (!text) return -1.0;
-  const char *end = text + len;
-  double played = pj_number(pj_member(pj_member(text, end, "played"), end, "percent"), end, -1.0);
-  double content = pj_number(pj_member(pj_member(text, end, "content"), end, "percent"), end, -1.0);
-  free(text);
-  if (played < 0.0) return -1.0;
-  return (content >= 0.0 && content < played) ? content : played;
-}
-
 static int proof_path(char *out, const char *game_dir, const char *file) {
   return snprintf(out, DP_CATALOG_PATH_MAX, "%s/%s", game_dir, file) < (int)DP_CATALOG_PATH_MAX;
+}
+
+typedef struct raw_part_spec {
+  char name[128];
+  char recording[96];
+  char reaches[64];
+  int has_frames;
+  int from_frame;
+  int to_frame;
+} raw_part_spec;
+
+static raw_part_spec *proof_parse_parts(const char *parts_path, uint32_t *out_count) {
+  *out_count = 0u;
+  size_t len = 0u;
+  char *text = proof_file(parts_path, &len);
+  if (!text) return NULL;
+  const char *end = text + len;
+  const char *p = pj_member(text, end, "parts");
+  if (!p) { free(text); return NULL; }
+  p = pj_ws(p, end);
+  if (p >= end || *p != '[') { free(text); return NULL; }
+  p++;
+
+  raw_part_spec *list = NULL;
+  uint32_t count = 0u, cap = 0u;
+  for (;;) {
+    p = pj_ws(p, end);
+    if (p >= end || *p == ']') break;
+    if (*p == ',') { p++; continue; }
+    if (*p != '{') { if (!pj_skip(&p, end)) break; continue; }
+    const char *obj = p;
+    if (!pj_skip(&p, end)) break;
+    const char *oend = p;
+
+    if (count == cap) {
+      uint32_t ncap = cap ? cap * 2u : 32u;
+      raw_part_spec *grown = (raw_part_spec *)realloc(list, (size_t)ncap * sizeof *grown);
+      if (!grown) break;
+      list = grown;
+      cap = ncap;
+    }
+    raw_part_spec *sp = &list[count];
+    memset(sp, 0, sizeof *sp);
+    const char *v = pj_member(obj, oend, "name");
+    if (v && *v == '"') (void)pj_string(&v, oend, sp->name, sizeof sp->name);
+    v = pj_member(obj, oend, "recording");
+    if (v && *v == '"') (void)pj_string(&v, oend, sp->recording, sizeof sp->recording);
+    v = pj_member(obj, oend, "reaches");
+    if (v && *v == '"') (void)pj_string(&v, oend, sp->reaches, sizeof sp->reaches);
+    v = pj_member(obj, oend, "frames");
+    if (v) {
+      v = pj_ws(v, oend);
+      if (v < oend && *v == '[') {
+        v = pj_ws(v + 1, oend);
+        double a = pj_number(v, oend, -1.0);
+        if (pj_skip(&v, oend)) {
+          v = pj_ws(v, oend);
+          if (v < oend && *v == ',') {
+            v = pj_ws(v + 1, oend);
+            double b = pj_number(v, oend, -1.0);
+            if (a >= 0.0 && b >= a) {
+              sp->has_frames = 1;
+              sp->from_frame = (int)(a + 0.5);
+              sp->to_frame = (int)(b + 0.5);
+            }
+          }
+        }
+      }
+    }
+    if (sp->name[0]) count++;
+  }
+  free(text);
+  *out_count = count;
+  return list;
+}
+
+/* Finds the first [a, b] pair in a "differs" array overlapping [from, to], returning max(a, from) or -1. */
+static int proof_find_diff(const char *differs_val, const char *end, int from, int to) {
+  if (!differs_val) return -1;
+  const char *p = pj_ws(differs_val, end);
+  if (p >= end || *p != '[') return -1;
+  p++;
+  for (;;) {
+    p = pj_ws(p, end);
+    if (p >= end || *p == ']') return -1;
+    if (*p == ',') { p++; continue; }
+    if (*p != '[') { if (!pj_skip(&p, end)) return -1; continue; }
+    p = pj_ws(p + 1, end);
+    double a = pj_number(p, end, -1.0);
+    if (!pj_skip(&p, end)) return -1;
+    p = pj_ws(p, end);
+    double b = -1.0;
+    if (p < end && *p == ',') {
+      p = pj_ws(p + 1, end);
+      b = pj_number(p, end, -1.0);
+      if (!pj_skip(&p, end)) return -1;
+    }
+    p = pj_ws(p, end);
+    if (p < end && *p == ']') p++;
+    int ai = (int)(a + 0.5), bi = (int)(b + 0.5);
+    if (a >= 0.0 && b >= 0.0 && bi >= from && ai <= to) return ai > from ? ai : from;
+  }
+}
+
+/* Checks whether `reached[target]` has a frame within [from, to]. */
+static int proof_is_reached(const char *rec_obj, const char *rec_end, const char *target, int from, int to) {
+  if (!target || !target[0]) return 1;
+  const char *reached = pj_member(rec_obj, rec_end, "reached");
+  if (!reached) return 0;
+  const char *v = pj_member(reached, rec_end, target);
+  if (!v) return 0;
+  v = pj_ws(v, rec_end);
+  if (v < rec_end && (*v == '-' || (*v >= '0' && *v <= '9'))) {
+    int f = (int)(pj_number(v, rec_end, -1.0) + 0.5);
+    return f >= from && f <= to;
+  }
+  if (v < rec_end && *v == '[') {
+    v++;
+    for (;;) {
+      v = pj_ws(v, rec_end);
+      if (v >= rec_end || *v == ']') break;
+      if (*v == ',') { v++; continue; }
+      int f = (int)(pj_number(v, rec_end, -1.0) + 0.5);
+      if (f >= from && f <= to) return 1;
+      if (!pj_skip(&v, rec_end)) break;
+    }
+  }
+  return 0;
+}
+
+/* Checks recording JSON for `onlyInOriginal` gaps in (from, to] and `fromStartPoint` markers <= from. */
+static void proof_check_recording_file(
+  const char *game_dir,
+  const char *rec_name,
+  int from,
+  int to,
+  int *out_gap,
+  int *out_from_start
+) {
+  *out_gap = -1;
+  *out_from_start = 0;
+  if (!rec_name || !rec_name[0]) return;
+  char *rpath = (char *)malloc(DP_CATALOG_PATH_MAX);
+  if (!rpath) return;
+  if (snprintf(rpath, DP_CATALOG_PATH_MAX, "%s/proof/recordings/%s.json", game_dir, rec_name) >= (int)DP_CATALOG_PATH_MAX) {
+    free(rpath);
+    return;
+  }
+  size_t len = 0u;
+  char *text = proof_file(rpath, &len);
+  free(rpath);
+  if (!text) return;
+  const char *end = text + len;
+
+  const char *st = pj_member(text, end, "start");
+  if (st && *st == '"') {
+    char sbuf[16];
+    if (pj_string(&st, end, sbuf, sizeof sbuf) && sbuf[0]) *out_from_start = 1;
+  }
+  if (!*out_from_start) {
+    const char *sets = pj_member(text, end, "sets");
+    if (sets) {
+      const char *p = pj_ws(sets, end);
+      if (p < end && *p == '[') {
+        p++;
+        for (;;) {
+          p = pj_ws(p, end);
+          if (p >= end || *p == ']') break;
+          if (*p == ',') { p++; continue; }
+          const char *obj = p;
+          if (!pj_skip(&p, end)) break;
+          double fr = pj_number(pj_member(obj, p, "frame"), p, 1e18);
+          if (fr <= (double)from) { *out_from_start = 1; break; }
+        }
+      }
+    }
+  }
+  const char *oio = pj_member(text, end, "onlyInOriginal");
+  if (oio) {
+    const char *p = pj_ws(oio, end);
+    if (p < end && *p == '[') {
+      p++;
+      for (;;) {
+        p = pj_ws(p, end);
+        if (p >= end || *p == ']') break;
+        if (*p == ',') { p++; continue; }
+        const char *obj = p;
+        if (!pj_skip(&p, end)) break;
+        double at = pj_number(pj_member(obj, p, "at"), p, -1.0);
+        int ati = (int)(at + 0.5);
+        if (at >= 0.0 && ati > from && ati <= to && *out_gap < 0) *out_gap = ati;
+        if (!*out_from_start && at >= 0.0 && ati <= from) {
+          const char *gs = pj_member(obj, p, "sets");
+          if (gs) {
+            gs = pj_ws(gs, p);
+            if (gs + 1 < p && *gs == '[' && *pj_ws(gs + 1, p) != ']') *out_from_start = 1;
+          }
+        }
+      }
+    }
+  }
+  free(text);
+}
+
+static void proof_eval_version(
+  const char *game_dir,
+  const char *lang_id,
+  const char *lang_label,
+  const char *ver_prefix,
+  int is_other_lang,
+  proof_functions *fns,
+  int has_code_map,
+  const raw_part_spec *specs,
+  uint32_t spec_count,
+  dp_proof_version *out_v,
+  size_t *out_stops,
+  size_t *out_unnamed,
+  double *out_raw_gameplay
+) {
+  memset(out_v, 0, sizeof *out_v);
+  copy_str(out_v->language, sizeof out_v->language, lang_id);
+  copy_str(out_v->label, sizeof out_v->label, lang_label);
+  out_v->ported = -1;
+  out_v->gameplay = -1;
+
+  char *path = (char *)malloc(DP_CATALOG_PATH_MAX);
+  if (!path) return;
+  char file[48];
+  snprintf(file, sizeof file, "%sport-map.json", ver_prefix);
+  if (proof_path(path, game_dir, file)) {
+    out_v->has_port_map = is_regular_file(path);
+    if (has_code_map) out_v->ported = proof_ported(fns, path, out_stops, out_unnamed);
+  }
+
+  snprintf(file, sizeof file, "%sprogress.json", ver_prefix);
+  size_t plen = 0u;
+  char *ptext = proof_path(path, game_dir, file) ? proof_file(path, &plen) : NULL;
+  free(path);
+
+  double gp_raw = -1.0;
+  const char *recs_obj = NULL;
+  const char *pend = ptext ? (ptext + plen) : NULL;
+  if (ptext) {
+    double played = pj_number(pj_member(pj_member(ptext, pend, "played"), pend, "percent"), pend, -1.0);
+    double content = pj_number(pj_member(pj_member(ptext, pend, "content"), pend, "percent"), pend, -1.0);
+    if (played >= 0.0) gp_raw = (content >= 0.0 && content < played) ? content : played;
+    recs_obj = pj_member(ptext, pend, "recordings");
+  }
+  if (out_raw_gameplay) *out_raw_gameplay = gp_raw;
+
+  if (specs && spec_count > 0u) {
+    out_v->has_recordings = 1;
+    out_v->total_parts = spec_count;
+    dp_proof_part *parts = (dp_proof_part *)calloc(spec_count, sizeof *parts);
+    if (parts) {
+      uint32_t proven_n = 0u;
+      for (uint32_t i = 0u; i < spec_count; i++) {
+        const raw_part_spec *sp = &specs[i];
+        dp_proof_part *dp = &parts[i];
+        copy_str(dp->name, sizeof dp->name, sp->name);
+        if (!sp->recording[0] || !sp->has_frames) continue;
+        const char *robj = recs_obj ? pj_member(recs_obj, pend, sp->recording) : NULL;
+        if (!robj) {
+          (void)is_other_lang;
+          continue;
+        }
+        const char *rend = robj;
+        if (!pj_skip(&rend, pend)) continue;
+        copy_str(dp->recording, sizeof dp->recording, sp->recording);
+        dp->from_frame = sp->from_frame;
+        dp->to_frame = sp->to_frame;
+
+        int diff = proof_find_diff(pj_member(robj, rend, "differs"), rend, sp->from_frame, sp->to_frame);
+        int gap = -1, from_start = 0;
+        proof_check_recording_file(game_dir, sp->recording, sp->from_frame, sp->to_frame, &gap, &from_start);
+        int unreached = (sp->reaches[0] && !proof_is_reached(robj, rend, sp->reaches, sp->from_frame, sp->to_frame)) ? 1 : 0;
+
+        if (diff < 0 && gap < 0 && !unreached) {
+          dp->proven = 1;
+          proven_n++;
+          if (from_start) {
+            copy_str(dp->note, sizeof dp->note, "Proven from a start point, not yet from power-on");
+          }
+        } else {
+          dp->proven = 0;
+          if (diff >= 0) {
+            snprintf(dp->note, sizeof dp->note, "Frames %d to %d of %s, frame %d differs",
+                     sp->from_frame, sp->to_frame, sp->recording, diff);
+          } else if (gap >= 0) {
+            snprintf(dp->note, sizeof dp->note, "Frames %d to %d of %s, the Dreamport lacks frames before %d",
+                     sp->from_frame, sp->to_frame, sp->recording, gap);
+          } else {
+            snprintf(dp->note, sizeof dp->note, "Frames %d to %d of %s, where the original doesn't get to %s",
+                     sp->from_frame, sp->to_frame, sp->recording, sp->reaches);
+          }
+        }
+      }
+      out_v->parts = parts;
+      out_v->part_count = spec_count;
+      out_v->proven_parts = proven_n;
+    }
+    if (gp_raw >= 0.0) {
+      out_v->gameplay = (int)(gp_raw * 100.0 + 0.5);
+    } else if (out_v->total_parts > 0u) {
+      out_v->gameplay = (int)((double)out_v->proven_parts / (double)out_v->total_parts * 10000.0 + 0.5);
+    }
+  } else if (gp_raw >= 0.0) {
+    out_v->gameplay = (int)(gp_raw * 100.0 + 0.5);
+  }
+  free(ptext);
+}
+
+void dp_proof_free(dp_proof *out) {
+  if (!out) return;
+  for (uint32_t i = 0u; i < out->version_count && i < DP_PROOF_MAX_VERSIONS; i++) {
+    free(out->versions[i].parts);
+    out->versions[i].parts = NULL;
+    out->versions[i].part_count = 0u;
+  }
+  out->version_count = 0u;
+}
+
+void dp_proof_format_percent(int hundredths, int lowercase_unmeasured, char *out, size_t out_size) {
+  if (!out || out_size == 0u) return;
+  if (hundredths < 0) {
+    snprintf(out, out_size, "%s", lowercase_unmeasured ? "not measured yet" : "Not measured yet");
+  } else if (hundredths > 0 && hundredths < 100) {
+    snprintf(out, out_size, "<1%%");
+  } else if (hundredths > 9900 && hundredths < 10000) {
+    snprintf(out, out_size, "99%%");
+  } else {
+    snprintf(out, out_size, "%d%%", (hundredths + 50) / 100);
+  }
+}
+
+const char *dp_kit_display_name(const char *kit_id) {
+  if (!kit_id || !kit_id[0]) return "";
+  if (ci_eq(kit_id, "gba")) return "Game Boy Advance kit";
+  if (ci_eq(kit_id, "nes")) return "NES kit";
+  if (ci_eq(kit_id, "snes")) return "Super Nintendo kit";
+  if (ci_eq(kit_id, "gb")) return "Game Boy kit";
+  if (ci_eq(kit_id, "gbc")) return "Game Boy Color kit";
+  if (ci_eq(kit_id, "n64")) return "Nintendo 64 kit";
+  if (ci_eq(kit_id, "ps1")) return "PlayStation kit";
+  if (ci_eq(kit_id, "ps2")) return "PlayStation 2 kit";
+  if (ci_eq(kit_id, "nds")) return "Nintendo DS kit";
+  if (ci_eq(kit_id, "genesis")) return "Sega Genesis kit";
+  return kit_id;
 }
 
 int dp_proof_read(const char *game_dir, dp_proof *out) {
   if (!out) return 0;
   memset(out, 0, sizeof *out);
+  out->gameplay = -1;
   if (!game_dir || !game_dir[0]) return 0;
 
   char *path = (char *)malloc(DP_CATALOG_PATH_MAX);
@@ -905,36 +1299,66 @@ int dp_proof_read(const char *game_dir, dp_proof *out) {
   }
   out->found = 1;
 
-  /* the versions with numbers of their own: the game's, in JavaScript, and its C one (languagesOf) */
+  /* the versions with numbers of their own: C first (playOrder), then JavaScript */
   int js = (proof_path(path, game_dir, "proof/progress.json") && is_regular_file(path)) ||
            (proof_path(path, game_dir, "proof/port-map.json") && is_regular_file(path));
   int c = (proof_path(path, game_dir, "c/proof/progress.json") && is_regular_file(path)) ||
           (proof_path(path, game_dir, "c/proof/port-map.json") && is_regular_file(path));
-  /* a player plays C first, and a game's main version is its JavaScript one when it has one */
-  const char *played = (c || !js) ? "c/proof/" : "proof/";
-  const char *main_version = js ? "proof/" : "c/proof/";
 
   proof_functions fns;
   memset(&fns, 0, sizeof fns);
   size_t len = 0u;
   char *map = proof_path(path, game_dir, "proof/code-map.json") ? proof_file(path, &len) : NULL;
+  int has_map = map ? 1 : 0;
   if (map) {
     (void)pj_rows(pj_member(map, map + len, "functions"), map + len, proof_add_function, &fns);
     free(map);
     if (fns.count > 1u) qsort(fns.list, fns.count, sizeof *fns.list, proof_by_address);
   }
 
-  char file[32];
-  size_t stops = 0u, unnamed = 0u;
-  snprintf(file, sizeof file, "%sport-map.json", played);
-  if (proof_path(path, game_dir, file)) out->ported = proof_ported(&fns, path, NULL, NULL);
-  snprintf(file, sizeof file, "%sport-map.json", main_version);
-  int main_ported = proof_path(path, game_dir, file) ? proof_ported(&fns, path, &stops, &unnamed) : 0;
-  snprintf(file, sizeof file, "%sprogress.json", main_version);
-  double gameplay = proof_path(path, game_dir, file) ? proof_gameplay(path) : -1.0;
-  /* A proof this cannot read all of, such as one measured by parts, or with saves that differ, is never taken as done. */
-  out->done = map && main_ported == 10000 && stops == 0u && unnamed == 0u && gameplay == 100.0;
+  uint32_t spec_count = 0u;
+  raw_part_spec *specs = proof_path(path, game_dir, "proof/parts.json")
+    ? proof_parse_parts(path, &spec_count)
+    : NULL;
 
+  size_t main_stops = 0u, main_unnamed = 0u;
+  int main_ported = 0;
+  double main_gp = -1.0;
+
+  /* Build versions in playOrder: C first when present, then JavaScript */
+  if (c || !js) {
+    size_t st = 0u, un = 0u;
+    double gp = -1.0;
+    dp_proof_version *v = &out->versions[out->version_count++];
+    proof_eval_version(game_dir, "c", "C", "c/proof/", js ? 1 : 0, &fns, has_map, specs, spec_count, v, &st, &un, &gp);
+    if (!js) {
+      main_ported = v->ported > 0 ? v->ported : 0;
+      main_stops = st;
+      main_unnamed = un;
+      main_gp = gp;
+    }
+  }
+  if (js) {
+    size_t st = 0u, un = 0u;
+    double gp = -1.0;
+    dp_proof_version *v = &out->versions[out->version_count++];
+    proof_eval_version(game_dir, "js", "JavaScript", "proof/", 0, &fns, has_map, specs, spec_count, v, &st, &un, &gp);
+    main_ported = v->ported > 0 ? v->ported : 0;
+    main_stops = st;
+    main_unnamed = un;
+    main_gp = gp;
+  }
+
+  if (out->version_count > 0u) {
+    out->ported = out->versions[0].ported >= 0 ? out->versions[0].ported : 0;
+    out->gameplay = out->versions[0].gameplay;
+    out->proven_parts = out->versions[0].proven_parts;
+    out->total_parts = out->versions[0].total_parts;
+  }
+  /* A proof this cannot read all of, such as one measured by parts, or with saves that differ, is never taken as done. */
+  out->done = has_map && main_ported == 10000 && main_stops == 0u && main_unnamed == 0u && main_gp == 100.0;
+
+  free(specs);
   free(fns.list);
   free(path);
   return 1;
@@ -1011,6 +1435,10 @@ void dp_catalog_free(dp_catalog *cat) {
       dp_media_clip_free(&cat->games[i].preview);
       free(cat->games[i].achievements);
       free(cat->games[i].module_achievements);
+      free(cat->games[i].body);
+      for (uint32_t v = 0u; v < cat->games[i].version_count && v < DP_PROOF_MAX_VERSIONS; v++) {
+        free(cat->games[i].versions[v].parts);
+      }
     }
     free(cat->games);
   }
@@ -1161,6 +1589,7 @@ int dp_catalog_toggle_extra(
  * file, is early only if its entry says so, and is not in Make. */
 static void apply_proof(dp_catalog_game *g, const dp_entry_meta *entry, const char *entry_path) {
   g->ported = -1;
+  g->gameplay = -1;
   if (!entry_path) return;
   size_t len = strlen(entry_path);
   if (len < 9u || (strcmp(entry_path + len - 9u, "/entry.md") != 0 && strcmp(entry_path + len - 9u, "\\entry.md") != 0)) return;
@@ -1170,9 +1599,19 @@ static void apply_proof(dp_catalog_game *g, const dp_entry_meta *entry, const ch
   dir[len - 9u] = '\0';
   dp_proof proof;
   if (dp_proof_read(dir, &proof)) {
+    g->has_proof = 1;
     g->ported = proof.ported;
+    g->gameplay = proof.gameplay;
+    g->proven_parts = proof.proven_parts;
+    g->total_parts = proof.total_parts;
     g->is_early = proof.ported < DP_PORTED_ENOUGH;
     g->is_making = entry->has_screen && !proof.done;
+    g->version_count = proof.version_count;
+    for (uint32_t i = 0u; i < proof.version_count && i < DP_PROOF_MAX_VERSIONS; i++) {
+      g->versions[i] = proof.versions[i];
+      proof.versions[i].parts = NULL; /* ownership transferred to g->versions[i] */
+    }
+    dp_proof_free(&proof);
   }
   free(dir);
 }
@@ -1260,6 +1699,20 @@ static void inspect_module_file(
   copy_str(g->developer, sizeof g->developer, entry->developer);
   copy_str(g->publisher, sizeof g->publisher, entry->publisher);
   copy_str(g->summary, sizeof g->summary, entry->summary);
+  copy_str(g->lead, sizeof g->lead, entry->lead);
+  copy_str(g->kit, sizeof g->kit, entry->kit);
+  copy_str(g->kit_name, sizeof g->kit_name, dp_kit_display_name(entry->kit));
+  copy_str(g->preview_url, sizeof g->preview_url, entry->preview);
+  g->issue = entry->issue;
+  g->fact_count = entry->fact_count > DP_ENTRY_MAX_FACTS ? DP_ENTRY_MAX_FACTS : entry->fact_count;
+  for (uint32_t i = 0u; i < g->fact_count; i++) g->facts[i] = entry->facts[i];
+  g->source_count = entry->source_count > DP_ENTRY_MAX_SOURCES ? DP_ENTRY_MAX_SOURCES : entry->source_count;
+  for (uint32_t i = 0u; i < g->source_count; i++) g->sources[i] = entry->sources[i];
+  if (entry->body[0]) {
+    size_t blen = strlen(entry->body);
+    g->body = (char *)malloc(blen + 1u);
+    if (g->body) memcpy(g->body, entry->body, blen + 1u);
+  }
   if (entry->needs[0]) {
     copy_str(g->needs, sizeof g->needs, entry->needs);
   } else if (info->copy_count > 0u && info->copies && info->copies[0].label) {
