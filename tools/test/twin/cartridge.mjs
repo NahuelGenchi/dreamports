@@ -93,6 +93,9 @@ export const MULTIPLIED = { Slope: 0x08001580 };
 // a function that tests whether a little added to a total passes a step, by two divisions through the BIOS, in a file
 // of its own (stepped.c)
 export const STEPPED = { Step: 0x08001600 };
+// a function that catches a character within a hook's reach while the hook is on the screen, in a file of its own
+// (caught.c)
+export const CAUGHT = { Catch: 0x08001680 };
 
 // The made-up cartridge, from the assembly the compiler wrote: a header and a loop that does nothing, each function's
 // bytes where FUNCTIONS says, with each place the assembler left filled in, and the few bytes the program doesn't define.
@@ -228,6 +231,13 @@ export function withStepped(rom, assembly) {
   const stepped = Buffer.from(rom);
   place(stepped, assembly, STEPPED);
   return stepped;
+}
+
+// The same cartridge with the function of twin/caught.c, which tests a character's place against a hook's on the screen.
+export function withCaught(rom, assembly) {
+  const caught = Buffer.from(rom);
+  place(caught, assembly, CAUGHT);
+  return caught;
 }
 
 // The same cartridge with the function of twin/shown.c, which reads a register through a pointer.

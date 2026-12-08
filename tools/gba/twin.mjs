@@ -1346,7 +1346,11 @@ function aimed(f, choose, seenAt = () => [], bytesOf = null) {
   if (!open.length) return null;
   const branch = choose.from(open), witness = choose.from(witnessesOf(branch)), { compare } = witness;
   f.aim.tries.set(branch.where, (f.aim.tries.get(branch.where) ?? 0) + 1);
-  for (const side of [0, 1]) {
+  // a witness whose call, aimed at the branch by a change to the first value it compared, was gone before the comparison:
+  // every other time, the second value changed first, where it came from somewhere, as a hook's place that passes its
+  // test of a character's is off the screen, where the hook is gone before the test, and only the character's does (#2394)
+  const short = witness.short?.has(branch.where) && compare.from[1].kind && witness.aimed.get(branch.where) % 2 === 1;
+  for (const side of short ? [1, 0] : [0, 1]) {
     const origin = compare.from[side];
     if (!origin.kind) continue;
     const now = side ? compare.b : compare.a;
@@ -1372,7 +1376,7 @@ function aimed(f, choose, seenAt = () => [], bytesOf = null) {
     if (call) {
       witness.aimed ??= new Map();
       witness.aimed.set(branch.where, (witness.aimed.get(branch.where) ?? 0) + 1);
-      return { ...call, witness, onto: onto !== null, back: end !== null, branch, compare, madeAt: witness.madeAt, depth: 0 };
+      return { ...call, witness, onto: onto !== null, back: end !== null, branch, compare, madeAt: witness.madeAt, depth: 0, side };
     }
   }
   // a value from nowhere the check can change, as what a called function gave back, at this comparison or at an earlier
@@ -1609,6 +1613,9 @@ export async function compareCalls({ original, twins, start, functions, options,
     // Once those are kept, a call that made one before a branch way no call took takes a witness's place as often as
     // keeps each of them a fair sample of all such calls, by a chooser of its own, so the calls made are the same
     if (theirs.ended === 0 && options.aim !== false) noteAlongside(f.aim.alongside, theirs);
+    // a call aimed by a change to the first value a comparison compared, gone before it: its witness changes the second
+    // first every other time it's aimed at again (aimed)
+    if (aim?.side === 0 && (theirs.ended === 0 || theirs.ended === 2) && !theirs.compares.some(made => made.pc === aim.compare.pc)) (aim.witness.short ??= new Set()).add(aim.branch.where);
     if (aim?.branch && !aim.beneath && (theirs.ended === 0 || theirs.ended === 2) && bytesOf && f.span) detoursOf(f, aim, theirs, { start: Buffer.from(startedFrom), changed: changed.map(change => [...change]), args: [...args], top, spare, based }, bytesOf);
     if (aim?.forAim && !aim.branch && theirs.ended === 0 && bytesOf && f.span) {
       const ways = new Map(theirs.ran), { target, targetCompare, onto, root } = aim.forAim;
