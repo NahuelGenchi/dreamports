@@ -37,6 +37,7 @@
 #include "bouncers.h"
 #include "bosses.h"
 #include "secret_base.h"
+#include "secret_base_act_2.h"
 // the shared sound engine the game takes from the kit (kit/gba/c/lib/m4a/, proof/libraries.json)
 #include "m4a_internal.h"
 
