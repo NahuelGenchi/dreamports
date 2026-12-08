@@ -1,7 +1,7 @@
 /*
  * Interactive pixel-font Trophies / Achievements screen and toast banner renderer
- * for the Dreamports native launcher. Renders at native window resolution
- * (defaulting to 640x400) with zero SDL3.
+ * for the Dreamports native launcher, matching src/components/AchievementsCard.astro
+ * and src/styles/global.css. Renders at native window resolution with zero SDL3.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -11,6 +11,7 @@
 
 #include "achievements.h"
 #include "catalog.h"
+#include "mark.h"
 #include "setup_ui.h"
 #include "theme.h"
 #include "ui_draw.h"
@@ -27,7 +28,8 @@ extern "C" {
 typedef enum dp_achievements_action {
   DP_ACHIEVEMENTS_ACT_NONE = 0,
   DP_ACHIEVEMENTS_ACT_BACK = 1,
-  DP_ACHIEVEMENTS_ACT_THEME = 2
+  DP_ACHIEVEMENTS_ACT_THEME = 2,
+  DP_ACHIEVEMENTS_ACT_SOUND = 3
 } dp_achievements_action;
 
 typedef struct dp_achievements_ui {
@@ -39,8 +41,9 @@ typedef struct dp_achievements_ui {
   dp_ui_bg_cache bg_cache;
   int selected;
   int scroll;
+  int max_scroll;
   int focus_back;
-  int focus_theme;
+  int keyed;
   int prev_mouse_x;
   int prev_mouse_y;
   int hover_x;
@@ -48,6 +51,10 @@ typedef struct dp_achievements_ui {
   dp_theme_pref theme_pref;
   dp_theme_mode theme_mode;
   dp_ui_input_mode input_mode;
+  dp_logo_pose logo_pose;
+  dp_logo_colour logo_colour;
+  int menu_sounds;
+  int pad_connected;
 } dp_achievements_ui;
 
 /** Initializes selection and scroll state for the Achievements screen. */
@@ -68,9 +75,18 @@ void dp_achievements_ui_set_theme(dp_achievements_ui *ui, dp_theme_pref pref, dp
 /** Updates the active input hint mode (keys, controller, or touch). */
 void dp_achievements_ui_set_input_mode(dp_achievements_ui *ui, dp_ui_input_mode mode);
 
+/** Updates the shared top bar state (dolphin logo pose/colour, menu sounds, and controller indicator). */
+void dp_achievements_ui_set_bar(
+  dp_achievements_ui *ui,
+  dp_logo_pose pose,
+  dp_logo_colour colour,
+  int menu_sounds,
+  int pad_connected
+);
+
 /**
- * Renders the 640x400 Achievements screen for `game` (using `game->achievements`
- * sorted/synced with `store` if `game` has any, or showing an empty state).
+ * Renders the Achievements screen for `game` (using `game->achievements`
+ * grouped into Earned newest-first and Locked, or an empty state).
  */
 void dp_achievements_ui_render(
   dp_achievements_ui *ui,
