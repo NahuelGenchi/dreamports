@@ -170,7 +170,16 @@ static dp_logo_colour s_logo_colour = DP_LOGO_COLOUR_DEEP;
 static dp_profile *s_ui_profile;
 static int s_ui_use_profile;
 static const launcher_opts *s_ui_opts;
+static const dp_frame *s_next_underlay;
+static dp_catalog_ui *s_next_labels_ui;
 static void play_ui_sound(dp_host *host, int menu_sounds, const launcher_opts *opts, int kind);
+
+static dp_motion_pref current_ui_motion(void) {
+  if (s_ui_use_profile && s_ui_profile) {
+    return dp_motion_parse(s_ui_profile->settings.motion, NULL);
+  }
+  return DP_MOTION_FULL;
+}
 
 static void toggle_ui_menu_sounds(dp_host *host, const launcher_opts *opts) {
   if (s_menu_sounds) {
@@ -392,11 +401,18 @@ static int run_setup_screen(
   int *out_window_closed
 ) {
   if (out_window_closed) *out_window_closed = 0;
+  const dp_frame *underlay = s_next_underlay;
+  s_next_underlay = NULL;
   dp_setup_ui *ui = (dp_setup_ui *)malloc(sizeof *ui);
   if (!ui) return -1;
   dp_setup_ui_init(ui, copies);
   theme_state_sync_from_host(theme, host, NULL);
   if (theme) dp_setup_ui_set_theme(ui, theme->pref, theme->mode);
+
+  int animate_view = (underlay && underlay->pixels && !ui_keys_script && (!s_ui_opts || !s_ui_opts->headless)) ? 1 : 0;
+  if (animate_view) {
+    dp_setup_ui_begin_open(ui, underlay->pixels, underlay->width, underlay->height, current_ui_motion());
+  }
 
   char missing_note[256];
   dp_copies_disabled_extras_summary(copies, NULL, missing_note, sizeof missing_note);
@@ -415,6 +431,7 @@ static int run_setup_screen(
 
   size_t script_len = ui_keys_script ? strlen(ui_keys_script) : 0u;
   uint64_t last_frame_ns = 0ULL;
+  uint32_t dt_ms = 16u;
   int result = 0;
 
   for (;;) {
@@ -423,6 +440,7 @@ static int run_setup_screen(
     theme_state_sync_from_host(theme, host, &ev);
     if (theme) dp_setup_ui_set_theme(ui, theme->pref, theme->mode);
     dp_setup_ui_set_input_mode(ui, dp_host_input_mode(host));
+    dp_setup_ui_set_mouse_down(ui, ev.mouse_down);
     if (ev.quit) {
       if (out_window_closed) *out_window_closed = 1;
       result = 0;
@@ -499,10 +517,12 @@ static int run_setup_screen(
       play_ui_sound(host, s_menu_sounds, s_ui_opts, DP_UI_SND_OPEN);
     } else if (act == DP_SETUP_ACT_QUIT) {
       play_ui_sound(host, s_menu_sounds, s_ui_opts, DP_UI_SND_CLOSE);
+      if (animate_view) dp_setup_ui_begin_close(ui, current_ui_motion());
     } else if (ui->focus != prev_focus && keys != 0u) {
       play_ui_sound(host, s_menu_sounds, s_ui_opts, DP_UI_SND_MOVE);
     }
 
+    dp_setup_ui_tick(ui, ui_keys_script ? 16u : dt_ms);
     dp_setup_ui_set_bar(ui, s_logo_pose, s_logo_colour, s_menu_sounds, dp_host_gamepad_connected(host));
     dp_frame frame;
     dp_setup_ui_render(ui, copies, ev.drag_hover, &frame);
@@ -524,7 +544,7 @@ static int run_setup_screen(
       result = 3;
       break;
     }
-    if (act == DP_SETUP_ACT_QUIT) {
+    if ((!animate_view && act == DP_SETUP_ACT_QUIT) || dp_setup_ui_close_done(ui)) {
       result = 0;
       break;
     }
@@ -534,7 +554,7 @@ static int run_setup_screen(
       dp_host_open_file_dialog(host, copies->slots[pick_slot].label, ext, allow_many, pick_slot);
     }
 
-    if (!ui_keys_script) dp_host_pace_ui_frame(host, &last_frame_ns, NULL);
+    if (!ui_keys_script) dp_host_pace_ui_frame(host, &last_frame_ns, &dt_ms);
   }
 
   if (out_extras_dirty) *out_extras_dirty = ui->extras_dirty;
@@ -631,6 +651,8 @@ static int run_controls_screen(
   int *out_window_closed
 ) {
   if (out_window_closed) *out_window_closed = 0;
+  const dp_frame *underlay = s_next_underlay;
+  s_next_underlay = NULL;
 
   dp_host_config mcfg;
   char title[160];
@@ -652,8 +674,14 @@ static int run_controls_screen(
   theme_state_sync_from_host(theme, host, NULL);
   if (theme) dp_controls_ui_set_theme(ui, theme->pref, theme->mode);
 
+  int animate_view = (underlay && underlay->pixels && !opts->ui_keys_script && !opts->headless) ? 1 : 0;
+  if (animate_view) {
+    dp_controls_ui_begin_open(ui, underlay->pixels, underlay->width, underlay->height, current_ui_motion());
+  }
+
   size_t script_len = opts->ui_keys_script ? strlen(opts->ui_keys_script) : 0u;
   uint64_t last_frame_ns = 0ULL;
+  uint32_t dt_ms = 16u;
   int result = 0;
 
   for (;;) {
@@ -671,6 +699,7 @@ static int run_controls_screen(
     theme_state_sync_from_host(theme, host, &ev);
     if (theme) dp_controls_ui_set_theme(ui, theme->pref, theme->mode);
     dp_controls_ui_set_input_mode(ui, dp_host_input_mode(host));
+    dp_controls_ui_set_mouse_down(ui, ev.mouse_down);
 
     if (injected_now) {
       if (injected.key != DP_KEY_NONE) dp_host_inject_key(host, injected.key, 0);
@@ -718,12 +747,14 @@ static int run_controls_screen(
       dp_controls_ui_set_note(ui, s_menu_sounds ? "Menu sounds: On" : "Menu sounds: Off", 0);
     } else if (act == DP_CONTROLS_ACT_BACK) {
       play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_CLOSE);
+      if (animate_view) dp_controls_ui_begin_close(ui, current_ui_motion());
     } else if (ui->listening != prev_listen) {
       play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_TICK);
     } else if ((ui->focus_row != prev_row || ui->focus_col != prev_col) && keys != 0u) {
       play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_MOVE);
     }
 
+    dp_controls_ui_tick(ui, (opts->headless || opts->ui_keys_script) ? 16u : dt_ms);
     dp_controls_ui_set_bar(ui, s_logo_pose, s_logo_colour, s_menu_sounds, dp_host_gamepad_connected(host));
     dp_frame frame;
     dp_controls_ui_render(ui, &cc, &frame);
@@ -733,12 +764,12 @@ static int run_controls_screen(
     }
     if (dump_controls_file) write_frame_pixels(dump_controls_file, &frame);
 
-    if (act == DP_CONTROLS_ACT_BACK) {
+    if ((!animate_view && act == DP_CONTROLS_ACT_BACK) || dp_controls_ui_close_done(ui)) {
       result = 0;
       break;
     }
 
-    if (!opts->ui_keys_script) dp_host_pace_ui_frame(host, &last_frame_ns, NULL);
+    if (!opts->ui_keys_script) dp_host_pace_ui_frame(host, &last_frame_ns, &dt_ms);
   }
 
   dp_controls_ui_free(ui);
@@ -794,6 +825,10 @@ static int run_achievements_screen(
   int *out_window_closed
 ) {
   if (out_window_closed) *out_window_closed = 0;
+  const dp_frame *underlay = s_next_underlay;
+  s_next_underlay = NULL;
+  dp_catalog_ui *labels_ui = s_next_labels_ui;
+  s_next_labels_ui = NULL;
 
   dp_host_config mcfg;
   char title[300];
@@ -809,9 +844,20 @@ static int run_achievements_screen(
   if (!ui) return -1;
   dp_achievements_ui_init(ui);
   if (theme) dp_achievements_ui_set_theme(ui, theme->pref, theme->mode);
+  if (labels_ui && labels_ui->labels_bg) {
+    dp_achievements_ui_set_labels(
+      ui, dp_labels_bg_draw, labels_ui->labels_bg, current_ui_motion(), labels_ui->anim_ms,
+      labels_ui->card_rect_w, labels_ui->card_rect_y + labels_ui->card_rect_h / 2
+    );
+  }
+  int animate_view = (underlay && underlay->pixels && !opts->ui_keys_script && !opts->headless) ? 1 : 0;
+  if (animate_view) {
+    dp_achievements_ui_begin_open(ui, underlay->pixels, underlay->width, underlay->height, current_ui_motion());
+  }
 
   size_t script_len = opts->ui_keys_script ? strlen(opts->ui_keys_script) : 0u;
   uint64_t last_frame_ns = 0ULL;
+  uint32_t dt_ms = 16u;
   int result = 0;
 
   for (;;) {
@@ -820,6 +866,7 @@ static int run_achievements_screen(
     theme_state_sync_from_host(theme, host, &ev);
     if (theme) dp_achievements_ui_set_theme(ui, theme->pref, theme->mode);
     dp_achievements_ui_set_input_mode(ui, dp_host_input_mode(host));
+    dp_achievements_ui_set_mouse_down(ui, ev.mouse_down);
     if (ev.quit) {
       if (out_window_closed) *out_window_closed = 1;
       result = 0;
@@ -854,10 +901,12 @@ static int run_achievements_screen(
       toggle_ui_menu_sounds(host, opts);
     } else if (act == DP_ACHIEVEMENTS_ACT_BACK) {
       play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_CLOSE);
+      if (animate_view) dp_achievements_ui_begin_close(ui, current_ui_motion());
     } else if ((ui->selected != prev_sel || ui->focus_back != prev_fb) && keys != 0u) {
       play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_MOVE);
     }
 
+    dp_achievements_ui_tick(ui, (opts->headless || opts->ui_keys_script) ? 16u : dt_ms);
     dp_achievements_ui_set_bar(ui, s_logo_pose, s_logo_colour, s_menu_sounds, dp_host_gamepad_connected(host));
     dp_frame frame;
     dp_achievements_ui_render(ui, game, achievements, &frame);
@@ -867,13 +916,14 @@ static int run_achievements_screen(
     }
     if (dump_ach_file) write_frame_pixels(dump_ach_file, &frame);
 
-    if (act == DP_ACHIEVEMENTS_ACT_BACK) {
+    if ((!animate_view && act == DP_ACHIEVEMENTS_ACT_BACK) || dp_achievements_ui_close_done(ui)) {
       result = 0;
       break;
     }
-    if (!opts->ui_keys_script) dp_host_pace_ui_frame(host, &last_frame_ns, NULL);
+    if (!opts->ui_keys_script) dp_host_pace_ui_frame(host, &last_frame_ns, &dt_ms);
   }
 
+  if (labels_ui) labels_ui->anim_ms = ui->anim_ms;
   dp_achievements_ui_free(ui);
   free(ui);
   return result;
@@ -935,6 +985,8 @@ static int run_viewer_screen(
   int *out_window_closed
 ) {
   if (out_window_closed) *out_window_closed = 0;
+  const dp_frame *underlay = s_next_underlay;
+  s_next_underlay = NULL;
 
   dp_host_config mcfg;
   char title[300];
@@ -968,8 +1020,14 @@ static int run_viewer_screen(
   if (theme) dp_viewer_ui_set_theme(ui, theme->pref, theme->mode);
   if (verr[0]) dp_viewer_ui_set_note(ui, verr, 1);
 
+  int animate_view = (underlay && underlay->pixels && (!opts || (!opts->ui_keys_script && !opts->headless))) ? 1 : 0;
+  if (animate_view) {
+    dp_viewer_ui_begin_open(ui, underlay->pixels, underlay->width, underlay->height, current_ui_motion());
+  }
+
   size_t script_len = opts && opts->ui_keys_script ? strlen(opts->ui_keys_script) : 0u;
   uint64_t last_frame_ns = 0ULL;
+  uint32_t dt_ms = 16u;
   int result = 0;
   int playing_sound = -1;
   double play_phase = 0.0;
@@ -981,6 +1039,7 @@ static int run_viewer_screen(
     theme_state_sync_from_host(theme, host, &ev);
     if (theme) dp_viewer_ui_set_theme(ui, theme->pref, theme->mode);
     dp_viewer_ui_set_input_mode(ui, dp_host_input_mode(host));
+    dp_viewer_ui_set_mouse_down(ui, ev.mouse_down);
     if (ev.quit) {
       if (out_window_closed) *out_window_closed = 1;
       result = 0;
@@ -1125,6 +1184,7 @@ static int run_viewer_screen(
       }
     } else if (act == DP_VIEWER_ACT_BACK) {
       if (playing_sound < 0) play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_CLOSE);
+      if (animate_view) dp_viewer_ui_begin_close(ui, current_ui_motion());
     } else if (playing_sound < 0 && ui->zoom != prev_zoom) {
       play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_TICK);
     } else if (playing_sound < 0 && (ui->part_idx != prev_part || ui->sound_idx != prev_snd) && keys != 0u) {
@@ -1141,6 +1201,7 @@ static int run_viewer_screen(
       }
     }
 
+    dp_viewer_ui_tick(ui, (!opts || opts->headless || opts->ui_keys_script) ? 16u : dt_ms);
     dp_viewer_ui_set_bar(ui, s_logo_pose, s_logo_colour, s_menu_sounds, dp_host_gamepad_connected(host));
     dp_frame frame;
     dp_viewer_ui_render(ui, doc, &frame);
@@ -1150,11 +1211,11 @@ static int run_viewer_screen(
     }
     if (dump_viewer_file) write_frame_pixels(dump_viewer_file, &frame);
 
-    if (act == DP_VIEWER_ACT_BACK) {
+    if ((!animate_view && act == DP_VIEWER_ACT_BACK) || dp_viewer_ui_close_done(ui)) {
       result = 0;
       break;
     }
-    if (!opts || !opts->ui_keys_script) dp_host_pace_ui_frame(host, &last_frame_ns, NULL);
+    if (!opts || !opts->ui_keys_script) dp_host_pace_ui_frame(host, &last_frame_ns, &dt_ms);
   }
 
   dp_host_clear_audio(host);
@@ -1190,6 +1251,8 @@ static int run_report_screen(
   int *out_window_closed
 ) {
   if (out_window_closed) *out_window_closed = 0;
+  const dp_frame *underlay = s_next_underlay;
+  s_next_underlay = NULL;
 
   dp_host_config mcfg;
   menu_host_config(opts, theme, "Report a problem - Dreamports", &mcfg);
@@ -1204,8 +1267,14 @@ static int run_report_screen(
   dp_report_ui_init(ui, in_session);
   if (theme) dp_report_ui_set_theme(ui, theme->pref, theme->mode);
 
+  int animate_view = (underlay && underlay->pixels && !opts->ui_keys_script && !opts->headless) ? 1 : 0;
+  if (animate_view) {
+    dp_report_ui_begin_open(ui, underlay->pixels, underlay->width, underlay->height, current_ui_motion());
+  }
+
   size_t script_len = opts->ui_keys_script ? strlen(opts->ui_keys_script) : 0u;
   uint64_t last_frame_ns = 0ULL;
+  uint32_t dt_ms = 16u;
   int result = 0;
 
   for (;;) {
@@ -1214,6 +1283,7 @@ static int run_report_screen(
     theme_state_sync_from_host(theme, host, &ev);
     if (theme) dp_report_ui_set_theme(ui, theme->pref, theme->mode);
     dp_report_ui_set_input_mode(ui, dp_host_input_mode(host));
+    dp_report_ui_set_mouse_down(ui, ev.mouse_down);
     if (ev.quit) {
       if (out_window_closed) *out_window_closed = 1;
       result = 0;
@@ -1272,12 +1342,14 @@ static int run_report_screen(
       play_ui_sound(host, s_menu_sounds, opts, sres.status == DP_REPORT_SEND_OK ? DP_UI_SND_ON : DP_UI_SND_EMPTY);
     } else if (act == DP_REPORT_ACT_BACK) {
       play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_CLOSE);
+      if (animate_view) dp_report_ui_begin_close(ui, current_ui_motion());
     } else if (ui->reason != prev_reason) {
       play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_TICK);
     } else if (ui->focus != prev_focus && keys != 0u) {
       play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_MOVE);
     }
 
+    dp_report_ui_tick(ui, (opts->headless || opts->ui_keys_script) ? 16u : dt_ms);
     dp_report_ui_set_bar(ui, s_logo_pose, s_logo_colour, s_menu_sounds, dp_host_gamepad_connected(host));
     dp_frame frame;
     dp_report_ui_render(ui, session, &frame);
@@ -1287,11 +1359,11 @@ static int run_report_screen(
     }
     if (dump_report_file) write_frame_pixels(dump_report_file, &frame);
 
-    if (act == DP_REPORT_ACT_BACK) {
+    if ((!animate_view && act == DP_REPORT_ACT_BACK) || dp_report_ui_close_done(ui)) {
       result = 0;
       break;
     }
-    if (!opts->ui_keys_script) dp_host_pace_ui_frame(host, &last_frame_ns, NULL);
+    if (!opts->ui_keys_script) dp_host_pace_ui_frame(host, &last_frame_ns, &dt_ms);
   }
 
   dp_report_ui_free(ui);
@@ -1752,6 +1824,7 @@ static int run_settings_screen(
       dp_host_window_size(host, &ww, &wh);
       dp_settings_ui_set_viewport(ui, ww, wh);
     }
+    dp_settings_ui_set_mouse_down(ui, ev.mouse_down);
     if (ev.mouse_wheel_y != 0 && ui->view_phase != 2) (void)dp_settings_ui_scroll_wheel(ui, ev.mouse_wheel_y);
     if (ev.pad_scroll_y != 0 && ui->view_phase != 2) (void)dp_settings_ui_scroll_pixels(ui, ev.pad_scroll_y);
 
@@ -3251,6 +3324,8 @@ static int run_downloads_screen(
 ) {
   if (out_installed_any) *out_installed_any = 0;
   if (out_window_closed) *out_window_closed = 0;
+  const dp_frame *underlay = s_next_underlay;
+  s_next_underlay = NULL;
 
   dp_host_config mcfg;
   menu_host_config(opts, theme, "Get Dreamports", &mcfg);
@@ -3271,6 +3346,11 @@ static int run_downloads_screen(
   theme_state_sync_from_host(theme, host, NULL);
   if (theme) dp_downloads_ui_set_theme(ui, theme->pref, theme->mode);
 
+  int animate_view = (underlay && underlay->pixels && !opts->ui_keys_script && !opts->headless) ? 1 : 0;
+  if (animate_view) {
+    dp_downloads_ui_begin_open(ui, underlay->pixels, underlay->width, underlay->height, current_ui_motion());
+  }
+
   const dp_verify_policy *pol = dp_verify_global_policy();
   if (dp_downloads_fetch_manifest(releases_url, pol, list, err, sizeof err)) {
     dp_downloads_compare_installed(list, modules_dir);
@@ -3283,6 +3363,7 @@ static int run_downloads_screen(
 
   size_t script_len = opts->ui_keys_script ? strlen(opts->ui_keys_script) : 0u;
   uint64_t last_frame_ns = 0ULL;
+  uint32_t dt_ms = 16u;
   int result = 0;
 
   for (;;) {
@@ -3291,6 +3372,7 @@ static int run_downloads_screen(
     theme_state_sync_from_host(theme, host, &ev);
     if (theme) dp_downloads_ui_set_theme(ui, theme->pref, theme->mode);
     dp_downloads_ui_set_input_mode(ui, dp_host_input_mode(host));
+    dp_downloads_ui_set_mouse_down(ui, ev.mouse_down);
     if (ev.quit) {
       if (out_window_closed) *out_window_closed = 1;
       result = 0;
@@ -3354,10 +3436,12 @@ static int run_downloads_screen(
       }
     } else if (act == DP_DOWNLOADS_ACT_BACK) {
       play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_CLOSE);
+      if (animate_view) dp_downloads_ui_begin_close(ui, current_ui_motion());
     } else if ((ui->selected != prev_sel || ui->focus_back != prev_fb || ui->focus_refresh != prev_fr) && keys != 0u) {
       play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_MOVE);
     }
 
+    dp_downloads_ui_tick(ui, (opts->headless || opts->ui_keys_script) ? 16u : dt_ms);
     dp_downloads_ui_set_bar(ui, s_logo_pose, s_logo_colour, s_menu_sounds, dp_host_gamepad_connected(host));
     dp_frame frame;
     dp_downloads_ui_render(ui, list, pol->target_triple, &frame);
@@ -3367,11 +3451,11 @@ static int run_downloads_screen(
     }
     if (dump_dl_file) write_frame_pixels(dump_dl_file, &frame);
 
-    if (act == DP_DOWNLOADS_ACT_BACK) {
+    if ((!animate_view && act == DP_DOWNLOADS_ACT_BACK) || dp_downloads_ui_close_done(ui)) {
       result = 0;
       break;
     }
-    if (!opts->ui_keys_script) dp_host_pace_ui_frame(host, &last_frame_ns, NULL);
+    if (!opts->ui_keys_script) dp_host_pace_ui_frame(host, &last_frame_ns, &dt_ms);
   }
 
   free(list);
@@ -3438,6 +3522,7 @@ static int run_about_screen(
     dp_host_window_size(host, &ww, &wh);
     if (mcfg.native_ui && ww > 0 && wh > 0) dp_about_ui_set_viewport(ui, ww, wh);
     dp_about_ui_set_input_mode(ui, dp_host_input_mode(host));
+    dp_about_ui_set_mouse_down(ui, ev.mouse_down);
     dp_about_ui_set_bar(ui, look.pose, look.colour, look.menu_sounds, dp_host_gamepad_connected(host));
 
     uint32_t ui_keys = ev.ui_keys;
@@ -3827,6 +3912,7 @@ static int run_profile_screen(
     int ww = 0, wh = 0;
     dp_host_window_size(host, &ww, &wh);
     if (mcfg.native_ui && ww > 0 && wh > 0) dp_profile_ui_set_viewport(ui, ww, wh);
+    dp_profile_ui_set_mouse_down(ui, ev.mouse_down);
 
     dp_profile_view view;
     memset(&view, 0, sizeof view);
@@ -4388,6 +4474,7 @@ static int run_catalog_mode(
 
     if (act == DP_CATALOG_ACT_CONTROLS && game_idx >= 0 && (uint32_t)game_idx < cat.count) {
       int closed = 0;
+      s_next_underlay = &frame;
       int cres = run_catalog_game_controls(
         host, &cat.games[game_idx], profile, use_profile, controls, theme, opts,
         &script_pos, cap_steps, cap_count, &cap_pos, ctrl_dump, &closed
@@ -4411,6 +4498,7 @@ static int run_catalog_mode(
       const char *rurl = sources_spec(opts, profile, use_profile);
       int closed = 0;
       int installed_any = 0;
+      s_next_underlay = &frame;
       int dres = run_downloads_screen(
         host, rurl, mod_target_dir, theme, opts, &script_pos, dl_dump, &installed_any, &closed
       );
@@ -4544,6 +4632,7 @@ static int run_catalog_mode(
         dp_catalog_ui_set_note(ui, "Play a game first, then report a problem.", 1);
       } else {
         int closed = 0;
+        s_next_underlay = &frame;
         int rres = run_report_screen(
           host, last_session, profile, use_profile, theme, opts, 0, &script_pos, report_dump, &closed
         );
@@ -4563,6 +4652,8 @@ static int run_catalog_mode(
 
     if (act == DP_CATALOG_ACT_ACHIEVEMENTS && game_idx >= 0 && (uint32_t)game_idx < cat.count) {
       int closed = 0;
+      s_next_underlay = &frame;
+      s_next_labels_ui = ui;
       int ares = run_achievements_screen(
         host, &cat.games[game_idx], achievements, theme, opts, &script_pos, ach_dump, &closed
       );
@@ -4581,6 +4672,7 @@ static int run_catalog_mode(
 
     if (act == DP_CATALOG_ACT_VIEWER && game_idx >= 0 && (uint32_t)game_idx < cat.count) {
       int closed = 0;
+      s_next_underlay = &frame;
       int vres = run_catalog_game_viewer(
         host, &cat.games[game_idx], profile, use_profile, store_path, theme, opts,
         &script_pos, viewer_dump, &closed
@@ -4601,6 +4693,7 @@ static int run_catalog_mode(
     if ((act == DP_CATALOG_ACT_COPIES || act == DP_CATALOG_ACT_SETUP_TO_PLAY) &&
         game_idx >= 0 && (uint32_t)game_idx < cat.count) {
       int closed = 0;
+      s_next_underlay = &frame;
       int sres = run_catalog_game_setup(
         host, &cat.games[game_idx], profile, use_profile, store_path, controls, theme, opts,
         &script_pos, cap_steps, cap_count, &cap_pos, setup_dump, ctrl_dump, viewer_dump, &closed

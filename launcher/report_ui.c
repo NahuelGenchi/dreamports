@@ -168,6 +168,8 @@ void dp_report_ui_free(dp_report_ui *ui) {
   ui->dyn_pixels = NULL;
   ui->dyn_cap = 0;
   dp_ui_bg_cache_free(&ui->bg_cache);
+  dp_ui_view_anim_free(&ui->view_anim);
+  dp_ui_fade_buf_free(&ui->fade_buf);
 }
 
 void dp_report_ui_set_viewport(dp_report_ui *ui, int w, int h) {
@@ -223,6 +225,36 @@ void dp_report_ui_set_note(dp_report_ui *ui, const char *note, int is_error) {
   ui->note_is_error = is_error ? 1 : 0;
 }
 
+void dp_report_ui_set_mouse_down(dp_report_ui *ui, int mouse_down) {
+  if (!ui) return;
+  ui->mouse_down = mouse_down ? 1 : 0;
+}
+
+void dp_report_ui_begin_open(
+  dp_report_ui *ui,
+  const uint32_t *underlay,
+  int w,
+  int h,
+  dp_motion_pref motion
+) {
+  if (!ui) return;
+  dp_ui_view_anim_begin_open(&ui->view_anim, underlay, w, h, motion);
+}
+
+void dp_report_ui_begin_close(dp_report_ui *ui, dp_motion_pref motion) {
+  if (!ui) return;
+  dp_ui_view_anim_begin_close(&ui->view_anim, motion);
+}
+
+void dp_report_ui_tick(dp_report_ui *ui, uint32_t dt_ms) {
+  if (!ui) return;
+  dp_ui_view_anim_tick(&ui->view_anim, dt_ms);
+}
+
+int dp_report_ui_close_done(const dp_report_ui *ui) {
+  return ui ? dp_ui_view_anim_close_done(&ui->view_anim) : 1;
+}
+
 void dp_report_ui_render(
   dp_report_ui *ui,
   const dp_report_session *session,
@@ -238,111 +270,126 @@ void dp_report_ui_render(
   const dp_theme_palette *pal = dp_theme_palette_for(ui->theme_mode);
   dp_ui_draw_page_bg(fb, W, H, pal, ui->theme_mode, (ui->vp_w > 0 && ui->vp_h > 0) ? &ui->bg_cache : NULL);
 
-  uint32_t *band = fb + (size_t)lay.band_y * (size_t)W;
-  int BH = lay.band_h;
-  if (lay.band_y + BH > H) BH = H - lay.band_y;
-  int oy = -ui->scroll_top;
-  int hx = ui->hover_x;
-  int hy = (ui->hover_y >= lay.band_y && ui->hover_y < lay.band_y + BH)
-    ? (ui->hover_y - lay.band_y - oy) : -100000;
+  uint32_t *dst = dp_ui_view_anim_begin_frame(&ui->view_anim, fb, W, H);
+  if (dst) {
+    uint32_t *band = dst + (size_t)lay.band_y * (size_t)W;
+    int BH = lay.band_h;
+    if (lay.band_y + BH > H) BH = H - lay.band_y;
+    int fade_top = (ui->vp_w > 0 && ui->vp_h > 0 && ui->scroll_top > 0) ? 20 : 0;
+    int fade_bot = (ui->vp_w > 0 && ui->vp_h > 0 && ui->max_scroll > 0 && ui->scroll_top < ui->max_scroll) ? 36 : 0;
+    dp_ui_fade_capture(&ui->fade_buf, dst, W, H, lay.x0 - 4, lay.band_y, lay.cw + 8, BH, fade_top, fade_bot);
 
-  dp_font_draw(band, W, BH, lay.x0, text_y(lay.title_y + oy, TITLE_LINE, DP_FONT_24),
-               DP_FONT_24, pal->ink, "Report a problem");
+    int oy = -ui->scroll_top;
+    int hx = ui->hover_x;
+    int hy = (ui->hover_y >= lay.band_y && ui->hover_y < lay.band_y + BH)
+      ? (ui->hover_y - lay.band_y - oy) : -100000;
 
-  uint64_t frames = session ? session->frames : 0u;
-  unsigned secs = (unsigned)((frames + 30u) / 60u);
-  const char *title = (session && session->game_title[0]) ? session->game_title : "Last session";
-  const char *save_txt = (session && session->kept_save) ? "Start save kept" : "No save";
-  char summary[320];
-  snprintf(summary, sizeof summary, "%s  \xC2\xB7  %us (%llu frames)  \xC2\xB7  %s",
-           title, secs, (unsigned long long)frames, save_txt);
-  dp_font_draw_clipped(band, W, BH, lay.x0, text_y(lay.sum_y + oy, SUB_LINE, DP_FONT_13_5),
-                       lay.cw, DP_FONT_13_5, pal->dim, summary);
+    dp_font_draw(band, W, BH, lay.x0, text_y(lay.title_y + oy, TITLE_LINE, DP_FONT_24),
+                 DP_FONT_24, pal->ink, "Report a problem");
 
-  dp_font_draw_clipped(
-    band, W, BH, lay.x0, text_y(lay.prompt_y + oy, SUB_LINE, DP_FONT_13_5), lay.cw, DP_FONT_13_5, pal->ink,
-    "What went wrong? Your button presses and starting save can be saved or sent."
-  );
+    uint64_t frames = session ? session->frames : 0u;
+    unsigned secs = (unsigned)((frames + 30u) / 60u);
+    const char *title = (session && session->game_title[0]) ? session->game_title : "Last session";
+    const char *save_txt = (session && session->kept_save) ? "Start save kept" : "No save";
+    char summary[320];
+    snprintf(summary, sizeof summary, "%s  \xC2\xB7  %us (%llu frames)  \xC2\xB7  %s",
+             title, secs, (unsigned long long)frames, save_txt);
+    dp_font_draw_clipped(band, W, BH, lay.x0, text_y(lay.sum_y + oy, SUB_LINE, DP_FONT_13_5),
+                         lay.cw, DP_FONT_13_5, pal->dim, summary);
 
-  dp_ui_draw_notched_box(band, W, BH, lay.list_x, lay.list_y + oy, lay.list_w, lay.list_h,
-                         pal->paper, pal->line, 2);
+    dp_font_draw_clipped(
+      band, W, BH, lay.x0, text_y(lay.prompt_y + oy, SUB_LINE, DP_FONT_13_5), lay.cw, DP_FONT_13_5, pal->ink,
+      "What went wrong? Your button presses and starting save can be saved or sent."
+    );
 
-  for (int i = 0; i < (int)DP_REPORT_REASON_COUNT; i++) {
-    int ry = lay.list_y + i * (lay.row_h + 2);
-    if (i > 0) dp_ui_fill_rect(band, W, BH, lay.list_x, ry - 2 + oy, lay.list_w, 2, pal->line);
+    dp_ui_draw_notched_box(band, W, BH, lay.list_x, lay.list_y + oy, lay.list_w, lay.list_h,
+                           pal->paper, pal->line, 2);
 
-    int foc = (ui->focus == FOCUS_REASON_BASE + i);
-    int hov = point_in_box(hx, hy, lay.list_x, ry, lay.list_w, lay.row_h);
-    int checked = ((int)ui->reason == i);
+    for (int i = 0; i < (int)DP_REPORT_REASON_COUNT; i++) {
+      int ry = lay.list_y + i * (lay.row_h + 2);
+      if (i > 0) dp_ui_fill_rect(band, W, BH, lay.list_x, ry - 2 + oy, lay.list_w, 2, pal->line);
 
-    if (hov) {
-      dp_ui_fill_rect(band, W, BH, lay.list_x, ry + oy, lay.list_w, lay.row_h, pal->hover);
+      int foc = (ui->focus == FOCUS_REASON_BASE + i);
+      int hov = point_in_box(hx, hy, lay.list_x, ry, lay.list_w, lay.row_h);
+      int checked = ((int)ui->reason == i);
+
+      if (hov) {
+        dp_ui_fill_rect(band, W, BH, lay.list_x, ry + oy, lay.list_w, lay.row_h, pal->hover);
+      }
+      if (ui->keyed && foc) {
+        dp_ui_draw_outline(band, W, BH, lay.list_x + 2, ry + oy + 2, lay.list_w - 4, lay.row_h - 4, 0, 2, pal->blue);
+      }
+
+      int cbx = lay.list_x + 16;
+      int cby = ry + oy + (lay.row_h - 14) / 2;
+      dp_ui_draw_notched_box(band, W, BH, cbx, cby, 14, 14, checked ? pal->blue : pal->paper,
+                             checked ? pal->blue : pal->dim, 2);
+      if (checked) dp_ui_fill_rect(band, W, BH, cbx + 4, cby + 4, 6, 6, pal->paper);
+
+      dp_font_draw_clipped(band, W, BH, cbx + 26, text_y(ry + oy, lay.row_h, DP_FONT_15),
+                           lay.list_w - 56, DP_FONT_15, pal->ink, dp_report_reason_label((dp_report_reason)i));
     }
-    if (ui->keyed && foc) {
-      dp_ui_draw_outline(band, W, BH, lay.list_x + 2, ry + oy + 2, lay.list_w - 4, lay.row_h - 4, 0, 2, pal->blue);
+
+    int can_send = (frames >= DP_REPORT_FEWEST_FRAMES);
+    int foc_save = (ui->focus == FOCUS_SAVE_FILE);
+    int foc_send = (ui->focus == FOCUS_SEND);
+    int foc_back = (ui->focus == FOCUS_BACK);
+
+    int save_hov = point_in_box(hx, hy, lay.save_x, lay.btn_y, lay.save_w, lay.btn_h);
+    int save_dy = (save_hov && ui->mouse_down) ? 2 : 0;
+    dp_ui_draw_notched_box(band, W, BH, lay.save_x, lay.btn_y + oy + save_dy, lay.save_w, lay.btn_h,
+                           save_hov ? pal->hover : pal->paper,
+                           save_hov ? pal->blue : pal->line, 2);
+    if (ui->keyed && foc_save) {
+      dp_ui_draw_outline(band, W, BH, lay.save_x, lay.btn_y + oy + save_dy, lay.save_w, lay.btn_h, 4, 2, pal->blue);
+    }
+    int sw = dp_font_measure(DP_FONT_15, "Save as file");
+    dp_font_draw(band, W, BH, lay.save_x + (lay.save_w - sw) / 2,
+                 text_y(lay.btn_y + oy + save_dy, lay.btn_h, DP_FONT_15), DP_FONT_15, pal->ink, "Save as file");
+
+    int send_hov = point_in_box(hx, hy, lay.send_x, lay.btn_y, lay.send_w, lay.btn_h);
+    int send_dy = (send_hov && can_send && ui->mouse_down) ? 2 : 0;
+    uint32_t send_bg = can_send ? (send_hov ? pal->act : pal->sky) : pal->hover;
+    uint32_t send_fg = can_send ? (send_hov ? pal->on_act : 0xFF38170Au) : pal->dim;
+    uint32_t send_bd = can_send ? (send_hov ? pal->act : pal->sky) : pal->line;
+    dp_ui_draw_notched_box(band, W, BH, lay.send_x, lay.btn_y + oy + send_dy, lay.send_w, lay.btn_h, send_bg, send_bd, 2);
+    if (ui->keyed && foc_send) {
+      dp_ui_draw_outline(band, W, BH, lay.send_x, lay.btn_y + oy + send_dy, lay.send_w, lay.btn_h, 4, 2, pal->blue);
+    }
+    int rw = dp_font_measure(DP_FONT_15, "Send report");
+    dp_font_draw(band, W, BH, lay.send_x + (lay.send_w - rw) / 2,
+                 text_y(lay.btn_y + oy + send_dy, lay.btn_h, DP_FONT_15), DP_FONT_15, send_fg, "Send report");
+
+    dp_font_draw_wrapped(band, W, BH, lay.list_x, lay.promise_y + oy, lay.list_w, 2, 4,
+                         DP_FONT_13_5, pal->dim, DP_REPORT_PROMISE);
+
+    if (ui->note[0]) {
+      dp_font_draw_wrapped(band, W, BH, lay.list_x, lay.note_y + oy, lay.list_w, 2, 4,
+                           DP_FONT_13_5, ui->note_is_error ? pal->err : pal->ok, ui->note);
+    } else if (!can_send) {
+      dp_font_draw_clipped(band, W, BH, lay.list_x, text_y(lay.note_y + oy, SUB_LINE, DP_FONT_13_5),
+                           lay.list_w, DP_FONT_13_5, pal->dim, DP_REPORT_TOO_SHORT_MSG);
     }
 
-    int cbx = lay.list_x + 16;
-    int cby = ry + oy + (lay.row_h - 14) / 2;
-    dp_ui_draw_notched_box(band, W, BH, cbx, cby, 14, 14, checked ? pal->blue : pal->paper,
-                           checked ? pal->blue : pal->dim, 2);
-    if (checked) dp_ui_fill_rect(band, W, BH, cbx + 4, cby + 4, 6, 6, pal->paper);
+    dp_ui_fade_apply(&ui->fade_buf, dst, W, H, lay.x0 - 4, lay.band_y, lay.cw + 8, BH, fade_top, fade_bot);
 
-    dp_font_draw_clipped(band, W, BH, cbx + 26, text_y(ry + oy, lay.row_h, DP_FONT_15),
-                         lay.list_w - 56, DP_FONT_15, pal->ink, dp_report_reason_label((dp_report_reason)i));
-  }
+    /* Top bar corners: dolphin logo and sound status button */
+    dp_mark_draw(dst, W, H, 20, (lay.top_h - 26) / 2, 26, ui->logo_pose, ui->logo_colour, ui->theme_mode, 1);
+    dp_ui_status_box st = lay.status;
+    int st_hov = point_in_box(ui->hover_x, ui->hover_y, st.x, st.y, st.w, st.h);
+    if (st_hov && ui->mouse_down) st.y += 2;
+    dp_ui_draw_status_for(dst, W, H, &st, lay.top_h, ui->menu_sounds, st_hov, ui->input_mode, pal);
 
-  int can_send = (frames >= DP_REPORT_FEWEST_FRAMES);
-  int foc_save = (ui->focus == FOCUS_SAVE_FILE);
-  int foc_send = (ui->focus == FOCUS_SEND);
-  int foc_back = (ui->focus == FOCUS_BACK);
+    /* Bottom-left ViewBar corner */
+    int back_hov = point_in_box(ui->hover_x, ui->hover_y, lay.back_x, lay.corner_y, lay.back_w, lay.corner_h);
+    int back_dy = (back_hov && ui->mouse_down) ? 2 : 0;
+    dp_ui_draw_corner_for(dst, W, H, lay.back_x, lay.corner_y + back_dy, lay.back_w, lay.corner_h,
+                          DP_HINT_BACK, ui->input_mode, DP_ICON_BACK, pal->ink, back_hov, pal->line, pal);
+    if (ui->keyed && foc_back) {
+      dp_ui_draw_outline(dst, W, H, lay.back_x + 2, lay.corner_y + back_dy + 2, lay.back_w - 4, lay.corner_h - 4, 4, 2, pal->blue);
+    }
 
-  int save_hov = point_in_box(hx, hy, lay.save_x, lay.btn_y, lay.save_w, lay.btn_h);
-  dp_ui_draw_notched_box(band, W, BH, lay.save_x, lay.btn_y + oy, lay.save_w, lay.btn_h,
-                         save_hov ? pal->hover : pal->paper,
-                         save_hov ? pal->blue : pal->line, 2);
-  if (ui->keyed && foc_save) {
-    dp_ui_draw_outline(band, W, BH, lay.save_x, lay.btn_y + oy, lay.save_w, lay.btn_h, 4, 2, pal->blue);
-  }
-  int sw = dp_font_measure(DP_FONT_15, "Save as file");
-  dp_font_draw(band, W, BH, lay.save_x + (lay.save_w - sw) / 2,
-               text_y(lay.btn_y + oy, lay.btn_h, DP_FONT_15), DP_FONT_15, pal->ink, "Save as file");
-
-  int send_hov = point_in_box(hx, hy, lay.send_x, lay.btn_y, lay.send_w, lay.btn_h);
-  uint32_t send_bg = can_send ? (send_hov ? pal->act : pal->sky) : pal->hover;
-  uint32_t send_fg = can_send ? (send_hov ? pal->on_act : 0xFF38170Au) : pal->dim;
-  uint32_t send_bd = can_send ? (send_hov ? pal->act : pal->sky) : pal->line;
-  dp_ui_draw_notched_box(band, W, BH, lay.send_x, lay.btn_y + oy, lay.send_w, lay.btn_h, send_bg, send_bd, 2);
-  if (ui->keyed && foc_send) {
-    dp_ui_draw_outline(band, W, BH, lay.send_x, lay.btn_y + oy, lay.send_w, lay.btn_h, 4, 2, pal->blue);
-  }
-  int rw = dp_font_measure(DP_FONT_15, "Send report");
-  dp_font_draw(band, W, BH, lay.send_x + (lay.send_w - rw) / 2,
-               text_y(lay.btn_y + oy, lay.btn_h, DP_FONT_15), DP_FONT_15, send_fg, "Send report");
-
-  dp_font_draw_wrapped(band, W, BH, lay.list_x, lay.promise_y + oy, lay.list_w, 2, 4,
-                       DP_FONT_13_5, pal->dim, DP_REPORT_PROMISE);
-
-  if (ui->note[0]) {
-    dp_font_draw_wrapped(band, W, BH, lay.list_x, lay.note_y + oy, lay.list_w, 2, 4,
-                         DP_FONT_13_5, ui->note_is_error ? pal->err : pal->ok, ui->note);
-  } else if (!can_send) {
-    dp_font_draw_clipped(band, W, BH, lay.list_x, text_y(lay.note_y + oy, SUB_LINE, DP_FONT_13_5),
-                         lay.list_w, DP_FONT_13_5, pal->dim, DP_REPORT_TOO_SHORT_MSG);
-  }
-
-  /* Top bar corners: dolphin logo and sound status button */
-  dp_mark_draw(fb, W, H, 20, (lay.top_h - 26) / 2, 26, ui->logo_pose, ui->logo_colour, ui->theme_mode, 1);
-  dp_ui_draw_status_for(fb, W, H, &lay.status, lay.top_h, ui->menu_sounds,
-                        point_in_box(ui->hover_x, ui->hover_y, lay.status.x, lay.status.y, lay.status.w, lay.status.h),
-                        ui->input_mode, pal);
-
-  /* Bottom-left ViewBar corner */
-  int back_hov = point_in_box(ui->hover_x, ui->hover_y, lay.back_x, lay.corner_y, lay.back_w, lay.corner_h);
-  dp_ui_draw_corner_for(fb, W, H, lay.back_x, lay.corner_y, lay.back_w, lay.corner_h,
-                        DP_HINT_BACK, ui->input_mode, DP_ICON_BACK, pal->ink, back_hov, pal->line, pal);
-  if (ui->keyed && foc_back) {
-    dp_ui_draw_outline(fb, W, H, lay.back_x + 2, lay.corner_y + 2, lay.back_w - 4, lay.corner_h - 4, 4, 2, pal->blue);
+    dp_ui_view_anim_end_frame(&ui->view_anim, fb, W, H, lay.top_h, lay.bot_h);
   }
 
   if (out_frame) {

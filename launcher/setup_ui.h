@@ -66,6 +66,9 @@ typedef struct dp_setup_ui {
   dp_logo_colour logo_colour;
   int menu_sounds;
   int pad_connected;
+  int mouse_down;
+  dp_ui_view_anim view_anim;
+  dp_ui_fade_buf fade_buf;
 } dp_setup_ui;
 
 /** Initializes copy setup screen state and sets initial focus cleanly. */
@@ -97,6 +100,27 @@ void dp_setup_ui_set_bar(
 
 /** Updates the footer status line shown below the action buttons. */
 void dp_setup_ui_set_note(dp_setup_ui *ui, const char *note, int is_error);
+
+/** Sets whether the primary mouse button is currently held down (for 2px :active press feel). */
+void dp_setup_ui_set_mouse_down(dp_setup_ui *ui, int mouse_down);
+
+/** Starts the site-matching open transition from an optional `w x h` menu underlay snapshot. */
+void dp_setup_ui_begin_open(
+  dp_setup_ui *ui,
+  const uint32_t *underlay,
+  int w,
+  int h,
+  dp_motion_pref motion
+);
+
+/** Starts the site-matching close transition. */
+void dp_setup_ui_begin_close(dp_setup_ui *ui, dp_motion_pref motion);
+
+/** Advances the open/close transition by `dt_ms` milliseconds. */
+void dp_setup_ui_tick(dp_setup_ui *ui, uint32_t dt_ms);
+
+/** Returns 1 once a closing animation started by `dp_setup_ui_begin_close` has completed. */
+int dp_setup_ui_close_done(const dp_setup_ui *ui);
 
 /** Renders the copy setup UI into `ui->pixels` (or viewport buffer) and fills `out_frame`. */
 void dp_setup_ui_render(dp_setup_ui *ui, const dp_copies_state *copies, int drag_hover, dp_frame *out_frame);

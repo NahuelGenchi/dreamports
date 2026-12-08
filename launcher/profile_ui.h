@@ -106,6 +106,7 @@ typedef struct dp_profile_ui {
   int keyed;
   int hover_x;
   int hover_y;
+  int mouse_down;
   int last_sound;
   int selected_game_idx; /* catalog index set on DP_PROFILE_ACT_GAME_TROPHIES */
   int lookup_editing;    /* 1 while typing a player handle to inspect */
@@ -155,6 +156,9 @@ void dp_profile_ui_set_note(dp_profile_ui *ui, const char *note, int is_error);
 
 /** Switches between own Profile (`is_player == 0`) and public Player view (`is_player == 1`). */
 void dp_profile_ui_set_player_mode(dp_profile_ui *ui, int is_player);
+
+/** Sets whether the primary mouse button is currently held down (for 2px :active press feel). */
+void dp_profile_ui_set_mouse_down(dp_profile_ui *ui, int mouse_down);
 
 /** Starts the site-matching open transition from an optional `w x h` menu underlay snapshot. */
 void dp_profile_ui_begin_open(
