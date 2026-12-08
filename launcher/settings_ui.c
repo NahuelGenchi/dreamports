@@ -1057,6 +1057,23 @@ static void draw_part_box(
   }
 }
 
+static int settings_has_choices(const dp_settings_ui *ui, const dp_settings_view *v) {
+  if (!ui || !v) return 0;
+  if (ui->theme_pref != DP_THEME_SYSTEM) return 1;
+  if (v->menu_sounds != 0) return 1;
+  if (v->motion != DP_MOTION_FULL) return 1;
+  if (v->early_dreamports != 0) return 1;
+  if (v->transition != DP_TRANSITION_PIXELS) return 1;
+  if (v->logo_pose != DP_LOGO_POSE_LEAP) return 1;
+  if (v->logo_colour != DP_LOGO_COLOUR_DEEP) return 1;
+  if (v->touch_opacity > 0 && v->touch_opacity != 60) return 1;
+  return 0;
+}
+
+static int settings_forget_visible(const dp_settings_ui *ui) {
+  return !ui || !ui->view_synced || ui->has_choices;
+}
+
 static void draw_part_note(
   const dp_settings_ui *ui,
   uint32_t *band,
@@ -1080,19 +1097,22 @@ static void draw_part_note(
   const char *forget = "Forget my choices";
   const char *sep = " \xC2\xB7 ";
   const char *priv = "Your privacy";
+  int show_forget = settings_forget_visible(ui);
   int fw_ = dp_font_measure(DP_FONT_13_5, forget);
   int sw_ = dp_font_measure(DP_FONT_13_5, sep);
   int pw_ = dp_font_measure(DP_FONT_13_5, priv);
   int fy = text_y(lay->links_y + oy, NOTE_LINE, DP_FONT_13_5);
   int fx = lay->x0 + 2;
-  int px = fx + fw_ + sw_;
-  dp_font_draw(band, W, BH, fx, fy, DP_FONT_13_5, pal->blue, forget);
-  /* .linkish: underlined 3px under the words */
-  dp_ui_fill_rect(band, W, BH, fx, fy + dp_font_line_height(DP_FONT_13_5) + 1, fw_, 1, pal->blue);
-  dp_font_draw(band, W, BH, fx + fw_, fy, DP_FONT_13_5, pal->dim, sep);
+  int px = show_forget ? (fx + fw_ + sw_) : fx;
+  if (show_forget) {
+    dp_font_draw(band, W, BH, fx, fy, DP_FONT_13_5, pal->blue, forget);
+    /* .linkish: underlined 3px under the words */
+    dp_ui_fill_rect(band, W, BH, fx, fy + dp_font_line_height(DP_FONT_13_5) + 1, fw_, 1, pal->blue);
+    dp_font_draw(band, W, BH, fx + fw_, fy, DP_FONT_13_5, pal->dim, sep);
+  }
   dp_font_draw(band, W, BH, px, fy, DP_FONT_13_5, pal->blue, priv);
   dp_ui_fill_rect(band, W, BH, px, fy + dp_font_line_height(DP_FONT_13_5) + 1, pw_, 1, pal->blue);
-  if (ui->keyed && ui->focus == ROW_FORGET) {
+  if (ui->keyed && show_forget && ui->focus == ROW_FORGET) {
     dp_ui_draw_outline(band, W, BH, fx, lay->links_y + oy + 2, fw_, NOTE_LINE - 4, 4, 2, pal->blue);
   } else if (ui->keyed && ui->focus == ROW_PRIVACY) {
     dp_ui_draw_outline(band, W, BH, px, lay->links_y + oy + 2, pw_, NOTE_LINE - 4, 4, 2, pal->blue);
@@ -1183,7 +1203,9 @@ void dp_settings_ui_render(
   ui->last_transition = v->transition;
   ui->last_pose = v->logo_pose;
   ui->last_colour = v->logo_colour;
+  ui->has_choices = settings_has_choices(ui, v);
   ui->view_synced = 1;
+  if (!settings_forget_visible(ui) && ui->focus == ROW_FORGET) ui->focus = ROW_PRIVACY;
 
   settings_layout lay;
   compute_layout(ui, &lay);
@@ -1337,14 +1359,16 @@ static int pointer_target(const dp_settings_ui *ui, const settings_layout *lay, 
   }
   if (my < lay->band_y || my >= lay->band_y + lay->band_h) return -1;
   int py = my - lay->band_y + ui->scroll_px;
+  int show_forget = settings_forget_visible(ui);
   int fw = dp_font_measure(DP_FONT_13_5, "Forget my choices");
   int sw = dp_font_measure(DP_FONT_13_5, " \xC2\xB7 ");
   int pw = dp_font_measure(DP_FONT_13_5, "Your privacy");
-  if (point_in_box(mx, py, lay->x0 + 2, lay->links_y, fw, NOTE_LINE)) {
+  int px = show_forget ? (lay->x0 + 2 + fw + sw) : (lay->x0 + 2);
+  if (show_forget && point_in_box(mx, py, lay->x0 + 2, lay->links_y, fw, NOTE_LINE)) {
     *out_click = DP_SETTINGS_ACT_FORGET_CHOICES;
     return ROW_FORGET;
   }
-  if (point_in_box(mx, py, lay->x0 + 2 + fw + sw, lay->links_y, pw, NOTE_LINE)) {
+  if (point_in_box(mx, py, px, lay->links_y, pw, NOTE_LINE)) {
     *out_click = DP_SETTINGS_ACT_PRIVACY;
     return ROW_PRIVACY;
   }
@@ -1492,11 +1516,17 @@ int dp_settings_ui_step_input(
 
   if (ui_keys & DP_UI_UP) {
     ui->focus = (ui->focus + SETTINGS_FOCUS_COUNT - 1) % SETTINGS_FOCUS_COUNT;
+    if (!settings_forget_visible(ui) && ui->focus == ROW_FORGET) {
+      ui->focus = (ui->focus + SETTINGS_FOCUS_COUNT - 1) % SETTINGS_FOCUS_COUNT;
+    }
     show_focus(ui, &lay);
     return DP_SETTINGS_ACT_NONE;
   }
   if (ui_keys & DP_UI_DOWN) {
     ui->focus = (ui->focus + 1) % SETTINGS_FOCUS_COUNT;
+    if (!settings_forget_visible(ui) && ui->focus == ROW_FORGET) {
+      ui->focus = (ui->focus + 1) % SETTINGS_FOCUS_COUNT;
+    }
     show_focus(ui, &lay);
     return DP_SETTINGS_ACT_NONE;
   }

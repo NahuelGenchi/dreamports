@@ -15,7 +15,7 @@
 #include <string.h>
 
 #define ABOUT_WHEEL_STEP 48
-#define ABOUT_MAX_LINKS 32
+#define ABOUT_MAX_LINKS 96
 #define ABOUT_MAX_LINES 32
 
 #define VIEW_MENU_FADE_MS 300u
@@ -30,16 +30,14 @@ typedef enum about_block_kind {
   BLK_HEADING = 0,
   BLK_PARA = 1,
   BLK_STEP = 2,
-  BLK_BULLET = 3,
-  BLK_LINK = 4
+  BLK_BULLET = 3
 } about_block_kind;
 
 typedef struct about_block {
   int sec;
   int kind;
   int step_num;
-  const char *text;
-  const char *url; /* NULL unless BLK_LINK; "profile:" opens native Profile */
+  const char *text; /* supports **ink** and [label|url] inline tokens */
 } about_block;
 
 static const char *const ABOUT_SEC_LABELS[DP_ABOUT_SEC_COUNT] = {
@@ -55,86 +53,76 @@ static const char *const ABOUT_SEC_LABELS[DP_ABOUT_SEC_COUNT] = {
 };
 
 static const about_block ABOUT_BLOCKS[] = {
-  { DP_ABOUT_SEC_DREAMPORT, BLK_HEADING, 0, "What a Dreamport is", NULL },
+  { DP_ABOUT_SEC_DREAMPORT, BLK_HEADING, 0, "What a Dreamport is" },
   { DP_ABOUT_SEC_DREAMPORT, BLK_PARA, 0,
-    "dreamports.net is a home for enhanced fan ports of classic games, made by a fan, for fans.", NULL },
+    "dreamports.net is a home for enhanced fan ports of classic games, made by a fan, for fans." },
   { DP_ABOUT_SEC_DREAMPORT, BLK_PARA, 0,
-    "A Dreamport is the port fans always dreamed of: the game you remember, with the extras you wished it had.", NULL },
+    "A Dreamport is the port fans always dreamed of: the game you remember, with the extras you wished it had." },
 
-  { DP_ABOUT_SEC_OWN_GAME, BLK_HEADING, 0, "Bring your own game", NULL },
+  { DP_ABOUT_SEC_OWN_GAME, BLK_HEADING, 0, "Bring your own game" },
   { DP_ABOUT_SEC_OWN_GAME, BLK_PARA, 0,
-    "Dreamports never hosts game files: no ROMs, no game data and nothing taken from a game. It only lists projects that ask you to use your own legal copy, and before every play or download link it asks you to confirm that you are.", NULL },
-  { DP_ABOUT_SEC_OWN_GAME, BLK_STEP, 1, "You own the game, on a cartridge, a disc or from a store.", NULL },
-  { DP_ABOUT_SEC_OWN_GAME, BLK_STEP, 2, "You copy it to your computer. That copy is called a ROM, or a game dump.", NULL },
-  { DP_ABOUT_SEC_OWN_GAME, BLK_STEP, 3, "The port reads your copy on your device, and never uploads it.", NULL },
+    "Dreamports never hosts game files: no ROMs, no game data and nothing taken from a game. It only lists projects that ask you to use your own legal copy, and before every play or download link it asks you to confirm that you are." },
+  { DP_ABOUT_SEC_OWN_GAME, BLK_STEP, 1, "You own the game, on a cartridge, a disc or from a store." },
+  { DP_ABOUT_SEC_OWN_GAME, BLK_STEP, 2, "You copy it to your computer. That copy is called a ROM, or a game dump." },
+  { DP_ABOUT_SEC_OWN_GAME, BLK_STEP, 3, "The port reads your copy on your device, and never uploads it." },
 
-  { DP_ABOUT_SEC_LEGAL, BLK_HEADING, 0, "Not affiliated", NULL },
+  { DP_ABOUT_SEC_LEGAL, BLK_HEADING, 0, "Not affiliated" },
   { DP_ABOUT_SEC_LEGAL, BLK_PARA, 0,
-    "Dreamports is an unofficial fan project. It is not affiliated with, endorsed by or sponsored by Sega, Nintendo or any other publisher. Game names and trademarks belong to their owners, and appear here only to say which game a project works with.", NULL },
+    "Dreamports is an unofficial fan project. It is not affiliated with, endorsed by or sponsored by Sega, Nintendo or any other publisher. Game names and trademarks belong to their owners, and appear here only to say which game a project works with." },
   { DP_ABOUT_SEC_LEGAL, BLK_PARA, 0,
-    "The site's own design never uses publishers' logos, box art or characters. Pictures of games are only short, silent captures of them being played.", NULL },
+    "The site's own design never uses publishers' logos, box art or characters. Pictures of games are only short, silent captures of them being played." },
 
-  { DP_ABOUT_SEC_RIGHTS, BLK_HEADING, 0, "For rights holders", NULL },
+  { DP_ABOUT_SEC_RIGHTS, BLK_HEADING, 0, "For rights holders" },
   { DP_ABOUT_SEC_RIGHTS, BLK_PARA, 0,
-    "If you hold the rights to a game and want something on Dreamports taken down, write to hello@dreamports.net, with \"Rights notice\" in the subject. Say which game and what you'd like removed, who you are or whom you act for, and how to reach you. You can also send a notice through GitHub, where the source code lives.", NULL },
+    "If you hold the rights to a game and want something on Dreamports taken down, write to [hello@dreamports.net|mailto:hello@dreamports.net?subject=Rights%20notice], with \"Rights notice\" in the subject. Say which game and what you'd like removed, who you are or whom you act for, and how to reach you. You can also send a notice through [GitHub|https://docs.github.com/en/site-policy/content-removal-policies/guide-to-submitting-a-dmca-takedown-notice], where the source code lives." },
   { DP_ABOUT_SEC_RIGHTS, BLK_PARA, 0,
-    "Every game here lives in a folder of its own, so the Dreamports team can take it off dreamports.net and out of the source code in one change, usually within one business day. The team answers every notice, and never makes the sender's details public.", NULL },
+    "Every game here lives in a folder of its own, so the Dreamports team can take it off dreamports.net and out of the source code in one change, usually within one business day. The team answers every notice, and never makes the sender's details public. [How a notice is handled|https://github.com/NahuelGenchi/dreamports/blob/main/docs/RIGHTS.md] has the details." },
   { DP_ABOUT_SEC_RIGHTS, BLK_PARA, 0,
-    "Clips that show the original game next to a Dreamport, to prove it plays the same, appear only in the source code's pull requests on GitHub, never on dreamports.net. To have one removed, say so on it or write to the address above.", NULL },
-  { DP_ABOUT_SEC_RIGHTS, BLK_LINK, 0, "How a notice is handled",
-    "https://github.com/NahuelGenchi/dreamports/blob/main/docs/RIGHTS.md" },
-  { DP_ABOUT_SEC_RIGHTS, BLK_LINK, 0, "GitHub DMCA notice guide",
-    "https://docs.github.com/en/site-policy/content-removal-policies/guide-to-submitting-a-dmca-takedown-notice" },
+    "Clips that show the original game next to a Dreamport, to prove it plays the same, appear only in the source code's pull requests on GitHub, never on dreamports.net. To have one removed, say so on it or write to the address above." },
 
-  { DP_ABOUT_SEC_PUBLISHERS, BLK_HEADING, 0, "For publishers", NULL },
+  { DP_ABOUT_SEC_PUBLISHERS, BLK_HEADING, 0, "For publishers" },
   { DP_ABOUT_SEC_PUBLISHERS, BLK_PARA, 0,
-    "If you hold the rights to a classic game, the Dreamports team would like to make its Dreamport with you: rebuilt to run on every device strong enough for it, proven to play like the original, and released only under your license and with your approval.", NULL },
+    "If you hold the rights to a classic game, the Dreamports team would like to make its Dreamport with you: rebuilt to run on every device strong enough for it, proven to play like the original, and released only under your license and with your approval." },
   { DP_ABOUT_SEC_PUBLISHERS, BLK_PARA, 0,
-    "Write to hello@dreamports.net with \"Working together\" in the subject. Say which game, who you are or whom you act for, and what you have in mind. Nothing about the conversation is made public until you agree.", NULL },
-  { DP_ABOUT_SEC_PUBLISHERS, BLK_LINK, 0, "Working with publishers",
-    "https://github.com/NahuelGenchi/dreamports/blob/main/docs/PUBLISHERS.md" },
+    "Write to [hello@dreamports.net|mailto:hello@dreamports.net?subject=Working%20together] with \"Working together\" in the subject. Say which game, who you are or whom you act for, and what you have in mind. Nothing about the conversation is made public until you agree. [Working with publishers|https://github.com/NahuelGenchi/dreamports/blob/main/docs/PUBLISHERS.md] explains what the team offers and how it goes." },
 
-  { DP_ABOUT_SEC_LABELS, BLK_HEADING, 0, "Labels", NULL },
+  { DP_ABOUT_SEC_LABELS, BLK_HEADING, 0, "Labels" },
   { DP_ABOUT_SEC_LABELS, BLK_PARA, 0,
-    "Labels are the faint pictures that drift behind the menu. Anyone can ask for one, for free: a picture of exactly 240 by 60 pixels, filled with anything you like that's fit for everyone to see, such as your art, your studio or a project you love. It stays up for 30 days.", NULL },
+    "Labels are the faint pictures that drift behind the menu. Anyone can ask for one, for free: a picture of exactly 240 by 60 pixels, filled with anything you like that's fit for everyone to see, such as your art, your studio or a project you love. It stays up for 30 days." },
   { DP_ABOUT_SEC_LABELS, BLK_PARA, 0,
-    "To ask, write to hello@dreamports.net with \"Label\" in the subject, and attach your picture as a PNG. A person from the Dreamports team looks at every label before it goes up, and turns down anything hateful, sexual, violent or misleading, anything that isn't yours to share, and any game art, publishers' logos or characters. A label is a still picture and never a link, and the team never makes your email address public.", NULL },
+    "To ask, write to [hello@dreamports.net|mailto:hello@dreamports.net?subject=Label] with \"Label\" in the subject, and attach your picture as a PNG. A person from the Dreamports team looks at every label before it goes up, and turns down anything hateful, sexual, violent or misleading, anything that isn't yours to share, and any game art, publishers' logos or characters. A label is a still picture and never a link, and the team never makes your email address public." },
   { DP_ABOUT_SEC_LABELS, BLK_PARA, 0,
-    "A label appears only because someone asked for it. Every other place shows a small pixel-art scene the site draws itself, such as whales at sea, a castle or a rocket launch, each one different, and a few invite you to put your own art or brand there. The rows stand still when you pick calm motion in Settings.", NULL },
+    "A label appears only because someone asked for it. Every other place shows a small pixel-art scene the site draws itself, such as whales at sea, a castle or a rocket launch, each one different, and a few invite you to put your own art or brand there. The rows stand still when you pick calm motion in Settings." },
 
-  { DP_ABOUT_SEC_PRIVACY, BLK_HEADING, 0, "Your privacy", NULL },
+  { DP_ABOUT_SEC_PRIVACY, BLK_HEADING, 0, "Your privacy" },
   { DP_ABOUT_SEC_PRIVACY, BLK_PARA, 0,
-    "Nothing follows you around the web. The pictures behind the menu are free labels people asked for and the site's own scenes, not paid ads: they come from dreamports.net itself, know nothing about you and aren't links. Your menu choices (menu sounds, appearance, motion, transition, logo pose and colour, and early Dreamports) stay on your device, and \"Forget my choices\" in Settings clears them at any time.", NULL },
+    "Nothing follows you around the web. The pictures behind the menu are free labels people asked for and the site's own scenes, not paid ads: they come from dreamports.net itself, know nothing about you and aren't links. Your menu choices (menu sounds, appearance, motion, transition, logo pose and colour, and early Dreamports) stay on your device, and \"Forget my choices\" in Settings clears them at any time." },
   { DP_ABOUT_SEC_PRIVACY, BLK_PARA, 0,
-    "Your saves, remembered copy paths, controls, and achievements stay locally on your computer. A profile is up to you, for players aged 13 or older. Cloud sync stays off unless you switch it on and sign in, and only shares your earned achievement ids and timestamps. Your profile is private unless you make it public.", NULL },
+    "A [profile|profile:] is up to you, for players aged 13 or older. It keeps the name you pick, your achievements with the day you earned each one, and only the id that your sign-in service gives it. Cloud sync stays off unless you switch it on and sign in, and your saves, remembered copy paths, and controls stay locally on your device. Your profile is private unless you make it public." },
   { DP_ABOUT_SEC_PRIVACY, BLK_PARA, 0,
-    "When something in a game looks wrong, \"Report a problem\" sends only what you just played: the buttons you pressed since the game started, which reason you picked, and your pre-session save so we can play the same thing again. It sends no game files, no message and nothing else about you, and only when you press Send. Reports are deleted after 90 days.", NULL },
-  { DP_ABOUT_SEC_PRIVACY, BLK_LINK, 0, "Open your profile", "profile:" },
+    "When something in a game looks wrong, \"Report a problem\" sends only what you just played: the buttons you pressed since the game started, which reason you picked, and your pre-session save so we can play the same thing again. It sends no game files, no message and nothing else about you, and only when you press Send. Reports are deleted after 90 days." },
 
-  { DP_ABOUT_SEC_CREDITS, BLK_HEADING, 0, "Credits", NULL },
+  { DP_ABOUT_SEC_CREDITS, BLK_HEADING, 0, "Credits" },
   { DP_ABOUT_SEC_CREDITS, BLK_BULLET, 0,
-    "The site and launcher. Made by Nahuel Genchi. Source code is free to reuse under the MIT License, with a read-only mirror on Codeberg and a peer-to-peer backup on Radicle.", NULL },
+    "**The site.** Made by [Nahuel Genchi|https://github.com/NahuelGenchi]. Its [source code|https://github.com/NahuelGenchi/dreamports] is free to reuse under the MIT License, with a read-only mirror on [Codeberg|https://codeberg.org/dreamports/dreamports] and a peer-to-peer backup on Radicle." },
   { DP_ABOUT_SEC_CREDITS, BLK_BULLET, 0,
-    "Type. Set in Monocraft by Idrees Hassan, under the SIL Open Font License.", NULL },
+    "**Type.** Set in [Monocraft|https://github.com/IdreesInc/Monocraft] by Idrees Hassan, under the [SIL Open Font License|https://dreamports.net/licenses/monocraft-OFL.txt]." },
   { DP_ABOUT_SEC_CREDITS, BLK_BULLET, 0,
-    "Icons. From Pixelarticons by Gerrit Halfmann, under the MIT License.", NULL },
+    "**Icons.** From [Pixelarticons|https://github.com/halfmage/pixelarticons] by Gerrit Halfmann, under the [MIT License|https://dreamports.net/licenses/pixelarticons-MIT.txt]." },
   { DP_ABOUT_SEC_CREDITS, BLK_BULLET, 0,
-    "Systems. Console drawings come from the single-colour icons of RetroArch's assets by their contributors, under the Creative Commons Attribution 4.0 License.", NULL },
+    "**Systems.** The drawings of the consoles come from the single-colour icons of [RetroArch's assets|https://github.com/libretro/retroarch-assets] by their contributors, under the [Creative Commons Attribution 4.0 License|https://creativecommons.org/licenses/by/4.0/]. Only their shapes are kept, in the site's own colours." },
   { DP_ABOUT_SEC_CREDITS, BLK_BULLET, 0,
-    "The star. Drawn by Narik, from Pixel Art Animated Star.", NULL },
+    "**Sign-in marks.** The Google, Discord, Steam and GitHub marks belong to their companies. Discord's, Steam's and GitHub's come from [Simple Icons|https://simpleicons.org/]." },
   { DP_ABOUT_SEC_CREDITS, BLK_BULLET, 0,
-    "The menu's sounds. Made for Dreamports, and synthesized directly on your device.", NULL },
-  { DP_ABOUT_SEC_CREDITS, BLK_LINK, 0, "Source code on GitHub", "https://github.com/NahuelGenchi/dreamports" },
-  { DP_ABOUT_SEC_CREDITS, BLK_LINK, 0, "Mirror on Codeberg", "https://codeberg.org/dreamports/dreamports" },
+    "**The star.** Drawn by Narik, from [Pixel Art Animated Star|https://soulofkiran.itch.io/pixel-art-animated-star]." },
+  { DP_ABOUT_SEC_CREDITS, BLK_BULLET, 0,
+    "**The menu's sounds.** Made for Dreamports, and synthesized directly on your device." },
 
-  { DP_ABOUT_SEC_CONTACT, BLK_HEADING, 0, "Get in touch", NULL },
+  { DP_ABOUT_SEC_CONTACT, BLK_HEADING, 0, "Get in touch" },
   { DP_ABOUT_SEC_CONTACT, BLK_PARA, 0,
-    "To report a problem or share an idea, open an issue on GitHub. It takes a free GitHub account, and you don't need to be a developer to fill it in. Please never attach game files.", NULL },
+    "To report a problem or share an idea, open an [issue on GitHub|https://github.com/NahuelGenchi/dreamports/issues/new?template=work-item.yml]. It takes a free GitHub account, and you don't need to be a developer to fill it in. Please never attach game files." },
   { DP_ABOUT_SEC_CONTACT, BLK_PARA, 0,
-    "For anything else, write to hello@dreamports.net.", NULL },
-  { DP_ABOUT_SEC_CONTACT, BLK_LINK, 0, "Open an issue on GitHub",
-    "https://github.com/NahuelGenchi/dreamports/issues/new?template=work-item.yml" },
-  { DP_ABOUT_SEC_CONTACT, BLK_LINK, 0, "Write to hello@dreamports.net", "mailto:hello@dreamports.net" }
+    "For anything else, write to [hello@dreamports.net|mailto:hello@dreamports.net]." }
 };
 
 #define ABOUT_BLOCK_COUNT ((int)(sizeof(ABOUT_BLOCKS) / sizeof(ABOUT_BLOCKS[0])))
@@ -142,6 +130,8 @@ static const about_block ABOUT_BLOCKS[] = {
 typedef struct about_link_hit {
   int x, y, w, h; /* document-space y inside prose column */
   const char *url;
+  int url_len;
+  int group;      /* logical link id shared across wrapped pieces of the same link */
 } about_link_hit;
 
 typedef struct about_layout {
@@ -154,6 +144,7 @@ typedef struct about_layout {
   int title_y;
   int nav_y[DP_ABOUT_SEC_COUNT];
   int nav_h;
+  int nav_max_scroll;
   int div_x;
   int prose_x, prose_w;
   int sec_y[DP_ABOUT_SEC_COUNT];
@@ -163,6 +154,7 @@ typedef struct about_layout {
   dp_ui_status_box status;
   about_link_hit links[ABOUT_MAX_LINKS];
   int link_count;
+  int link_groups;
 } about_layout;
 
 static int pt_in(int x, int y, int bx, int by, int bw, int bh) {
@@ -194,12 +186,162 @@ static double about_bezier(double x1, double y1, double x2, double y2, double x)
   return 3.0 * u * u * t * y1 + 3.0 * u * t * t * y2 + t * t * t;
 }
 
-static void about_draw_ext_arrow(uint32_t *fb, int fw, int fh, int x, int y, uint32_t col) {
-  dp_ui_fill_rect(fb, fw, fh, x + 2, y, 5, 1, col);
-  dp_ui_fill_rect(fb, fw, fh, x + 6, y, 1, 5, col);
-  for (int i = 0; i < 7; i++) {
-    dp_ui_fill_rect(fb, fw, fh, x + 6 - i, y + i, 1, 1, col);
+static int about_measure_n(dp_font_style style, const char *s, int len) {
+  char tmp[256];
+  if (len <= 0) return 0;
+  if (len >= (int)sizeof tmp) len = (int)sizeof tmp - 1;
+  memcpy(tmp, s, (size_t)len);
+  tmp[len] = '\0';
+  return dp_font_measure(style, tmp);
+}
+
+static void about_draw_n(uint32_t *fb, int fw, int fh, int x, int y, dp_font_style style, uint32_t col, const char *s, int len) {
+  char tmp[256];
+  if (!fb || len <= 0) return;
+  if (len >= (int)sizeof tmp) len = (int)sizeof tmp - 1;
+  memcpy(tmp, s, (size_t)len);
+  tmp[len] = '\0';
+  dp_font_draw(fb, fw, fh, x, y, style, col, tmp);
+}
+
+/*
+ * Flows and optionally draws a rich inline paragraph supporting **strong** (pal->ink)
+ * and [label|url] (pal->blue + underline, recorded into L->links when record_links != 0).
+ * Returns the number of wrapped lines (>= 1).
+ */
+static int about_rich_pass(
+  const char *text,
+  int x0,
+  int doc_y0,
+  int max_w,
+  int line_h,
+  dp_font_style style,
+  uint32_t *cb,
+  int fw,
+  int fh,
+  int sy_off,
+  const dp_theme_palette *pal,
+  about_layout *L,
+  int *io_groups,
+  int record_links,
+  int focused_group,
+  int keyed
+) {
+  if (!text || !text[0] || max_w <= 20) return 1;
+  int sp_w = dp_font_measure(style, " ");
+  int top = dp_font_line_top(style, line_h);
+  int base_off = dp_font_baseline(style) + 3;
+  int line = 0;
+  int pen = 0;
+  int need_sp = 0;
+  const char *p = text;
+
+  while (*p) {
+    if (*p == ' ') {
+      if (pen > 0) need_sp = 1;
+      while (*p == ' ') p++;
+      continue;
+    }
+
+    int kind = 0; /* 0 dim, 1 strong (ink), 2 link (blue + underline) */
+    const char *seg_start = p;
+    const char *seg_end = p;
+    const char *url = NULL;
+    int url_len = 0;
+    int link_group = -1;
+
+    if (p[0] == '*' && p[1] == '*') {
+      const char *close = strstr(p + 2, "**");
+      if (close) {
+        kind = 1;
+        seg_start = p + 2;
+        seg_end = close;
+        p = close + 2;
+      }
+    } else if (p[0] == '[') {
+      const char *bar = strchr(p + 1, '|');
+      const char *rb = bar ? strchr(bar + 1, ']') : NULL;
+      if (bar && rb) {
+        kind = 2;
+        seg_start = p + 1;
+        seg_end = bar;
+        url = bar + 1;
+        url_len = (int)(rb - url);
+        p = rb + 1;
+        if (io_groups) {
+          link_group = (*io_groups)++;
+        }
+      }
+    }
+    if (kind == 0) {
+      while (*p && *p != ' ' && !(p[0] == '*' && p[1] == '*') && *p != '[') p++;
+      seg_end = p;
+    }
+
+    /* Flow word-by-word within [seg_start, seg_end), keeping trailing punctuation attached. */
+    int active_hit = -1;
+    const char *q = seg_start;
+    while (q < seg_end) {
+      if (*q == ' ') {
+        if (pen > 0) need_sp = 1;
+        while (q < seg_end && *q == ' ') q++;
+        continue;
+      }
+      const char *ws = q;
+      while (q < seg_end && *q != ' ') q++;
+      int wlen = (int)(q - ws);
+      int ww = about_measure_n(style, ws, wlen);
+      int add_sp = (pen > 0 && need_sp) ? sp_w : 0;
+
+      /* Keep trailing punctuation attached to the word just before it when wrapping. */
+      int punct_w = 0;
+      if (q == seg_end && (*p == '.' || *p == ',' || *p == ';' || *p == ':' || *p == ')')) {
+        punct_w = about_measure_n(style, p, 1);
+      }
+
+      if (pen > 0 && pen + add_sp + ww + punct_w > max_w) {
+        line++;
+        pen = 0;
+        add_sp = 0;
+        active_hit = -1;
+      }
+      int wx = x0 + pen + add_sp;
+      int wy_doc = doc_y0 + line * line_h;
+      int wy_draw = wy_doc + sy_off;
+
+      if (kind == 2 && active_hit >= 0 && L && active_hit < L->link_count) {
+        /* Extend current line's link hit box across spaces within the same link */
+        L->links[active_hit].w = (wx + ww) - L->links[active_hit].x;
+        if (cb && pal && add_sp > 0) {
+          dp_ui_fill_rect(cb, fw, fh, wx - add_sp, wy_draw + top + base_off, add_sp, 1, pal->blue);
+        }
+      } else if (kind == 2 && record_links && L && L->link_count < ABOUT_MAX_LINKS) {
+        active_hit = L->link_count++;
+        L->links[active_hit].x = wx;
+        L->links[active_hit].y = wy_doc;
+        L->links[active_hit].w = ww;
+        L->links[active_hit].h = line_h;
+        L->links[active_hit].url = url;
+        L->links[active_hit].url_len = url_len;
+        L->links[active_hit].group = link_group;
+      }
+
+      if (cb && pal) {
+        uint32_t col = (kind == 2) ? pal->blue : ((kind == 1) ? pal->ink : pal->dim);
+        about_draw_n(cb, fw, fh, wx, wy_draw + top, style, col, ws, wlen);
+        if (kind == 2) {
+          dp_ui_fill_rect(cb, fw, fh, wx, wy_draw + top + base_off, ww, 1, pal->blue);
+          if (keyed && focused_group >= 0 && link_group == focused_group) {
+            dp_ui_draw_outline(cb, fw, fh, wx, wy_draw + 2, ww, line_h - 4, 2, 2, pal->blue);
+          }
+        }
+      }
+
+      pen += add_sp + ww;
+      need_sp = 0;
+    }
   }
+  return line + 1;
 }
 
 static int about_wrap(dp_font_style style, const char *s, int max_w, int st[ABOUT_MAX_LINES], int ln[ABOUT_MAX_LINES]) {
@@ -313,6 +455,9 @@ static void about_compute(const dp_about_ui *ui, about_layout *L) {
       L->nav_y[i] = ny;
       ny += L->nav_h + 4;
     }
+    int nav_end = ny + 16;
+    int band_end = L->band_y + L->band_h;
+    L->nav_max_scroll = (nav_end > band_end) ? (nav_end - band_end) : 0;
   } else {
     L->nav_x = L->col_x;
     L->nav_w = L->col_w;
@@ -322,7 +467,7 @@ static void about_compute(const dp_about_ui *ui, about_layout *L) {
     L->title_y = 20;
   }
 
-  /* Measure prose sections and record clickable link boxes */
+  /* Measure prose sections and record clickable inline link boxes */
   int cy = L->narrow ? 60 : 30;
   int st[ABOUT_MAX_LINES], ln[ABOUT_MAX_LINES];
   int seen_sec[DP_ABOUT_SEC_COUNT];
@@ -343,33 +488,19 @@ static void about_compute(const dp_about_ui *ui, about_layout *L) {
       cy += n * 26;
     } else if (b->kind == BLK_PARA) {
       cy += 10;
-      int n = about_wrap(DP_FONT_15, b->text, L->prose_w, st, ln);
-      if (n < 1) n = 1;
+      int n = about_rich_pass(b->text, L->prose_x, cy, L->prose_w, 24, DP_FONT_15,
+                              NULL, 0, 0, 0, NULL, L, &L->link_groups, 1, -1, 0);
       cy += n * 24;
     } else if (b->kind == BLK_STEP) {
       cy += (b->step_num == 1) ? 14 : 12;
-      int n = about_wrap(DP_FONT_15, b->text, L->prose_w - 36, st, ln);
-      if (n < 1) n = 1;
+      int n = about_rich_pass(b->text, L->prose_x + 36, cy, L->prose_w - 36, 24, DP_FONT_15,
+                              NULL, 0, 0, 0, NULL, L, &L->link_groups, 1, -1, 0);
       cy += n * 24;
     } else if (b->kind == BLK_BULLET) {
       cy += (i > 0 && ABOUT_BLOCKS[i - 1].kind == BLK_BULLET) ? 12 : 14;
-      int n = about_wrap(DP_FONT_15, b->text, L->prose_w - 24, st, ln);
-      if (n < 1) n = 1;
+      int n = about_rich_pass(b->text, L->prose_x + 24, cy, L->prose_w - 24, 24, DP_FONT_15,
+                              NULL, 0, 0, 0, NULL, L, &L->link_groups, 1, -1, 0);
       cy += n * 24;
-    } else if (b->kind == BLK_LINK) {
-      cy += 10;
-      int is_ext = (b->url && strncmp(b->url, "profile:", 8) != 0);
-      int lw = dp_font_measure(DP_FONT_13_5, b->text) + (is_ext ? 12 : 0);
-      if (lw > L->prose_w) lw = L->prose_w;
-      if (L->link_count < ABOUT_MAX_LINKS) {
-        L->links[L->link_count].x = L->prose_x;
-        L->links[L->link_count].y = cy;
-        L->links[L->link_count].w = lw;
-        L->links[L->link_count].h = 20;
-        L->links[L->link_count].url = b->url;
-        L->link_count++;
-      }
-      cy += 22;
     }
   }
   L->content_h = cy + 36;
@@ -409,6 +540,7 @@ static void about_draw_prose(
 
   int cy = L->narrow ? 60 : 30;
   int st[ABOUT_MAX_LINES], ln[ABOUT_MAX_LINES];
+  int group_counter = 0;
   for (int i = 0; i < ABOUT_BLOCK_COUNT; i++) {
     const about_block *b = &ABOUT_BLOCKS[i];
     if (b->kind == BLK_HEADING) {
@@ -419,39 +551,24 @@ static void about_draw_prose(
       cy += n * 26;
     } else if (b->kind == BLK_PARA) {
       cy += 10;
-      int n = about_wrap(DP_FONT_15, b->text, L->prose_w, st, ln);
-      if (n < 1) n = 1;
-      about_draw_wrapped(cb, W, clip_h, L->prose_x, cy + sy_off, L->prose_w, 24, DP_FONT_15, pal->dim, b->text);
+      int n = about_rich_pass(b->text, L->prose_x, cy, L->prose_w, 24, DP_FONT_15,
+                              cb, W, clip_h, sy_off, pal, NULL, &group_counter, 0, ui->focus_link, ui->keyed);
       cy += n * 24;
     } else if (b->kind == BLK_STEP) {
       cy += (b->step_num == 1) ? 14 : 12;
-      int n = about_wrap(DP_FONT_15, b->text, L->prose_w - 36, st, ln);
-      if (n < 1) n = 1;
       char num[12];
       snprintf(num, sizeof num, "%02d", b->step_num);
       dp_font_draw(cb, W, clip_h, L->prose_x, cy + sy_off + dp_font_line_top(DP_FONT_12_5, 24),
                    DP_FONT_12_5, pal->blue, num);
-      about_draw_wrapped(cb, W, clip_h, L->prose_x + 36, cy + sy_off, L->prose_w - 36, 24, DP_FONT_15, pal->dim, b->text);
+      int n = about_rich_pass(b->text, L->prose_x + 36, cy, L->prose_w - 36, 24, DP_FONT_15,
+                              cb, W, clip_h, sy_off, pal, NULL, &group_counter, 0, ui->focus_link, ui->keyed);
       cy += n * 24;
     } else if (b->kind == BLK_BULLET) {
       cy += (i > 0 && ABOUT_BLOCKS[i - 1].kind == BLK_BULLET) ? 12 : 14;
-      int n = about_wrap(DP_FONT_15, b->text, L->prose_w - 24, st, ln);
-      if (n < 1) n = 1;
       dp_ui_fill_rect(cb, W, clip_h, L->prose_x + 2, cy + sy_off + 9, 6, 6, pal->sky);
-      about_draw_wrapped(cb, W, clip_h, L->prose_x + 24, cy + sy_off, L->prose_w - 24, 24, DP_FONT_15, pal->dim, b->text);
+      int n = about_rich_pass(b->text, L->prose_x + 24, cy, L->prose_w - 24, 24, DP_FONT_15,
+                              cb, W, clip_h, sy_off, pal, NULL, &group_counter, 0, ui->focus_link, ui->keyed);
       cy += n * 24;
-    } else if (b->kind == BLK_LINK) {
-      cy += 10;
-      int is_ext = (b->url && strncmp(b->url, "profile:", 8) != 0);
-      int tw = dp_font_measure(DP_FONT_13_5, b->text);
-      int dy = cy + sy_off + dp_font_line_top(DP_FONT_13_5, 20);
-      dp_font_draw(cb, W, clip_h, L->prose_x, dy, DP_FONT_13_5, pal->blue, b->text);
-      if (is_ext) {
-        about_draw_ext_arrow(cb, W, clip_h, L->prose_x + tw + 5, dy + dp_font_baseline(DP_FONT_13_5) - 8, pal->blue);
-      }
-      dp_ui_fill_rect(cb, W, clip_h, L->prose_x, dy + dp_font_baseline(DP_FONT_13_5) + 3,
-                      tw + (is_ext ? 12 : 0), 1, pal->blue);
-      cy += 22;
     }
   }
 }
@@ -465,20 +582,30 @@ static void about_draw_nav(
   if (L->narrow) return;
   int W = L->w, H = L->h;
   dp_ui_fill_rect(fb, W, H, L->div_x, L->band_y + 12, 2, L->band_h - 24, pal->line);
-  dp_font_draw(fb, W, H, L->nav_x + 8, L->title_y + dp_font_line_top(DP_FONT_22, 28), DP_FONT_22, pal->ink, "About");
+  uint32_t *nb = fb + (size_t)L->band_y * (size_t)W;
+  int NH = L->band_h;
+  if (L->band_y + NH > H) NH = H - L->band_y;
+  int nsc = ui->nav_scroll;
+  if (nsc < 0) nsc = 0;
+  if (nsc > L->nav_max_scroll) nsc = L->nav_max_scroll;
+  int ty = (L->title_y - L->band_y) - nsc;
+  dp_font_draw(nb, W, NH, L->nav_x + 8, ty + dp_font_line_top(DP_FONT_22, 28), DP_FONT_22, pal->ink, "About");
   for (int i = 0; i < DP_ABOUT_SEC_COUNT; i++) {
+    int ny = (L->nav_y[i] - L->band_y) - nsc;
+    int screen_ny = L->band_y + ny;
     int active = (i == ui->active_sec);
-    int hov = pt_in(ui->hover_x, ui->hover_y, L->nav_x, L->nav_y[i], L->nav_w, L->nav_h);
+    int hov = (ui->hover_y >= L->band_y && ui->hover_y < L->band_y + NH) &&
+              pt_in(ui->hover_x, ui->hover_y, L->nav_x, screen_ny, L->nav_w, L->nav_h);
     if (active) {
-      dp_ui_draw_notched_box(fb, W, H, L->nav_x + 2, L->nav_y[i] + 2, L->nav_w - 4, L->nav_h - 4,
+      dp_ui_draw_notched_box(nb, W, NH, L->nav_x + 2, ny + 2, L->nav_w - 4, L->nav_h - 4,
                              pal->hover, pal->line, 2);
     } else if (hov) {
-      dp_ui_fill_rect(fb, W, H, L->nav_x + 2, L->nav_y[i] + 2, L->nav_w - 4, L->nav_h - 4, pal->hover);
+      dp_ui_fill_rect(nb, W, NH, L->nav_x + 2, ny + 2, L->nav_w - 4, L->nav_h - 4, pal->hover);
     }
-    dp_font_draw(fb, W, H, L->nav_x + 12, L->nav_y[i] + dp_font_line_top(DP_FONT_13_5, L->nav_h),
+    dp_font_draw(nb, W, NH, L->nav_x + 12, ny + dp_font_line_top(DP_FONT_13_5, L->nav_h),
                  DP_FONT_13_5, (active || hov) ? pal->ink : pal->dim, ABOUT_SEC_LABELS[i]);
-    if (active && ui->keyed) {
-      dp_ui_draw_outline(fb, W, H, L->nav_x + 2, L->nav_y[i] + 2, L->nav_w - 4, L->nav_h - 4, 4, 2, pal->blue);
+    if (active && ui->keyed && ui->focus_link < 0) {
+      dp_ui_draw_outline(nb, W, NH, L->nav_x + 2, ny + 2, L->nav_w - 4, L->nav_h - 4, 4, 2, pal->blue);
     }
   }
 }
@@ -508,6 +635,7 @@ void dp_about_ui_init(dp_about_ui *ui) {
   if (!ui) return;
   memset(ui, 0, sizeof *ui);
   ui->pending_jump_sec = -1;
+  ui->focus_link = -1;
   ui->last_sound = -1;
   ui->hover_x = -1;
   ui->hover_y = -1;
@@ -738,6 +866,33 @@ void dp_about_ui_render(dp_about_ui *ui, dp_frame *out_frame) {
   }
 }
 
+static void about_ensure_nav_visible(dp_about_ui *ui, const about_layout *L) {
+  if (!ui || !L || L->narrow || L->nav_max_scroll <= 0) {
+    if (ui) ui->nav_scroll = 0;
+    return;
+  }
+  int y0 = L->nav_y[ui->active_sec] - L->band_y;
+  int y1 = y0 + L->nav_h;
+  if (y0 - ui->nav_scroll < 12) ui->nav_scroll = y0 - 12;
+  if (y1 - ui->nav_scroll > L->band_h - 12) ui->nav_scroll = y1 - (L->band_h - 12);
+  if (ui->nav_scroll < 0) ui->nav_scroll = 0;
+  if (ui->nav_scroll > L->nav_max_scroll) ui->nav_scroll = L->nav_max_scroll;
+}
+
+static int about_activate_link(dp_about_ui *ui, const about_link_hit *hit) {
+  if (!ui || !hit || !hit->url || hit->url_len <= 0) return DP_ABOUT_ACT_NONE;
+  if (hit->url_len == 8 && strncmp(hit->url, "profile:", 8) == 0) {
+    ui->last_sound = DP_UI_SND_OPEN;
+    return DP_ABOUT_ACT_OPEN_PROFILE;
+  }
+  int n = hit->url_len;
+  if (n >= (int)sizeof(ui->open_url)) n = (int)sizeof(ui->open_url) - 1;
+  memcpy(ui->open_url, hit->url, (size_t)n);
+  ui->open_url[n] = '\0';
+  ui->last_sound = DP_UI_SND_OPEN;
+  return DP_ABOUT_ACT_OPEN_URL;
+}
+
 int dp_about_ui_step_input(
   dp_about_ui *ui,
   uint32_t ui_keys,
@@ -772,12 +927,15 @@ int dp_about_ui_step_input(
       ui->last_sound = DP_UI_SND_CLOSE;
       return DP_ABOUT_ACT_BACK;
     }
-    if (!L.narrow) {
+    if (!L.narrow && mouse_y >= L.band_y && mouse_y < L.band_y + L.band_h) {
       for (int i = 0; i < DP_ABOUT_SEC_COUNT; i++) {
-        if (pt_in(mouse_x, mouse_y, L.nav_x, L.nav_y[i], L.nav_w, L.nav_h)) {
+        int ny = L.nav_y[i] - ui->nav_scroll;
+        if (pt_in(mouse_x, mouse_y, L.nav_x, ny, L.nav_w, L.nav_h)) {
           ui->active_sec = i;
+          ui->focus_link = -1;
           ui->scroll_px = L.sec_y[i];
           if (ui->scroll_px > L.max_scroll) ui->scroll_px = L.max_scroll;
+          about_ensure_nav_visible(ui, &L);
           ui->last_sound = DP_UI_SND_MOVE;
           return DP_ABOUT_ACT_NONE;
         }
@@ -787,37 +945,66 @@ int dp_about_ui_step_input(
       int doc_y = (mouse_y - L.band_y) + ui->scroll_px;
       for (int i = 0; i < L.link_count; i++) {
         if (pt_in(mouse_x, doc_y, L.links[i].x, L.links[i].y, L.links[i].w, L.links[i].h)) {
-          if (L.links[i].url && strcmp(L.links[i].url, "profile:") == 0) {
-            ui->last_sound = DP_UI_SND_OPEN;
-            return DP_ABOUT_ACT_OPEN_PROFILE;
-          }
-          if (L.links[i].url) {
-            snprintf(ui->open_url, sizeof ui->open_url, "%s", L.links[i].url);
-            ui->last_sound = DP_UI_SND_OPEN;
-            return DP_ABOUT_ACT_OPEN_URL;
-          }
+          return about_activate_link(ui, &L.links[i]);
         }
       }
     }
   }
 
+  if (ui_keys & DP_UI_NEXT_PANE) {
+    if (L.link_groups > 0) {
+      ui->focus_link++;
+      if (ui->focus_link >= L.link_groups) ui->focus_link = -1;
+      if (ui->focus_link >= 0) {
+        for (int i = 0; i < L.link_count; i++) {
+          if (L.links[i].group == ui->focus_link) {
+            int ly = L.links[i].y;
+            if (ly - ui->scroll_px < 40) ui->scroll_px = ly - 40;
+            if (ly + L.links[i].h - ui->scroll_px > L.band_h - 48) {
+              ui->scroll_px = ly + L.links[i].h - (L.band_h - 48);
+            }
+            if (ui->scroll_px < 0) ui->scroll_px = 0;
+            if (ui->scroll_px > L.max_scroll) ui->scroll_px = L.max_scroll;
+            about_sync_active_from_scroll(ui, &L);
+            about_ensure_nav_visible(ui, &L);
+            break;
+          }
+        }
+      }
+      ui->last_sound = DP_UI_SND_MOVE;
+    }
+    return DP_ABOUT_ACT_NONE;
+  }
+
+  if ((ui_keys & DP_UI_ACTIVATE) && ui->focus_link >= 0) {
+    for (int i = 0; i < L.link_count; i++) {
+      if (L.links[i].group == ui->focus_link) return about_activate_link(ui, &L.links[i]);
+    }
+  }
+
   if (ui_keys & DP_UI_HOME) {
     ui->active_sec = 0;
+    ui->focus_link = -1;
     ui->scroll_px = 0;
+    about_ensure_nav_visible(ui, &L);
     ui->last_sound = DP_UI_SND_MOVE;
     return DP_ABOUT_ACT_NONE;
   }
   if (ui_keys & DP_UI_END) {
     ui->active_sec = DP_ABOUT_SEC_COUNT - 1;
+    ui->focus_link = -1;
     ui->scroll_px = L.max_scroll;
+    about_ensure_nav_visible(ui, &L);
     ui->last_sound = DP_UI_SND_MOVE;
     return DP_ABOUT_ACT_NONE;
   }
   if (ui_keys & (DP_UI_UP | DP_UI_LEFT)) {
+    ui->focus_link = -1;
     if (ui->active_sec > 0) {
       ui->active_sec--;
       ui->scroll_px = L.sec_y[ui->active_sec];
       if (ui->scroll_px > L.max_scroll) ui->scroll_px = L.max_scroll;
+      about_ensure_nav_visible(ui, &L);
       ui->last_sound = DP_UI_SND_MOVE;
     } else if (ui->scroll_px > 0) {
       ui->scroll_px = 0;
@@ -828,10 +1015,12 @@ int dp_about_ui_step_input(
     return DP_ABOUT_ACT_NONE;
   }
   if (ui_keys & (DP_UI_DOWN | DP_UI_RIGHT)) {
+    ui->focus_link = -1;
     if (ui->active_sec + 1 < DP_ABOUT_SEC_COUNT) {
       ui->active_sec++;
       ui->scroll_px = L.sec_y[ui->active_sec];
       if (ui->scroll_px > L.max_scroll) ui->scroll_px = L.max_scroll;
+      about_ensure_nav_visible(ui, &L);
       ui->last_sound = DP_UI_SND_MOVE;
     } else if (ui->scroll_px < L.max_scroll) {
       ui->scroll_px = L.max_scroll;
