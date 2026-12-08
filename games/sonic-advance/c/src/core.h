@@ -168,7 +168,6 @@ void sub_80078D4(u8 bg, u8 from, u8 to, u16 x, u16 y);
 void sub_8007958(u8 bg, u8 from, u8 to, s16 width, s8 unk, u16 x, u16 y);
 void CreateIntroAnimation(void);
 void m4aSongNumStart(u16 song);
-void m4aSongNumStartOrChange(u16 song);
 void m4aSoundMain(void);
 void m4aSoundInit(void);
 void m4aSoundMode(u32 mode);

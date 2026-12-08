@@ -11,6 +11,7 @@ extern const s16 gSineTable[];
 int __divsi3(int numerator, int denominator);
 void Player_TransitionCancelFlyingAndBoost(struct StagePlayer *p);
 void PlayerSetHeight(struct StagePlayer *p, s32 height);
+void m4aSongNumStartOrChange(u16 song);
 
 // the splash at a character's feet, and the tiles it takes
 #define ANIM_WATER_SPLASH 474

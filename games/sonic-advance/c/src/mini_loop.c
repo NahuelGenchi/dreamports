@@ -8,6 +8,7 @@
 
 void Player_TransitionCancelFlyingAndBoost(struct StagePlayer *p);
 void PlayerSetHeight(struct StagePlayer *p, s32 height);
+void m4aSongNumStartOrChange(u16 song);
 
 // how fast the boost sends a character on the ground, and how fast the way out sends them back, in 256ths of a pixel
 // a frame
