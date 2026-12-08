@@ -334,14 +334,13 @@ static void theme_state_sync_from_host(
   }
 }
 
-static void theme_state_cycle(
+static void theme_state_set_pref(
   launcher_theme_state *t,
   dp_host *host,
-  char *out_note,
-  size_t out_note_sz
+  dp_theme_pref pref
 ) {
   if (!t) return;
-  t->pref = dp_theme_pref_next(t->pref);
+  t->pref = pref;
   theme_state_refresh(t);
   if (host) dp_host_set_clear_color(host, dp_theme_palette_for(t->mode)->page);
   if (t->use_profile && t->profile) {
@@ -349,6 +348,16 @@ static void theme_state_cycle(
     char perr[256];
     (void)dp_profile_save_settings(t->profile, perr, sizeof perr);
   }
+}
+
+static void theme_state_cycle(
+  launcher_theme_state *t,
+  dp_host *host,
+  char *out_note,
+  size_t out_note_sz
+) {
+  if (!t) return;
+  theme_state_set_pref(t, host, dp_theme_pref_next(t->pref));
   if (out_note && out_note_sz > 0u) {
     if (t->pref == DP_THEME_SYSTEM) {
       snprintf(out_note, out_note_sz, "Theme: System (%s)",
@@ -1562,6 +1571,7 @@ static int run_settings_screen(
   int *io_cap_pos,
   FILE *dump_settings_file,
   FILE *dump_controls_file,
+  const dp_frame *underlay,
   int *out_window_closed
 ) {
   if (out_window_closed) *out_window_closed = 0;
@@ -1587,6 +1597,10 @@ static int run_settings_screen(
 
   settings_look_state look;
   settings_look_sync(&look, profile, use_profile);
+  int animate_view = (underlay && underlay->pixels && !opts->ui_keys_script && !opts->headless) ? 1 : 0;
+  if (animate_view) {
+    dp_settings_ui_begin_open(ui, underlay->pixels, underlay->width, underlay->height, look.motion);
+  }
 
   if (use_profile && opts->drop_count > 0) {
     for (int i = 0; i < opts->drop_count; i++) {
@@ -1607,6 +1621,7 @@ static int run_settings_screen(
 
   size_t script_len = opts->ui_keys_script ? strlen(opts->ui_keys_script) : 0u;
   uint64_t last_frame_ns = 0ULL;
+  uint32_t dt_ms = 16u;
   int result = 0;
 
   for (;;) {
@@ -1713,20 +1728,35 @@ static int run_settings_screen(
       dp_host_window_size(host, &ww, &wh);
       dp_settings_ui_set_viewport(ui, ww, wh);
     }
-    if (ev.mouse_wheel_y != 0) (void)dp_settings_ui_scroll_wheel(ui, ev.mouse_wheel_y);
-    if (ev.pad_scroll_y != 0) (void)dp_settings_ui_scroll_pixels(ui, ev.pad_scroll_y);
+    if (ev.mouse_wheel_y != 0 && ui->view_phase != 2) (void)dp_settings_ui_scroll_wheel(ui, ev.mouse_wheel_y);
+    if (ev.pad_scroll_y != 0 && ui->view_phase != 2) (void)dp_settings_ui_scroll_pixels(ui, ev.pad_scroll_y);
 
     int prev_focus = ui->focus;
-    int act = dp_settings_ui_step_input(ui, keys, ev.mouse_x, ev.mouse_y, ev.mouse_clicked);
+    int act = (ui->view_phase == 2)
+      ? DP_SETTINGS_ACT_NONE
+      : dp_settings_ui_step_input(ui, keys, ev.mouse_x, ev.mouse_y, ev.mouse_clicked);
     if (act == DP_SETTINGS_ACT_NONE && ui->focus != prev_focus && keys != 0u) {
       play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_MOVE);
     }
-    if (act == DP_SETTINGS_ACT_THEME && theme) {
-      char tnote[128];
-      theme_state_cycle(theme, host, tnote, sizeof tnote);
-      dp_settings_ui_set_theme(ui, theme->pref, theme->mode);
-      dp_settings_ui_set_note(ui, tnote, 0);
-      play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_TICK);
+    if ((act == DP_SETTINGS_ACT_THEME || act == DP_SETTINGS_ACT_THEME_PREV ||
+         act == DP_SETTINGS_ACT_THEME_SYSTEM || act == DP_SETTINGS_ACT_THEME_LIGHT ||
+         act == DP_SETTINGS_ACT_THEME_DARK) && theme) {
+      dp_theme_pref next_pref = theme->pref;
+      if (act == DP_SETTINGS_ACT_THEME) next_pref = dp_theme_pref_next(theme->pref);
+      else if (act == DP_SETTINGS_ACT_THEME_PREV) {
+        next_pref = (theme->pref == DP_THEME_SYSTEM) ? DP_THEME_DARK :
+                    ((theme->pref == DP_THEME_LIGHT) ? DP_THEME_SYSTEM : DP_THEME_LIGHT);
+      } else if (act == DP_SETTINGS_ACT_THEME_SYSTEM) next_pref = DP_THEME_SYSTEM;
+      else if (act == DP_SETTINGS_ACT_THEME_LIGHT) next_pref = DP_THEME_LIGHT;
+      else if (act == DP_SETTINGS_ACT_THEME_DARK) next_pref = DP_THEME_DARK;
+      if (next_pref != theme->pref) {
+        dp_theme_mode prev_mode = theme->mode;
+        theme_state_set_pref(theme, host, next_pref);
+        if (theme->mode != prev_mode) dp_settings_ui_drop_underlay(ui);
+        dp_settings_ui_set_theme(ui, theme->pref, theme->mode);
+        dp_settings_ui_set_note(ui, "", 0);
+        play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_TICK);
+      }
     } else if (act == DP_SETTINGS_ACT_VOLUME_DOWN || act == DP_SETTINGS_ACT_VOLUME_UP) {
       float step = (act == DP_SETTINGS_ACT_VOLUME_DOWN) ? -0.10f : 0.10f;
       int pct = (int)((opts->volume + step) * 100.0f + 0.5f);
@@ -1791,6 +1821,8 @@ static int run_settings_screen(
         result = -1;
         break;
       }
+      last_frame_ns = 0ULL;
+      dt_ms = 16u;
     } else if (act == DP_SETTINGS_ACT_EXPORT) {
       if (!use_profile) {
         dp_settings_ui_set_note(ui, "No active profile folder to export.", 1);
@@ -1896,64 +1928,93 @@ static int run_settings_screen(
         play_ui_sound(host, 1, opts, DP_UI_SND_ON);
       }
       s_menu_sounds = look.menu_sounds;
+      dp_settings_ui_drop_underlay(ui);
       if (use_profile) {
         profile->settings.menu_sounds = look.menu_sounds;
         (void)dp_profile_save_settings(profile, err, sizeof err);
       }
-      dp_settings_ui_set_note(ui, look.menu_sounds ? "Menu sounds: On" : "Menu sounds: Off", 0);
-    } else if (act == DP_SETTINGS_ACT_MOTION_TOGGLE) {
-      look.motion = (look.motion == DP_MOTION_FULL) ? DP_MOTION_CALM : DP_MOTION_FULL;
-      if (use_profile) {
-        snprintf(profile->settings.motion, sizeof profile->settings.motion, "%.15s", dp_motion_id(look.motion));
-        (void)dp_profile_save_settings(profile, err, sizeof err);
+      dp_settings_ui_set_note(ui, "", 0);
+    } else if (act == DP_SETTINGS_ACT_MOTION_TOGGLE || act == DP_SETTINGS_ACT_MOTION_FULL ||
+               act == DP_SETTINGS_ACT_MOTION_CALM) {
+      dp_motion_pref next_m = (act == DP_SETTINGS_ACT_MOTION_FULL) ? DP_MOTION_FULL :
+                              ((act == DP_SETTINGS_ACT_MOTION_CALM) ? DP_MOTION_CALM :
+                               ((look.motion == DP_MOTION_FULL) ? DP_MOTION_CALM : DP_MOTION_FULL));
+      if (next_m != look.motion) {
+        look.motion = next_m;
+        if (use_profile) {
+          snprintf(profile->settings.motion, sizeof profile->settings.motion, "%.15s", dp_motion_id(look.motion));
+          (void)dp_profile_save_settings(profile, err, sizeof err);
+        }
+        play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_TICK);
+        dp_settings_ui_set_note(ui, "", 0);
       }
-      play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_TICK);
-      char mnote[96];
-      snprintf(mnote, sizeof mnote, "Motion: %s", dp_motion_label(look.motion));
-      dp_settings_ui_set_note(ui, mnote, 0);
     } else if (act == DP_SETTINGS_ACT_EARLY_TOGGLE) {
       look.early_dreamports = !look.early_dreamports;
+      dp_settings_ui_drop_underlay(ui);
       if (use_profile) {
         profile->settings.early_dreamports = look.early_dreamports;
         (void)dp_profile_save_settings(profile, err, sizeof err);
       }
       play_ui_sound(host, look.menu_sounds, opts, look.early_dreamports ? DP_UI_SND_ON : DP_UI_SND_OFF);
-      dp_settings_ui_set_note(ui, look.early_dreamports ? "Early Dreamports: Shown" : "Early Dreamports: Hidden", 0);
-    } else if (act == DP_SETTINGS_ACT_TRANSITION_NEXT || act == DP_SETTINGS_ACT_TRANSITION_PREV) {
-      int dir = (act == DP_SETTINGS_ACT_TRANSITION_NEXT) ? 1 : 2;
-      look.transition = (dp_transition_kind)(((int)look.transition + dir) % 3);
-      if (use_profile) {
-        snprintf(profile->settings.transition, sizeof profile->settings.transition, "%.15s", dp_transition_id(look.transition));
-        (void)dp_profile_save_settings(profile, err, sizeof err);
+      dp_settings_ui_set_note(ui, "", 0);
+    } else if (act == DP_SETTINGS_ACT_TRANSITION_NEXT || act == DP_SETTINGS_ACT_TRANSITION_PREV ||
+               act == DP_SETTINGS_ACT_TRANSITION_PIXELS || act == DP_SETTINGS_ACT_TRANSITION_POWER ||
+               act == DP_SETTINGS_ACT_TRANSITION_DIVE) {
+      dp_transition_kind next_tr = look.transition;
+      if (act == DP_SETTINGS_ACT_TRANSITION_NEXT) next_tr = (dp_transition_kind)(((int)look.transition + 1) % 3);
+      else if (act == DP_SETTINGS_ACT_TRANSITION_PREV) next_tr = (dp_transition_kind)(((int)look.transition + 2) % 3);
+      else if (act == DP_SETTINGS_ACT_TRANSITION_PIXELS) next_tr = DP_TRANSITION_PIXELS;
+      else if (act == DP_SETTINGS_ACT_TRANSITION_POWER) next_tr = DP_TRANSITION_POWER;
+      else if (act == DP_SETTINGS_ACT_TRANSITION_DIVE) next_tr = DP_TRANSITION_DIVE;
+      if (next_tr != look.transition) {
+        look.transition = next_tr;
+        if (use_profile) {
+          snprintf(profile->settings.transition, sizeof profile->settings.transition, "%.15s", dp_transition_id(look.transition));
+          (void)dp_profile_save_settings(profile, err, sizeof err);
+        }
+        play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_TICK);
+        dp_settings_ui_set_note(ui, "", 0);
       }
-      play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_TICK);
-      char tnote[96];
-      snprintf(tnote, sizeof tnote, "Transition: %s", dp_transition_label(look.transition));
-      dp_settings_ui_set_note(ui, tnote, 0);
-    } else if (act == DP_SETTINGS_ACT_POSE_NEXT || act == DP_SETTINGS_ACT_POSE_PREV) {
-      int dir = (act == DP_SETTINGS_ACT_POSE_NEXT) ? 1 : 2;
-      look.pose = (dp_logo_pose)(((int)look.pose + dir) % 3);
-      s_logo_pose = look.pose;
-      if (use_profile) {
-        snprintf(profile->settings.logo_pose, sizeof profile->settings.logo_pose, "%.15s", dp_logo_pose_id(look.pose));
-        (void)dp_profile_save_settings(profile, err, sizeof err);
+    } else if (act == DP_SETTINGS_ACT_POSE_NEXT || act == DP_SETTINGS_ACT_POSE_PREV ||
+               act == DP_SETTINGS_ACT_POSE_LEAP || act == DP_SETTINGS_ACT_POSE_JUMP ||
+               act == DP_SETTINGS_ACT_POSE_SLEEP) {
+      dp_logo_pose next_p = look.pose;
+      if (act == DP_SETTINGS_ACT_POSE_NEXT) next_p = (dp_logo_pose)(((int)look.pose + 1) % 3);
+      else if (act == DP_SETTINGS_ACT_POSE_PREV) next_p = (dp_logo_pose)(((int)look.pose + 2) % 3);
+      else if (act == DP_SETTINGS_ACT_POSE_LEAP) next_p = DP_LOGO_POSE_LEAP;
+      else if (act == DP_SETTINGS_ACT_POSE_JUMP) next_p = DP_LOGO_POSE_JUMP;
+      else if (act == DP_SETTINGS_ACT_POSE_SLEEP) next_p = DP_LOGO_POSE_SLEEP;
+      if (next_p != look.pose) {
+        look.pose = next_p;
+        s_logo_pose = look.pose;
+        dp_settings_ui_drop_underlay(ui);
+        if (use_profile) {
+          snprintf(profile->settings.logo_pose, sizeof profile->settings.logo_pose, "%.15s", dp_logo_pose_id(look.pose));
+          (void)dp_profile_save_settings(profile, err, sizeof err);
+        }
+        play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_TICK);
+        dp_settings_ui_set_note(ui, "", 0);
       }
-      play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_TICK);
-      char pnote[96];
-      snprintf(pnote, sizeof pnote, "Logo pose: %s", dp_logo_pose_label(look.pose));
-      dp_settings_ui_set_note(ui, pnote, 0);
-    } else if (act == DP_SETTINGS_ACT_COLOUR_NEXT || act == DP_SETTINGS_ACT_COLOUR_PREV) {
-      int dir = (act == DP_SETTINGS_ACT_COLOUR_NEXT) ? 1 : 2;
-      look.colour = (dp_logo_colour)(((int)look.colour + dir) % 3);
-      s_logo_colour = look.colour;
-      if (use_profile) {
-        snprintf(profile->settings.logo_colour, sizeof profile->settings.logo_colour, "%.15s", dp_logo_colour_id(look.colour));
-        (void)dp_profile_save_settings(profile, err, sizeof err);
+    } else if (act == DP_SETTINGS_ACT_COLOUR_NEXT || act == DP_SETTINGS_ACT_COLOUR_PREV ||
+               act == DP_SETTINGS_ACT_COLOUR_DEEP || act == DP_SETTINGS_ACT_COLOUR_SOFT ||
+               act == DP_SETTINGS_ACT_COLOUR_LAGOON) {
+      dp_logo_colour next_c = look.colour;
+      if (act == DP_SETTINGS_ACT_COLOUR_NEXT) next_c = (dp_logo_colour)(((int)look.colour + 1) % 3);
+      else if (act == DP_SETTINGS_ACT_COLOUR_PREV) next_c = (dp_logo_colour)(((int)look.colour + 2) % 3);
+      else if (act == DP_SETTINGS_ACT_COLOUR_DEEP) next_c = DP_LOGO_COLOUR_DEEP;
+      else if (act == DP_SETTINGS_ACT_COLOUR_SOFT) next_c = DP_LOGO_COLOUR_SOFT;
+      else if (act == DP_SETTINGS_ACT_COLOUR_LAGOON) next_c = DP_LOGO_COLOUR_LAGOON;
+      if (next_c != look.colour) {
+        look.colour = next_c;
+        s_logo_colour = look.colour;
+        dp_settings_ui_drop_underlay(ui);
+        if (use_profile) {
+          snprintf(profile->settings.logo_colour, sizeof profile->settings.logo_colour, "%.15s", dp_logo_colour_id(look.colour));
+          (void)dp_profile_save_settings(profile, err, sizeof err);
+        }
+        play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_TICK);
+        dp_settings_ui_set_note(ui, "", 0);
       }
-      play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_TICK);
-      char cnote[96];
-      snprintf(cnote, sizeof cnote, "Logo colour: %s", dp_logo_colour_label(look.colour));
-      dp_settings_ui_set_note(ui, cnote, 0);
     } else if (act == DP_SETTINGS_ACT_FORGET_CHOICES) {
       if (look.menu_sounds) play_ui_sound(host, 1, opts, DP_UI_SND_OFF);
       if (use_profile) {
@@ -1966,13 +2027,17 @@ static int run_settings_screen(
       s_menu_sounds = look.menu_sounds;
       s_logo_pose = look.pose;
       s_logo_colour = look.colour;
+      dp_settings_ui_drop_underlay(ui);
       if (theme) {
         theme->pref = DP_THEME_SYSTEM;
         theme_state_refresh(theme);
         if (host) dp_host_set_clear_color(host, dp_theme_palette_for(theme->mode)->page);
         dp_settings_ui_set_theme(ui, theme->pref, theme->mode);
       }
-      dp_settings_ui_set_note(ui, "Choices forgotten (saves and trophies kept).", 0);
+      /* Match launcher.ts Forget my choices: return focus and scroll to Menu sounds at the top */
+      ui->focus = 0;
+      ui->scroll_px = 0;
+      dp_settings_ui_set_note(ui, "", 0);
     } else if (act == DP_SETTINGS_ACT_TOUCH_OPACITY_DOWN || act == DP_SETTINGS_ACT_TOUCH_OPACITY_UP) {
       int cur = dp_touch_clamp_opacity(opts->touch_opacity);
       int next = dp_touch_clamp_opacity(cur + (act == DP_SETTINGS_ACT_TOUCH_OPACITY_UP ? 5 : -5));
@@ -1988,7 +2053,10 @@ static int run_settings_screen(
       dp_settings_ui_set_note(ui, onote, 0);
     } else if (act == DP_SETTINGS_ACT_BACK) {
       play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_CLOSE);
+      if (animate_view) dp_settings_ui_begin_close(ui, look.motion);
     }
+
+    dp_settings_ui_tick(ui, (opts->headless || opts->ui_keys_script) ? 16u : dt_ms);
 
     dp_settings_view view;
     memset(&view, 0, sizeof view);
@@ -2024,11 +2092,11 @@ static int run_settings_screen(
     }
     if (dump_settings_file) write_frame_pixels(dump_settings_file, &frame);
 
-    if (act == DP_SETTINGS_ACT_BACK) {
+    if ((!animate_view && act == DP_SETTINGS_ACT_BACK) || dp_settings_ui_close_done(ui)) {
       result = 0;
       break;
     }
-    if (!opts->ui_keys_script) dp_host_pace_ui_frame(host, &last_frame_ns, NULL);
+    if (!opts->ui_keys_script) dp_host_pace_ui_frame(host, &last_frame_ns, &dt_ms);
   }
 
   dp_sync_flow_cancel(flow);
@@ -3623,7 +3691,7 @@ static int run_catalog_mode(
       int closed = 0;
       int sres = run_settings_screen(
         host, opts, profile, auth, use_profile, controls, achievements, ach_store_path, &cat,
-        theme, &script_pos, cap_steps, cap_count, &cap_pos, settings_dump, ctrl_dump, &closed
+        theme, &script_pos, cap_steps, cap_count, &cap_pos, settings_dump, ctrl_dump, &frame, &closed
       );
       if (closed || sres < 0) {
         if (sres < 0) exit_code = 1;
@@ -3637,6 +3705,8 @@ static int run_catalog_mode(
         exit_code = 1;
         break;
       }
+      last_frame_ns = 0ULL;
+      dt_ms = 16u;
       continue;
     }
 
@@ -4424,7 +4494,7 @@ static int dp_launcher_main(int argc, char **argv) {
     int closed = 0;
     int sres = run_settings_screen(
       host, opts, profile, auth, use_profile, controls, &achievements, ach_store_path, NULL,
-      &theme, &spos, caps, ccnt, &cpos, sdump, cdump, &closed
+      &theme, &spos, caps, ccnt, &cpos, sdump, cdump, NULL, &closed
     );
     if (sdump) fclose(sdump);
     if (cdump) fclose(cdump);

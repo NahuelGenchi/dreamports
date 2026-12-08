@@ -97,6 +97,150 @@ static void test_settings_native(const dp_theme_palette *light, const dp_theme_p
   free(ui);
 }
 
+static void test_settings_web_parity(const dp_theme_palette *light) {
+  dp_settings_ui *ui = (dp_settings_ui *)calloc(1u, sizeof *ui);
+  CHECK(ui != NULL, "alloc settings parity");
+  dp_settings_ui_init(ui);
+  dp_settings_ui_set_viewport(ui, 1280, 760);
+
+  dp_settings_view view;
+  memset(&view, 0, sizeof view);
+  view.volume = 1.0f;
+  view.touch_opacity = 60;
+  view.motion = DP_MOTION_FULL;
+  view.transition = DP_TRANSITION_PIXELS;
+  view.logo_pose = DP_LOGO_POSE_LEAP;
+  view.logo_colour = DP_LOGO_COLOUR_DEEP;
+
+  /* Initial render syncs cached radio state for exact-option hit testing */
+  dp_frame f0;
+  dp_settings_ui_set_theme(ui, DP_THEME_LIGHT, DP_THEME_MODE_LIGHT);
+  dp_settings_ui_render(ui, &view, &f0);
+
+  /* Appearance radio: System (left), Light (selected -> no-op), Dark (right), dead space -> no-op */
+  CHECK(dp_settings_ui_step_input(ui, 0u, 815, 221, 1) == DP_SETTINGS_ACT_THEME_SYSTEM, "click Appearance System");
+  CHECK(dp_settings_ui_step_input(ui, 0u, 885, 221, 1) == DP_SETTINGS_ACT_NONE, "click already-selected Light is no-op");
+  CHECK(dp_settings_ui_step_input(ui, 0u, 945, 221, 1) == DP_SETTINGS_ACT_THEME_DARK, "click Appearance Dark");
+  CHECK(dp_settings_ui_step_input(ui, 0u, 400, 221, 1) == DP_SETTINGS_ACT_NONE, "click Appearance dead space is no-op");
+
+  /* Motion radio: Full (selected -> no-op), Calm (right) */
+  CHECK(dp_settings_ui_step_input(ui, 0u, 885, 280, 1) == DP_SETTINGS_ACT_NONE, "click already-selected Full is no-op");
+  CHECK(dp_settings_ui_step_input(ui, 0u, 945, 280, 1) == DP_SETTINGS_ACT_MOTION_CALM, "click Motion Calm");
+
+  /* Transition radio: Pixels (selected -> no-op), Power (middle), Dive (right) */
+  CHECK(dp_settings_ui_step_input(ui, 0u, 815, 392, 1) == DP_SETTINGS_ACT_NONE, "click already-selected Pixels is no-op");
+  CHECK(dp_settings_ui_step_input(ui, 0u, 885, 392, 1) == DP_SETTINGS_ACT_TRANSITION_POWER, "click Transition Power");
+  CHECK(dp_settings_ui_step_input(ui, 0u, 945, 392, 1) == DP_SETTINGS_ACT_TRANSITION_DIVE, "click Transition Dive");
+
+  /* Logo pose & colour picks */
+  CHECK(dp_settings_ui_step_input(ui, 0u, 410, 602, 1) == DP_SETTINGS_ACT_NONE, "click already-selected Leap is no-op");
+  CHECK(dp_settings_ui_step_input(ui, 0u, 500, 602, 1) == DP_SETTINGS_ACT_POSE_JUMP, "click Logo pose Jump");
+  CHECK(dp_settings_ui_step_input(ui, 0u, 590, 602, 1) == DP_SETTINGS_ACT_POSE_SLEEP, "click Logo pose Sleep");
+  CHECK(dp_settings_ui_step_input(ui, 0u, 690, 602, 1) == DP_SETTINGS_ACT_NONE, "click already-selected Deep is no-op");
+  CHECK(dp_settings_ui_step_input(ui, 0u, 775, 602, 1) == DP_SETTINGS_ACT_COLOUR_SOFT, "click Logo colour Soft");
+  CHECK(dp_settings_ui_step_input(ui, 0u, 865, 602, 1) == DP_SETTINGS_ACT_COLOUR_LAGOON, "click Logo colour Lagoon");
+
+  /* Keyboard focus vs mouse hover & click */
+  ui->focus = 0;
+  CHECK(dp_settings_ui_step_input(ui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE, "Down moves to Appearance");
+  CHECK(ui->focus == 1 && ui->keyed == 1, "keyboard sets keyed and focus");
+  CHECK(dp_settings_ui_step_input(ui, DP_UI_LEFT, -1, -1, 0) == DP_SETTINGS_ACT_THEME_PREV, "Left steps Appearance back");
+  CHECK(dp_settings_ui_step_input(ui, DP_UI_RIGHT, -1, -1, 0) == DP_SETTINGS_ACT_THEME, "Right steps Appearance forward");
+  CHECK(dp_settings_ui_step_input(ui, 0u, 945, 280, 0) == DP_SETTINGS_ACT_NONE, "hover Motion Calm");
+  CHECK(ui->focus == 1, "hover does not steal keyboard focus");
+  CHECK(dp_settings_ui_step_input(ui, 0u, 945, 280, 1) == DP_SETTINGS_ACT_MOTION_CALM, "click clears keyed");
+  CHECK(ui->keyed == 0, "mouse click clears keyed");
+
+  /* 4-step 120 ms switch knob slide and 220 ms logo crossfade */
+  view.menu_sounds = 1;
+  dp_frame f_sw0, f_sw1, f_sw2;
+  dp_settings_ui_render(ui, &view, &f_sw0);
+  uint32_t h_sw0 = hash_frame(&f_sw0);
+  dp_settings_ui_tick(ui, 60u);
+  dp_settings_ui_render(ui, &view, &f_sw1);
+  uint32_t h_sw1 = hash_frame(&f_sw1);
+  dp_settings_ui_tick(ui, 80u);
+  dp_settings_ui_render(ui, &view, &f_sw2);
+  uint32_t h_sw2 = hash_frame(&f_sw2);
+  CHECK(h_sw0 != h_sw1 && h_sw1 != h_sw2, "switch knob steps smoothly over 120 ms");
+
+  view.logo_pose = DP_LOGO_POSE_SLEEP;
+  dp_frame f_m0, f_m1, f_m2;
+  dp_settings_ui_render(ui, &view, &f_m0);
+  uint32_t h_m0 = hash_frame(&f_m0);
+  dp_settings_ui_tick(ui, 55u);
+  dp_settings_ui_tick(ui, 55u);
+  dp_settings_ui_render(ui, &view, &f_m1);
+  uint32_t h_m1 = hash_frame(&f_m1);
+  for (int i = 0; i < 3; i++) dp_settings_ui_tick(ui, 50u);
+  dp_settings_ui_render(ui, &view, &f_m2);
+  uint32_t h_m2 = hash_frame(&f_m2);
+  CHECK(h_m0 != h_m1 && h_m1 != h_m2, "logo crossfades over 220 ms");
+
+  /* Live memory note differs between System default and remembered choice */
+  dp_settings_ui_set_theme(ui, DP_THEME_SYSTEM, DP_THEME_MODE_LIGHT);
+  view.menu_sounds = 0;
+  view.logo_pose = DP_LOGO_POSE_LEAP;
+  for (int i = 0; i < 4; i++) dp_settings_ui_tick(ui, 80u);
+  ui->scroll_px = 4000;
+  dp_frame f_note_def, f_note_rem;
+  dp_settings_ui_render(ui, &view, &f_note_def);
+  uint32_t h_ndef = hash_frame(&f_note_def);
+  dp_settings_ui_set_theme(ui, DP_THEME_LIGHT, DP_THEME_MODE_LIGHT);
+  dp_settings_ui_render(ui, &view, &f_note_rem);
+  uint32_t h_nrem = hash_frame(&f_note_rem);
+  CHECK(h_ndef != h_nrem, "memory note updates live when choices differ from default");
+
+  /* Open / close view transition against a menu underlay (Full and Calm) */
+  ui->scroll_px = 0;
+  for (int i = 0; i < 4; i++) dp_settings_ui_tick(ui, 80u);
+  dp_frame f_settled;
+  dp_settings_ui_render(ui, &view, &f_settled);
+  uint32_t h_settled = hash_frame(&f_settled);
+
+  uint32_t *underlay = (uint32_t *)malloc((size_t)(1280 * 760) * sizeof(uint32_t));
+  CHECK(underlay != NULL, "alloc underlay");
+  for (int i = 0; i < 1280 * 760; i++) underlay[i] = 0xFF102030u;
+
+  dp_settings_ui_begin_open(ui, underlay, 1280, 760, DP_MOTION_FULL);
+  CHECK(ui->view_phase == 1 && !dp_settings_ui_close_done(ui), "open phase active");
+  dp_frame f_o0, f_o1, f_o2;
+  dp_settings_ui_render(ui, &view, &f_o0);
+  uint32_t h_o0 = hash_frame(&f_o0);
+  CHECK(f_o0.pixels[1280 * 760 - 1] == 0xFF102030u, "t=0 open starts on underlay");
+  for (int i = 0; i < 3; i++) dp_settings_ui_tick(ui, 60u);
+  dp_settings_ui_render(ui, &view, &f_o1);
+  uint32_t h_o1 = hash_frame(&f_o1);
+  CHECK(h_o1 != h_o0 && h_o1 != h_settled, "mid-open frame blends underlay and rising parts");
+  for (int i = 0; i < 10; i++) dp_settings_ui_tick(ui, 60u);
+  CHECK(ui->view_phase == 0, "open settles after 660 ms");
+  dp_settings_ui_render(ui, &view, &f_o2);
+  CHECK(hash_frame(&f_o2) == h_settled && f_o2.pixels[1280 * 760 - 1] == light->page, "settled open matches direct render");
+
+  dp_settings_ui_begin_close(ui, DP_MOTION_FULL);
+  CHECK(ui->view_phase == 2 && !dp_settings_ui_close_done(ui), "close phase active");
+  dp_frame f_c1;
+  dp_settings_ui_tick(ui, 60u);
+  dp_settings_ui_tick(ui, 60u);
+  dp_settings_ui_render(ui, &view, &f_c1);
+  CHECK(hash_frame(&f_c1) != h_settled, "mid-close frame animates out");
+  for (int i = 0; i < 6; i++) dp_settings_ui_tick(ui, 60u);
+  CHECK(dp_settings_ui_close_done(ui) == 1, "close finishes after 410 ms");
+
+  /* Mid-open interrupt into Calm close */
+  dp_settings_ui_begin_open(ui, underlay, 1280, 760, DP_MOTION_CALM);
+  dp_settings_ui_tick(ui, 80u);
+  dp_settings_ui_begin_close(ui, DP_MOTION_CALM);
+  CHECK(ui->view_phase == 2 && !dp_settings_ui_close_done(ui), "calm close starts cleanly");
+  dp_settings_ui_tick(ui, 60u);
+  dp_settings_ui_tick(ui, 70u);
+  CHECK(dp_settings_ui_close_done(ui) == 1, "calm close finishes after 120 ms");
+
+  free(underlay);
+  dp_settings_ui_free(ui);
+  free(ui);
+}
+
 static void test_setup_native(const dp_theme_palette *light, const dp_theme_palette *dark) {
   static const dp_copy_version VER[] = {
     { "v1", "0123456789abcdef0123456789abcdef01234567", "Rev 1", "R1", 64 }
@@ -529,6 +673,7 @@ int main(void) {
   const dp_theme_palette *dark = dp_theme_palette_for(DP_THEME_MODE_DARK);
 
   test_settings_native(light, dark);
+  test_settings_web_parity(light);
   test_setup_native(light, dark);
   test_controls_native(light, dark);
   test_achievements_native(light, dark);

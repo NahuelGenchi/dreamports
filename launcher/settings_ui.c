@@ -259,6 +259,198 @@ static void compute_layout(const dp_settings_ui *ui, settings_layout *lay) {
   lay->cancel_y = lay->flow_y + lay->flow_h - lay->cancel_h - 18;
 }
 
+#define VIEW_OPEN_DUR_MS 480u
+#define VIEW_OPEN_STEP_MS 60u
+#define VIEW_OPEN_TOTAL_MS 720u
+#define VIEW_OPEN_CALM_MS 160u
+#define VIEW_CLOSE_DUR_MS 160u
+#define VIEW_CLOSE_TOTAL_MS 200u
+#define VIEW_CLOSE_ROW_BACK_MS 110u
+#define VIEW_CLOSE_CALM_MS 120u
+#define VIEW_CLOSE_CALM_BACK_MS 60u
+#define VIEW_UNDERLAY_OUT_MS 300u
+#define SWITCH_ANIM_MS 120u
+#define MARK_MORPH_MS 220u
+
+static double ease_bezier(double x1, double y1, double x2, double y2, double x) {
+  if (x <= 0.0) return 0.0;
+  if (x >= 1.0) return 1.0;
+  double t = x;
+  for (int i = 0; i < 6; i++) {
+    double u = 1.0 - t;
+    double bx = 3.0 * u * u * t * x1 + 3.0 * u * t * t * x2 + t * t * t;
+    double dx = 3.0 * u * u * x1 + 6.0 * u * t * (x2 - x1) + 3.0 * t * t * (1.0 - x2);
+    if (fabs(dx) < 1e-6) break;
+    t -= (bx - x) / dx;
+    if (t < 0.0) t = 0.0;
+    if (t > 1.0) t = 1.0;
+  }
+  double u = 1.0 - t;
+  return 3.0 * u * u * t * y1 + 3.0 * u * t * t * y2 + t * t * t;
+}
+
+static double ease_view_in(double t) { return ease_bezier(0.2, 0.9, 0.25, 1.0, t); }
+static double ease_view_out(double t) { return ease_bezier(0.4, 0.0, 1.0, 1.0, t); }
+static double ease_out(double t) { return ease_bezier(0.0, 0.0, 0.58, 1.0, t); }
+
+static int clamp_int(int v, int lo, int hi) {
+  if (v < lo) return lo;
+  if (v > hi) return hi;
+  return v;
+}
+
+static uint32_t blend_rgba(uint32_t dst, uint32_t src, int alpha) {
+  if (alpha <= 0) return dst;
+  if (alpha >= 255) return src | 0xFF000000u;
+  int inv = 255 - alpha;
+  uint32_t dr = dst & 0xFFu, dg = (dst >> 8) & 0xFFu, db = (dst >> 16) & 0xFFu;
+  uint32_t sr = src & 0xFFu, sg = (src >> 8) & 0xFFu, sb = (src >> 16) & 0xFFu;
+  uint32_t r = (sr * (uint32_t)alpha + dr * (uint32_t)inv + 127u) / 255u;
+  uint32_t g = (sg * (uint32_t)alpha + dg * (uint32_t)inv + 127u) / 255u;
+  uint32_t b = (sb * (uint32_t)alpha + db * (uint32_t)inv + 127u) / 255u;
+  return 0xFF000000u | (b << 16) | (g << 8) | r;
+}
+
+static void composite_layer(
+  uint32_t *dst,
+  int W,
+  int H,
+  const uint32_t *layer,
+  int lw,
+  int lh,
+  int dy,
+  double opacity
+) {
+  int op = (int)(opacity * 255.0 + 0.5);
+  if (op <= 0 || lw != W) return;
+  if (op > 255) op = 255;
+  for (int y = 0; y < lh; y++) {
+    int out_y = y + dy;
+    if (out_y < 0 || out_y >= H) continue;
+    const uint32_t *srow = layer + (size_t)y * (size_t)lw;
+    uint32_t *drow = dst + (size_t)out_y * (size_t)W;
+    for (int x = 0; x < W; x++) {
+      uint32_t sp = srow[x];
+      uint32_t sa = sp >> 24;
+      if (sa == 0u) continue;
+      int a = (int)((sa * (uint32_t)op + 127u) / 255u);
+      if (a <= 0) continue;
+      drow[x] = blend_rgba(drow[x], sp, a);
+    }
+  }
+}
+
+static int switch_slot_for_row(int row) {
+  switch (row) {
+    case ROW_MENU_SOUNDS: return 0;
+    case ROW_EARLY: return 1;
+    case ROW_MUTE: return 2;
+    case ROW_SCALE: return 3;
+    case ROW_SYNC_TOGGLE: return 4;
+    default: return -1;
+  }
+}
+
+static void draw_switch_animated(
+  uint32_t *fb,
+  int fw,
+  int fh,
+  int x,
+  int y,
+  int on,
+  int hover,
+  int knob_dx,
+  const dp_theme_palette *pal
+) {
+  uint32_t track = on ? pal->sky : pal->line;
+  dp_ui_draw_notched_box(fb, fw, fh, x + 2, y + 2, 32, 16, track, track, 2);
+  uint32_t knob = on ? 0xFF38170Au : (hover ? pal->ink : pal->faint);
+  dp_ui_fill_rect(fb, fw, fh, x + 4 + knob_dx, y + 4, 12, 12, knob);
+}
+
+static void format_memory_note(const dp_settings_ui *ui, const dp_settings_view *v, char *out, size_t out_size) {
+  const char *items[6];
+  int n = 0;
+  if (v->menu_sounds) items[n++] = "menu sounds on";
+  if (ui->theme_pref == DP_THEME_LIGHT) items[n++] = "light appearance";
+  else if (ui->theme_pref == DP_THEME_DARK) items[n++] = "dark appearance";
+  if (v->motion == DP_MOTION_CALM) items[n++] = "calm motion";
+  if (v->early_dreamports) items[n++] = "early Dreamports shown";
+  if (v->transition != DP_TRANSITION_PIXELS) items[n++] = "your transition";
+  if (v->logo_pose != DP_LOGO_POSE_LEAP || v->logo_colour != DP_LOGO_COLOUR_DEEP) items[n++] = "your logo";
+  if (n == 0) {
+    snprintf(out, out_size, "What you change here stays in this profile.");
+    return;
+  }
+  size_t pos = (size_t)snprintf(out, out_size, "This profile remembers: ");
+  for (int i = 0; i < n && pos < out_size; i++) {
+    pos += (size_t)snprintf(out + pos, out_size - pos, "%s%s", i > 0 ? ", " : "", items[i]);
+  }
+  if (pos < out_size) snprintf(out + pos, out_size - pos, ". It never leaves your device.");
+}
+
+static void part_open_pose(const dp_settings_ui *ui, int W, int H, int part_idx, uint32_t ms, int *out_dy, double *out_alpha) {
+  if (ui->anim_motion == DP_MOTION_CALM) {
+    double t = (double)ms / (double)VIEW_OPEN_CALM_MS;
+    if (t < 0.0) t = 0.0;
+    if (t > 1.0) t = 1.0;
+    *out_dy = 0;
+    *out_alpha = t;
+    return;
+  }
+  int d = clamp_int((int)((double)(W < H ? W : H) * 0.04 + 0.5), 12, 32);
+  uint32_t delay = VIEW_OPEN_STEP_MS + (uint32_t)part_idx * VIEW_OPEN_STEP_MS;
+  if (ms <= delay) {
+    *out_dy = d;
+    *out_alpha = 0.0;
+    return;
+  }
+  double t = (double)(ms - delay) / (double)VIEW_OPEN_DUR_MS;
+  if (t >= 1.0) {
+    *out_dy = 0;
+    *out_alpha = 1.0;
+    return;
+  }
+  double e = ease_view_in(t);
+  *out_dy = (int)((double)d * (1.0 - e) + 0.5);
+  *out_alpha = e;
+}
+
+static void part_anim_pose(const dp_settings_ui *ui, int W, int H, int part_idx, int *out_dy, double *out_alpha) {
+  if (ui->view_phase == 0) {
+    *out_dy = 0;
+    *out_alpha = 1.0;
+    return;
+  }
+  if (ui->view_phase == 1) {
+    part_open_pose(ui, W, H, part_idx, ui->view_ms, out_dy, out_alpha);
+    return;
+  }
+  if (ui->view_phase == 2) {
+    int from_dy = 0;
+    double from_a = 1.0;
+    if (ui->open_ms < VIEW_OPEN_TOTAL_MS) {
+      part_open_pose(ui, W, H, part_idx, ui->open_ms, &from_dy, &from_a);
+    }
+    if (ui->anim_motion == DP_MOTION_CALM) {
+      double t = (double)ui->view_ms / (double)VIEW_CLOSE_CALM_MS;
+      if (t > 1.0) t = 1.0;
+      *out_dy = 0;
+      *out_alpha = from_a * (1.0 - t);
+      return;
+    }
+    int to_d = clamp_int((int)((double)(W < H ? W : H) * 0.02 + 0.5), 6, 16);
+    double t = (double)ui->view_ms / (double)VIEW_CLOSE_DUR_MS;
+    if (t > 1.0) t = 1.0;
+    double e = ease_view_out(t);
+    *out_dy = (int)((double)from_dy + ((double)to_d - (double)from_dy) * e + 0.5);
+    *out_alpha = from_a * (1.0 - e);
+    return;
+  }
+  *out_dy = 0;
+  *out_alpha = 0.0;
+}
+
 void dp_settings_ui_init(dp_settings_ui *ui) {
   if (!ui) return;
   memset(ui, 0, sizeof *ui);
@@ -268,6 +460,12 @@ void dp_settings_ui_init(dp_settings_ui *ui) {
   ui->hover_y = -1;
   ui->theme_pref = DP_THEME_SYSTEM;
   ui->theme_mode = DP_THEME_MODE_LIGHT;
+  ui->last_motion = DP_MOTION_FULL;
+  ui->last_transition = DP_TRANSITION_PIXELS;
+  ui->last_pose = DP_LOGO_POSE_LEAP;
+  ui->last_colour = DP_LOGO_COLOUR_DEEP;
+  ui->mark_ms = MARK_MORPH_MS;
+  for (int i = 0; i < 5; i++) ui->sw_ms[i] = SWITCH_ANIM_MS;
 }
 
 void dp_settings_ui_free(dp_settings_ui *ui) {
@@ -275,7 +473,94 @@ void dp_settings_ui_free(dp_settings_ui *ui) {
   free(ui->dyn_pixels);
   ui->dyn_pixels = NULL;
   ui->dyn_cap = 0;
+  free(ui->underlay_pixels);
+  ui->underlay_pixels = NULL;
+  ui->underlay_w = 0;
+  ui->underlay_h = 0;
+  free(ui->layer_pixels);
+  ui->layer_pixels = NULL;
+  ui->layer_cap = 0;
+  free(ui->mark_scratch);
+  ui->mark_scratch = NULL;
   dp_ui_bg_cache_free(&ui->bg_cache);
+}
+
+void dp_settings_ui_begin_open(
+  dp_settings_ui *ui,
+  const uint32_t *underlay,
+  int w,
+  int h,
+  dp_motion_pref motion
+) {
+  if (!ui) return;
+  ui->view_phase = 1;
+  ui->view_ms = 0u;
+  ui->open_ms = 0u;
+  ui->anim_motion = motion;
+  free(ui->underlay_pixels);
+  ui->underlay_pixels = NULL;
+  ui->underlay_w = 0;
+  ui->underlay_h = 0;
+  if (underlay && w > 0 && h > 0) {
+    size_t n = (size_t)w * (size_t)h;
+    ui->underlay_pixels = (uint32_t *)malloc(n * sizeof(uint32_t));
+    if (ui->underlay_pixels) {
+      memcpy(ui->underlay_pixels, underlay, n * sizeof(uint32_t));
+      ui->underlay_w = w;
+      ui->underlay_h = h;
+    }
+  }
+}
+
+void dp_settings_ui_begin_close(dp_settings_ui *ui, dp_motion_pref motion) {
+  if (!ui) return;
+  if (ui->view_phase == 2 || ui->view_phase == 3) return;
+  ui->open_ms = (ui->view_phase == 1) ? ui->view_ms : VIEW_OPEN_TOTAL_MS;
+  ui->view_phase = 2;
+  ui->view_ms = 0u;
+  ui->anim_motion = motion;
+}
+
+void dp_settings_ui_drop_underlay(dp_settings_ui *ui) {
+  if (!ui) return;
+  free(ui->underlay_pixels);
+  ui->underlay_pixels = NULL;
+  ui->underlay_w = 0;
+  ui->underlay_h = 0;
+}
+
+void dp_settings_ui_tick(dp_settings_ui *ui, uint32_t dt_ms) {
+  if (!ui || dt_ms == 0u) return;
+  if (dt_ms > 100u) dt_ms = 100u;
+  if (ui->view_phase == 1) {
+    ui->view_ms += dt_ms;
+    uint32_t total = (ui->anim_motion == DP_MOTION_CALM) ? VIEW_OPEN_CALM_MS : VIEW_OPEN_TOTAL_MS;
+    if (ui->view_ms >= total) {
+      ui->view_phase = 0;
+      ui->view_ms = total;
+    }
+  } else if (ui->view_phase == 2) {
+    ui->view_ms += dt_ms;
+    uint32_t total = (ui->anim_motion == DP_MOTION_CALM) ? VIEW_CLOSE_CALM_MS : VIEW_CLOSE_TOTAL_MS;
+    if (ui->view_ms >= total) {
+      ui->view_phase = 3;
+      ui->view_ms = total;
+    }
+  }
+  for (int i = 0; i < 5; i++) {
+    if (ui->sw_ms[i] < SWITCH_ANIM_MS) {
+      ui->sw_ms[i] += dt_ms;
+      if (ui->sw_ms[i] > SWITCH_ANIM_MS) ui->sw_ms[i] = SWITCH_ANIM_MS;
+    }
+  }
+  if (ui->mark_ms < MARK_MORPH_MS) {
+    ui->mark_ms += dt_ms;
+    if (ui->mark_ms > MARK_MORPH_MS) ui->mark_ms = MARK_MORPH_MS;
+  }
+}
+
+int dp_settings_ui_close_done(const dp_settings_ui *ui) {
+  return (ui && ui->view_phase == 3) ? 1 : 0;
 }
 
 void dp_settings_ui_set_viewport(dp_settings_ui *ui, int w, int h) {
@@ -699,6 +984,229 @@ static void render_flow_card(
   draw_btn(fb, fw, fh, lay->cancel_x, lay->cancel_y + oy, lay->cancel_w, "Cancel", 0, hov, pal);
 }
 
+static void draw_mark_with_morph(
+  dp_settings_ui *ui,
+  uint32_t *fb,
+  int fw,
+  int fh,
+  int x,
+  int y,
+  const dp_settings_view *v
+) {
+  if (ui->mark_ms >= MARK_MORPH_MS ||
+      (ui->mark_from_pose == v->logo_pose && ui->mark_from_colour == v->logo_colour)) {
+    dp_mark_draw(fb, fw, fh, x, y, MARK_SZ, v->logo_pose, v->logo_colour, ui->theme_mode, 0);
+    return;
+  }
+  size_t need = (size_t)MARK_SZ * (size_t)MARK_SZ * 2u;
+  if (!ui->mark_scratch) {
+    ui->mark_scratch = (uint32_t *)calloc(need, sizeof(uint32_t));
+    if (!ui->mark_scratch) {
+      dp_mark_draw(fb, fw, fh, x, y, MARK_SZ, v->logo_pose, v->logo_colour, ui->theme_mode, 0);
+      return;
+    }
+  }
+  uint32_t *a_buf = ui->mark_scratch;
+  uint32_t *b_buf = ui->mark_scratch + (size_t)MARK_SZ * (size_t)MARK_SZ;
+  memset(a_buf, 0, (size_t)MARK_SZ * (size_t)MARK_SZ * sizeof(uint32_t));
+  memset(b_buf, 0, (size_t)MARK_SZ * (size_t)MARK_SZ * sizeof(uint32_t));
+  dp_mark_draw(a_buf, MARK_SZ, MARK_SZ, 0, 0, MARK_SZ, ui->mark_from_pose, ui->mark_from_colour, ui->theme_mode, 0);
+  dp_mark_draw(b_buf, MARK_SZ, MARK_SZ, 0, 0, MARK_SZ, v->logo_pose, v->logo_colour, ui->theme_mode, 0);
+
+  double t = (double)ui->mark_ms / (double)MARK_MORPH_MS;
+  if (t < 0.0) t = 0.0;
+  if (t > 1.0) t = 1.0;
+  double e = ease_out(t);
+  int alpha_b = (int)(e * 255.0 + 0.5);
+  int alpha_a = 255 - alpha_b;
+
+  for (int py = 0; py < MARK_SZ; py++) {
+    int dy = y + py;
+    if (dy < 0 || dy >= fh) continue;
+    uint32_t *drow = fb + (size_t)dy * (size_t)fw;
+    const uint32_t *arow = a_buf + (size_t)py * (size_t)MARK_SZ;
+    const uint32_t *brow = b_buf + (size_t)py * (size_t)MARK_SZ;
+    for (int px = 0; px < MARK_SZ; px++) {
+      int dx = x + px;
+      if (dx < 0 || dx >= fw) continue;
+      uint32_t ap = arow[px], bp = brow[px];
+      int aa = (int)(((ap >> 24) * (uint32_t)alpha_a + 127u) / 255u);
+      int ba = (int)(((bp >> 24) * (uint32_t)alpha_b + 127u) / 255u);
+      if (aa > 0) drow[dx] = blend_rgba(drow[dx], ap, aa);
+      if (ba > 0) drow[dx] = blend_rgba(drow[dx], bp, ba);
+    }
+  }
+}
+
+static void draw_part_title(
+  uint32_t *band,
+  int W,
+  int BH,
+  const settings_layout *lay,
+  int oy,
+  const dp_theme_palette *pal
+) {
+  dp_font_draw(band, W, BH, lay->x0, text_y(lay->title_y + oy, TITLE_LINE, DP_FONT_24), DP_FONT_24, pal->ink,
+               "Settings");
+}
+
+static void draw_part_box(
+  dp_settings_ui *ui,
+  uint32_t *band,
+  int W,
+  int BH,
+  const settings_layout *lay,
+  const dp_settings_view *v,
+  int oy,
+  int hx,
+  int hy,
+  const dp_theme_palette *pal
+) {
+  uint32_t focus_col = pal->blue;
+  int show_focus_ring = ui->keyed;
+
+  if (ui->flow_active) {
+    render_flow_card(ui, lay, pal, v, band, W, BH, oy);
+    return;
+  }
+
+  /* .set-list: one box, a line between its rows */
+  dp_ui_draw_notched_box(band, W, BH, lay->list_x, lay->list_y + oy, lay->list_w, lay->list_h, pal->paper, pal->line, 2);
+  for (int b = 0; b < BOX_COUNT; b++) {
+    const set_box *sb = &lay->box[b];
+    if (sb->y + sb->h + oy < 0 || sb->y + oy > BH) continue;
+    if (b > 0) dp_ui_fill_rect(band, W, BH, lay->list_x, sb->y - 2 + oy, lay->list_w, 2, pal->line);
+    int kind = box_kind(b);
+    row_text t;
+    row_text_of(ui, v, b, &t);
+    row_control c;
+    row_control_of(lay, b, &t, &c);
+    int focus_here = box_of(ui->focus) == b;
+
+    if (kind == KIND_LOGO) {
+      dp_font_draw(band, W, BH, lay->content_x, text_y(sb->y + lay->row_pad + oy, LABEL_LINE, DP_FONT_15), DP_FONT_15,
+                   pal->ink, t.label);
+      draw_mark_with_morph(ui, band, W, BH, c.mark_x, c.mark_y + oy, v);
+      int pi = (v->logo_pose == DP_LOGO_POSE_JUMP) ? 1 : ((v->logo_pose == DP_LOGO_POSE_SLEEP) ? 2 : 0);
+      int ci = (v->logo_colour == DP_LOGO_COLOUR_SOFT) ? 1 : ((v->logo_colour == DP_LOGO_COLOUR_LAGOON) ? 2 : 0);
+      int ax = 0, aw = 0;
+      draw_seg(band, W, BH, c.pose_x, c.pose_y + oy, POSE_LABS, 3, c.pose_widths, pi, -1,
+               seg_hit(hx, hy, c.pose_x, c.pose_y, c.pose_widths, 3), pal, &ax, &aw);
+      if (show_focus_ring && ui->focus == ROW_LOGO_POSE) {
+        dp_ui_draw_outline(band, W, BH, ax, c.pose_y + oy, aw, SEG_H, 2, 2, focus_col);
+      }
+      draw_seg(band, W, BH, c.col_x, c.col_y + oy, COL_LABS, 3, c.col_widths, ci, -1,
+               seg_hit(hx, hy, c.col_x, c.col_y, c.col_widths, 3), pal, &ax, &aw);
+      if (show_focus_ring && ui->focus == ROW_LOGO_COLOUR) {
+        dp_ui_draw_outline(band, W, BH, ax, c.col_y + oy, aw, SEG_H, 2, 2, focus_col);
+      }
+      continue;
+    }
+
+    /* the name, and under it what changes, in the middle of the row's height */
+    int text_h = LABEL_LINE + (t.desc[0] ? DESC_GAP + DESC_LINE : 0);
+    int ty = sb->y + lay->row_pad + (sb->content_h - text_h) / 2 + oy;
+    int name_w = c.x - 18 - lay->content_x;
+    dp_font_draw_clipped(band, W, BH, lay->content_x, text_y(ty, LABEL_LINE, DP_FONT_15), name_w, DP_FONT_15, pal->ink,
+                         t.label);
+    if (t.desc[0]) {
+      dp_font_draw_clipped(band, W, BH, lay->content_x, text_y(ty + LABEL_LINE + DESC_GAP, DESC_LINE, DP_FONT_13_5),
+                           name_w, DP_FONT_13_5, pal->dim, t.desc);
+    }
+
+    int over = point_in_box(hx, hy, c.x, c.y, c.w, c.h);
+    if (kind == KIND_SWITCH) {
+      int sw_slot = switch_slot_for_row(focus_of_box(b));
+      int knob_dx = t.on ? 16 : 0;
+      if (sw_slot >= 0 && ui->sw_ms[sw_slot] < SWITCH_ANIM_MS) {
+        int step = (int)((ui->sw_ms[sw_slot] * 4u) / SWITCH_ANIM_MS);
+        if (step > 4) step = 4;
+        int from_dx = ui->sw_from[sw_slot] ? 16 : 0;
+        int to_dx = ui->sw_to[sw_slot] ? 16 : 0;
+        knob_dx = from_dx + ((to_dx - from_dx) * step) / 4;
+      }
+      /* .switch-track sits in the button's 2px and 6px of padding; the knob turns to ink under the pointer */
+      draw_switch_animated(band, W, BH, c.x + 2, c.y + oy + 6, t.on, over, knob_dx, pal);
+      if (show_focus_ring && focus_here) dp_ui_draw_outline(band, W, BH, c.x, c.y + oy, c.w, c.h, 4, 2, focus_col);
+    } else if (kind == KIND_SEG) {
+      int ax = 0, aw = 0;
+      draw_seg(band, W, BH, c.x, c.y + oy, t.labels, t.count, c.widths, t.active, -1,
+               seg_hit(hx, hy, c.x, c.y, c.widths, t.count), pal, &ax, &aw);
+      if (show_focus_ring && focus_here) dp_ui_draw_outline(band, W, BH, ax, c.y + oy, aw, SEG_H, 2, 2, focus_col);
+    } else if (kind == KIND_STEP) {
+      int hit = seg_hit(hx, hy, c.x, c.y, c.widths, 3);
+      draw_seg(band, W, BH, c.x, c.y + oy, t.labels, 3, c.widths, -1, 1, hit == 1 ? -1 : hit, pal, NULL, NULL);
+      if (show_focus_ring && focus_here) dp_ui_draw_outline(band, W, BH, c.x, c.y + oy, c.w, SEG_H, 2, 2, focus_col);
+    } else {
+      draw_btn(band, W, BH, c.x, c.y + oy, c.w, t.labels[0] ? t.labels[0] : "", kind == KIND_BTN_ALT, over, pal);
+      if (show_focus_ring && focus_here) dp_ui_draw_outline(band, W, BH, c.x, c.y + oy, c.w, BTN_H, 4, 2, focus_col);
+    }
+  }
+}
+
+static void draw_part_note(
+  const dp_settings_ui *ui,
+  uint32_t *band,
+  int W,
+  int BH,
+  const settings_layout *lay,
+  const dp_settings_view *v,
+  int oy,
+  const dp_theme_palette *pal
+) {
+  if (ui->flow_active) return;
+  if (ui->note[0]) {
+    dp_font_draw_clipped(band, W, BH, lay->x0 + 2, text_y(lay->note_y + oy, NOTE_LINE, DP_FONT_13_5), lay->cw - 4,
+                         DP_FONT_13_5, ui->note_is_error ? pal->err : pal->ok, ui->note);
+  } else {
+    char mem[256];
+    format_memory_note(ui, v, mem, sizeof mem);
+    dp_font_draw_clipped(band, W, BH, lay->x0 + 2, text_y(lay->note_y + oy, NOTE_LINE, DP_FONT_13_5), lay->cw - 4,
+                         DP_FONT_13_5, pal->dim, mem);
+  }
+  const char *forget = "Forget my choices";
+  int fw_ = dp_font_measure(DP_FONT_13_5, forget);
+  int fy = text_y(lay->links_y + oy, NOTE_LINE, DP_FONT_13_5);
+  dp_font_draw(band, W, BH, lay->x0 + 2, fy, DP_FONT_13_5, pal->blue, forget);
+  /* .linkish: underlined 3px under the words */
+  dp_ui_fill_rect(band, W, BH, lay->x0 + 2, fy + dp_font_line_height(DP_FONT_13_5) + 1, fw_, 1, pal->blue);
+  if (ui->keyed && ui->focus == ROW_FORGET) {
+    dp_ui_draw_outline(band, W, BH, lay->x0 + 2, lay->links_y + oy + 2, fw_, NOTE_LINE - 4, 4, 2, pal->blue);
+  }
+}
+
+static void draw_part_back(
+  const dp_settings_ui *ui,
+  uint32_t *fb,
+  int W,
+  int H,
+  const settings_layout *lay,
+  const dp_theme_palette *pal
+) {
+  if (ui->flow_active) return;
+  int back_hov = point_in_box(ui->hover_x, ui->hover_y, lay->back_x, lay->corner_y, lay->back_w, lay->corner_h);
+  dp_ui_draw_corner_for(fb, W, H, lay->back_x, lay->corner_y, lay->back_w, lay->corner_h,
+                        DP_HINT_BACK, ui->input_mode, DP_ICON_BACK, pal->ink, back_hov, pal->line, pal);
+  if (ui->keyed && ui->focus == ROW_BACK) {
+    dp_ui_draw_outline(fb, W, H, lay->back_x + 2, lay->corner_y + 2, lay->back_w - 4, lay->corner_h - 4, 4, 2, pal->blue);
+  }
+}
+
+static uint32_t *ensure_layer_buf(dp_settings_ui *ui, int need) {
+  if (need <= 0) return NULL;
+  if (!ui->layer_pixels || ui->layer_cap < need) {
+    free(ui->layer_pixels);
+    ui->layer_pixels = (uint32_t *)calloc((size_t)need, sizeof(uint32_t));
+    if (!ui->layer_pixels) {
+      ui->layer_cap = 0;
+      return NULL;
+    }
+    ui->layer_cap = need;
+  }
+  memset(ui->layer_pixels, 0, (size_t)need * sizeof(uint32_t));
+  return ui->layer_pixels;
+}
+
 void dp_settings_ui_render(
   dp_settings_ui *ui,
   const dp_settings_view *view,
@@ -719,10 +1227,86 @@ void dp_settings_ui_render(
   ui->last_pad = v->pad_connected ? 1 : 0;
   ui->input_mode = v->input_mode;
 
+  /* Track switch flips for 4-step 120 ms knob animation */
+  uint8_t sw_vals[5] = {
+    (uint8_t)(v->menu_sounds ? 1 : 0),
+    (uint8_t)(v->early_dreamports ? 1 : 0),
+    (uint8_t)(v->muted ? 1 : 0),
+    (uint8_t)(v->integer_scale ? 1 : 0),
+    (uint8_t)(v->sync_enabled ? 1 : 0)
+  };
+  for (int i = 0; i < 5; i++) {
+    if (!ui->sw_init[i]) {
+      ui->sw_init[i] = 1;
+      ui->sw_from[i] = sw_vals[i];
+      ui->sw_to[i] = sw_vals[i];
+      ui->sw_ms[i] = SWITCH_ANIM_MS;
+    } else if (ui->sw_to[i] != sw_vals[i]) {
+      ui->sw_from[i] = ui->sw_to[i];
+      ui->sw_to[i] = sw_vals[i];
+      ui->sw_ms[i] = (v->motion == DP_MOTION_CALM) ? SWITCH_ANIM_MS : 0u;
+    }
+  }
+
+  /* Track logo pose/colour changes for smooth 220 ms crossfade */
+  if (!ui->mark_anim_init) {
+    ui->mark_anim_init = 1;
+    ui->mark_from_pose = v->logo_pose;
+    ui->mark_from_colour = v->logo_colour;
+    ui->mark_ms = MARK_MORPH_MS;
+  } else if (ui->view_synced && (v->logo_pose != ui->last_pose || v->logo_colour != ui->last_colour)) {
+    ui->mark_from_pose = ui->last_pose;
+    ui->mark_from_colour = ui->last_colour;
+    ui->mark_ms = 0u;
+  }
+  ui->last_motion = v->motion;
+  ui->last_transition = v->transition;
+  ui->last_pose = v->logo_pose;
+  ui->last_colour = v->logo_colour;
+  ui->view_synced = 1;
+
   settings_layout lay;
   compute_layout(ui, &lay);
   if (ui->flow_active) ui->scroll_px = 0;
   clamp_scroll(ui, &lay);
+
+  /* Blend menu underlay during open/close transitions (.labels fade + .row drop) */
+  if (ui->view_phase != 0 && ui->underlay_pixels && ui->underlay_w == W && ui->underlay_h == H) {
+    double u_alpha = 0.0;
+    int u_drop = 0;
+    if (ui->view_phase == 1) {
+      uint32_t dur = (ui->anim_motion == DP_MOTION_CALM) ? VIEW_OPEN_CALM_MS : VIEW_UNDERLAY_OUT_MS;
+      if (ui->view_ms < dur) {
+        double t = ease_out((double)ui->view_ms / (double)dur);
+        u_alpha = 1.0 - t;
+        if (ui->anim_motion != DP_MOTION_CALM) u_drop = (int)((double)lay.band_h * 0.04 * t + 0.5);
+      }
+    } else if (ui->view_phase == 2) {
+      uint32_t start = (ui->anim_motion == DP_MOTION_CALM) ? VIEW_CLOSE_CALM_BACK_MS : VIEW_CLOSE_ROW_BACK_MS;
+      uint32_t end = (ui->anim_motion == DP_MOTION_CALM) ? VIEW_CLOSE_CALM_MS : VIEW_CLOSE_TOTAL_MS;
+      if (ui->view_ms > start && end > start) {
+        double t = (double)(ui->view_ms - start) / (double)(end - start);
+        if (t > 1.0) t = 1.0;
+        u_alpha = ease_out(t);
+        if (ui->anim_motion != DP_MOTION_CALM) u_drop = (int)((double)lay.band_h * 0.04 * (1.0 - u_alpha) + 0.5);
+      }
+    } else if (ui->view_phase == 3) {
+      u_alpha = 1.0;
+    }
+    int ua = (int)(u_alpha * 255.0 + 0.5);
+    if (ua > 0) {
+      for (int y = 0; y < H; y++) {
+        int src_y = y;
+        if (u_drop != 0 && y >= lay.band_y && y < lay.band_y + lay.band_h) {
+          src_y = y - u_drop;
+          if (src_y < lay.band_y) continue;
+        }
+        const uint32_t *urow = ui->underlay_pixels + (size_t)src_y * (size_t)W;
+        uint32_t *drow = fb + (size_t)y * (size_t)W;
+        for (int x = 0; x < W; x++) drow[x] = blend_rgba(drow[x], urow[x], ua);
+      }
+    }
+  }
 
   /* the page, drawn in its room between the bars, so what moves past them is cut where they start */
   uint32_t *band = fb + (size_t)lay.band_y * (size_t)W;
@@ -731,123 +1315,53 @@ void dp_settings_ui_render(
   int oy = -ui->scroll_px;
   int hx = ui->hover_x;
   int hy = (ui->hover_y >= lay.band_y && ui->hover_y < lay.band_y + BH) ? ui->hover_y - lay.band_y - oy : -100000;
-  uint32_t focus_col = pal->blue;
-  int show_focus_ring = ui->keyed;
 
-  /* .card-title */
-  dp_font_draw(band, W, BH, lay.x0, text_y(lay.title_y + oy, TITLE_LINE, DP_FONT_24), DP_FONT_24, pal->ink,
-               "Settings");
+  if (ui->view_phase == 0) {
+    draw_part_title(band, W, BH, &lay, oy, pal);
+    draw_part_box(ui, band, W, BH, &lay, v, oy, hx, hy, pal);
+    draw_part_note(ui, band, W, BH, &lay, v, oy, pal);
+    if (v->drag_hover) {
+      int dy = lay.title_y + TITLE_LINE + 1 + oy;
+      dp_ui_draw_notched_box(band, W, BH, lay.x0 + 2, dy, lay.cw - 4, 18, pal->hover, pal->blue, 2);
+      dp_font_draw_clipped(band, W, BH, lay.x0 + 10, dy + (18 - dp_font_line_height(DP_FONT_11_5)) / 2, lay.cw - 20,
+                           DP_FONT_11_5, pal->ink, "Drop .dpprofile file to import saves, settings, controls, and trophies");
+    }
+    draw_part_back(ui, fb, W, H, &lay, pal);
+  } else if (ui->view_phase == 1 || ui->view_phase == 2) {
+    int dy = 0;
+    double alpha = 0.0;
+    uint32_t *layer = NULL;
 
-  if (ui->flow_active) {
-    render_flow_card(ui, &lay, pal, v, band, W, BH, oy);
-  } else {
-    /* .set-list: one box, a line between its rows */
-    dp_ui_draw_notched_box(band, W, BH, lay.list_x, lay.list_y + oy, lay.list_w, lay.list_h, pal->paper, pal->line, 2);
-    for (int b = 0; b < BOX_COUNT; b++) {
-      const set_box *sb = &lay.box[b];
-      if (sb->y + sb->h + oy < 0 || sb->y + oy > BH) continue;
-      if (b > 0) dp_ui_fill_rect(band, W, BH, lay.list_x, sb->y - 2 + oy, lay.list_w, 2, pal->line);
-      int kind = box_kind(b);
-      row_text t;
-      row_text_of(ui, v, b, &t);
-      row_control c;
-      row_control_of(&lay, b, &t, &c);
-      int focus_here = box_of(ui->focus) == b;
-
-      if (kind == KIND_LOGO) {
-        dp_font_draw(band, W, BH, lay.content_x, text_y(sb->y + lay.row_pad + oy, LABEL_LINE, DP_FONT_15), DP_FONT_15,
-                     pal->ink, t.label);
-        dp_mark_draw(band, W, BH, c.mark_x, c.mark_y + oy, MARK_SZ, v->logo_pose, v->logo_colour, ui->theme_mode, 0);
-        int pi = (v->logo_pose == DP_LOGO_POSE_JUMP) ? 1 : ((v->logo_pose == DP_LOGO_POSE_SLEEP) ? 2 : 0);
-        int ci = (v->logo_colour == DP_LOGO_COLOUR_SOFT) ? 1 : ((v->logo_colour == DP_LOGO_COLOUR_LAGOON) ? 2 : 0);
-        int ax = 0, aw = 0;
-        draw_seg(band, W, BH, c.pose_x, c.pose_y + oy, POSE_LABS, 3, c.pose_widths, pi, -1,
-                 seg_hit(hx, hy, c.pose_x, c.pose_y, c.pose_widths, 3), pal, &ax, &aw);
-        if (show_focus_ring && ui->focus == ROW_LOGO_POSE) {
-          dp_ui_draw_outline(band, W, BH, ax, c.pose_y + oy, aw, SEG_H, 2, 2, focus_col);
-        }
-        draw_seg(band, W, BH, c.col_x, c.col_y + oy, COL_LABS, 3, c.col_widths, ci, -1,
-                 seg_hit(hx, hy, c.col_x, c.col_y, c.col_widths, 3), pal, &ax, &aw);
-        if (show_focus_ring && ui->focus == ROW_LOGO_COLOUR) {
-          dp_ui_draw_outline(band, W, BH, ax, c.col_y + oy, aw, SEG_H, 2, 2, focus_col);
-        }
-        continue;
-      }
-
-      /* the name, and under it what changes, in the middle of the row's height */
-      int text_h = LABEL_LINE + (t.desc[0] ? DESC_GAP + DESC_LINE : 0);
-      int ty = sb->y + lay.row_pad + (sb->content_h - text_h) / 2 + oy;
-      int name_w = c.x - 18 - lay.content_x;
-      dp_font_draw_clipped(band, W, BH, lay.content_x, text_y(ty, LABEL_LINE, DP_FONT_15), name_w, DP_FONT_15, pal->ink,
-                           t.label);
-      if (t.desc[0]) {
-        dp_font_draw_clipped(band, W, BH, lay.content_x, text_y(ty + LABEL_LINE + DESC_GAP, DESC_LINE, DP_FONT_13_5),
-                             name_w, DP_FONT_13_5, pal->dim, t.desc);
-      }
-
-      int over = point_in_box(hx, hy, c.x, c.y, c.w, c.h);
-      if (kind == KIND_SWITCH) {
-        /* .switch-track sits in the button's 2px and 6px of padding; the knob turns to ink under the pointer */
-        dp_ui_draw_switch(band, W, BH, c.x + 2, c.y + oy + 6, t.on, pal);
-        if (over && !t.on) dp_ui_fill_rect(band, W, BH, c.x + 2 + 4, c.y + oy + 6 + 4, 12, 12, pal->ink);
-        if (show_focus_ring && focus_here) dp_ui_draw_outline(band, W, BH, c.x, c.y + oy, c.w, c.h, 4, 2, focus_col);
-      } else if (kind == KIND_SEG) {
-        int ax = 0, aw = 0;
-        draw_seg(band, W, BH, c.x, c.y + oy, t.labels, t.count, c.widths, t.active, -1,
-                 seg_hit(hx, hy, c.x, c.y, c.widths, t.count), pal, &ax, &aw);
-        if (show_focus_ring && focus_here) dp_ui_draw_outline(band, W, BH, ax, c.y + oy, aw, SEG_H, 2, 2, focus_col);
-      } else if (kind == KIND_STEP) {
-        int hit = seg_hit(hx, hy, c.x, c.y, c.widths, 3);
-        draw_seg(band, W, BH, c.x, c.y + oy, t.labels, 3, c.widths, -1, 1, hit == 1 ? -1 : hit, pal, NULL, NULL);
-        if (show_focus_ring && focus_here) dp_ui_draw_outline(band, W, BH, c.x, c.y + oy, c.w, SEG_H, 2, 2, focus_col);
-      } else {
-        draw_btn(band, W, BH, c.x, c.y + oy, c.w, t.labels[0] ? t.labels[0] : "", kind == KIND_BTN_ALT, over, pal);
-        if (show_focus_ring && focus_here) dp_ui_draw_outline(band, W, BH, c.x, c.y + oy, c.w, BTN_H, 4, 2, focus_col);
-      }
+    part_anim_pose(ui, W, H, 0, &dy, &alpha);
+    if (alpha > 0.004 && (layer = ensure_layer_buf(ui, W * BH)) != NULL) {
+      draw_part_title(layer, W, BH, &lay, oy, pal);
+      composite_layer(band, W, BH, layer, W, BH, dy, alpha);
     }
 
-    /* .card-note, then .card-links with Forget my choices */
-    if (ui->note[0]) {
-      dp_font_draw_clipped(band, W, BH, lay.x0 + 2, text_y(lay.note_y + oy, NOTE_LINE, DP_FONT_13_5), lay.cw - 4,
-                           DP_FONT_13_5, ui->note_is_error ? pal->err : pal->ok, ui->note);
-    } else {
-      dp_font_draw_clipped(band, W, BH, lay.x0 + 2, text_y(lay.note_y + oy, NOTE_LINE, DP_FONT_13_5), lay.cw - 4,
-                           DP_FONT_13_5, pal->dim, "What you change here stays in this profile.");
+    part_anim_pose(ui, W, H, 1, &dy, &alpha);
+    if (alpha > 0.004 && (layer = ensure_layer_buf(ui, W * BH)) != NULL) {
+      draw_part_box(ui, layer, W, BH, &lay, v, oy, hx, hy, pal);
+      composite_layer(band, W, BH, layer, W, BH, dy, alpha);
     }
-    const char *forget = "Forget my choices";
-    int fw_ = dp_font_measure(DP_FONT_13_5, forget);
-    int fy = text_y(lay.links_y + oy, NOTE_LINE, DP_FONT_13_5);
-    dp_font_draw(band, W, BH, lay.x0 + 2, fy, DP_FONT_13_5, pal->blue, forget);
-    /* .linkish: underlined 3px under the words */
-    dp_ui_fill_rect(band, W, BH, lay.x0 + 2, fy + dp_font_line_height(DP_FONT_13_5) + 1, fw_, 1, pal->blue);
-    if (show_focus_ring && ui->focus == ROW_FORGET) {
-      dp_ui_draw_outline(band, W, BH, lay.x0 + 2, lay.links_y + oy + 2, fw_, NOTE_LINE - 4, 4, 2, focus_col);
+
+    part_anim_pose(ui, W, H, 2, &dy, &alpha);
+    if (alpha > 0.004 && (layer = ensure_layer_buf(ui, W * BH)) != NULL) {
+      draw_part_note(ui, layer, W, BH, &lay, v, oy, pal);
+      composite_layer(band, W, BH, layer, W, BH, dy, alpha);
+    }
+
+    part_anim_pose(ui, W, H, 3, &dy, &alpha);
+    if (alpha > 0.004 && (layer = ensure_layer_buf(ui, W * H)) != NULL) {
+      draw_part_back(ui, layer, W, H, &lay, pal);
+      composite_layer(fb, W, H, layer, W, H, dy, alpha);
     }
   }
 
-  /* a .dpprofile held over the window */
-  if (v->drag_hover) {
-    int dy = lay.title_y + TITLE_LINE + 1 + oy;
-    dp_ui_draw_notched_box(band, W, BH, lay.x0 + 2, dy, lay.cw - 4, 18, pal->hover, pal->blue, 2);
-    dp_font_draw_clipped(band, W, BH, lay.x0 + 10, dy + (18 - dp_font_line_height(DP_FONT_11_5)) / 2, lay.cw - 20,
-                         DP_FONT_11_5, pal->ink, "Drop .dpprofile file to import saves, settings, controls, and trophies");
-  }
-
-  /* the top bar's corners: the logo, and the sound's button */
+  /* the top bar's corners: the logo, and the sound's button (stay fixed across transitions) */
   dp_mark_draw(fb, W, H, 20, (lay.top_h - 26) / 2, 26, v->logo_pose, v->logo_colour, ui->theme_mode, 1);
   dp_ui_draw_status_for(fb, W, H, &lay.status, lay.top_h, v->menu_sounds,
                         point_in_box(ui->hover_x, ui->hover_y, lay.status.x, lay.status.y, lay.status.w, lay.status.h),
                         ui->input_mode, pal);
-
-  /* Back, in the bar along the bottom */
-  if (!ui->flow_active) {
-    int back_hov = point_in_box(ui->hover_x, ui->hover_y, lay.back_x, lay.corner_y, lay.back_w, lay.corner_h);
-    dp_ui_draw_corner_for(fb, W, H, lay.back_x, lay.corner_y, lay.back_w, lay.corner_h,
-                          DP_HINT_BACK, ui->input_mode, DP_ICON_BACK, pal->ink, back_hov, pal->line, pal);
-    if (show_focus_ring && ui->focus == ROW_BACK) {
-      dp_ui_draw_outline(fb, W, H, lay.back_x + 2, lay.corner_y + 2, lay.back_w - 4, lay.corner_h - 4, 4, 2, focus_col);
-    }
-  }
 
   if (out_frame) {
     out_frame->pixels = fb;
@@ -860,7 +1374,7 @@ void dp_settings_ui_render(
 static int action_for_row(int row, int delta) {
   switch (row) {
     case ROW_MENU_SOUNDS: return DP_SETTINGS_ACT_MENU_SOUNDS_TOGGLE;
-    case ROW_THEME: return DP_SETTINGS_ACT_THEME;
+    case ROW_THEME: return delta < 0 ? DP_SETTINGS_ACT_THEME_PREV : DP_SETTINGS_ACT_THEME;
     case ROW_MOTION: return DP_SETTINGS_ACT_MOTION_TOGGLE;
     case ROW_EARLY: return DP_SETTINGS_ACT_EARLY_TOGGLE;
     case ROW_TRANSITION: return delta < 0 ? DP_SETTINGS_ACT_TRANSITION_PREV : DP_SETTINGS_ACT_TRANSITION_NEXT;
@@ -893,8 +1407,9 @@ static int row_accepts_lr(int row) {
 }
 
 /*
- * What the pointer is over: a focus stop (or -1), and the action a click there takes. In the logo's row only its
- * two choices are; anywhere else in a row is that row's setting, as before.
+ * What the pointer is over: only the actual interactive control (switch, exact radio label,
+ * stepper -/+, button, Forget my choices link, Back corner, or top-right sound button).
+ * Clicking an already-picked radio label is a no-op, matching <input type="radio"> on the site.
  */
 static int pointer_target(const dp_settings_ui *ui, const settings_layout *lay, int mx, int my, int *out_click) {
   *out_click = DP_SETTINGS_ACT_NONE;
@@ -913,40 +1428,102 @@ static int pointer_target(const dp_settings_ui *ui, const settings_layout *lay, 
     *out_click = DP_SETTINGS_ACT_FORGET_CHOICES;
     return ROW_FORGET;
   }
+  dp_settings_view cur;
+  memset(&cur, 0, sizeof cur);
+  cur.volume = 1.0f;
+  cur.touch_opacity = 100;
+  cur.motion = ui->last_motion;
+  cur.transition = ui->last_transition;
+  cur.logo_pose = ui->last_pose;
+  cur.logo_colour = ui->last_colour;
+
   for (int b = 0; b < BOX_COUNT; b++) {
     const set_box *sb = &lay->box[b];
     if (!point_in_box(mx, py, lay->list_x, sb->y, lay->list_w, sb->h)) continue;
     int row = focus_of_box(b);
     int kind = box_kind(b);
+    row_text t;
+    row_text_of(ui, &cur, b, &t);
+    row_control c;
+    row_control_of(lay, b, &t, &c);
+
     if (kind == KIND_LOGO) {
-      row_text t;
-      memset(&t, 0, sizeof t);
-      row_control c;
-      row_control_of(lay, b, &t, &c);
-      if (seg_hit(mx, py, c.pose_x, c.pose_y, c.pose_widths, 3) >= 0) {
-        *out_click = DP_SETTINGS_ACT_POSE_NEXT;
+      int phit = seg_hit(mx, py, c.pose_x, c.pose_y, c.pose_widths, 3);
+      if (phit >= 0) {
+        int cur_p = (ui->last_pose == DP_LOGO_POSE_JUMP) ? 1 : ((ui->last_pose == DP_LOGO_POSE_SLEEP) ? 2 : 0);
+        if (!ui->view_synced || phit != cur_p) {
+          static const int POSE_ACTS[3] = {
+            DP_SETTINGS_ACT_POSE_LEAP, DP_SETTINGS_ACT_POSE_JUMP, DP_SETTINGS_ACT_POSE_SLEEP
+          };
+          *out_click = POSE_ACTS[phit];
+        }
         return ROW_LOGO_POSE;
       }
-      if (seg_hit(mx, py, c.col_x, c.col_y, c.col_widths, 3) >= 0) {
-        *out_click = DP_SETTINGS_ACT_COLOUR_NEXT;
+      int chit = seg_hit(mx, py, c.col_x, c.col_y, c.col_widths, 3);
+      if (chit >= 0) {
+        int cur_c = (ui->last_colour == DP_LOGO_COLOUR_SOFT) ? 1 : ((ui->last_colour == DP_LOGO_COLOUR_LAGOON) ? 2 : 0);
+        if (!ui->view_synced || chit != cur_c) {
+          static const int COL_ACTS[3] = {
+            DP_SETTINGS_ACT_COLOUR_DEEP, DP_SETTINGS_ACT_COLOUR_SOFT, DP_SETTINGS_ACT_COLOUR_LAGOON
+          };
+          *out_click = COL_ACTS[chit];
+        }
         return ROW_LOGO_COLOUR;
       }
-      return ui->focus == ROW_LOGO_COLOUR ? ROW_LOGO_COLOUR : ROW_LOGO_POSE;
+      return -1;
     }
+
+    if (kind == KIND_SEG) {
+      int hit = seg_hit(mx, py, c.x, c.y, c.widths, t.count);
+      if (hit < 0) return -1;
+      if (row == ROW_THEME) {
+        int cur_t = (ui->theme_pref == DP_THEME_LIGHT) ? 1 : ((ui->theme_pref == DP_THEME_DARK) ? 2 : 0);
+        if (hit != cur_t) {
+          static const int THEME_ACTS[3] = {
+            DP_SETTINGS_ACT_THEME_SYSTEM, DP_SETTINGS_ACT_THEME_LIGHT, DP_SETTINGS_ACT_THEME_DARK
+          };
+          *out_click = THEME_ACTS[hit];
+        }
+        return ROW_THEME;
+      }
+      if (row == ROW_MOTION) {
+        int cur_m = (ui->last_motion == DP_MOTION_CALM) ? 1 : 0;
+        if (!ui->view_synced || hit != cur_m) {
+          *out_click = (hit == 1) ? DP_SETTINGS_ACT_MOTION_CALM : DP_SETTINGS_ACT_MOTION_FULL;
+        }
+        return ROW_MOTION;
+      }
+      if (row == ROW_TRANSITION) {
+        int cur_tr = (ui->last_transition == DP_TRANSITION_POWER) ? 1 : ((ui->last_transition == DP_TRANSITION_DIVE) ? 2 : 0);
+        if (!ui->view_synced || hit != cur_tr) {
+          static const int TR_ACTS[3] = {
+            DP_SETTINGS_ACT_TRANSITION_PIXELS, DP_SETTINGS_ACT_TRANSITION_POWER, DP_SETTINGS_ACT_TRANSITION_DIVE
+          };
+          *out_click = TR_ACTS[hit];
+        }
+        return ROW_TRANSITION;
+      }
+      return -1;
+    }
+
     if (kind == KIND_STEP) {
-      row_text t;
-      dp_settings_view none;
-      memset(&none, 0, sizeof none);
-      none.volume = 1.0f;
-      none.touch_opacity = 100;
-      row_text_of(ui, &none, b, &t);
-      row_control c;
-      row_control_of(lay, b, &t, &c);
-      *out_click = action_for_row(row, seg_hit(mx, py, c.x, c.y, c.widths, 3) == 0 ? -1 : 1);
+      int hit = seg_hit(mx, py, c.x, c.y, c.widths, 3);
+      if (hit == 0) {
+        *out_click = action_for_row(row, -1);
+        return row;
+      }
+      if (hit == 2) {
+        *out_click = action_for_row(row, 1);
+        return row;
+      }
+      return -1;
+    }
+
+    if (point_in_box(mx, py, c.x, c.y, c.w, c.h)) {
+      *out_click = action_for_row(row, 1);
       return row;
     }
-    *out_click = action_for_row(row, 1);
-    return row;
+    return -1;
   }
   return -1;
 }
@@ -959,11 +1536,13 @@ int dp_settings_ui_step_input(
   int mouse_clicked
 ) {
   if (!ui) return DP_SETTINGS_ACT_NONE;
+  if (ui->view_phase == 2 || ui->view_phase == 3) return DP_SETTINGS_ACT_NONE;
   if (mouse_x >= 0 && mouse_y >= 0) {
     ui->hover_x = mouse_x;
     ui->hover_y = mouse_y;
   }
   if (ui_keys) ui->keyed = 1;
+  if (mouse_clicked) ui->keyed = 0;
 
   settings_layout lay;
   compute_layout(ui, &lay);
@@ -981,15 +1560,14 @@ int dp_settings_ui_step_input(
   if (ui_keys & DP_UI_THEME) return DP_SETTINGS_ACT_THEME;
   if (ui_keys & DP_UI_SOUND) return DP_SETTINGS_ACT_MENU_SOUNDS_TOGGLE;
 
-  int mouse_moved = (mouse_x != ui->prev_mouse_x || mouse_y != ui->prev_mouse_y);
   ui->prev_mouse_x = mouse_x;
   ui->prev_mouse_y = mouse_y;
 
-  if ((mouse_moved || mouse_clicked) && mouse_x >= 0 && mouse_y >= 0) {
+  if (mouse_clicked && mouse_x >= 0 && mouse_y >= 0) {
     int click = DP_SETTINGS_ACT_NONE;
     int target = pointer_target(ui, &lay, mouse_x, mouse_y, &click);
     if (target >= 0) ui->focus = target;
-    if (mouse_clicked && click != DP_SETTINGS_ACT_NONE) return click;
+    if (click != DP_SETTINGS_ACT_NONE) return click;
   }
 
   if (ui_keys & DP_UI_UP) {
@@ -1003,10 +1581,16 @@ int dp_settings_ui_step_input(
     return DP_SETTINGS_ACT_NONE;
   }
   if (ui_keys & DP_UI_LEFT) {
+    if (ui->focus == ROW_MOTION) {
+      return (!ui->view_synced || ui->last_motion != DP_MOTION_FULL) ? DP_SETTINGS_ACT_MOTION_FULL : DP_SETTINGS_ACT_NONE;
+    }
     if (row_accepts_lr(ui->focus)) return action_for_row(ui->focus, -1);
     return DP_SETTINGS_ACT_NONE;
   }
   if (ui_keys & DP_UI_RIGHT) {
+    if (ui->focus == ROW_MOTION) {
+      return (!ui->view_synced || ui->last_motion != DP_MOTION_CALM) ? DP_SETTINGS_ACT_MOTION_CALM : DP_SETTINGS_ACT_NONE;
+    }
     if (row_accepts_lr(ui->focus)) return action_for_row(ui->focus, 1);
     return DP_SETTINGS_ACT_NONE;
   }
