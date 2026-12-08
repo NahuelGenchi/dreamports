@@ -1720,7 +1720,7 @@ typedef struct ins_layout {
   double mk_help_y, mk_help_h;
   double mk_intro_y;
   double mk_copy_y, mk_copy_h;
-  double mk_talk_y, mk_talk_w, mk_guide_x, mk_guide_w;
+  double mk_talk_y, mk_talk_w, mk_guide_x, mk_guide_y, mk_guide_w;
   double mk_lang0_y, mk_next0_y;
   double mk_others_y, mk_others_h;
   double mk_others_body_y, mk_others_clip_h;
@@ -2360,6 +2360,30 @@ static void ins_compute(const dp_catalog_ui *ui, const dp_catalog_game *g, const
     const char *intro = "Paste this into a coding agent, such as Claude Code or Codex. It sets everything up, makes a free piece of the game and sends it for you.";
     int ilines = ins_wrap(DP_FONT_13_5, intro, hin_w, st, ln);
     if (ilines < 1) ilines = 1;
+    /* Locate inline "coding agent" link (offset 18, len 12) matching MakeCard.astro:75 */
+    L->mk_guide_x = L->box_x + hpad;
+    L->mk_guide_y = L->mk_intro_y;
+    L->mk_guide_w = (double)dp_font_measure(DP_FONT_13_5, "coding agent");
+    for (int li = 0; li < ilines; li++) {
+      int ls = st[li], le = st[li] + ln[li];
+      if (18 >= ls && 18 < le) {
+        char pre[64];
+        int plen = 18 - ls;
+        if (plen >= (int)sizeof pre) plen = (int)sizeof pre - 1;
+        memcpy(pre, intro + ls, (size_t)plen);
+        pre[plen] = '\0';
+        int span_end = (30 <= le) ? 30 : le;
+        char seg[32];
+        int slen = span_end - 18;
+        if (slen >= (int)sizeof seg) slen = (int)sizeof seg - 1;
+        memcpy(seg, intro + 18, (size_t)slen);
+        seg[slen] = '\0';
+        L->mk_guide_x = L->box_x + hpad + (double)dp_font_measure(DP_FONT_13_5, pre);
+        L->mk_guide_y = L->mk_intro_y + 22.0 * (double)li;
+        L->mk_guide_w = (double)dp_font_measure(DP_FONT_13_5, seg);
+        break;
+      }
+    }
     hy += 22.0 * (double)ilines + 14.0;
     L->mk_copy_y = hy;
     char prompt[320];
@@ -2372,9 +2396,6 @@ static void ins_compute(const dp_catalog_ui *ui, const dp_catalog_game *g, const
     hy += ch + 14.0;
     L->mk_talk_y = hy;
     L->mk_talk_w = (double)(dp_font_measure(DP_FONT_13_5, "Talk about it on GitHub") + INS_EXT_ARROW_SPACE);
-    int sep_w = dp_font_measure(DP_FONT_13_5, " \xC2\xB7 ");
-    L->mk_guide_w = (double)(dp_font_measure(DP_FONT_13_5, "Guide") + INS_EXT_ARROW_SPACE);
-    L->mk_guide_x = L->box_x + hpad + L->mk_talk_w + (double)sep_w;
     hy += 22.0;
     L->mk_help_h = hy + hpad - L->mk_help_y;
     y = L->mk_help_y + L->mk_help_h;
@@ -2719,7 +2740,7 @@ static int ins_stop_box(const ins_layout *L, const dp_catalog_game *g, ins_stop 
     }
     case STOP_MK_GUIDE:
       *x = L->mk_guide_x;
-      *y = L->mk_talk_y + 3.0;
+      *y = L->mk_guide_y + 3.0;
       *bw = L->mk_guide_w;
       *bh = 16.0;
       return 1;
@@ -2888,7 +2909,43 @@ static void ins_draw_words(dp_catalog_ui *ui, const dp_catalog_game *g, const in
     dp_font_draw(cb, W, CH, js_round(hin_x), js_round(L->mk_help_y + hpad + oy) + ins_line_top(DP_FONT_16, 26.0),
                  DP_FONT_16, pal->ink, "Help make it");
     const char *intro = "Paste this into a coding agent, such as Claude Code or Codex. It sets everything up, makes a free piece of the game and sends it for you.";
-    ins_draw_wrapped(cb, W, CH, hin_x, L->mk_intro_y + oy, hin_w, 22.0, DP_FONT_13_5, pal->dim, intro);
+    {
+      int st[INS_MAX_LINES], ln[INS_MAX_LINES];
+      int ilines = ins_wrap(DP_FONT_13_5, intro, hin_w, st, ln);
+      for (int li = 0; li < ilines; li++) {
+        int ls = st[li], le = st[li] + ln[li];
+        int dy = js_round(L->mk_intro_y + 22.0 * (double)li + oy) + ins_line_top(DP_FONT_13_5, 22.0);
+        int base_y = dy + dp_font_baseline(DP_FONT_13_5) + 3;
+        int lx = js_round(hin_x);
+        int hl0 = (ls < 18) ? 18 : ls;
+        int hl1 = (le > 30) ? 30 : le;
+        if (hl0 < hl1) {
+          if (ls < hl0) {
+            ins_draw_n(cb, W, CH, lx, dy, DP_FONT_13_5, pal->dim, intro + ls, hl0 - ls);
+            char tmp[128];
+            int n0 = hl0 - ls;
+            if (n0 >= (int)sizeof tmp) n0 = (int)sizeof tmp - 1;
+            memcpy(tmp, intro + ls, (size_t)n0);
+            tmp[n0] = '\0';
+            lx += dp_font_measure(DP_FONT_13_5, tmp);
+          }
+          ins_draw_n(cb, W, CH, lx, dy, DP_FONT_13_5, pal->blue, intro + hl0, hl1 - hl0);
+          char tmp2[64];
+          int n1 = hl1 - hl0;
+          if (n1 >= (int)sizeof tmp2) n1 = (int)sizeof tmp2 - 1;
+          memcpy(tmp2, intro + hl0, (size_t)n1);
+          tmp2[n1] = '\0';
+          int lw = dp_font_measure(DP_FONT_13_5, tmp2);
+          dp_ui_fill_rect(cb, W, CH, lx, base_y, lw, 1, pal->blue);
+          lx += lw;
+          if (hl1 < le) {
+            ins_draw_n(cb, W, CH, lx, dy, DP_FONT_13_5, pal->dim, intro + hl1, le - hl1);
+          }
+        } else {
+          ins_draw_n(cb, W, CH, lx, dy, DP_FONT_13_5, pal->dim, intro + ls, ln[li]);
+        }
+      }
+    }
 
     ins_box_px(hin_x, L->mk_copy_y + oy, hin_w, L->mk_copy_h, &x0, &y0, &w0, &h0);
     int copy_hov = point_in_box(ui->hover_x, ui->hover_y - clip_y0, x0, y0, w0, h0);
@@ -2907,8 +2964,6 @@ static void ins_draw_words(dp_catalog_ui *ui, const dp_catalog_game *g, const in
 
     int ty = js_round(L->mk_talk_y + oy) + ins_line_top(DP_FONT_13_5, 22.0);
     ins_draw_link(cb, W, CH, js_round(hin_x), ty, "Talk about it on GitHub", pal->blue, 1);
-    dp_font_draw(cb, W, CH, js_round(hin_x + L->mk_talk_w), ty, DP_FONT_13_5, pal->dim, " \xC2\xB7 ");
-    ins_draw_link(cb, W, CH, js_round(L->mk_guide_x), ty, "Guide", pal->blue, 1);
 
     /* Progress box */
     ins_box_px(L->box_x, L->prog_y + oy, L->box_w, L->prog_h, &x0, &y0, &w0, &h0);

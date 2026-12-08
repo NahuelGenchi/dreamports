@@ -298,6 +298,17 @@ static int pf_box_pass(
   return box_h;
 }
 
+static int pf_own_pass(
+  dp_profile_ui *ui,
+  const dp_profile_view *view,
+  uint32_t *cb,
+  int W, int CH,
+  int col_x, int col_w,
+  int sy_off,
+  const dp_theme_palette *pal,
+  int record_stops
+);
+
 static int pf_content_pass(
   dp_profile_ui *ui,
   const dp_profile_view *view,
@@ -415,83 +426,241 @@ static int pf_content_pass(
     return cy + 36;
   }
 
-  /* Own ProfileCard.astro view */
+  return pf_own_pass(ui, view, cb, W, CH, col_x, col_w, sy_off, pal, record_stops);
+}
+
+static int pf_draw_centered_wrapped(
+  uint32_t *cb, int W, int CH,
+  int x0, int y0, int max_w, int line_h,
+  dp_font_style style, uint32_t col, const char *s
+) {
+  int st[32], ln[32];
+  int n = pf_wrap(style, s, max_w, st, ln);
+  if (cb && s) {
+    char buf[512];
+    int top = dp_font_line_top(style, line_h);
+    for (int i = 0; i < n; i++) {
+      int c = ln[i];
+      if (c >= (int)sizeof buf) c = (int)sizeof buf - 1;
+      memcpy(buf, s + st[i], (size_t)c);
+      buf[c] = '\0';
+      int lw = dp_font_measure(style, buf);
+      dp_font_draw(cb, W, CH, x0 + (max_w - lw) / 2, y0 + i * line_h + top, style, col, buf);
+    }
+  }
+  return n;
+}
+
+static int pf_door_measure_height(const dp_profile_ui *ui, const dp_profile_view *view, int door_w) {
+  int h = 32 + 14; /* title + gap */
+  if (ui->note[0]) {
+    int n = pf_wrap(DP_FONT_13_5, ui->note, door_w, (int[32]){0}, (int[32]){0});
+    h += (n > 0 ? n : 1) * 20 + 10;
+  }
+  const char *lead = "Keep the achievements you earn on Dreamports, on any device.";
+  int ln = pf_wrap(DP_FONT_15, lead, door_w, (int[32]){0}, (int[32]){0});
+  h += (ln > 0 ? ln : 1) * 24 + 26;
+  if (view && view->flow_kind != 0) {
+    h += 96;
+  } else {
+    h += 48 + 12 + 48; /* two 48px .pf-way buttons */
+  }
+  const char *priv = "Dreamports keeps only an id from the account you pick: never its email, password or friends. Your profile is private until you make it public.";
+  int pn = pf_wrap(DP_FONT_13_5, priv, door_w, (int[32]){0}, (int[32]){0});
+  h += 18 + (pn > 0 ? pn : 1) * 20 + 6 + 20; /* privacy + Your privacy link */
+  h += 24 + 20; /* quiet device tools footer */
+  if (ui->lookup_editing) h += 14 + 48;
+  return h;
+}
+
+/* Draws a centered row of blue underlined .linkish links separated by " · " */
+static int pf_draw_link_row(
+  dp_profile_ui *ui,
+  uint32_t *cb, int W, int CH,
+  int x0, int max_w, int cy, int sy_off, int centered,
+  const char *const *labels, const int *acts, int count,
+  const dp_theme_palette *pal, int record_stops
+) {
+  const char *sep = " \xC2\xB7 ";
+  int sep_w = dp_font_measure(DP_FONT_13_5, sep);
+  int widths[8];
+  int total_w = 0;
+  for (int i = 0; i < count && i < 8; i++) {
+    widths[i] = dp_font_measure(DP_FONT_13_5, labels[i]);
+    total_w += widths[i] + (i > 0 ? sep_w : 0);
+  }
+  int lx = centered ? (x0 + (max_w - total_w) / 2) : x0;
+  if (lx < x0) lx = x0;
+  int dy = cy + sy_off + dp_font_line_top(DP_FONT_13_5, 20);
+  for (int i = 0; i < count && i < 8; i++) {
+    if (i > 0) {
+      if (cb && pal) dp_font_draw(cb, W, CH, lx, dy, DP_FONT_13_5, pal->dim, sep);
+      lx += sep_w;
+    }
+    if (record_stops) pf_add_stop(ui, acts[i], 0, lx, cy, widths[i], 20);
+    if (cb && pal) {
+      dp_font_draw(cb, W, CH, lx, dy, DP_FONT_13_5, pal->blue, labels[i]);
+      dp_ui_fill_rect(cb, W, CH, lx, dy + dp_font_baseline(DP_FONT_13_5) + 3, widths[i], 1, pal->blue);
+    }
+    lx += widths[i];
+  }
+  return 20;
+}
+
+/* Own ProfileCard.astro view */
+static int pf_own_pass(
+  dp_profile_ui *ui,
+  const dp_profile_view *view,
+  uint32_t *cb,
+  int W, int CH,
+  int col_x, int col_w,
+  int sy_off,
+  const dp_theme_palette *pal,
+  int record_stops
+) {
   int signed_in = view && view->signed_in;
-  const char *title = (signed_in && view->player_name && view->player_name[0]) ? view->player_name : "Profile";
+
+  /* Signed-out centered door (.pf-door, max-width 452px, vertically centered) */
+  if (!signed_in) {
+    int door_w = col_w < 404 ? col_w : 404;
+    int door_x = col_x + (col_w - door_w) / 2;
+    int door_h = pf_door_measure_height(ui, view, door_w);
+    int cy = (ui->last_band_h > door_h + 48) ? ((ui->last_band_h - door_h) / 2) : 28;
+
+    const char *title = "Profile";
+    int tw = dp_font_measure(DP_FONT_24, title);
+    if (cb && pal) {
+      dp_font_draw(cb, W, CH, door_x + (door_w - tw) / 2,
+                   cy + sy_off + dp_font_line_top(DP_FONT_24, 32), DP_FONT_24, pal->ink, title);
+    }
+    cy += 32 + 14;
+
+    if (ui->note[0]) {
+      int n = pf_draw_centered_wrapped(cb, W, CH, door_x, cy + sy_off, door_w, 20, DP_FONT_13_5,
+                                       pal ? (ui->note_is_error ? pal->err : pal->blue) : 0, ui->note);
+      cy += (n > 0 ? n : 1) * 20 + 10;
+    }
+
+    const char *lead = "Keep the achievements you earn on Dreamports, on any device.";
+    int ln = pf_draw_centered_wrapped(cb, W, CH, door_x, cy + sy_off, door_w, 24, DP_FONT_15,
+                                      pal ? pal->dim : 0, lead);
+    cy += (ln > 0 ? ln : 1) * 24 + 26;
+
+    if (view && view->flow_kind != 0) {
+      pf_row_spec flow_row;
+      char fdesc[256];
+      if (view->flow_kind == 2 && view->flow_code && view->flow_code[0]) {
+        snprintf(fdesc, sizeof fdesc, "Code: %s   Open %s to approve.",
+                 view->flow_code, (view->flow_url && view->flow_url[0]) ? view->flow_url : "your browser");
+        flow_row.label = "Waiting for device-code sign-in";
+      } else {
+        snprintf(fdesc, sizeof fdesc, "Finish signing in from your browser window.");
+        flow_row.label = "Waiting for browser sign-in";
+      }
+      flow_row.desc = fdesc;
+      flow_row.kind = 0;
+      flow_row.btn_text = "Cancel";
+      flow_row.sw_on = 0;
+      flow_row.act = DP_PROFILE_ACT_FLOW_CANCEL;
+      cy += pf_box_pass(ui, cb, W, CH, door_x, door_w, cy, sy_off, &flow_row, 1, pal, record_stops);
+    } else {
+      static const char *const WAY_LABELS[2] = {
+        "Sign in with browser",
+        "Sign in with device code"
+      };
+      static const int WAY_ACTS[2] = {
+        DP_PROFILE_ACT_SIGN_IN_BROWSER,
+        DP_PROFILE_ACT_SIGN_IN_CODE
+      };
+      for (int i = 0; i < 2; i++) {
+        int bx = door_x + 2;
+        int bw = door_w - 4;
+        int bh = 48;
+        if (record_stops) pf_add_stop(ui, WAY_ACTS[i], 0, bx, cy, bw, bh);
+        if (cb && pal) {
+          int hy_doc = (ui->hover_y >= ui->last_band_y && ui->hover_y < ui->last_band_y + ui->last_band_h)
+            ? (ui->hover_y - ui->last_band_y + ui->scroll_px) : -100000;
+          int hov = pf_pt_in(ui->hover_x, hy_doc, bx, cy, bw, bh);
+          pf_draw_btn(cb, W, CH, bx, cy + sy_off, bw, bh, WAY_LABELS[i], 0, hov, ui->mouse_down, pal);
+        }
+        cy += bh + (i == 0 ? 12 : 0);
+      }
+    }
+
+    cy += 18;
+    const char *priv = "Dreamports keeps only an id from the account you pick: never its email, password or friends. Your profile is private until you make it public.";
+    int pn = pf_draw_centered_wrapped(cb, W, CH, door_x, cy + sy_off, door_w, 20, DP_FONT_13_5,
+                                      pal ? pal->dim : 0, priv);
+    cy += (pn > 0 ? pn : 1) * 20 + 6;
+    {
+      const char *plbl[1] = { "Your privacy" };
+      const int pact[1] = { DP_PROFILE_ACT_PRIVACY };
+      cy += pf_draw_link_row(ui, cb, W, CH, door_x, door_w, cy, sy_off, 1, plbl, pact, 1, pal, record_stops);
+    }
+
+    /* Quiet centered device tools bar */
+    cy += 24;
+    {
+      static const char *const DEV_LBLS[4] = { "Export", "Import", "Get games", "View a player" };
+      static const int DEV_ACTS[4] = {
+        DP_PROFILE_ACT_EXPORT, DP_PROFILE_ACT_IMPORT, DP_PROFILE_ACT_GET_GAMES, DP_PROFILE_ACT_VIEW_PLAYER
+      };
+      cy += pf_draw_link_row(ui, cb, W, CH, door_x, door_w, cy, sy_off, 1, DEV_LBLS, DEV_ACTS, 4, pal, record_stops);
+    }
+
+    if (ui->lookup_editing) {
+      cy += 14;
+      int ix = door_x + 2, iw = door_w - 4, ih = 48;
+      if (record_stops) pf_add_stop(ui, DP_PROFILE_ACT_VIEW_PLAYER, 0, ix, cy, iw, ih);
+      if (cb && pal) {
+        dp_ui_draw_notched_box(cb, W, CH, ix, cy + sy_off, iw, ih, pal->paper, pal->blue, 2);
+        char qbuf[80];
+        snprintf(qbuf, sizeof qbuf, "%s_", ui->player_query);
+        dp_font_draw_clipped(cb, W, CH, ix + 14, cy + sy_off + dp_font_line_top(DP_FONT_15, ih),
+                             iw - 28, DP_FONT_15, pal->ink, qbuf);
+      }
+      cy += ih;
+    }
+
+    if (view && view->drag_hover && cb && pal) {
+      int dw = door_w - 4, dx = door_x + 2, dy = cy + 12 + sy_off;
+      dp_ui_draw_notched_box(cb, W, CH, dx, dy, dw, 32, pal->hover, pal->blue, 2);
+      const char *dm = "Drop .dpprofile archive to import";
+      int dmw = dp_font_measure(DP_FONT_13_5, dm);
+      dp_font_draw(cb, W, CH, dx + (dw - dmw) / 2, dy + dp_font_line_top(DP_FONT_13_5, 32),
+                   DP_FONT_13_5, pal->ink, dm);
+    }
+    return cy + 28;
+  }
+
+  /* Signed-in view (#pf-in, 760px column) */
+  int cy = 30;
+  const char *title = (view->player_name && view->player_name[0]) ? view->player_name : "Profile";
   if (cb && pal) {
     dp_font_draw(cb, W, CH, col_x, cy + sy_off + dp_font_line_top(DP_FONT_24, 32), DP_FONT_24, pal->ink, title);
   }
-  cy += 32 + 10;
+  cy += 32 + 6;
+
+  char since[256];
+  snprintf(since, sizeof since, "Signed in on %s",
+           (view->server_url && view->server_url[0]) ? view->server_url : "dreamports.net");
+  if (cb && pal) {
+    dp_font_draw_clipped(cb, W, CH, col_x, cy + sy_off + dp_font_line_top(DP_FONT_13_5, 20),
+                         col_w, DP_FONT_13_5, pal->dim, since);
+  }
+  cy += 20 + 14;
 
   if (ui->note[0]) {
     int n = pf_draw_wrapped(cb, W, CH, col_x, cy + sy_off, col_w, 20, DP_FONT_13_5,
                             ui->note_is_error ? pal->err : pal->blue, ui->note);
-    cy += (n > 0 ? n : 1) * 20 + 8;
+    cy += (n > 0 ? n : 1) * 20 + 12;
   }
 
-  char lead[256];
-  if (signed_in) {
-    snprintf(lead, sizeof lead, "Signed in for achievement sync on %s.",
-             (view->server_url && view->server_url[0]) ? view->server_url : "dreamports.net");
-  } else {
-    snprintf(lead, sizeof lead, "Keep the achievements you earn on Dreamports, on any device.");
-  }
-  int lead_n = pf_draw_wrapped(cb, W, CH, col_x, cy + sy_off, col_w, 22, DP_FONT_14, pal ? pal->dim : 0, lead);
-  cy += (lead_n > 0 ? lead_n : 1) * 22 + 16;
-
-  /* Active sign-in flow box (loopback or device code) */
-  if (view && view->flow_kind != 0) {
-    pf_row_spec flow_row;
-    char fdesc[256];
-    if (view->flow_kind == 2 && view->flow_code && view->flow_code[0]) {
-      snprintf(fdesc, sizeof fdesc, "Code: %s   Open %s to approve.",
-               view->flow_code, (view->flow_url && view->flow_url[0]) ? view->flow_url : "your browser");
-      flow_row.label = "Waiting for device-code sign-in";
-    } else {
-      snprintf(fdesc, sizeof fdesc, "Finish signing in from your browser window.");
-      flow_row.label = "Waiting for browser sign-in";
-    }
-    flow_row.desc = fdesc;
-    flow_row.kind = 0;
-    flow_row.btn_text = "Cancel";
-    flow_row.sw_on = 0;
-    flow_row.act = DP_PROFILE_ACT_FLOW_CANCEL;
-    cy += pf_box_pass(ui, cb, W, CH, col_x, col_w, cy, sy_off, &flow_row, 1, pal, record_stops);
-    cy += 16;
-  }
-
-  /* Account & cloud sync section */
-  pf_row_spec acct_rows[4];
-  int acct_n = 0;
-  const char *srv = (view && view->server_url && view->server_url[0]) ? view->server_url : "https://dreamports.net";
-  if (!signed_in) {
-    acct_rows[acct_n++] = (pf_row_spec){
-      "Sign in with browser", "Opens dreamports.net to link this app.", 1, "Sign in", 0, DP_PROFILE_ACT_SIGN_IN_BROWSER
-    };
-    acct_rows[acct_n++] = (pf_row_spec){
-      "Sign in with device code", "Shows an 8-character code for another device.", 0, "Get code", 0, DP_PROFILE_ACT_SIGN_IN_CODE
-    };
-    acct_rows[acct_n++] = (pf_row_spec){
-      "Sync achievements", "Offline by default until you turn sync on.", 2, NULL, view ? view->sync_enabled : 0, DP_PROFILE_ACT_SYNC_TOGGLE
-    };
-    acct_rows[acct_n++] = (pf_row_spec){
-      "Sync server", srv, 0, "Reset", 0, DP_PROFILE_ACT_SERVER_RESET
-    };
-  } else {
-    acct_rows[acct_n++] = (pf_row_spec){
-      "Sync achievements", "Joins unlocks both ways when signed in.", 2, NULL, view ? view->sync_enabled : 0, DP_PROFILE_ACT_SYNC_TOGGLE
-    };
-    acct_rows[acct_n++] = (pf_row_spec){
-      "Sync now", "Upload and download earned achievements.", 1, "Sync", 0, DP_PROFILE_ACT_SYNC_NOW
-    };
-    acct_rows[acct_n++] = (pf_row_spec){
-      "Sync server", srv, 0, "Reset", 0, DP_PROFILE_ACT_SERVER_RESET
-    };
-    acct_rows[acct_n++] = (pf_row_spec){
-      "Sign out", "Disconnects this app from your profile.", 0, "Sign out", 0, DP_PROFILE_ACT_SIGN_OUT
-    };
-  }
-  cy += pf_box_pass(ui, cb, W, CH, col_x, col_w, cy, sy_off, acct_rows, acct_n, pal, record_stops);
+  /* Sync achievements switch box (.set-list) */
+  pf_row_spec sync_row = {
+    "Sync achievements", "Joins unlocks both ways while signed in.", 2, NULL, view->sync_enabled, DP_PROFILE_ACT_SYNC_TOGGLE
+  };
+  cy += pf_box_pass(ui, cb, W, CH, col_x, col_w, cy, sy_off, &sync_row, 1, pal, record_stops);
 
   /* Achievements by game (matching ProfileCard.astro + profile.ts gameBlocks) */
   cy += 24;
@@ -501,14 +670,13 @@ static int pf_content_pass(
   cy += 24 + 10;
 
   int any_ach_game = 0;
-  if (view && view->catalog) {
+  if (view->catalog) {
     for (uint32_t gi = 0u; gi < view->catalog->count; gi++) {
       const dp_catalog_game *g = &view->catalog->games[gi];
       if (g->achievement_count == 0u) continue;
       any_ach_game = 1;
       int box_y = cy;
       int head_h = 46;
-      /* Collect earned indices sorted newest first */
       int earned_idx[64];
       int earned_n = 0;
       if (g->achievements) {
@@ -597,7 +765,7 @@ static int pf_content_pass(
     cy += 48 + 12;
   }
 
-  /* Local profile file, Get games, and public player lookup */
+  /* Compact This device section */
   cy += 12;
   if (cb && pal) {
     dp_font_draw(cb, W, CH, col_x, cy + sy_off + dp_font_line_top(DP_FONT_16, 24), DP_FONT_16, pal->ink, "This device");
@@ -606,13 +774,13 @@ static int pf_content_pass(
 
   char exp_desc[128];
   snprintf(exp_desc, sizeof exp_desc, "%u save%s, %u troph%s (never includes game copies).",
-           view ? (unsigned)view->save_count : 0u, (view && view->save_count == 1u) ? "" : "s",
-           view ? (unsigned)view->achievement_count : 0u, (view && view->achievement_count == 1u) ? "y" : "ies");
+           (unsigned)view->save_count, view->save_count == 1u ? "" : "s",
+           (unsigned)view->achievement_count, view->achievement_count == 1u ? "y" : "ies");
   pf_row_spec dev_rows[4];
   dev_rows[0] = (pf_row_spec){ "Export profile", exp_desc, 0, "Export", 0, DP_PROFILE_ACT_EXPORT };
   dev_rows[1] = (pf_row_spec){
     "Import profile",
-    (view && view->drag_hover) ? "Drop .dpprofile archive to import." : "Merge a .dpprofile file, or drop one here.",
+    view->drag_hover ? "Drop .dpprofile archive to import." : "Merge a .dpprofile file, or drop one here.",
     0, "Import", 0, DP_PROFILE_ACT_IMPORT
   };
   dev_rows[2] = (pf_row_spec){
@@ -623,17 +791,13 @@ static int pf_content_pass(
   };
   cy += pf_box_pass(ui, cb, W, CH, col_x, col_w, cy, sy_off, dev_rows, 4, pal, record_stops);
 
-  /* Footer privacy link */
+  /* Footer .card-note links (Sync now · Sign out · Your privacy) */
   cy += 18;
-  const char *priv_lbl = "Your privacy";
-  int pw = dp_font_measure(DP_FONT_13_5, priv_lbl);
-  if (record_stops) pf_add_stop(ui, DP_PROFILE_ACT_PRIVACY, 0, col_x, cy, pw, 20);
-  if (cb && pal) {
-    int dy = cy + sy_off + dp_font_line_top(DP_FONT_13_5, 20);
-    dp_font_draw(cb, W, CH, col_x, dy, DP_FONT_13_5, pal->blue, priv_lbl);
-    dp_ui_fill_rect(cb, W, CH, col_x, dy + dp_font_baseline(DP_FONT_13_5) + 3, pw, 1, pal->blue);
+  {
+    static const char *const FOOT_LBLS[3] = { "Sync now", "Sign out", "Your privacy" };
+    static const int FOOT_ACTS[3] = { DP_PROFILE_ACT_SYNC_NOW, DP_PROFILE_ACT_SIGN_OUT, DP_PROFILE_ACT_PRIVACY };
+    cy += pf_draw_link_row(ui, cb, W, CH, col_x, col_w, cy, sy_off, 0, FOOT_LBLS, FOOT_ACTS, 3, pal, record_stops);
   }
-  cy += 24;
   return cy + 36;
 }
 

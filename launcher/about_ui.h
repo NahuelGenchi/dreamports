@@ -55,6 +55,8 @@ typedef struct dp_about_ui {
   int active_sec;
   int scroll_px;
   int max_scroll;
+  int nav_scroll;
+  int focus_link;       /* -1 = nav rail focused, >= 0 = inline link index focused */
   int pending_jump_sec; /* >= 0 to scroll to that section on next layout */
   int keyed;
   int hover_x;

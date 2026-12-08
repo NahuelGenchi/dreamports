@@ -125,6 +125,7 @@ typedef struct dp_settings_ui {
   dp_theme_mode theme_mode;
   /* last rendered radio selections, so clicking an already-picked option is a no-op like <input type="radio"> */
   int view_synced;
+  int has_choices; /* 1 when any remembered choice differs from default (#forget-wrap[hidden]) */
   dp_motion_pref last_motion;
   dp_transition_kind last_transition;
   dp_logo_pose last_pose;

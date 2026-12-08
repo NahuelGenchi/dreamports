@@ -915,11 +915,15 @@ static void test_make_about_profile_ui(const dp_theme_palette *light, const dp_t
         strstr(cui->copy_text, "Sonic Advance Dreamport") != NULL, "Make prompt text matches MakeCard.astro");
   CHECK(cui->ins_copied_ms > 0u, "Make copy button turns into copied checkmark");
 
-  /* Step to Talk about it on GitHub (2) and verify issue link */
+  /* Step to Talk about it on GitHub (2) and verify issue link, then inline coding agent guide (3) */
   (void)dp_catalog_ui_step_input(cui, cat, NULL, DP_UI_DOWN, -1, -1, 0, NULL);
   CHECK(dp_catalog_ui_step_input(cui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, NULL) == DP_CATALOG_ACT_OPEN_URL,
         "Talk about it on GitHub opens issue URL");
   CHECK(strstr(cui->open_url, "/issues/123") != NULL, "Talk link targets game issue #123");
+  (void)dp_catalog_ui_step_input(cui, cat, NULL, DP_UI_DOWN, -1, -1, 0, NULL);
+  CHECK(dp_catalog_ui_step_input(cui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, NULL) == DP_CATALOG_ACT_OPEN_URL,
+        "Inline coding agent link opens making guide URL");
+  CHECK(strstr(cui->open_url, "#make-a-dreamport") != NULL, "Inline coding agent link targets MAKE_GUIDE_URL");
 
   /* Play it as it is (0) switches smoothly from Make page to Play page */
   cui->detail_item = 0;
@@ -942,11 +946,17 @@ static void test_make_about_profile_ui(const dp_theme_palette *light, const dp_t
   dp_about_ui_jump_section(aui, DP_ABOUT_SEC_PRIVACY);
   dp_about_ui_render(aui, &f_ad);
   CHECK(aui->active_sec == DP_ABOUT_SEC_PRIVACY && aui->scroll_px > 0, "About jumps to #privacy");
+  /* Tab cycles into inline prose links and Enter opens the focused link */
+  (void)dp_about_ui_step_input(aui, DP_UI_NEXT_PANE, -1, -1, 0);
+  CHECK(aui->focus_link == 0, "About Tab focuses first inline prose link");
+  CHECK(dp_about_ui_step_input(aui, DP_UI_ACTIVATE, -1, -1, 0) == DP_ABOUT_ACT_OPEN_URL,
+        "About Enter activates focused inline link");
+  CHECK(aui->open_url[0] != '\0', "About inline link populates open_url");
   CHECK(dp_about_ui_step_input(aui, DP_UI_BACK, -1, -1, 0) == DP_ABOUT_ACT_BACK, "About Back exits");
   dp_about_ui_free(aui);
   free(aui);
 
-  /* 3. Profile & Player screens: render, Export/Import/Privacy actions, Player view */
+  /* 3. Profile & Player screens: signed-out .pf-door, signed-in #pf-in, and public Player view */
   dp_profile_ui *pui = (dp_profile_ui *)calloc(1u, sizeof *pui);
   CHECK(pui != NULL, "alloc profile_ui");
   dp_profile_ui_init(pui);
@@ -958,7 +968,8 @@ static void test_make_about_profile_ui(const dp_theme_palette *light, const dp_t
   pv.catalog = cat;
   dp_frame f_pl, f_pd;
   dp_profile_ui_render(pui, &pv, NULL, &f_pl);
-  CHECK(f_pl.width == 1280 && f_pl.height == 760 && pui->stop_count >= 9, "Profile renders all action stops");
+  CHECK(f_pl.width == 1280 && f_pl.height == 760 && pui->stop_count == 7,
+        "Signed-out Profile door renders 7 stops (browser, code, privacy, export, import, get, view)");
   uint32_t h_pl = hash_frame(&f_pl);
   int saw_export = 0, saw_import = 0, saw_get = 0, saw_priv = 0, saw_troph = 0;
   for (int i = 0; i < pui->stop_count; i++) {
@@ -966,10 +977,18 @@ static void test_make_about_profile_ui(const dp_theme_palette *light, const dp_t
     if (pui->stop_act[i] == DP_PROFILE_ACT_IMPORT) saw_import = 1;
     if (pui->stop_act[i] == DP_PROFILE_ACT_GET_GAMES) saw_get = 1;
     if (pui->stop_act[i] == DP_PROFILE_ACT_PRIVACY) saw_priv = 1;
+  }
+  CHECK(saw_export && saw_import && saw_get && saw_priv,
+        "Signed-out Profile door exposes Export, Import, Get games, and Your privacy");
+  /* Signed-in view (#pf-in) renders Sync switch, per-game Achievements, This device, and footer */
+  pv.signed_in = 1;
+  pv.player_name = "alice";
+  dp_profile_ui_render(pui, &pv, NULL, &f_pd);
+  for (int i = 0; i < pui->stop_count; i++) {
     if (pui->stop_act[i] == DP_PROFILE_ACT_GAME_TROPHIES) saw_troph = 1;
   }
-  CHECK(saw_export && saw_import && saw_get && saw_priv && saw_troph,
-        "Profile exposes Export, Import, Get games, Your privacy, and game Trophies");
+  CHECK(saw_troph, "Signed-in Profile exposes game Trophies link");
+  pv.signed_in = 0;
   dp_profile_ui_set_theme(pui, DP_THEME_DARK, DP_THEME_MODE_DARK);
   dp_profile_ui_render(pui, &pv, NULL, &f_pd);
   CHECK(hash_frame(&f_pd) != h_pl, "Profile dark differs from light");
