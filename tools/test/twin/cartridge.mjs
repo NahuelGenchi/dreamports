@@ -89,6 +89,9 @@ NAMED.set('gCarrier', 0x03000120).set('gEdge', 0x03000128).set('gChain', 0x03000
 // a function that tests a value worked out by multiplying three values read from memory, in a file of its own
 // (multiplied.c)
 export const MULTIPLIED = { Slope: 0x08001580 };
+// a function that tests whether a little added to a total passes a step, by two divisions through the BIOS, in a file
+// of its own (stepped.c)
+export const STEPPED = { Step: 0x08001600 };
 
 // The made-up cartridge, from the assembly the compiler wrote: a header and a loop that does nothing, each function's
 // bytes where FUNCTIONS says, with each place the assembler left filled in, and the few bytes the program doesn't define.
@@ -217,6 +220,13 @@ export function withMultiplied(rom, assembly) {
   const multiplied = Buffer.from(rom);
   place(multiplied, assembly, MULTIPLIED);
   return multiplied;
+}
+
+// The same cartridge with the function of twin/stepped.c, which tests two divisions' answers against each other.
+export function withStepped(rom, assembly) {
+  const stepped = Buffer.from(rom);
+  place(stepped, assembly, STEPPED);
+  return stepped;
 }
 
 // The same cartridge with the function of twin/shown.c, which reads a register through a pointer.
