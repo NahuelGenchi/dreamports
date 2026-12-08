@@ -723,7 +723,7 @@ static void test_community_labels_and_opening_cover(const char *work_dir) {
 
   int rect[4] = {1, 1, 1, 1};
   dp_ui_draw_opening_cover(fb0, cw, ch, "Sonic Advance Dreamport", 500u,
-                           DP_LOGO_POSE_LEAP, DP_LOGO_COLOUR_DEEP, DP_MOTION_FULL, DP_UI_INPUT_KEYS, 0, 0, rect);
+                           DP_LOGO_POSE_LEAP, DP_LOGO_COLOUR_DEEP, DP_MOTION_FULL, DP_UI_INPUT_KEYS, 0, 0, dp_mark_draw, rect);
   CHECK(rect[2] == 0 && rect[3] == 0, "Opening cover hides Back button before 6000 ms");
   int non_night = 0;
   for (size_t i = 0; i < (size_t)cw * (size_t)ch; i++) {
@@ -732,26 +732,26 @@ static void test_community_labels_and_opening_cover(const char *work_dir) {
   CHECK(non_night == 0, "Opening cover shows solid night alone before 700 ms");
 
   dp_ui_draw_opening_cover(fb0, cw, ch, "Sonic Advance Dreamport", 1200u,
-                           DP_LOGO_POSE_LEAP, DP_LOGO_COLOUR_DEEP, DP_MOTION_FULL, DP_UI_INPUT_KEYS, 0, 0, rect);
+                           DP_LOGO_POSE_LEAP, DP_LOGO_COLOUR_DEEP, DP_MOTION_FULL, DP_UI_INPUT_KEYS, 0, 0, dp_mark_draw, rect);
   CHECK(rect[2] == 0 && rect[3] == 0, "Opening cover still hides Back button at 1200 ms");
   uint64_t h1200 = hash_pixels(fb0, (size_t)cw * (size_t)ch);
   dp_ui_draw_opening_cover(fb1, cw, ch, "Sonic Advance Dreamport", 1500u,
-                           DP_LOGO_POSE_LEAP, DP_LOGO_COLOUR_DEEP, DP_MOTION_FULL, DP_UI_INPUT_KEYS, 0, 0, rect);
+                           DP_LOGO_POSE_LEAP, DP_LOGO_COLOUR_DEEP, DP_MOTION_FULL, DP_UI_INPUT_KEYS, 0, 0, dp_mark_draw, rect);
   CHECK(hash_pixels(fb1, (size_t)cw * (size_t)ch) != h1200, "Opening cover animates dots every 300 ms on Full motion");
 
   dp_ui_draw_opening_cover(fb0, cw, ch, "Sonic Advance Dreamport", 1200u,
-                           DP_LOGO_POSE_LEAP, DP_LOGO_COLOUR_DEEP, DP_MOTION_CALM, DP_UI_INPUT_KEYS, 0, 0, rect);
+                           DP_LOGO_POSE_LEAP, DP_LOGO_COLOUR_DEEP, DP_MOTION_CALM, DP_UI_INPUT_KEYS, 0, 0, dp_mark_draw, rect);
   uint64_t hcalm0 = hash_pixels(fb0, (size_t)cw * (size_t)ch);
   dp_ui_draw_opening_cover(fb1, cw, ch, "Sonic Advance Dreamport", 1500u,
-                           DP_LOGO_POSE_LEAP, DP_LOGO_COLOUR_DEEP, DP_MOTION_CALM, DP_UI_INPUT_KEYS, 0, 0, rect);
+                           DP_LOGO_POSE_LEAP, DP_LOGO_COLOUR_DEEP, DP_MOTION_CALM, DP_UI_INPUT_KEYS, 0, 0, dp_mark_draw, rect);
   CHECK(hash_pixels(fb1, (size_t)cw * (size_t)ch) == hcalm0, "Opening cover holds dots still under Calm motion");
 
   int rect_keys[4] = {0}, rect_touch[4] = {0};
   dp_ui_draw_opening_cover(fb0, cw, ch, "Sonic Advance Dreamport", 6000u,
-                           DP_LOGO_POSE_LEAP, DP_LOGO_COLOUR_DEEP, DP_MOTION_FULL, DP_UI_INPUT_KEYS, 0, 1, rect_keys);
+                           DP_LOGO_POSE_LEAP, DP_LOGO_COLOUR_DEEP, DP_MOTION_FULL, DP_UI_INPUT_KEYS, 0, 1, dp_mark_draw, rect_keys);
   CHECK(rect_keys[2] > 40 && rect_keys[3] == 50, "Opening cover reveals 50px Back button at 6000 ms");
   dp_ui_draw_opening_cover(fb1, cw, ch, "Sonic Advance Dreamport", 6000u,
-                           DP_LOGO_POSE_LEAP, DP_LOGO_COLOUR_DEEP, DP_MOTION_FULL, DP_UI_INPUT_TOUCH, 1, 0, rect_touch);
+                           DP_LOGO_POSE_LEAP, DP_LOGO_COLOUR_DEEP, DP_MOTION_FULL, DP_UI_INPUT_TOUCH, 1, 0, dp_mark_draw, rect_touch);
   CHECK(rect_touch[2] > 0 && rect_touch[2] < rect_keys[2], "Touch Back button omits keycap and narrows cleanly");
 
   free(fb0);

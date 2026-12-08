@@ -1525,7 +1525,7 @@ static int maybe_present_opening_cover(
 
   int back_rect[4] = {0, 0, 0, 0};
   uint32_t ems = elapsed_ms > 0xFFFFFFFFULL ? 0xFFFFFFFFu : (uint32_t)elapsed_ms;
-  dp_ui_draw_opening_cover(*io_pixels, w, h, title, ems, pose, colour, motion, imode, 0, ems >= 6000u ? 1 : 0, back_rect);
+  dp_ui_draw_opening_cover(*io_pixels, w, h, title, ems, pose, colour, motion, imode, 0, ems >= 6000u ? 1 : 0, dp_mark_draw, back_rect);
   dp_frame f;
   f.pixels = *io_pixels;
   f.width = w;

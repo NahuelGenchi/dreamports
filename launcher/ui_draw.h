@@ -460,6 +460,19 @@ void dp_ui_view_anim_end_frame(
  * Writes the visible Back button hit box `{x, y, w, h}` into `out_back_rect`
  * (or zeroes it when hidden).
  */
+typedef void (*dp_ui_mark_draw_fn)(
+  uint32_t *dst,
+  int dst_w,
+  int dst_h,
+  int x,
+  int y,
+  int size,
+  dp_logo_pose pose,
+  dp_logo_colour colour,
+  dp_theme_mode mode,
+  int alone
+);
+
 void dp_ui_draw_opening_cover(
   uint32_t *fb,
   int w,
@@ -472,6 +485,7 @@ void dp_ui_draw_opening_cover(
   dp_ui_input_mode input_mode,
   int back_hover,
   int back_focused,
+  dp_ui_mark_draw_fn mark_fn,
   int out_back_rect[4]
 );
 

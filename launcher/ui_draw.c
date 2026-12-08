@@ -1292,6 +1292,7 @@ void dp_ui_draw_opening_cover(
   dp_ui_input_mode input_mode,
   int back_hover,
   int back_focused,
+  dp_ui_mark_draw_fn mark_fn,
   int out_back_rect[4]
 ) {
   if (out_back_rect) {
@@ -1335,7 +1336,7 @@ void dp_ui_draw_opening_cover(
   /* 64x64 La Plata dolphin mark in dark palette on night */
   int mx = (w - mark_sz) / 2;
   int my = top_y;
-  dp_mark_draw(fb, w, h, mx, my, mark_sz, pose, colour, DP_THEME_MODE_DARK, 0);
+  if (mark_fn) mark_fn(fb, w, h, mx, my, mark_sz, pose, colour, DP_THEME_MODE_DARK, 0);
   if (op_u8 < 255u) {
     int y0 = my < 0 ? 0 : my;
     int y1 = my + mark_sz > h ? h : my + mark_sz;
