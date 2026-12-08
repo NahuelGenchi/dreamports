@@ -2,6 +2,7 @@
 #include "stage_init.h"
 #include "sprite.h"
 #include "malloc.h"
+#include "time.h"
 
 /** A sprite a player's move shows: where it is, how its place is worked out, and whose it is. */
 struct PlayerEffect {
@@ -141,7 +142,9 @@ void TaskDestructor_PlayerEffect(struct Task *t) {
   struct PlayerEffect *e = TASK_DATA(t);
   struct Sprite *s = &e->s;
 
+  TIME(0x08040454, 0x08040460, 0x08006C35, IW, IW);
   VramFree(s->graphics.dest);
+  TIME(0x08040462, 0x08040464, BACK);
 }
 
 /** PlayerCreateInstaShield, 0x080478F8: the shield Sonic's second jump press draws round him, following its player

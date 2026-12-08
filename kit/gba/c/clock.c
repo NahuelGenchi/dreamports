@@ -1288,6 +1288,18 @@ uint16_t gba_clock_vcount(void) {
   return (uint16_t)video.line;
 }
 
+int gba_clock_hblank(void) {
+  // the display's events due before the next instruction, followed without running them: each H-blank starts HBLANK
+  // cycles before its line ends, and the next line starts its line's length after the last
+  int64_t when = video.when;
+  int hblank = video.hblank;
+  while ((int64_t)NOW >= when) {
+    when += hblank ? HBLANK : LINE - HBLANK;
+    hblank = !hblank;
+  }
+  return !hblank;
+}
+
 // libgcc's __divsi3, at `at`, as the console's compiler's library has it: the signs taken off, the divisor moved up
 // four bits at a time and then one, the quotient's bits found four at a time, and the sign put back. Its path is the
 // numbers' own, so it's worked out here, a run at a time, back to `back`; dividing by 0 calls __div0 and gives 0.

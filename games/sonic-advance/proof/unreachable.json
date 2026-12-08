@@ -64,6 +64,11 @@
       "0804D49A to 0804D49E make r1 the low 16 bits of r0 and r0 those bits signed. The only way to 0804D4A4 is the blt at 0804D4A2 not taken, so r0 is 0 or more; the ble at 0804D4AA, taken, leaves r1 as r0, 0 to 256, and not taken 0804D4AC makes r1 256, so 0804D4AE leaves r0 0 to 256. The only ways to 0804D4C2 are the b at 0804D4B0, after it, and 0804D4C0, which the blt at 0804D4A2 alone branches to and which makes r0 0. 0804D4C2 to 0804D4C8 read the halfword at 0809B3F0 plus twice r0, from the literal at 0804D4E4, so one of the 257 from 0809B3F0 to 0809B5F0, which the cartridge holds as 0 rising to 4000 at 0809B5F0, none more. 0804D4CA and 0804D4CC make r6 that halfword signed, shifted right by 6, so 256 at most, and 0804D4CE and 0804D4D0 make r5 256, so the cmp at 0804D4D2 never finds r6 greater and the ble at 0804D4D4 is always taken. Nothing branches or calls into 0804D4C4 to 0804D4D4, and no word of the cartridge holds an address among them."
     ],
     [
+      "08077E28",
+      "not taken",
+      "The branch at 08077E28 goes by the flags the instruction at 08077E26 sets from what, on every way into it the function's code allows, worked out across the function from 08077DBC and what it keeps on its own stack, can only send it one way, so it's never not taken."
+    ],
+    [
       "08087A42",
       "not taken",
       "The branch at 08087A42 goes by the flags the instruction at 08087A40 sets from what, on every way into it the function's code allows, worked out across the function from 08087640 and what it keeps on its own stack, can only send it one way, so it's never not taken."

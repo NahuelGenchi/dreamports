@@ -47,6 +47,22 @@
 #include "steam_exhaust.h"
 #include "marble_track_pipe.h"
 #include "conveyor_belt.h"
+#include "casino_paradise_bg.h"
+#include "hanabii.h"
+#include "pierrot.h"
+#include "slot.h"
+#include "red_flag.h"
+#include "bumpers_a.h"
+#include "bumpers_b.h"
+#include "flippers.h"
+#include "platform_square.h"
+#include "sega_sonic_letters.h"
+#include "party_balloon_popped.h"
+#include "ship_swing.h"
+#include "platform_spiked.h"
+#include "bowl.h"
+#include "marble_track.h"
+#include "carousel.h"
 // the shared sound engine the game takes from the kit (kit/gba/c/lib/m4a/, proof/libraries.json)
 #include "m4a_internal.h"
 
@@ -54,6 +70,7 @@
 struct OamData *OamMalloc(u8 order);
 s32 animCmd_AddHitbox(void *cursor, struct Sprite *s);
 s32 animCmd_SetSpritePriority(void *cursor, struct Sprite *s);
+s32 animCmd_SetOamOrder(void *cursor, struct Sprite *s);
 s32 animCmd_ChangeAnim(void *cursor, struct Sprite *s);
 void Task_SpotlightsManagerMain(void);
 void Task_801796C(void);
