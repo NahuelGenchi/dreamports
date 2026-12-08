@@ -52,6 +52,9 @@ const OWN = {
     twinFlags: ['-funsigned-char', '-fno-strict-aliasing', '-fno-delete-null-pointer-checks', '-DGBA_CONSOLE_ADDRESSES'],
     // and in the function check, a game's own table of twins leaves an address with no twin to the check (twinsHeader)
     checkFlags: ['-DDP_TWIN_CHECK'],
+    // a game keeps its own values above the BIOS's addresses, 0 to 0x3FFF, where the console's stack keeps what the
+    // console's processor reads there (kit/gba/c/stack.c)
+    gameFlags: ['-Wl,--global-base=16384'],
   },
   nds: { folder: fileURLToPath(new URL('../../kit/nds/c/', import.meta.url)), sources: ['nds.c', 'video.c', 'ipc.c', 'irq.c', 'dma.c', 'math.c', 'cart.c', 'sound.c'], header: true },
   nes: { folder: fileURLToPath(new URL('../../kit/nes/c/', import.meta.url)), sources: ['nes.c', 'ppu.c', 'apu.c'], header: true },
@@ -185,7 +188,7 @@ function kitOf(id) {
   const hostDisc = CONSOLES[id].disc ? [base('host-disc.c'), base('host-unpack.c')] : [], computerFlags = CONSOLES[id].disc ? ['-DKIT_DISC'] : [];
   if (own && !own.header) {
     const sources = [base('kit.c'), base('pause.c'), base('libc.c'), ...disc, ...own.sources.map(name => join(own.folder, name))];
-    return { id, own: true, folders: [C_BASE, own.folder, ...(own.includes ?? []).map(name => join(own.folder, name))], trees: (own.trees ?? []).map(name => join(own.folder, name)), sources, native: [...sources.filter(f => !f.endsWith('libc.c')), base('host.c'), base('host-prove.c'), ...hostDisc, join(own.folder, 'native.c')], computerFlags, twinFlags: own.twinFlags ?? [], checkFlags: own.checkFlags ?? [], neverWait: (own.neverWait ?? []).map(name => join(own.folder, name)) };
+    return { id, own: true, folders: [C_BASE, own.folder, ...(own.includes ?? []).map(name => join(own.folder, name))], trees: (own.trees ?? []).map(name => join(own.folder, name)), sources, native: [...sources.filter(f => !f.endsWith('libc.c')), base('host.c'), base('host-prove.c'), ...hostDisc, join(own.folder, 'native.c')], computerFlags, twinFlags: own.twinFlags ?? [], checkFlags: own.checkFlags ?? [], gameFlags: own.gameFlags ?? [], neverWait: (own.neverWait ?? []).map(name => join(own.folder, name)) };
   }
   // console.h, written where the tools keep what they make, once it says something new
   const made = join(LOCAL, 'c', id);

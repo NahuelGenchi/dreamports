@@ -41,6 +41,8 @@ typedef int (*Probe_)(int pos, int other, int layer, unsigned char *out);
 struct ShiftInfo { unsigned int pad[7]; unsigned char shift; };
 extern const struct ShiftInfo gShiftInfo;
 extern int gShifted, gShiftLeft[6], gSpilled, gSpill, gSpillLeft[6];
+// what Lift keeps and left (#2408)
+extern int gLifted, gLiftLeft[6];
 
 void Inner(void);
 void Push(void);
@@ -411,12 +413,21 @@ void Spill(int *out, int a, int b, int c) {
   *out = v0 + v1 + v2 + v3 + v4 + v5 + v6 + v7 + v8 + pad[0];
 }
 
-/** More, 0x08001400: runs Shift and Spill and looks at what each left on the stack (#2316). */
+/** Lift, 0x08001540: keeps a parameter shifted left by a number across a call, as a u16 made a fixed-point number. */
+void Lift(unsigned short count) {
+  Probe(count << 8, 0, 0, (unsigned char *)&gLifted);
+  Deep();
+  gLifted = count << 8;
+}
+
+/** More, 0x08001400: runs Shift, Spill and Lift and looks at what each left on the stack (#2316). */
 void More(void) {
   Shift(3);
   Look(gShiftLeft);
   Spill(&gSpill, 1, 2, 3);
   Low(gSpillLeft);
+  Lift(3);
+  Look(gLiftLeft);
 }
 
 /** Senses, 0x080010C0: Beside, then Sense the way that stores offset in its frame, then the way that keeps it in a
