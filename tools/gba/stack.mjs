@@ -338,7 +338,7 @@ function fieldRead({ load, fn, body, info, map, tree, text, file, held, lines })
     // the load's address is the field's, by the register it read through
     let at = false;
     if (value.symbol !== undefined) at = kind === 'global' && !named.arrow && value.symbol === decl.name && value.add + load.offset === field.offset;
-    else if (value.param !== undefined) at = kind === 'param' && named.arrow && value.param === decl.name && (value.add ?? 0) + load.offset === field.offset && !changes(decl.id);
+    else if (value.param !== undefined) at = !value.shl && kind === 'param' && named.arrow && value.param === decl.name && (value.add ?? 0) + load.offset === field.offset && !changes(decl.id);
     else if (named.arrow && load.offset === field.offset) {
       const writers = load.base.writers;
       const loaded = kind === 'global' && load.base.loaded?.symbol === decl.name && load.base.loaded.add === 0 && writers.length === 1 && same(writers[0].file) && writers[0].line >= from && writers[0].line <= to;
@@ -423,6 +423,7 @@ export function withStack({ file, text, tree, map, matched, addressOf, starts = 
   };
   const canValue = (v, shadowed = new Set()) => {
     if (!v || 'unknown' in v) return false;
+    if (v.param !== undefined && v.shl) return !without.has('shifts');
     if (v.const !== undefined || v.symbol !== undefined || v.param !== undefined || v.sp !== undefined) return true;
     if (v.read !== undefined) return !without.has('reads') && (v.bytes === 1 || v.bytes === 2) && constGlobals.has(v.read.symbol) && !shadowed.has(v.read.symbol);
     if (v.shift !== undefined) return !without.has('reads') && canValue(v.value, shadowed) && canValue(v.by, shadowed);
@@ -439,6 +440,13 @@ export function withStack({ file, text, tree, map, matched, addressOf, starts = 
     }
     if (v.param !== undefined) {
       const whole = pointers.has(v.param) ? pointer(`((uint32_t)(uintptr_t)(${v.param}))`) : `((uint32_t)(uintptr_t)(${v.param}))`;
+      if (v.shl) {
+        if (without.has('shifts')) {
+          gaps.push(`${where}: ${v.param}, shifted left by ${v.shl}`);
+          return null;
+        }
+        return `(${whole} << ${v.shl})`;
+      }
       return v.add ? `(${whole} + ${hex(v.add)})` : whole;
     }
     if (v.sp !== undefined) return `(gba_stack_sp() + ${hex(v.sp)})`;
@@ -731,7 +739,7 @@ function routineFrame({ fn, body, text, file, tree, routine, address, addressOf,
       const at = addressOf(v.symbol) ?? valueOf(v.symbol);
       return at === null ? null : `(uint64_t)${hexOf(at + (v.add ?? 0))}`;
     }
-    if (v.param !== undefined) return params.some(p => p.name === v.param) ? `gba_arg_${v.param}_` : null;
+    if (v.param !== undefined) return params.some(p => p.name === v.param) && !v.shl ? `gba_arg_${v.param}_` : null;
     if (v.sp !== undefined) return `gba_stack_asm_sp(${v.sp})`;
     if (v.caller !== undefined) return `gba_stack_asm_caller(${v.caller === 'lr' ? 14 : Number(v.caller.slice(1))})`;
     if (v.load !== undefined) return `gba_stack_peek(${hexOf(v.load)}, ${v.bytes})`;
