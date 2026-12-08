@@ -1,7 +1,8 @@
 /*
  * Interactive pixel-font Get Games screen for downloading Ed25519-verified
- * Dreamport release modules without an account. Pure C11, MIT licensed,
- * renders at native window resolution (defaulting to 640x400), zero SDL3.
+ * Dreamport release modules without an account, styled to match
+ * launcher/settings_ui.c and src/styles/global.css. Pure C11, MIT licensed,
+ * renders at native window resolution, zero SDL3.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -10,6 +11,7 @@
 #define DREAMPORTS_LAUNCHER_DOWNLOADS_UI_H
 
 #include "downloads.h"
+#include "mark.h"
 #include "setup_ui.h"
 #include "theme.h"
 #include "ui_draw.h"
@@ -26,7 +28,8 @@ typedef enum dp_downloads_action {
   DP_DOWNLOADS_ACT_BACK = 1,
   DP_DOWNLOADS_ACT_INSTALL = 2,
   DP_DOWNLOADS_ACT_REFRESH = 3,
-  DP_DOWNLOADS_ACT_THEME = 4
+  DP_DOWNLOADS_ACT_THEME = 4,
+  DP_DOWNLOADS_ACT_SOUND = 5
 } dp_downloads_action;
 
 typedef struct dp_downloads_ui {
@@ -38,8 +41,10 @@ typedef struct dp_downloads_ui {
   dp_ui_bg_cache bg_cache;
   int selected;
   int scroll;
+  int max_scroll;
   int focus_back;
   int focus_refresh;
+  int keyed;
   int hover_x;
   int hover_y;
   char note[256];
@@ -47,6 +52,10 @@ typedef struct dp_downloads_ui {
   dp_theme_pref theme_pref;
   dp_theme_mode theme_mode;
   dp_ui_input_mode input_mode;
+  dp_logo_pose logo_pose;
+  dp_logo_colour logo_colour;
+  int menu_sounds;
+  int pad_connected;
 } dp_downloads_ui;
 
 /** Initializes Get Games screen state cleanly. */
@@ -67,6 +76,15 @@ void dp_downloads_ui_set_theme(dp_downloads_ui *ui, dp_theme_pref pref, dp_theme
 /** Updates the active input hint mode (keys, controller, or touch). */
 void dp_downloads_ui_set_input_mode(dp_downloads_ui *ui, dp_ui_input_mode mode);
 
+/** Updates the shared top bar state (dolphin logo pose/colour, menu sounds, and controller indicator). */
+void dp_downloads_ui_set_bar(
+  dp_downloads_ui *ui,
+  dp_logo_pose pose,
+  dp_logo_colour colour,
+  int menu_sounds,
+  int pad_connected
+);
+
 /** Sets the footer status or error message shown on screen. */
 void dp_downloads_ui_set_note(dp_downloads_ui *ui, const char *note, int is_error);
 
@@ -81,7 +99,7 @@ dp_downloads_action dp_downloads_ui_step_input(
   int *out_index
 );
 
-/** Renders the Get Games screen into `ui->pixels` and fills `out_frame` (640x400 RGBA). */
+/** Renders the Get Games screen into `ui->pixels` (or viewport buffer) and fills `out_frame`. */
 void dp_downloads_ui_render(
   dp_downloads_ui *ui,
   const dp_download_list *list,

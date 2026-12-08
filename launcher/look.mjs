@@ -136,6 +136,7 @@ export const SCREENS = [
   // the bottom of Settings, its launcher's own rows and Forget my choices with focus on it
   { name: 'settings-end-light', theme: 'light', dump: 'settings', keys: 'DDDDDDDDDDDDDDDDDDDD', words: ['--settings'] },
   { name: 'controls-light', theme: 'light', dump: 'controls', keys: '........', words: ['--controls'] },
+  { name: 'trophies-light', theme: 'light', dump: 'achievements', keys: `A${'.'.repeat(44)}Y....` },
 ];
 
 const moduleSource = game => `
