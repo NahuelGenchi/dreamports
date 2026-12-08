@@ -7,7 +7,10 @@
 // constant from beside itself, which is the code's and not a value the check may change (#1518). Every other frame
 // the stage has a spare room, its own, and Spare, called on the frames it has none, counts that room's lamp when there
 // is one: from its own memories a call never has one, and only a word the game kept there in another memory of play
-// is a room to aim it with (#1709).
+// is a room to aim it with (#1709). The stage also has a place, kept in 256ths as a character's is, which play puts
+// above a box for two frames and below it for the next two, and Meet counts the lamp when it's inside: no memory of
+// play has it there, and a word play kept there passes one edge of the box and misses the other, so only the number
+// next to an edge it's compared with takes Meet inside (#2391).
 #include "program.h"
 
 #define FULL 100
@@ -24,12 +27,14 @@ struct Room {
   struct Lamp *lamp;
 };
 
-/** The stage play makes, with the room it's in, its spare room, if it has one, and how many frames it's been played. */
+/** The stage play makes, with the room it's in, its spare room, if it has one, how many frames it's been played, and
+ *  its place, in 256ths. */
 struct Stage {
   struct Room *room;
   u32 rooms;
   struct Room *spare;
   u32 frames;
+  s32 place;
 };
 
 extern struct Stage *gStage;
@@ -68,6 +73,23 @@ void Spare(void) {
     spare->lamp->lit += 2;
 }
 
+// the box Meet tests the place against, in whole pixels, from its top to its bottom
+#define TOP 100
+#define BOTTOM 110
+
+/** Meet, 0x080008C0: the stage's rooms counted while its place isn't below the box, and its lamp counted three times
+ *  when the place is inside the box. */
+void Meet(void) {
+  struct Stage *stage = gStage;
+  s32 at = stage->place >> 8;
+
+  if (at <= BOTTOM) {
+    stage->rooms++;
+    if (at >= TOP)
+      stage->room->lamp->lit += 3;
+  }
+}
+
 #ifdef MATCHING
 // the line the screen is drawing, and the buttons, a bit each, 0 while held
 #define LINE (*(volatile u16 *)0x04000006)
@@ -86,10 +108,12 @@ void Play(void) {
       struct Stage *stage = gStage;
 
       stage->spare = ++stage->frames & 1 ? stage->room : 0;
+      stage->place = stage->frames & 2 ? 0 : 200 << 8;
       Shine(KEYS & KEY_B ? 7 : 1);
       Glow();
       if (!stage->spare)
         Spare();
+      Meet();
     } else if (!(KEYS & KEY_A)) {
       u16 *code = (u16 *)GLOW_CODE;
       struct Stage *stage = (struct Stage *)0x02000400;
@@ -104,6 +128,7 @@ void Play(void) {
       stage->rooms = 1;
       stage->spare = 0;
       stage->frames = 0;
+      stage->place = 0;
       // ldr r0, [pc, #0] and bx lr: the word after them
       code[0] = 0x4800;
       code[1] = 0x4770;

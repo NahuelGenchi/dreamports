@@ -772,7 +772,7 @@ writeFileSync(played, withPlay(readFileSync(copy), readFileSync(join(work, 'buil
 // 150 frames of someone's play, a bit for each button held: nothing, then A, which makes the stage, then B for a while
 const held = frame => (frame >= 20 && frame < 30 ? 1 : 0) | (frame >= 60 && frame < 90 ? 2 : 0);
 const plays = [{ name: 'made-up-play', buttons: Array.from({ length: 150 }, (_, frame) => held(frame)), sets: [] }];
-const addresses = [...Object.values(FUNCTIONS), PLAYED.Shine, PLAYED.Glow, PLAYED.Spare];
+const addresses = [...Object.values(FUNCTIONS), PLAYED.Shine, PLAYED.Glow, PLAYED.Spare, PLAYED.Meet];
 const taking = async name => {
   const folder = join(work, name);
   const taken = await takeMemories({ open: () => openCaller(played), addresses, plays, folder, key: memoriesKey({ sha1: 'made up', addresses, plays }) });
@@ -780,16 +780,16 @@ const taking = async name => {
 };
 const kept = await taking('memories');
 const own = kept.memories.of(PLAYED.Shine);
-check(kept.taken.functions === 3 && own.length >= 2 && own.length <= 5 && kept.memories.of(PLAYED.Glow).length >= 2, `the play gives Shine ${own.length} memories of its own, Glow and Spare some too, and the functions it never ran none`);
+check(kept.taken.functions === 4 && own.length >= 2 && own.length <= 5 && kept.memories.of(PLAYED.Glow).length >= 2, `the play gives Shine ${own.length} memories of its own, Glow, Spare and Meet some too, and the functions it never ran none`);
 // the play's last frame is where it got to, so each function it ran then has a memory of it besides (#2150)
 check([PLAYED.Shine, PLAYED.Glow].every(address => kept.memories.of(address).filter(memory => memory.frame === plays[0].buttons.length - 1).length === 1), 'Shine and Glow each have one memory of the play\'s last frame, which no count by threes fell on');
 check(own.every(memory => memory.frame >= 20 && memory.image().readUInt32LE(0x40060) === 0x02000400 && [1, 7].includes(memory.arg(0))), 'each from a frame after the stage was made, with the stage in it and what Shine was given');
 
 // how long Shine is in the cartridge, as a game's code map says it, so the check can say which of its paths ran
-const shineLength = play.functions.find(f => f.name === 'Shine').length, glowLength = play.functions.find(f => f.name === 'Glow').length, spareLength = play.functions.find(f => f.name === 'Spare').length;
+const shineLength = play.functions.find(f => f.name === 'Shine').length, glowLength = play.functions.find(f => f.name === 'Glow').length, spareLength = play.functions.find(f => f.name === 'Spare').length, meetLength = play.functions.find(f => f.name === 'Meet').length;
 const second = await openOriginal(played, 2);
 const shining = async (file, options = {}, memories = null, more = {}) => {
-  const result = await checkFile({ original: second.original, start: second.start, copy: played, file, addressOf, memories, sizeOf: address => (address === PLAYED.Shine ? shineLength : address === PLAYED.Glow ? glowLength : address === PLAYED.Spare ? spareLength : null), options: { calls: CALLS, seconds: 1, ...options }, ...more });
+  const result = await checkFile({ original: second.original, start: second.start, copy: played, file, addressOf, memories, sizeOf: address => (address === PLAYED.Shine ? shineLength : address === PLAYED.Glow ? glowLength : address === PLAYED.Spare ? spareLength : address === PLAYED.Meet ? meetLength : null), options: { calls: CALLS, seconds: 1, ...options }, ...more });
   return { ...result, by: Object.fromEntries((result.functions ?? []).map(f => [f.name, f])) };
 };
 // play.c as it is, or with one thing replaced, in a folder of its own
@@ -817,6 +817,15 @@ try {
   // Spare's own memories never have a spare room, and the room another memory of play has is what a call is aimed with
   check(kept.memories.of(PLAYED.Spare).length >= 2 && kept.memories.of(PLAYED.Spare).every(memory => memory.image().readUInt32LE(0x408) === 0), 'Spare\'s own memories of play have no spare room');
   check(warm.by.Spare?.kind === 'same' && warm.by.Spare.whole === true, `and its calls still take both ways, aimed with the room the game kept there in another memory (#1709): ${warm.by.Spare?.line ?? warm.error}`);
+  // Meet's own memories have the stage's place above the box or below it, never inside, and a word play kept there
+  // passes one edge of the box and misses the other, so only the number next to an edge takes its calls inside (#2391)
+  const places = kept.memories.of(PLAYED.Meet).map(memory => memory.image().readInt32LE(0x410) >> 8);
+  check(places.length >= 2 && places.includes(0) && places.includes(200) && places.every(at => at === 0 || at === 200), `Meet's own memories of play have the place above the box and below it, never inside: ${places.join(', ')}`);
+  const unmet = await shining(playFile(), { aim: false }, kept.memories);
+  check(unmet.by.Meet?.kind === 'same' && unmet.by.Meet.whole === false && /left out/.test(unmet.by.Meet.line), `without aiming, the way inside the box is left out: ${unmet.by.Meet?.line ?? unmet.error}`);
+  check(warm.by.Meet?.kind === 'same' && warm.by.Meet.whole === true && /aimed at a branch way/.test(warm.by.Meet.line), `aimed, the place lands just inside the box's edge, its calls take every path, and it's proven: ${warm.by.Meet?.line ?? warm.error}`);
+  const unmatched = await shining(playFile(['stage->room->lamp->lit += 3;', 'stage->room->lamp->lit += 4;']), {}, kept.memories);
+  check(unmatched.by.Meet?.kind === 'differs' && /at 0x0200044[0-3], in the work memory/.test(unmatched.by.Meet.line), `and a twin wrong on that way alone is found: ${unmatched.by.Meet?.line ?? unmatched.error}`);
   const one = await shining(playFile(), { calls: 1 }, kept.memories);
   check(one.by.Shine?.kind === 'same' && one.by.Shine.whole === false && /left out/.test(one.by.Shine.line), `and a single call from a memory of play, which can't take a branch both ways, is the same and no proof: ${one.by.Shine?.line}`);
   const others = await checkFile({ original: second.original, start: second.start, copy: played, file: program(), addressOf, memories: kept.memories, options: { calls: CALLS, seconds: 1 } });
