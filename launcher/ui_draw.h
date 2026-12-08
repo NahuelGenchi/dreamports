@@ -446,6 +446,49 @@ void dp_ui_view_anim_end_frame(
   int bot_h
 );
 
+/* ---- Delayed launch cover (.game-cover in Launcher.astro / global.css) ---- */
+
+/**
+ * Renders the night launch cover (`#050a24`) onto `fb` (`w x h`):
+ * - `elapsed_ms < 700`: night alone (fast launches stay clean).
+ * - `700 <= elapsed_ms < 1000`: 300 ms ease-out fade-in (instant under Calm) of
+ *   the 64 px La Plata dolphin mark and `"Opening <game_title>"` with a reserved
+ *   3-character dot slot cycling `""`, `"."`, `".."`, `"..."` every 300 ms (static
+ *   under Calm).
+ * - `elapsed_ms >= 6000`: reveals the `#8fd1ff` `.bo-back` button (`Esc ←` / `B ←`,
+ *   icon-only on touch) so a slow launch offers a clear way back.
+ * Writes the visible Back button hit box `{x, y, w, h}` into `out_back_rect`
+ * (or zeroes it when hidden).
+ */
+typedef void (*dp_ui_mark_draw_fn)(
+  uint32_t *dst,
+  int dst_w,
+  int dst_h,
+  int x,
+  int y,
+  int size,
+  dp_logo_pose pose,
+  dp_logo_colour colour,
+  dp_theme_mode mode,
+  int alone
+);
+
+void dp_ui_draw_opening_cover(
+  uint32_t *fb,
+  int w,
+  int h,
+  const char *game_title,
+  uint32_t elapsed_ms,
+  dp_logo_pose pose,
+  dp_logo_colour colour,
+  dp_motion_pref motion,
+  dp_ui_input_mode input_mode,
+  int back_hover,
+  int back_focused,
+  dp_ui_mark_draw_fn mark_fn,
+  int out_back_rect[4]
+);
+
 #ifdef __cplusplus
 }
 #endif

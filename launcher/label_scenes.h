@@ -83,6 +83,19 @@ void dp_label_layout_free(dp_label_rows *rows);
  */
 int dp_label_row_picture(const dp_label_row *row, int r, uint8_t *rgba);
 
+/**
+ * Same as `dp_label_row_picture`, substituting decoded `240 x 60` RGBA community label images
+ * (`label_rgbas[idx]`) into places assigned by `row->labels`, falling back to the place's scene
+ * when an entry is NULL or out of range, then softening the whole row with `dp_label_steady`.
+ */
+int dp_label_row_picture_with_labels(
+  const dp_label_row *row,
+  int r,
+  const uint8_t *const *label_rgbas,
+  int label_count,
+  uint8_t *rgba
+);
+
 #ifdef __cplusplus
 }
 #endif

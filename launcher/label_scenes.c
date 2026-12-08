@@ -4513,7 +4513,13 @@ fail:
   return NULL;
 }
 
-int dp_label_row_picture(const dp_label_row *row, int r, uint8_t *rgba) {
+int dp_label_row_picture_with_labels(
+  const dp_label_row *row,
+  int r,
+  const uint8_t *const *label_rgbas,
+  int label_count,
+  uint8_t *rgba
+) {
   uint8_t *drawn, *place;
   int *lefts;
   int left = 0, ok = 1;
@@ -4522,11 +4528,25 @@ int dp_label_row_picture(const dp_label_row *row, int r, uint8_t *rgba) {
   place = (uint8_t *)malloc((size_t)PLACE * H * 4);
   lefts = (int *)malloc(sizeof(int) * (size_t)row->place_count);
   if (!drawn || !place || !lefts) ok = 0;
-  /* every place, its invitation or its scene, side by side */
+  /* every place, its community label, invitation or scene, side by side */
   for (int k = 0; ok && k < row->place_count; k++) {
     int w = row->places[k];
+    const uint8_t *label_img = NULL;
     lefts[k] = left;
-    if (w <= 0 || w > PLACE) ok = 0;
+    if (w <= 0 || w > PLACE) {
+      ok = 0;
+      break;
+    }
+    if (label_rgbas && label_count > 0 && w == PLACE && row->labels) {
+      for (int j = 0; j < row->label_count; j++) {
+        if (row->labels[j].place == k) {
+          int idx = row->labels[j].index;
+          if (idx >= 0 && idx < label_count && label_rgbas[idx]) label_img = label_rgbas[idx];
+          break;
+        }
+      }
+    }
+    if (label_img) memcpy(place, label_img, (size_t)PLACE * H * 4);
     else if (row->invite_place == k) ok = dp_label_invite(place, row->invite_words, dp_label_seed_of(r, k));
     else ok = dp_label_scene(place, w, dp_label_kind_of(r, k), dp_label_seed_of(r, k));
     for (int y = 0; ok && y < H; y++) memcpy(drawn + ((size_t)y * row->half + left) * 4, place + (size_t)y * w * 4, (size_t)w * 4);
@@ -4538,4 +4558,8 @@ int dp_label_row_picture(const dp_label_row *row, int r, uint8_t *rgba) {
   free(place);
   free(lefts);
   return ok;
+}
+
+int dp_label_row_picture(const dp_label_row *row, int r, uint8_t *rgba) {
+  return dp_label_row_picture_with_labels(row, r, NULL, 0, rgba);
 }

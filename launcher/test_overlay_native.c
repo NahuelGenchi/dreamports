@@ -1168,6 +1168,18 @@ static void test_motion_fades_press_labels(const dp_theme_palette *light) {
   free(cat);
   free(g);
   (void)light;
+
+  /* Sanitizer-checked Opening cover render across fade-in and Back reveal */
+  uint32_t *cover_fb = (uint32_t *)calloc(1280u * 760u, sizeof(uint32_t));
+  CHECK(cover_fb != NULL, "alloc cover_fb");
+  int brect[4] = {0};
+  dp_ui_draw_opening_cover(cover_fb, 1280, 760, "Sonic Advance Dreamport", 850u,
+                           DP_LOGO_POSE_JUMP, DP_LOGO_COLOUR_LAGOON, DP_MOTION_FULL, DP_UI_INPUT_PAD, 0, 0, dp_mark_draw, brect);
+  CHECK(brect[2] == 0, "cover_fb mid-fade hides Back");
+  dp_ui_draw_opening_cover(cover_fb, 1280, 760, "Sonic Advance Dreamport", 6500u,
+                           DP_LOGO_POSE_SLEEP, DP_LOGO_COLOUR_SOFT, DP_MOTION_FULL, DP_UI_INPUT_PAD, 1, 1, dp_mark_draw, brect);
+  CHECK(brect[2] > 40 && brect[3] == 50, "cover_fb 6500ms reveals pad Back button");
+  free(cover_fb);
 }
 
 int main(void) {
