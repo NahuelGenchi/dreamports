@@ -9,6 +9,7 @@
 #include "font.h"
 #include "systems_icons.h"
 #include "pixel_icons.h"
+#include "tokens.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -108,11 +109,15 @@ static void render_page_bg(uint32_t *dst, int w, int h, const dp_theme_palette *
   dp_theme_rgba_to_rgb(pal->page_glow, &gr, &gg, &gb);
 
   /* Match global.css: light 900x560 at 50% 0 to 80%, dark 1200x600 at 50% -10% to 60%. */
-  float cx = (float)w * 0.5f;
-  float cy = (mode == DP_THEME_MODE_DARK) ? (-0.10f * (float)h) : 0.0f;
-  float rx = (mode == DP_THEME_MODE_DARK) ? 1200.0f : 900.0f;
-  float ry = (mode == DP_THEME_MODE_DARK) ? 600.0f : 560.0f;
-  float cutoff = (mode == DP_THEME_MODE_DARK) ? 0.60f : 0.80f;
+  float cx = (float)w * (float)DP_TOK_LIGHT_GLOW_CX_PCT / 100.0f;
+  float cy = (mode == DP_THEME_MODE_DARK)
+    ? ((float)DP_TOK_DARK_GLOW_CY_PCT / 100.0f * (float)h)
+    : ((float)DP_TOK_LIGHT_GLOW_CY_PCT / 100.0f * (float)h);
+  float rx = (mode == DP_THEME_MODE_DARK) ? (float)DP_TOK_DARK_GLOW_RX : (float)DP_TOK_LIGHT_GLOW_RX;
+  float ry = (mode == DP_THEME_MODE_DARK) ? (float)DP_TOK_DARK_GLOW_RY : (float)DP_TOK_LIGHT_GLOW_RY;
+  float cutoff = (mode == DP_THEME_MODE_DARK)
+    ? ((float)DP_TOK_DARK_GLOW_STOP_PCT / 100.0f)
+    : ((float)DP_TOK_LIGHT_GLOW_STOP_PCT / 100.0f);
 
   float inv_rx2 = 1.0f / (rx * rx);
   float inv_ry2 = 1.0f / (ry * ry);
@@ -211,13 +216,13 @@ int dp_ui_draw_keycap(
   /* .key in the site's styles: 11px letters with 4px each side, at least 20 wide, 18 high, in a 2px margin */
   int tw = dp_font_measure(DP_FONT_11, text);
   int w = tw + 8;
-  if (w < 20) w = 20;
-  int h = 18;
+  if (w < DP_TOK_KEYCAP_MIN_W) w = DP_TOK_KEYCAP_MIN_W;
+  int h = DP_TOK_KEYCAP_H;
   uint32_t bg = active ? pal->act : pal->chip;
   uint32_t fg = active ? pal->on_act : pal->on_chip;
 
   /* Outer border occupies [x-2, x+w+2), so place inner box at x+2, y+2. */
-  dp_ui_draw_notched_box(fb, fb_w, fb_h, x + 2, y + 2, w, h, bg, bg, 2);
+  dp_ui_draw_notched_box(fb, fb_w, fb_h, x + DP_TOK_FRAME_PX, y + DP_TOK_FRAME_PX, w, h, bg, bg, DP_TOK_FRAME_PX);
   int tx = x + 2 + (w - tw) / 2;
   /* its line, 11px/1, in the middle of 18: three and a half pixels down, which the site's letters show as four */
   int ty = y + 2 + (h - 11 + 1) / 2 + dp_font_line_top(DP_FONT_11, 11);
@@ -236,11 +241,11 @@ void dp_ui_draw_switch(
 ) {
   if (!fb || !pal) return;
   uint32_t track = on ? pal->sky : pal->line;
-  uint32_t knob = on ? 0xFF38170Au : pal->faint;
-  dp_ui_draw_notched_box(fb, fb_w, fb_h, x + 2, y + 2, 32, 16, track, track, 2);
-  int kx = on ? (x + 2 + 18) : (x + 2 + 2);
-  int ky = y + 2 + 2;
-  dp_ui_blend_rect(fb, fb_w, fb_h, kx, ky, 12, 12, knob);
+  uint32_t knob = on ? DP_TOK_RGBA(DP_TOK_DARK_ON_ACT) : pal->faint;
+  dp_ui_draw_notched_box(fb, fb_w, fb_h, x + DP_TOK_FRAME_PX, y + DP_TOK_FRAME_PX, DP_TOK_SWITCH_W, DP_TOK_SWITCH_H, track, track, DP_TOK_FRAME_PX);
+  int kx = on ? (x + DP_TOK_FRAME_PX + 18) : (x + DP_TOK_FRAME_PX + 2);
+  int ky = y + DP_TOK_FRAME_PX + 2;
+  dp_ui_blend_rect(fb, fb_w, fb_h, kx, ky, DP_TOK_SWITCH_KNOB_PX, DP_TOK_SWITCH_KNOB_PX, knob);
 }
 
 void dp_ui_draw_seg(
@@ -854,9 +859,9 @@ void dp_ui_draw_trophy(uint32_t *fb, int fb_w, int fb_h, int x, int y, int scale
     "....GGGS....",
     "....GLLS....",
   };
-  uint32_t g = earned ? 0xFF10C5FFu : 0xFFA6938Bu; /* #ffc510, #8b93a6 */
-  uint32_t sh = earned ? 0xFF0873B5u : 0xFF78655Du; /* #b57308, #5d6578 */
-  uint32_t l = earned ? 0xFFA5FFFFu : 0xFFD6C9C3u; /* #ffffa5, #c3c9d6 */
+  uint32_t g = earned ? DP_TOK_RGBA(DP_TOK_TROPHY_GOLD) : DP_TOK_RGBA(DP_TOK_TROPHY_LOCK);
+  uint32_t sh = earned ? DP_TOK_RGBA(DP_TOK_TROPHY_SHADE) : DP_TOK_RGBA(DP_TOK_TROPHY_LOCK_SHADE);
+  uint32_t l = earned ? DP_TOK_RGBA(DP_TOK_TROPHY_LIGHT) : DP_TOK_RGBA(DP_TOK_TROPHY_LOCK_LIGHT);
   if (!fb || scale <= 0) return;
   for (int ty = 0; ty < DP_UI_TROPHY_H; ty++) {
     for (int tx = 0; tx < DP_UI_TROPHY_W; tx++) {
@@ -1055,13 +1060,13 @@ void dp_ui_fade_apply(
   }
 }
 
-#define DP_VIEW_MENU_FADE_MS 200u
-#define DP_VIEW_PART_WAIT_MS 60u
-#define DP_VIEW_PART_IN_MS 480u
-#define DP_VIEW_BAR_IN_MS 240u
-#define DP_VIEW_PART_OUT_MS 160u
-#define DP_VIEW_CALM_IN_MS 160u
-#define DP_VIEW_CALM_OUT_MS 120u
+#define DP_VIEW_MENU_FADE_MS DP_TOK_MS_VIEW_MENU_FADE_OVERLAY
+#define DP_VIEW_PART_WAIT_MS DP_TOK_MS_VIEW_PART_WAIT
+#define DP_VIEW_PART_IN_MS DP_TOK_MS_VIEW_PART_IN
+#define DP_VIEW_BAR_IN_MS DP_TOK_MS_VIEW_BAR_IN
+#define DP_VIEW_PART_OUT_MS DP_TOK_MS_VIEW_PART_OUT
+#define DP_VIEW_CALM_IN_MS DP_TOK_MS_VIEW_CALM_IN
+#define DP_VIEW_CALM_OUT_MS DP_TOK_MS_VIEW_CALM_OUT
 
 static double ui_bezier(double x1, double y1, double x2, double y2, double x) {
   if (x <= 0.0) return 0.0;
@@ -1304,18 +1309,18 @@ void dp_ui_draw_opening_cover(
   if (!fb || w <= 0 || h <= 0) return;
 
   /* .game-cover: solid night #050a24 */
-  const uint32_t night = 0xFF240A05u;
-  const uint32_t sky = 0xFFFFD18Fu;       /* #8fd1ff */
-  const uint32_t sky_hover = 0xFFFFE6BFu; /* #bfe6ff */
-  const uint32_t on_sky = 0xFF38170Au;    /* #0a1738 */
+  const uint32_t night = DP_TOK_RGBA(DP_TOK_NIGHT);
+  const uint32_t sky = DP_TOK_RGBA(DP_TOK_FX_SKY);
+  const uint32_t sky_hover = DP_TOK_RGBA(DP_TOK_COVER_SKY_HOVER);
+  const uint32_t on_sky = DP_TOK_RGBA(DP_TOK_COVER_ON_SKY);
   dp_ui_fill_rect(fb, w, h, 0, 0, w, h, night);
 
   /* a game that opens at once (< 700 ms) shows night alone */
-  if (elapsed_ms < 700u) return;
+  if (elapsed_ms < (uint32_t)DP_TOK_MS_COVER_WAIT) return;
 
   float op = 1.0f;
-  if (motion != DP_MOTION_CALM && elapsed_ms < 1000u) {
-    float t = (float)(elapsed_ms - 700u) / 300.0f;
+  if (motion != DP_MOTION_CALM && elapsed_ms < (uint32_t)(DP_TOK_MS_COVER_WAIT + DP_TOK_MS_COVER_FADE)) {
+    float t = (float)(elapsed_ms - (uint32_t)DP_TOK_MS_COVER_WAIT) / (float)DP_TOK_MS_COVER_FADE;
     if (t < 0.0f) t = 0.0f;
     if (t > 1.0f) t = 1.0f;
     op = 1.0f - (1.0f - t) * (1.0f - t);
@@ -1323,12 +1328,12 @@ void dp_ui_draw_opening_cover(
   uint8_t op_u8 = (uint8_t)(op * 255.0f + 0.5f);
   if (op_u8 == 0u) return;
 
-  int show_back = (elapsed_ms >= 6000u) ? 1 : 0;
-  const int mark_sz = 64;
+  int show_back = (elapsed_ms >= (uint32_t)DP_TOK_MS_COVER_BACK_WAIT) ? 1 : 0;
+  const int mark_sz = DP_TOK_COVER_MARK_PX;
   const int gap = 18;
   const int line_h = 20;
-  const int back_inner_h = 46;
-  const int back_outer_h = back_inner_h + 4;
+  const int back_inner_h = DP_TOK_BO_BACK_H;
+  const int back_outer_h = back_inner_h + DP_TOK_FRAME_PX * 2;
   int total_h = mark_sz + gap + line_h + (show_back ? (gap + back_outer_h) : 0);
   int top_y = (h - total_h) / 2;
   if (top_y < 16) top_y = 16;
@@ -1364,7 +1369,7 @@ void dp_ui_draw_opening_cover(
   const char *dots = "";
   if (motion != DP_MOTION_CALM) {
     static const char *const DOTS[4] = {"", ".", "..", "..."};
-    dots = DOTS[((elapsed_ms - 700u) / 300u) % 4u];
+    dots = DOTS[((elapsed_ms - (uint32_t)DP_TOK_MS_COVER_WAIT) / (uint32_t)DP_TOK_MS_COVER_DOT_STEP) % 4u];
   }
   int dots_w = dp_font_measure(DP_FONT_14, "...");
   int max_line_w = w - 48 - dots_w;

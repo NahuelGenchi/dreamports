@@ -6,75 +6,72 @@
  */
 
 #include "theme.h"
+#include "tokens.h"
 
 #include <ctype.h>
 #include <stddef.h>
 
-#define RGBA_A(r, g, b, a) (((uint32_t)(a) << 24) | ((uint32_t)(b) << 16) | ((uint32_t)(g) << 8) | (uint32_t)(r))
-#define RGBA(r, g, b) RGBA_A((r), (g), (b), 255u)
-
-/* Exact tokens from src/styles/global.css (:root Light). */
+/* Exact tokens from launcher/tokens.h (master palette for native launcher and site CSS). */
 static const dp_theme_palette PALETTE_LIGHT = {
-  /* page      */ RGBA(255, 255, 255), /* #ffffff */
-  /* paper     */ RGBA(255, 255, 255), /* #ffffff */
-  /* hover     */ RGBA(238, 247, 255), /* #eef7ff */
-  /* line      */ RGBA(205, 227, 248), /* #cde3f8 */
-  /* sky       */ RGBA(143, 209, 255), /* #8fd1ff */
-  /* blue      */ RGBA(26, 79, 176),   /* #1a4fb0 */
-  /* ink       */ RGBA(10, 23, 56),    /* #0a1738 */
-  /* dim       */ RGBA(76, 87, 114),
-  /* chip      */ RGBA(205, 227, 248), /* #cde3f8 */
-  /* on_chip   */ RGBA(10, 23, 56),    /* #0a1738 */
-  /* act       */ RGBA(26, 79, 176),   /* #1a4fb0 */
-  /* on_act    */ RGBA(255, 255, 255), /* #ffffff */
-  /* card      */ RGBA(255, 255, 255), /* #ffffff */
-  /* card_dim  */ RGBA(238, 247, 255), /* #eef7ff */
-  /* focus     */ RGBA(26, 79, 176),   /* #1a4fb0 */
-  /* ok        */ RGBA(15, 118, 66),
-  /* warn      */ RGBA(168, 72, 6),
-  /* err       */ RGBA(185, 28, 28),
-  /* listen_bg */ RGBA(143, 209, 255), /* #8fd1ff */
-  /* listen_fg */ RGBA(10, 23, 56),    /* #0a1738 */
-  /* faint     */ RGBA_A(10, 23, 56, 117), /* rgba(10, 23, 56, 0.46) */
-  /* tint      */ RGBA_A(10, 23, 56, 26),  /* rgba(10, 23, 56, 0.10) */
-  /* hollow    */ RGBA(238, 247, 255), /* #eef7ff */
-  /* page_glow */ RGBA(221, 239, 255), /* #ddefff */
-  /* mk_b1     */ RGBA(124, 203, 255), /* #7ccbff */
-  /* mk_b2     */ RGBA(31, 95, 208),   /* #1f5fd0 */
-  /* mk_b3     */ RGBA(10, 42, 102),   /* #0a2a66 */
-  /* glow_o    */ 0.62f
+  /* page      */ DP_TOK_RGBA(DP_TOK_LIGHT_PAGE),
+  /* paper     */ DP_TOK_RGBA(DP_TOK_LIGHT_PAPER),
+  /* hover     */ DP_TOK_RGBA(DP_TOK_LIGHT_HOVER),
+  /* line      */ DP_TOK_RGBA(DP_TOK_LIGHT_LINE),
+  /* sky       */ DP_TOK_RGBA(DP_TOK_LIGHT_SKY),
+  /* blue      */ DP_TOK_RGBA(DP_TOK_LIGHT_BLUE),
+  /* ink       */ DP_TOK_RGBA(DP_TOK_LIGHT_INK),
+  /* dim       */ DP_TOK_RGBA(DP_TOK_LIGHT_DIM_SOLID),
+  /* chip      */ DP_TOK_RGBA(DP_TOK_LIGHT_CHIP),
+  /* on_chip   */ DP_TOK_RGBA(DP_TOK_LIGHT_ON_CHIP),
+  /* act       */ DP_TOK_RGBA(DP_TOK_LIGHT_ACT),
+  /* on_act    */ DP_TOK_RGBA(DP_TOK_LIGHT_ON_ACT),
+  /* card      */ DP_TOK_RGBA(DP_TOK_LIGHT_PAPER),
+  /* card_dim  */ DP_TOK_RGBA(DP_TOK_LIGHT_HOVER),
+  /* focus     */ DP_TOK_RGBA(DP_TOK_LIGHT_BLUE),
+  /* ok        */ DP_TOK_RGBA(DP_TOK_LIGHT_OK),
+  /* warn      */ DP_TOK_RGBA(DP_TOK_LIGHT_WARN),
+  /* err       */ DP_TOK_RGBA(DP_TOK_LIGHT_ERR),
+  /* listen_bg */ DP_TOK_RGBA(DP_TOK_LIGHT_LISTEN_BG),
+  /* listen_fg */ DP_TOK_RGBA(DP_TOK_LIGHT_LISTEN_FG),
+  /* faint     */ DP_TOK_RGBA(DP_TOK_LIGHT_FAINT),
+  /* tint      */ DP_TOK_RGBA(DP_TOK_LIGHT_TINT),
+  /* hollow    */ DP_TOK_RGBA(DP_TOK_LIGHT_HOLLOW),
+  /* page_glow */ DP_TOK_RGBA(DP_TOK_LIGHT_PAGE_GLOW),
+  /* mk_b1     */ DP_TOK_RGBA(DP_TOK_MK_DEEP_L_B1),
+  /* mk_b2     */ DP_TOK_RGBA(DP_TOK_MK_DEEP_L_B2),
+  /* mk_b3     */ DP_TOK_RGBA(DP_TOK_MK_DEEP_L_B3),
+  /* glow_o    */ (float)DP_TOK_LIGHT_GLOW_O_PM / 1000.0f
 };
 
-/* Exact tokens from src/styles/global.css (:root[data-theme='dark']). */
 static const dp_theme_palette PALETTE_DARK = {
-  /* page      */ RGBA(5, 10, 36),     /* #050a24 */
-  /* paper     */ RGBA(11, 18, 64),    /* #0b1240 */
-  /* hover     */ RGBA(18, 27, 79),    /* #121b4f */
-  /* line      */ RGBA(38, 58, 102),   /* #263a66 */
-  /* sky       */ RGBA(143, 209, 255), /* #8fd1ff */
-  /* blue      */ RGBA(122, 167, 255), /* #7aa7ff */
-  /* ink       */ RGBA(238, 244, 255), /* #eef4ff */
-  /* dim       */ RGBA(169, 184, 230), /* #a9b8e6 */
-  /* chip      */ RGBA(31, 45, 99),    /* #1f2d63 */
-  /* on_chip   */ RGBA(238, 244, 255), /* #eef4ff */
-  /* act       */ RGBA(191, 230, 255), /* #bfe6ff */
-  /* on_act    */ RGBA(10, 23, 56),    /* #0a1738 */
-  /* card      */ RGBA(18, 27, 79),    /* #121b4f */
-  /* card_dim  */ RGBA(11, 18, 64),    /* #0b1240 */
-  /* focus     */ RGBA(122, 167, 255), /* #7aa7ff */
-  /* ok        */ RGBA(56, 214, 138),
-  /* warn      */ RGBA(255, 168, 96),
-  /* err       */ RGBA(255, 126, 126),
-  /* listen_bg */ RGBA(26, 79, 176),   /* #1a4fb0 */
-  /* listen_fg */ RGBA(238, 244, 255), /* #eef4ff */
-  /* faint     */ RGBA_A(169, 184, 230, 153), /* rgba(169, 184, 230, 0.60) */
-  /* tint      */ RGBA_A(238, 244, 255, 31),  /* rgba(238, 244, 255, 0.12) */
-  /* hollow    */ RGBA_A(127, 180, 255, 13),  /* rgba(127, 180, 255, 0.05) */
-  /* page_glow */ RGBA(26, 60, 184),   /* #1a3cb8 */
-  /* mk_b1     */ RGBA(181, 226, 255), /* #b5e2ff */
-  /* mk_b2     */ RGBA(79, 141, 240),  /* #4f8df0 */
-  /* mk_b3     */ RGBA(26, 79, 176),   /* #1a4fb0 */
-  /* glow_o    */ 0.34f
+  /* page      */ DP_TOK_RGBA(DP_TOK_DARK_PAGE),
+  /* paper     */ DP_TOK_RGBA(DP_TOK_DARK_PAPER),
+  /* hover     */ DP_TOK_RGBA(DP_TOK_DARK_HOVER),
+  /* line      */ DP_TOK_RGBA(DP_TOK_DARK_LINE),
+  /* sky       */ DP_TOK_RGBA(DP_TOK_DARK_SKY),
+  /* blue      */ DP_TOK_RGBA(DP_TOK_DARK_BLUE),
+  /* ink       */ DP_TOK_RGBA(DP_TOK_DARK_INK),
+  /* dim       */ DP_TOK_RGBA(DP_TOK_DARK_DIM),
+  /* chip      */ DP_TOK_RGBA(DP_TOK_DARK_CHIP),
+  /* on_chip   */ DP_TOK_RGBA(DP_TOK_DARK_ON_CHIP),
+  /* act       */ DP_TOK_RGBA(DP_TOK_DARK_ACT),
+  /* on_act    */ DP_TOK_RGBA(DP_TOK_DARK_ON_ACT),
+  /* card      */ DP_TOK_RGBA(DP_TOK_DARK_HOVER),
+  /* card_dim  */ DP_TOK_RGBA(DP_TOK_DARK_PAPER),
+  /* focus     */ DP_TOK_RGBA(DP_TOK_DARK_BLUE),
+  /* ok        */ DP_TOK_RGBA(DP_TOK_DARK_OK),
+  /* warn      */ DP_TOK_RGBA(DP_TOK_DARK_WARN),
+  /* err       */ DP_TOK_RGBA(DP_TOK_DARK_ERR),
+  /* listen_bg */ DP_TOK_RGBA(DP_TOK_DARK_LISTEN_BG),
+  /* listen_fg */ DP_TOK_RGBA(DP_TOK_DARK_LISTEN_FG),
+  /* faint     */ DP_TOK_RGBA(DP_TOK_DARK_FAINT),
+  /* tint      */ DP_TOK_RGBA(DP_TOK_DARK_TINT),
+  /* hollow    */ DP_TOK_RGBA(DP_TOK_DARK_HOLLOW),
+  /* page_glow */ DP_TOK_RGBA(DP_TOK_DARK_PAGE_GLOW),
+  /* mk_b1     */ DP_TOK_RGBA(DP_TOK_MK_DEEP_D_B1),
+  /* mk_b2     */ DP_TOK_RGBA(DP_TOK_MK_DEEP_D_B2),
+  /* mk_b3     */ DP_TOK_RGBA(DP_TOK_MK_DEEP_D_B3),
+  /* glow_o    */ (float)DP_TOK_DARK_GLOW_O_PM / 1000.0f
 };
 
 static int eq_nocase(const char *a, const char *b) {

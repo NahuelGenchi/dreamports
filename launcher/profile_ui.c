@@ -8,6 +8,7 @@
 
 #include "profile_ui.h"
 #include "font.h"
+#include "tokens.h"
 
 #include <ctype.h>
 #include <math.h>
@@ -17,15 +18,15 @@
 
 #define PF_WHEEL_STEP 48
 #define PF_MAX_LINES 16
-#define PF_NAVY_INK 0xFF38170Au
+#define PF_NAVY_INK DP_TOK_RGBA(DP_TOK_LIGHT_INK)
 
-#define VIEW_MENU_FADE_MS 300u
-#define VIEW_PART_WAIT_MS 60u
-#define VIEW_PART_IN_MS 480u
+#define VIEW_MENU_FADE_MS DP_TOK_MS_VIEW_MENU_FADE_CARD
+#define VIEW_PART_WAIT_MS DP_TOK_MS_VIEW_PART_WAIT
+#define VIEW_PART_IN_MS DP_TOK_MS_VIEW_PART_IN
 #define VIEW_OPEN_ALL_MS (VIEW_PART_WAIT_MS * 3u + VIEW_PART_IN_MS)
-#define VIEW_PART_OUT_MS 160u
-#define VIEW_CALM_IN_MS 160u
-#define VIEW_CALM_OUT_MS 120u
+#define VIEW_PART_OUT_MS DP_TOK_MS_VIEW_PART_OUT
+#define VIEW_CALM_IN_MS DP_TOK_MS_VIEW_CALM_IN
+#define VIEW_CALM_OUT_MS DP_TOK_MS_VIEW_CALM_OUT
 
 static int pf_pt_in(int x, int y, int bx, int by, int bw, int bh) {
   return x >= bx && x < bx + bw && y >= by && y < by + bh;
@@ -463,13 +464,13 @@ static int pf_door_measure_height(const dp_profile_ui *ui, const dp_profile_view
   if (view && view->flow_kind != 0) {
     h += 96;
   } else {
-    h += 48 + 12 + 48; /* two 48px .pf-way buttons */
+    h += DP_TOK_BTN_H + 12 + DP_TOK_BTN_H; /* two 48px .pf-way buttons */
   }
   const char *priv = "Dreamports keeps only an id from the account you pick: never its email, password or friends. Your profile is private until you make it public.";
   int pn = pf_wrap(DP_FONT_13_5, priv, door_w, (int[32]){0}, (int[32]){0});
   h += 18 + (pn > 0 ? pn : 1) * 20 + 6 + 20; /* privacy + Your privacy link */
   h += 24 + 20; /* quiet device tools footer */
-  if (ui->lookup_editing) h += 14 + 48;
+  if (ui->lookup_editing) h += 14 + DP_TOK_BTN_H;
   return h;
 }
 
@@ -522,7 +523,7 @@ static int pf_own_pass(
 
   /* Signed-out centered door (.pf-door, max-width 452px, vertically centered) */
   if (!signed_in) {
-    int door_w = col_w < 404 ? col_w : 404;
+    int door_w = col_w < DP_TOK_DOOR_INNER_W ? col_w : DP_TOK_DOOR_INNER_W;
     int door_x = col_x + (col_w - door_w) / 2;
     int door_h = pf_door_measure_height(ui, view, door_w);
     int cy = (ui->last_band_h > door_h + 48) ? ((ui->last_band_h - door_h) / 2) : 28;
@@ -575,7 +576,7 @@ static int pf_own_pass(
       for (int i = 0; i < 2; i++) {
         int bx = door_x + 2;
         int bw = door_w - 4;
-        int bh = 48;
+        int bh = DP_TOK_BTN_H;
         if (record_stops) pf_add_stop(ui, WAY_ACTS[i], 0, bx, cy, bw, bh);
         if (cb && pal) {
           int hy_doc = (ui->hover_y >= ui->last_band_y && ui->hover_y < ui->last_band_y + ui->last_band_h)
@@ -610,7 +611,7 @@ static int pf_own_pass(
 
     if (ui->lookup_editing) {
       cy += 14;
-      int ix = door_x + 2, iw = door_w - 4, ih = 48;
+      int ix = door_x + 2, iw = door_w - 4, ih = DP_TOK_BTN_H;
       if (record_stops) pf_add_stop(ui, DP_PROFILE_ACT_VIEW_PLAYER, 0, ix, cy, iw, ih);
       if (cb && pal) {
         dp_ui_draw_notched_box(cb, W, CH, ix, cy + sy_off, iw, ih, pal->paper, pal->blue, 2);
@@ -962,20 +963,20 @@ int dp_profile_ui_scroll_wheel(dp_profile_ui *ui, int wheel_y) {
 }
 
 static void pf_layout_bars(dp_profile_ui *ui, const dp_profile_view *view, int W, int H, int *out_top, int *out_bot, int *out_col_x, int *out_col_w) {
-  int small = W < 560;
-  int top_h = small ? 50 : 56;
-  int bot_h = small ? 60 : 68;
+  int small = W < DP_TOK_BP_NARROW_W;
+  int top_h = small ? DP_TOK_TOP_BAR_NARROW_H : DP_TOK_TOP_BAR_H;
+  int bot_h = small ? DP_TOK_BOT_BAR_NARROW_H : DP_TOK_BOT_BAR_H;
   int band_h = H - top_h - bot_h;
   if (band_h < 80) band_h = 80;
-  int max_w = W < 760 ? W : 760;
-  int pad = W <= 640 ? 18 : 24;
+  int max_w = W < DP_TOK_COL_MAX_W ? W : DP_TOK_COL_MAX_W;
+  int pad = W <= DP_TOK_BP_PHONE_W ? DP_TOK_COL_PAD_NARROW_X : DP_TOK_COL_PAD_X;
   int col_x = (W - max_w) / 2 + pad;
   int col_w = max_w - pad * 2;
   if (col_w < 200) col_w = 200;
   ui->last_band_y = top_h;
   ui->last_band_h = band_h;
-  ui->last_back_x = 18;
-  ui->last_back_h = 38;
+  ui->last_back_x = DP_TOK_COL_PAD_NARROW_X;
+  ui->last_back_h = DP_TOK_CORNER_H;
   ui->last_back_y = H - bot_h + (bot_h - ui->last_back_h) / 2;
   dp_ui_input_mode mode = view ? view->input_mode : DP_UI_INPUT_KEYS;
   ui->last_back_w = dp_ui_corner_width_for(DP_HINT_BACK, mode);

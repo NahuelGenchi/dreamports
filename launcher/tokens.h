@@ -1,0 +1,710 @@
+/*
+ * Dreamports single source of truth for design tokens (colours, sizes,
+ * spacing, breakpoints, easing curves, and animation timings).
+ *
+ * Pure ISO C11 requiring only <stdint.h>: zero OS headers, zero heap use,
+ * zero float static initializers, and portable pixel packing helpers for
+ * 32-bit desktop/mobile framebuffers (Linux, Windows, macOS, Android) and
+ * 15/16-bit handheld/console targets (PSP, PS Vita, 3DS, Nintendo DS, GBA).
+ *
+ * The website stylesheet (src/styles/tokens.css) is generated directly from
+ * this header by launcher/tools/gen-tokens.mjs.
+ *
+ * SPDX-License-Identifier: MIT
+ */
+
+#ifndef DREAMPORTS_LAUNCHER_TOKENS_H
+#define DREAMPORTS_LAUNCHER_TOKENS_H
+
+#include <stdint.h>
+
+/* ---- Portable multi-platform pixel format packing helpers ---- */
+
+/* 32-bit R|G<<8|B<<16|A<<24 little-endian RGBA (SDL3 ABGR8888, OpenGL, Android, Vita, PSP 8888) */
+#define DP_TOK_RGBA8888(r, g, b, a) \
+  (((uint32_t)(uint8_t)(a) << 24) | ((uint32_t)(uint8_t)(b) << 16) | \
+   ((uint32_t)(uint8_t)(g) << 8)  | (uint32_t)(uint8_t)(r))
+
+/* 32-bit B|G<<8|R<<16|A<<24 BGRA (Windows GDI/D3D, macOS CoreGraphics/Metal) */
+#define DP_TOK_BGRA8888(r, g, b, a) \
+  (((uint32_t)(uint8_t)(a) << 24) | ((uint32_t)(uint8_t)(r) << 16) | \
+   ((uint32_t)(uint8_t)(g) << 8)  | (uint32_t)(uint8_t)(b))
+
+/* 16-bit 5-6-5 RGB (PSP 5650, embedded LCD panels) */
+#define DP_TOK_RGB565(r, g, b) \
+  ((uint16_t)((((uint16_t)((r) >> 3)) << 11) | (((uint16_t)((g) >> 2)) << 5) | ((uint16_t)((b) >> 3))))
+
+/* 15-bit 5-5-5 BGR (Nintendo DS & Game Boy Advance hardware framebuffer) */
+#define DP_TOK_BGR555(r, g, b) \
+  ((uint16_t)((((uint16_t)((b) >> 3)) << 10) | (((uint16_t)((g) >> 3)) << 5) | ((uint16_t)((r) >> 3))))
+
+/* 16-bit 5-5-5-1 RGBA (PSP 5551, PS1/N64 16-bit) */
+#define DP_TOK_RGB5551(r, g, b, a) \
+  ((uint16_t)((((a) >= 128u ? 1u : 0u) << 15) | \
+              (((uint16_t)((b) >> 3)) << 10) | (((uint16_t)((g) >> 3)) << 5) | ((uint16_t)((r) >> 3))))
+
+#define DP_TOK_RGBA(prefix) \
+  DP_TOK_RGBA8888(prefix##_R, prefix##_G, prefix##_B, prefix##_A)
+
+#define DP_TOK_BGRA(prefix) \
+  DP_TOK_BGRA8888(prefix##_R, prefix##_G, prefix##_B, prefix##_A)
+
+#define DP_TOK_RGB565_OF(prefix) \
+  DP_TOK_RGB565(prefix##_R, prefix##_G, prefix##_B)
+
+#define DP_TOK_BGR555_OF(prefix) \
+  DP_TOK_BGR555(prefix##_R, prefix##_G, prefix##_B)
+
+#define DP_TOK_RGB5551_OF(prefix) \
+  DP_TOK_RGB5551(prefix##_R, prefix##_G, prefix##_B, prefix##_A)
+
+/* ---- Light theme colours (:root) ---- */
+
+#define DP_TOK_LIGHT_PAGE_R 255
+#define DP_TOK_LIGHT_PAGE_G 255
+#define DP_TOK_LIGHT_PAGE_B 255
+#define DP_TOK_LIGHT_PAGE_A 255
+
+#define DP_TOK_LIGHT_PAPER_R 255
+#define DP_TOK_LIGHT_PAPER_G 255
+#define DP_TOK_LIGHT_PAPER_B 255
+#define DP_TOK_LIGHT_PAPER_A 255
+
+#define DP_TOK_LIGHT_HOVER_R 238
+#define DP_TOK_LIGHT_HOVER_G 247
+#define DP_TOK_LIGHT_HOVER_B 255
+#define DP_TOK_LIGHT_HOVER_A 255
+
+#define DP_TOK_LIGHT_LINE_R 205
+#define DP_TOK_LIGHT_LINE_G 227
+#define DP_TOK_LIGHT_LINE_B 248
+#define DP_TOK_LIGHT_LINE_A 255
+
+#define DP_TOK_LIGHT_SKY_R 143
+#define DP_TOK_LIGHT_SKY_G 209
+#define DP_TOK_LIGHT_SKY_B 255
+#define DP_TOK_LIGHT_SKY_A 255
+
+#define DP_TOK_LIGHT_BLUE_R 26
+#define DP_TOK_LIGHT_BLUE_G 79
+#define DP_TOK_LIGHT_BLUE_B 176
+#define DP_TOK_LIGHT_BLUE_A 255
+
+#define DP_TOK_LIGHT_INK_R 10
+#define DP_TOK_LIGHT_INK_G 23
+#define DP_TOK_LIGHT_INK_B 56
+#define DP_TOK_LIGHT_INK_A 255
+
+/* CSS rgba(10, 23, 56, 0.68) and its opaque premultiplied #ffffff equivalent for unblended C text */
+#define DP_TOK_LIGHT_DIM_R 10
+#define DP_TOK_LIGHT_DIM_G 23
+#define DP_TOK_LIGHT_DIM_B 56
+#define DP_TOK_LIGHT_DIM_A 173
+#define DP_TOK_LIGHT_DIM_ALPHA_PCT 68
+#define DP_TOK_LIGHT_DIM_SOLID_R 76
+#define DP_TOK_LIGHT_DIM_SOLID_G 87
+#define DP_TOK_LIGHT_DIM_SOLID_B 114
+#define DP_TOK_LIGHT_DIM_SOLID_A 255
+
+#define DP_TOK_LIGHT_FAINT_R 10
+#define DP_TOK_LIGHT_FAINT_G 23
+#define DP_TOK_LIGHT_FAINT_B 56
+#define DP_TOK_LIGHT_FAINT_A 117
+#define DP_TOK_LIGHT_FAINT_ALPHA_PCT 46
+
+#define DP_TOK_LIGHT_CHIP_R 205
+#define DP_TOK_LIGHT_CHIP_G 227
+#define DP_TOK_LIGHT_CHIP_B 248
+#define DP_TOK_LIGHT_CHIP_A 255
+
+#define DP_TOK_LIGHT_ON_CHIP_R 10
+#define DP_TOK_LIGHT_ON_CHIP_G 23
+#define DP_TOK_LIGHT_ON_CHIP_B 56
+#define DP_TOK_LIGHT_ON_CHIP_A 255
+
+#define DP_TOK_LIGHT_TINT_R 10
+#define DP_TOK_LIGHT_TINT_G 23
+#define DP_TOK_LIGHT_TINT_B 56
+#define DP_TOK_LIGHT_TINT_A 26
+#define DP_TOK_LIGHT_TINT_ALPHA_PCT 10
+
+#define DP_TOK_LIGHT_ACT_R 26
+#define DP_TOK_LIGHT_ACT_G 79
+#define DP_TOK_LIGHT_ACT_B 176
+#define DP_TOK_LIGHT_ACT_A 255
+
+#define DP_TOK_LIGHT_ON_ACT_R 255
+#define DP_TOK_LIGHT_ON_ACT_G 255
+#define DP_TOK_LIGHT_ON_ACT_B 255
+#define DP_TOK_LIGHT_ON_ACT_A 255
+
+#define DP_TOK_LIGHT_HOLLOW_R 238
+#define DP_TOK_LIGHT_HOLLOW_G 247
+#define DP_TOK_LIGHT_HOLLOW_B 255
+#define DP_TOK_LIGHT_HOLLOW_A 255
+
+#define DP_TOK_LIGHT_PAGE_GLOW_R 221
+#define DP_TOK_LIGHT_PAGE_GLOW_G 239
+#define DP_TOK_LIGHT_PAGE_GLOW_B 255
+#define DP_TOK_LIGHT_PAGE_GLOW_A 255
+#define DP_TOK_LIGHT_GLOW_O_PM 620
+#define DP_TOK_LIGHT_GLOW_RX 900
+#define DP_TOK_LIGHT_GLOW_RY 560
+#define DP_TOK_LIGHT_GLOW_CX_PCT 50
+#define DP_TOK_LIGHT_GLOW_CY_PCT 0
+#define DP_TOK_LIGHT_GLOW_STOP_PCT 80
+
+#define DP_TOK_LIGHT_DISCORD_R 88
+#define DP_TOK_LIGHT_DISCORD_G 101
+#define DP_TOK_LIGHT_DISCORD_B 242
+#define DP_TOK_LIGHT_DISCORD_A 255
+
+#define DP_TOK_LIGHT_OK_R 15
+#define DP_TOK_LIGHT_OK_G 118
+#define DP_TOK_LIGHT_OK_B 66
+#define DP_TOK_LIGHT_OK_A 255
+
+#define DP_TOK_LIGHT_WARN_R 168
+#define DP_TOK_LIGHT_WARN_G 72
+#define DP_TOK_LIGHT_WARN_B 6
+#define DP_TOK_LIGHT_WARN_A 255
+
+#define DP_TOK_LIGHT_ERR_R 185
+#define DP_TOK_LIGHT_ERR_G 28
+#define DP_TOK_LIGHT_ERR_B 28
+#define DP_TOK_LIGHT_ERR_A 255
+
+#define DP_TOK_LIGHT_LISTEN_BG_R 143
+#define DP_TOK_LIGHT_LISTEN_BG_G 209
+#define DP_TOK_LIGHT_LISTEN_BG_B 255
+#define DP_TOK_LIGHT_LISTEN_BG_A 255
+
+#define DP_TOK_LIGHT_LISTEN_FG_R 10
+#define DP_TOK_LIGHT_LISTEN_FG_G 23
+#define DP_TOK_LIGHT_LISTEN_FG_B 56
+#define DP_TOK_LIGHT_LISTEN_FG_A 255
+
+/* ---- Dark theme colours (:root[data-theme='dark']) ---- */
+
+#define DP_TOK_DARK_PAGE_R 5
+#define DP_TOK_DARK_PAGE_G 10
+#define DP_TOK_DARK_PAGE_B 36
+#define DP_TOK_DARK_PAGE_A 255
+
+#define DP_TOK_DARK_PAPER_R 11
+#define DP_TOK_DARK_PAPER_G 18
+#define DP_TOK_DARK_PAPER_B 64
+#define DP_TOK_DARK_PAPER_A 255
+
+#define DP_TOK_DARK_HOVER_R 18
+#define DP_TOK_DARK_HOVER_G 27
+#define DP_TOK_DARK_HOVER_B 79
+#define DP_TOK_DARK_HOVER_A 255
+
+#define DP_TOK_DARK_LINE_R 38
+#define DP_TOK_DARK_LINE_G 58
+#define DP_TOK_DARK_LINE_B 102
+#define DP_TOK_DARK_LINE_A 255
+
+#define DP_TOK_DARK_SKY_R 143
+#define DP_TOK_DARK_SKY_G 209
+#define DP_TOK_DARK_SKY_B 255
+#define DP_TOK_DARK_SKY_A 255
+
+#define DP_TOK_DARK_BLUE_R 122
+#define DP_TOK_DARK_BLUE_G 167
+#define DP_TOK_DARK_BLUE_B 255
+#define DP_TOK_DARK_BLUE_A 255
+
+#define DP_TOK_DARK_INK_R 238
+#define DP_TOK_DARK_INK_G 244
+#define DP_TOK_DARK_INK_B 255
+#define DP_TOK_DARK_INK_A 255
+
+#define DP_TOK_DARK_DIM_R 169
+#define DP_TOK_DARK_DIM_G 184
+#define DP_TOK_DARK_DIM_B 230
+#define DP_TOK_DARK_DIM_A 255
+
+#define DP_TOK_DARK_FAINT_R 169
+#define DP_TOK_DARK_FAINT_G 184
+#define DP_TOK_DARK_FAINT_B 230
+#define DP_TOK_DARK_FAINT_A 153
+#define DP_TOK_DARK_FAINT_ALPHA_PCT 60
+
+#define DP_TOK_DARK_CHIP_R 31
+#define DP_TOK_DARK_CHIP_G 45
+#define DP_TOK_DARK_CHIP_B 99
+#define DP_TOK_DARK_CHIP_A 255
+
+#define DP_TOK_DARK_ON_CHIP_R 238
+#define DP_TOK_DARK_ON_CHIP_G 244
+#define DP_TOK_DARK_ON_CHIP_B 255
+#define DP_TOK_DARK_ON_CHIP_A 255
+
+#define DP_TOK_DARK_TINT_R 238
+#define DP_TOK_DARK_TINT_G 244
+#define DP_TOK_DARK_TINT_B 255
+#define DP_TOK_DARK_TINT_A 31
+#define DP_TOK_DARK_TINT_ALPHA_PCT 12
+
+#define DP_TOK_DARK_ACT_R 191
+#define DP_TOK_DARK_ACT_G 230
+#define DP_TOK_DARK_ACT_B 255
+#define DP_TOK_DARK_ACT_A 255
+
+#define DP_TOK_DARK_ON_ACT_R 10
+#define DP_TOK_DARK_ON_ACT_G 23
+#define DP_TOK_DARK_ON_ACT_B 56
+#define DP_TOK_DARK_ON_ACT_A 255
+
+#define DP_TOK_DARK_HOLLOW_R 127
+#define DP_TOK_DARK_HOLLOW_G 180
+#define DP_TOK_DARK_HOLLOW_B 255
+#define DP_TOK_DARK_HOLLOW_A 13
+#define DP_TOK_DARK_HOLLOW_ALPHA_PCT 5
+
+#define DP_TOK_DARK_PAGE_GLOW_R 26
+#define DP_TOK_DARK_PAGE_GLOW_G 60
+#define DP_TOK_DARK_PAGE_GLOW_B 184
+#define DP_TOK_DARK_PAGE_GLOW_A 255
+#define DP_TOK_DARK_GLOW_O_PM 340
+#define DP_TOK_DARK_GLOW_RX 1200
+#define DP_TOK_DARK_GLOW_RY 600
+#define DP_TOK_DARK_GLOW_CX_PCT 50
+#define DP_TOK_DARK_GLOW_CY_PCT -10
+#define DP_TOK_DARK_GLOW_STOP_PCT 60
+
+#define DP_TOK_DARK_DISCORD_R 140
+#define DP_TOK_DARK_DISCORD_G 149
+#define DP_TOK_DARK_DISCORD_B 255
+#define DP_TOK_DARK_DISCORD_A 255
+
+#define DP_TOK_DARK_OK_R 56
+#define DP_TOK_DARK_OK_G 214
+#define DP_TOK_DARK_OK_B 138
+#define DP_TOK_DARK_OK_A 255
+
+#define DP_TOK_DARK_WARN_R 255
+#define DP_TOK_DARK_WARN_G 168
+#define DP_TOK_DARK_WARN_B 96
+#define DP_TOK_DARK_WARN_A 255
+
+#define DP_TOK_DARK_ERR_R 255
+#define DP_TOK_DARK_ERR_G 126
+#define DP_TOK_DARK_ERR_B 126
+#define DP_TOK_DARK_ERR_A 255
+
+#define DP_TOK_DARK_LISTEN_BG_R 26
+#define DP_TOK_DARK_LISTEN_BG_G 79
+#define DP_TOK_DARK_LISTEN_BG_B 176
+#define DP_TOK_DARK_LISTEN_BG_A 255
+
+#define DP_TOK_DARK_LISTEN_FG_R 238
+#define DP_TOK_DARK_LISTEN_FG_G 244
+#define DP_TOK_DARK_LISTEN_FG_B 255
+#define DP_TOK_DARK_LISTEN_FG_A 255
+
+/* ---- High contrast (prefers-contrast: more) overrides ---- */
+
+#define DP_TOK_HC_LIGHT_DIM_R 10
+#define DP_TOK_HC_LIGHT_DIM_G 23
+#define DP_TOK_HC_LIGHT_DIM_B 56
+#define DP_TOK_HC_LIGHT_DIM_ALPHA_PCT 84
+
+#define DP_TOK_HC_LIGHT_FAINT_R 10
+#define DP_TOK_HC_LIGHT_FAINT_G 23
+#define DP_TOK_HC_LIGHT_FAINT_B 56
+#define DP_TOK_HC_LIGHT_FAINT_ALPHA_PCT 64
+
+#define DP_TOK_HC_LIGHT_LINE_R 156
+#define DP_TOK_HC_LIGHT_LINE_G 196
+#define DP_TOK_HC_LIGHT_LINE_B 234
+#define DP_TOK_HC_LIGHT_LINE_A 255
+
+#define DP_TOK_HC_DARK_DIM_R 212
+#define DP_TOK_HC_DARK_DIM_G 221
+#define DP_TOK_HC_DARK_DIM_B 246
+#define DP_TOK_HC_DARK_DIM_A 255
+
+#define DP_TOK_HC_DARK_FAINT_R 169
+#define DP_TOK_HC_DARK_FAINT_G 184
+#define DP_TOK_HC_DARK_FAINT_B 230
+#define DP_TOK_HC_DARK_FAINT_A 255
+
+#define DP_TOK_HC_DARK_LINE_R 74
+#define DP_TOK_HC_DARK_LINE_G 100
+#define DP_TOK_HC_DARK_LINE_B 160
+#define DP_TOK_HC_DARK_LINE_A 255
+
+/* ---- La Plata dolphin mark palettes ---- */
+
+/* Deep (default) — Light theme */
+#define DP_TOK_MK_DEEP_L_B1_R 124
+#define DP_TOK_MK_DEEP_L_B1_G 203
+#define DP_TOK_MK_DEEP_L_B1_B 255
+#define DP_TOK_MK_DEEP_L_B1_A 255
+
+#define DP_TOK_MK_DEEP_L_B2_R 31
+#define DP_TOK_MK_DEEP_L_B2_G 95
+#define DP_TOK_MK_DEEP_L_B2_B 208
+#define DP_TOK_MK_DEEP_L_B2_A 255
+
+#define DP_TOK_MK_DEEP_L_B3_R 10
+#define DP_TOK_MK_DEEP_L_B3_G 42
+#define DP_TOK_MK_DEEP_L_B3_B 102
+#define DP_TOK_MK_DEEP_L_B3_A 255
+
+#define DP_TOK_MK_DEEP_L_W1_R 255
+#define DP_TOK_MK_DEEP_L_W1_G 255
+#define DP_TOK_MK_DEEP_L_W1_B 255
+#define DP_TOK_MK_DEEP_L_W1_A 255
+
+#define DP_TOK_MK_DEEP_L_W2_R 185
+#define DP_TOK_MK_DEEP_L_W2_G 220
+#define DP_TOK_MK_DEEP_L_W2_B 255
+#define DP_TOK_MK_DEEP_L_W2_A 255
+
+#define DP_TOK_MK_DEEP_L_LINE_R 10
+#define DP_TOK_MK_DEEP_L_LINE_G 42
+#define DP_TOK_MK_DEEP_L_LINE_B 102
+#define DP_TOK_MK_DEEP_L_LINE_A 255
+
+#define DP_TOK_MK_DEEP_L_EYE_R 6
+#define DP_TOK_MK_DEEP_L_EYE_G 26
+#define DP_TOK_MK_DEEP_L_EYE_B 68
+#define DP_TOK_MK_DEEP_L_EYE_A 255
+
+#define DP_TOK_MK_DEEP_L_S1_R 217
+#define DP_TOK_MK_DEEP_L_S1_G 240
+#define DP_TOK_MK_DEEP_L_S1_B 255
+#define DP_TOK_MK_DEEP_L_S1_A 255
+
+#define DP_TOK_MK_DEEP_L_S2_R 143
+#define DP_TOK_MK_DEEP_L_S2_G 209
+#define DP_TOK_MK_DEEP_L_S2_B 255
+#define DP_TOK_MK_DEEP_L_S2_A 255
+
+#define DP_TOK_MK_DEEP_L_S3_R 79
+#define DP_TOK_MK_DEEP_L_S3_G 157
+#define DP_TOK_MK_DEEP_L_S3_B 240
+#define DP_TOK_MK_DEEP_L_S3_A 255
+
+/* Deep (default) — Dark theme */
+#define DP_TOK_MK_DEEP_D_B1_R 181
+#define DP_TOK_MK_DEEP_D_B1_G 226
+#define DP_TOK_MK_DEEP_D_B1_B 255
+#define DP_TOK_MK_DEEP_D_B1_A 255
+
+#define DP_TOK_MK_DEEP_D_B2_R 79
+#define DP_TOK_MK_DEEP_D_B2_G 141
+#define DP_TOK_MK_DEEP_D_B2_B 240
+#define DP_TOK_MK_DEEP_D_B2_A 255
+
+#define DP_TOK_MK_DEEP_D_B3_R 26
+#define DP_TOK_MK_DEEP_D_B3_G 79
+#define DP_TOK_MK_DEEP_D_B3_B 176
+#define DP_TOK_MK_DEEP_D_B3_A 255
+
+#define DP_TOK_MK_DEEP_D_LINE_R 18
+#define DP_TOK_MK_DEEP_D_LINE_G 58
+#define DP_TOK_MK_DEEP_D_LINE_B 140
+#define DP_TOK_MK_DEEP_D_LINE_A 255
+
+#define DP_TOK_MK_DEEP_D_S1_R 255
+#define DP_TOK_MK_DEEP_D_S1_G 255
+#define DP_TOK_MK_DEEP_D_S1_B 255
+#define DP_TOK_MK_DEEP_D_S1_A 255
+
+#define DP_TOK_MK_DEEP_D_S2_R 191
+#define DP_TOK_MK_DEEP_D_S2_G 230
+#define DP_TOK_MK_DEEP_D_S2_B 255
+#define DP_TOK_MK_DEEP_D_S2_A 255
+
+#define DP_TOK_MK_DEEP_D_S3_R 143
+#define DP_TOK_MK_DEEP_D_S3_G 209
+#define DP_TOK_MK_DEEP_D_S3_B 255
+#define DP_TOK_MK_DEEP_D_S3_A 255
+
+/* Soft logo colour */
+#define DP_TOK_MK_SOFT_B1_R 159
+#define DP_TOK_MK_SOFT_B1_G 230
+#define DP_TOK_MK_SOFT_B1_B 242
+#define DP_TOK_MK_SOFT_B1_A 255
+
+#define DP_TOK_MK_SOFT_B2_R 90
+#define DP_TOK_MK_SOFT_B2_G 165
+#define DP_TOK_MK_SOFT_B2_B 236
+#define DP_TOK_MK_SOFT_B2_A 255
+
+#define DP_TOK_MK_SOFT_B3_R 66
+#define DP_TOK_MK_SOFT_B3_G 99
+#define DP_TOK_MK_SOFT_B3_B 207
+#define DP_TOK_MK_SOFT_B3_A 255
+
+#define DP_TOK_MK_SOFT_W2_R 196
+#define DP_TOK_MK_SOFT_W2_G 224
+#define DP_TOK_MK_SOFT_W2_B 247
+#define DP_TOK_MK_SOFT_W2_A 255
+
+#define DP_TOK_MK_SOFT_LINE_R 60
+#define DP_TOK_MK_SOFT_LINE_G 85
+#define DP_TOK_MK_SOFT_LINE_B 196
+#define DP_TOK_MK_SOFT_LINE_A 255
+
+#define DP_TOK_MK_SOFT_EYE_R 31
+#define DP_TOK_MK_SOFT_EYE_G 44
+#define DP_TOK_MK_SOFT_EYE_B 128
+#define DP_TOK_MK_SOFT_EYE_A 255
+
+#define DP_TOK_MK_SOFT_S1_R 255
+#define DP_TOK_MK_SOFT_S1_G 241
+#define DP_TOK_MK_SOFT_S1_B 184
+#define DP_TOK_MK_SOFT_S1_A 255
+
+#define DP_TOK_MK_SOFT_S2_R 255
+#define DP_TOK_MK_SOFT_S2_G 210
+#define DP_TOK_MK_SOFT_S2_B 77
+#define DP_TOK_MK_SOFT_S2_A 255
+
+#define DP_TOK_MK_SOFT_S3_R 242
+#define DP_TOK_MK_SOFT_S3_G 174
+#define DP_TOK_MK_SOFT_S3_B 46
+#define DP_TOK_MK_SOFT_S3_A 255
+
+/* Lagoon logo colour */
+#define DP_TOK_MK_LAGOON_B1_R 168
+#define DP_TOK_MK_LAGOON_B1_G 245
+#define DP_TOK_MK_LAGOON_B1_B 228
+#define DP_TOK_MK_LAGOON_B1_A 255
+
+#define DP_TOK_MK_LAGOON_B2_R 34
+#define DP_TOK_MK_LAGOON_B2_G 191
+#define DP_TOK_MK_LAGOON_B2_B 208
+#define DP_TOK_MK_LAGOON_B2_A 255
+
+#define DP_TOK_MK_LAGOON_B3_R 26
+#define DP_TOK_MK_LAGOON_B3_G 95
+#define DP_TOK_MK_LAGOON_B3_B 192
+#define DP_TOK_MK_LAGOON_B3_A 255
+
+#define DP_TOK_MK_LAGOON_W2_R 201
+#define DP_TOK_MK_LAGOON_W2_G 243
+#define DP_TOK_MK_LAGOON_W2_B 238
+#define DP_TOK_MK_LAGOON_W2_A 255
+
+#define DP_TOK_MK_LAGOON_LINE_R 14
+#define DP_TOK_MK_LAGOON_LINE_G 111
+#define DP_TOK_MK_LAGOON_LINE_B 146
+#define DP_TOK_MK_LAGOON_LINE_A 255
+
+#define DP_TOK_MK_LAGOON_EYE_R 11
+#define DP_TOK_MK_LAGOON_EYE_G 58
+#define DP_TOK_MK_LAGOON_EYE_B 92
+#define DP_TOK_MK_LAGOON_EYE_A 255
+
+#define DP_TOK_MK_LAGOON_S1_R 255
+#define DP_TOK_MK_LAGOON_S1_G 241
+#define DP_TOK_MK_LAGOON_S1_B 184
+#define DP_TOK_MK_LAGOON_S1_A 255
+
+#define DP_TOK_MK_LAGOON_S2_R 255
+#define DP_TOK_MK_LAGOON_S2_G 210
+#define DP_TOK_MK_LAGOON_S2_B 77
+#define DP_TOK_MK_LAGOON_S2_A 255
+
+#define DP_TOK_MK_LAGOON_S3_R 242
+#define DP_TOK_MK_LAGOON_S3_G 174
+#define DP_TOK_MK_LAGOON_S3_B 46
+#define DP_TOK_MK_LAGOON_S3_A 255
+
+/* ---- Launch transitions, delayed opening cover, and trophies ---- */
+
+#define DP_TOK_NIGHT_R 5
+#define DP_TOK_NIGHT_G 10
+#define DP_TOK_NIGHT_B 36
+#define DP_TOK_NIGHT_A 255
+
+#define DP_TOK_FX_BLUE_R 31
+#define DP_TOK_FX_BLUE_G 95
+#define DP_TOK_FX_BLUE_B 208
+#define DP_TOK_FX_BLUE_A 255
+
+#define DP_TOK_FX_SKY_R 143
+#define DP_TOK_FX_SKY_G 209
+#define DP_TOK_FX_SKY_B 255
+#define DP_TOK_FX_SKY_A 255
+
+#define DP_TOK_COVER_SKY_HOVER_R 191
+#define DP_TOK_COVER_SKY_HOVER_G 230
+#define DP_TOK_COVER_SKY_HOVER_B 255
+#define DP_TOK_COVER_SKY_HOVER_A 255
+
+#define DP_TOK_COVER_ON_SKY_R 10
+#define DP_TOK_COVER_ON_SKY_G 23
+#define DP_TOK_COVER_ON_SKY_B 56
+#define DP_TOK_COVER_ON_SKY_A 255
+
+#define DP_TOK_TROPHY_GOLD_R 255
+#define DP_TOK_TROPHY_GOLD_G 197
+#define DP_TOK_TROPHY_GOLD_B 16
+#define DP_TOK_TROPHY_GOLD_A 255
+
+#define DP_TOK_TROPHY_SHADE_R 181
+#define DP_TOK_TROPHY_SHADE_G 115
+#define DP_TOK_TROPHY_SHADE_B 8
+#define DP_TOK_TROPHY_SHADE_A 255
+
+#define DP_TOK_TROPHY_LIGHT_R 255
+#define DP_TOK_TROPHY_LIGHT_G 255
+#define DP_TOK_TROPHY_LIGHT_B 165
+#define DP_TOK_TROPHY_LIGHT_A 255
+
+#define DP_TOK_TROPHY_LOCK_R 139
+#define DP_TOK_TROPHY_LOCK_G 147
+#define DP_TOK_TROPHY_LOCK_B 166
+#define DP_TOK_TROPHY_LOCK_A 255
+
+#define DP_TOK_TROPHY_LOCK_SHADE_R 93
+#define DP_TOK_TROPHY_LOCK_SHADE_G 101
+#define DP_TOK_TROPHY_LOCK_SHADE_B 120
+#define DP_TOK_TROPHY_LOCK_SHADE_A 255
+
+#define DP_TOK_TROPHY_LOCK_LIGHT_R 195
+#define DP_TOK_TROPHY_LOCK_LIGHT_G 201
+#define DP_TOK_TROPHY_LOCK_LIGHT_B 214
+#define DP_TOK_TROPHY_LOCK_LIGHT_A 255
+
+/* ---- Breakpoints, layout sizes, and spacing ---- */
+
+#define DP_TOK_BP_COMPACT_W 315
+#define DP_TOK_BP_TINY_W 387
+#define DP_TOK_BP_NARROW_W 560
+#define DP_TOK_BP_PHONE_W 640
+#define DP_TOK_BP_LANDSCAPE_H 520
+#define DP_TOK_BP_TALL_H 860
+
+#define DP_TOK_TOP_BAR_H 56
+#define DP_TOK_TOP_BAR_NARROW_H 50
+#define DP_TOK_BOT_BAR_H 68
+#define DP_TOK_BOT_BAR_NARROW_H 60
+
+#define DP_TOK_CORNER_H 38
+#define DP_TOK_CORNER_ICON_PX 15
+#define DP_TOK_FRAME_PX 2
+#define DP_TOK_KEYCAP_H 18
+#define DP_TOK_KEYCAP_MIN_W 20
+#define DP_TOK_SWITCH_W 32
+#define DP_TOK_SWITCH_H 16
+#define DP_TOK_SWITCH_KNOB_PX 12
+#define DP_TOK_COL_MAX_W 760
+#define DP_TOK_COL_PAD_X 24
+#define DP_TOK_COL_PAD_NARROW_X 18
+#define DP_TOK_DOOR_COL_W 452
+#define DP_TOK_DOOR_INNER_W 404
+#define DP_TOK_BTN_H 48
+#define DP_TOK_BO_BACK_H 46
+#define DP_TOK_COVER_MARK_PX 64
+#define DP_TOK_SETTINGS_MARK_PX 96
+#define DP_TOK_BAR_MARK_PX 26
+
+#define DP_TOK_CARD_MIN_W 120
+#define DP_TOK_CARD_MAX_W 560
+#define DP_TOK_CARD_W_DESKTOP_PCT 34
+#define DP_TOK_CARD_W_PHONE_PCT 68
+#define DP_TOK_CARD_ASPECT_NUM 5
+#define DP_TOK_CARD_ASPECT_DEN 8
+#define DP_TOK_CARD_BEZEL_PM 28
+#define DP_TOK_CARD_BEZEL_MIN 4
+#define DP_TOK_CARD_RISE_PM 20
+#define DP_TOK_CARD_GAP_PM 30
+#define DP_TOK_CARD_GAP_MIN 8
+#define DP_TOK_CARD_ARM_PM 70
+#define DP_TOK_CARD_ARM_MIN 12
+#define DP_TOK_CARD_SIDE_PM 60
+#define DP_TOK_CARD_SIDE_MIN 18
+#define DP_TOK_CARD_NEXT_PM 50
+#define DP_TOK_CARD_NEXT_MIN 14
+#define DP_TOK_SLOT_NEIGHBOUR_PM 600
+#define DP_TOK_STAGE_HEAD_H 28
+#define DP_TOK_STAGE_CLEAR_H 110
+#define DP_TOK_NP_NAME_LINE_H 18
+#define DP_TOK_NP_DETAIL_LINE_H 14
+#define DP_TOK_NP_GAP_BELOW_CURSOR 16
+
+#define DP_TOK_LABEL_ROW_H 60
+#define DP_TOK_LABEL_PLACE_W 240
+#define DP_TOK_LABEL_SPEED_PX 6
+#define DP_TOK_LABEL_ACTIVE_DAYS 30
+#define DP_TOK_LABEL_SETTLE_MS 250
+
+#define DP_TOK_FADE_PROSE_TOP_PX 26
+#define DP_TOK_FADE_PROSE_BOT_PX 36
+#define DP_TOK_FADE_TROPHIES_TOP_PX 20
+#define DP_TOK_FADE_TROPHIES_BOT_PX 36
+
+/* ---- Easing curve and motion durations (ms) ---- */
+
+/* --glide: cubic-bezier(0.22, 1, 0.36, 1) */
+#define DP_TOK_GLIDE_X1_PM 220
+#define DP_TOK_GLIDE_Y1_PM 1000
+#define DP_TOK_GLIDE_X2_PM 360
+#define DP_TOK_GLIDE_Y2_PM 1000
+
+#define DP_TOK_MS_ROW_GLIDE 420
+#define DP_TOK_MS_CURSOR_GRAB 380
+#define DP_TOK_MS_GLOW_WAIT 80
+#define DP_TOK_MS_GLOW_FADE 450
+#define DP_TOK_MS_BUMP 360
+#define DP_TOK_MS_TAB_RING 400
+#define DP_TOK_MS_PLATE_GLIDE 300
+#define DP_TOK_MS_PLATE_TEXT 240
+#define DP_TOK_MS_SWAP_OUT 170
+#define DP_TOK_MS_SWAP_IN 450
+#define DP_TOK_MS_SWAP_FADE 300
+
+#define DP_TOK_MS_HERO_IN 560
+#define DP_TOK_MS_HERO_OUT 380
+#define DP_TOK_MS_VIEW_PART_IN 480
+#define DP_TOK_MS_VIEW_PART_WAIT 60
+#define DP_TOK_MS_VIEW_PART_OUT 160
+#define DP_TOK_MS_VIEW_MENU_FADE 250
+#define DP_TOK_MS_VIEW_MENU_FADE_CARD 300
+#define DP_TOK_MS_VIEW_MENU_FADE_OVERLAY 200
+#define DP_TOK_MS_VIEW_BAR_IN 240
+#define DP_TOK_MS_VIEW_CALM_IN 160
+#define DP_TOK_MS_VIEW_CALM_OUT 120
+#define DP_TOK_MS_VIEW_CALM_ROW 60
+
+#define DP_TOK_MS_SWITCH_KNOB 120
+#define DP_TOK_MS_MARK_MORPH 760
+#define DP_TOK_MS_MARK_COLOUR_FLOW 500
+#define DP_TOK_MS_MARK_CALM_OUT 150
+#define DP_TOK_MS_MARK_CALM_IN 140
+#define DP_TOK_MS_EXTRA_PANEL 220
+#define DP_TOK_MS_GATE_NUDGE 360
+#define DP_TOK_MS_EMPTY_SHAKE 300
+#define DP_TOK_MS_OTHERS_OPEN 520
+#define DP_TOK_MS_OTHERS_CLOSE 320
+#define DP_TOK_MS_OTHERS_BAR 760
+#define DP_TOK_MS_OTHERS_BAR_WAIT 180
+#define DP_TOK_MS_OTHERS_ROW_STAGGER 70
+
+#define DP_TOK_MS_FX_PIXELS 460
+#define DP_TOK_MS_FX_POWER_COVER 190
+#define DP_TOK_MS_FX_POWER_REVEAL 520
+#define DP_TOK_MS_FX_POWER_HIDE 420
+#define DP_TOK_MS_FX_POWER_UNCOVER 260
+#define DP_TOK_MS_FX_DIVE_LIFT 90
+#define DP_TOK_MS_FX_DIVE_GLIDE 500
+#define DP_TOK_MS_FX_DIVE_REVEAL 180
+#define DP_TOK_MS_FX_DIVE_HIDE 140
+#define DP_TOK_MS_FX_DIVE_LAND 180
+#define DP_TOK_MS_FX_FADE 180
+
+#define DP_TOK_MS_COVER_WAIT 700
+#define DP_TOK_MS_COVER_FADE 300
+#define DP_TOK_MS_COVER_DOT_STEP 300
+#define DP_TOK_MS_COVER_BACK_WAIT 6000
+
+#endif /* DREAMPORTS_LAUNCHER_TOKENS_H */

@@ -11,6 +11,7 @@
 
 #include "achievements_ui.h"
 #include "font.h"
+#include "tokens.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -92,17 +93,17 @@ static void compute_layout(const dp_achievements_ui *ui, ach_layout *lay) {
   lay->w = w;
   lay->h = h;
 
-  int narrow = w < 560;
-  int phone = w <= 640;
+  int narrow = w < DP_TOK_BP_NARROW_W;
+  int phone = w <= DP_TOK_BP_PHONE_W;
   int compact = h < 500;
-  lay->top_h = narrow ? 50 : 56;
-  lay->bot_h = narrow ? 60 : 68;
+  lay->top_h = narrow ? DP_TOK_TOP_BAR_NARROW_H : DP_TOK_TOP_BAR_H;
+  lay->bot_h = narrow ? DP_TOK_BOT_BAR_NARROW_H : DP_TOK_BOT_BAR_H;
   lay->band_y = lay->top_h;
   lay->band_h = h - lay->top_h - lay->bot_h;
   if (lay->band_h < 60) lay->band_h = 60;
 
-  int col_w = w < 760 ? w : 760;
-  int pad = phone ? 16 : 24;
+  int col_w = w < DP_TOK_COL_MAX_W ? w : DP_TOK_COL_MAX_W;
+  int pad = phone ? 16 : DP_TOK_COL_PAD_X;
   lay->x0 = (w - col_w) / 2 + pad;
   lay->cw = col_w - 2 * pad;
   lay->list_x = lay->x0 + 2;
@@ -121,9 +122,9 @@ static void compute_layout(const dp_achievements_ui *ui, ach_layout *lay) {
   lay->head_h = lay->row_pad * 2 + LABEL_LINE;
   lay->row_h = lay->row_pad * 2 + LABEL_LINE + DESC_GAP + DESC_LINE;
 
-  lay->corner_h = 38;
+  lay->corner_h = DP_TOK_CORNER_H;
   lay->corner_y = h - lay->bot_h + (lay->bot_h - lay->corner_h) / 2;
-  lay->back_x = 18;
+  lay->back_x = DP_TOK_COL_PAD_NARROW_X;
   dp_ui_input_mode imode = ui ? ui->input_mode : DP_UI_INPUT_KEYS;
   lay->back_w = dp_ui_corner_width_for(DP_HINT_BACK, imode);
   dp_ui_status_layout_for(w, lay->top_h, ui ? ui->pad_connected : 0, imode, &lay->status);
@@ -541,7 +542,8 @@ void dp_achievements_ui_render(
     int fade_x = lay.list_x - 2;
     int fade_w = lay.list_w + 4;
     int use_fade = (ui->vp_w > 0 && ui->vp_h > 0);
-    if (use_fade) dp_ui_fade_capture(&ui->fade_buf, dst, W, H, fade_x, lay.list_band_y, fade_w, LH, 20, 36);
+    if (use_fade) dp_ui_fade_capture(&ui->fade_buf, dst, W, H, fade_x, lay.list_band_y, fade_w, LH,
+                                     DP_TOK_FADE_TROPHIES_TOP_PX, DP_TOK_FADE_TROPHIES_BOT_PX);
 
     int oy = -ui->scroll;
     int hx = ui->hover_x;
@@ -564,10 +566,12 @@ void dp_achievements_ui_render(
         draw_group(lband, W, LH, &lay, ui, game, order + earned_n, locked_n, earned_n, "Locked", gy, oy, hx, hy, pal);
       }
     }
-    if (use_fade) dp_ui_fade_apply(&ui->fade_buf, dst, W, H, fade_x, lay.list_band_y, fade_w, LH, 20, 36);
+    if (use_fade) dp_ui_fade_apply(&ui->fade_buf, dst, W, H, fade_x, lay.list_band_y, fade_w, LH,
+                                   DP_TOK_FADE_TROPHIES_TOP_PX, DP_TOK_FADE_TROPHIES_BOT_PX);
 
     /* Top bar corners: dolphin logo and sound status button */
-    dp_mark_draw(dst, W, H, 20, (lay.top_h - 26) / 2, 26, ui->logo_pose, ui->logo_colour, ui->theme_mode, 1);
+    dp_mark_draw(dst, W, H, 20, (lay.top_h - DP_TOK_BAR_MARK_PX) / 2, DP_TOK_BAR_MARK_PX,
+                 ui->logo_pose, ui->logo_colour, ui->theme_mode, 1);
     dp_ui_status_box st = lay.status;
     int st_hov = point_in_box(ui->hover_x, ui->hover_y, st.x, st.y, st.w, st.h);
     if (st_hov && ui->mouse_down) st.y += 2;

@@ -12,6 +12,7 @@
 
 #include "label_scenes.h"
 #include "media.h"
+#include "tokens.h"
 
 #include <ctype.h>
 #include <math.h>
@@ -20,17 +21,17 @@
 #include <string.h>
 #include <time.h>
 
-#define LABEL_ROW_H DP_LABEL_SCENE_H
-#define LABEL_PLACE_W DP_LABEL_PLACE
+#define LABEL_ROW_H DP_TOK_LABEL_ROW_H
+#define LABEL_PLACE_W DP_TOK_LABEL_PLACE_W
 /* labels.ts DAYS: each community label shows for 30 UTC days from its start date */
-#define LABEL_ACTIVE_DAYS 30LL
+#define LABEL_ACTIVE_DAYS ((int64_t)DP_TOK_LABEL_ACTIVE_DAYS)
 #define LABEL_DAY_MS (24LL * 60LL * 60LL * 1000LL)
 #define LABEL_MAX_JSON_BYTES (1024u * 1024u)
 #define LABEL_MAX_ITEMS 256
 /* labels.ts SPEED: pixels a second */
-#define LABEL_SPEED_PX 6
+#define LABEL_SPEED_PX DP_TOK_LABEL_SPEED_PX
 /* labels.ts waits this long after the window's size last changed before it draws the rows again, in milliseconds */
-#define LABEL_SETTLE_MS 250
+#define LABEL_SETTLE_MS DP_TOK_LABEL_SETTLE_MS
 
 /* One row: its picture, tinted, and how it moves. */
 typedef struct label_strip {

@@ -10,6 +10,7 @@
 
 #include "catalog_ui.h"
 #include "font.h"
+#include "tokens.h"
 
 #include <ctype.h>
 #include <math.h>
@@ -18,7 +19,7 @@
 #include <string.h>
 
 #define MAX_FILTER_CONSOLES 16
-#define DP_NAVY_INK 0xFF38170Au /* #0a1738 in RGBA32 */
+#define DP_NAVY_INK DP_TOK_RGBA(DP_TOK_LIGHT_INK)
 
 typedef struct console_entry {
   char id[24];
@@ -329,7 +330,7 @@ static void format_nameplate_text(
 }
 
 /* A neighbour is drawn at this much of the chosen card's size (K in the site's launcher). */
-#define SLOT_K 0.6
+#define SLOT_K ((double)DP_TOK_SLOT_NEIGHBOUR_PM / 1000.0)
 
 /* Math.round, as the site's launcher rounds its measures. */
 static int js_round(double v) {
@@ -340,18 +341,18 @@ static int js_round(double v) {
 
 /* bezel() and tileH() of the site's launcher: a tile is a 16:10 picture inside a frame. */
 static int tile_bezel(double s) {
-  int b = js_round(s * 0.028);
-  return b < 4 ? 4 : b;
+  int b = js_round(s * ((double)DP_TOK_CARD_BEZEL_PM / 1000.0));
+  return b < DP_TOK_CARD_BEZEL_MIN ? DP_TOK_CARD_BEZEL_MIN : b;
 }
 
 static int tile_height(double s) {
   int b = tile_bezel(s);
-  return js_round((s - (double)(b * 2)) * 0.625 + (double)(b * 2));
+  return js_round((s - (double)(b * 2)) * ((double)DP_TOK_CARD_ASPECT_NUM / (double)DP_TOK_CARD_ASPECT_DEN) + (double)(b * 2));
 }
 
 /* the label's lines (.np-name, .np-detail) */
-#define NP_NAME_LINE 18
-#define NP_DETAIL_LINE 14
+#define NP_NAME_LINE DP_TOK_NP_NAME_LINE_H
+#define NP_DETAIL_LINE DP_TOK_NP_DETAIL_LINE_H
 
 typedef struct slot_box {
   int x, y, w, h, bz;
@@ -368,41 +369,41 @@ static void compute_layout(
   lay->w = w;
   lay->h = h;
   /* The rows' measures: layout() of the site's launcher, one to one. */
-  int narrow = w < 560;
-  int phone = w < 640;
-  lay->top_h = narrow ? 50 : 56;
-  lay->bot_h = narrow ? 60 : 68;
+  int narrow = w < DP_TOK_BP_NARROW_W;
+  int phone = w < DP_TOK_BP_PHONE_W;
+  lay->top_h = narrow ? DP_TOK_TOP_BAR_NARROW_H : DP_TOK_TOP_BAR_H;
+  lay->bot_h = narrow ? DP_TOK_BOT_BAR_NARROW_H : DP_TOK_BOT_BAR_H;
   int stage_h = h - lay->top_h - lay->bot_h;
-  double s = (double)w * (phone ? 0.68 : 0.34);
+  double s = (double)w * ((double)(phone ? DP_TOK_CARD_W_PHONE_PCT : DP_TOK_CARD_W_DESKTOP_PCT) / 100.0);
   /* a system's name stands over its Dreamports, so every row leaves that room over it */
-  const int head = 28;
-  while (s > 120.0 && tile_height(s) > stage_h - 110 - head) s -= 4.0;
-  if (s < 120.0) s = 120.0;
-  if (s > 560.0) s = 560.0;
+  const int head = DP_TOK_STAGE_HEAD_H;
+  while (s > (double)DP_TOK_CARD_MIN_W && tile_height(s) > stage_h - DP_TOK_STAGE_CLEAR_H - head) s -= 4.0;
+  if (s < (double)DP_TOK_CARD_MIN_W) s = (double)DP_TOK_CARD_MIN_W;
+  if (s > (double)DP_TOK_CARD_MAX_W) s = (double)DP_TOK_CARD_MAX_W;
   int cw = js_round(s);
   int ch = tile_height((double)cw);
   int bz = tile_bezel((double)cw);
-  int cg = js_round((double)cw * 0.03);
-  if (cg < 8) cg = 8;
-  int ca = js_round((double)cw * 0.07);
-  if (ca < 12) ca = 12;
+  int cg = js_round((double)cw * ((double)DP_TOK_CARD_GAP_PM / 1000.0));
+  if (cg < DP_TOK_CARD_GAP_MIN) cg = DP_TOK_CARD_GAP_MIN;
+  int ca = js_round((double)cw * ((double)DP_TOK_CARD_ARM_PM / 1000.0));
+  if (ca < DP_TOK_CARD_ARM_MIN) ca = DP_TOK_CARD_ARM_MIN;
 
   lay->card_w = cw;
   lay->card_h = ch;
   lay->bz = bz;
-  lay->rise = js_round((double)cw * 0.02);
+  lay->rise = js_round((double)cw * ((double)DP_TOK_CARD_RISE_PM / 1000.0));
   lay->cg = cg;
   lay->ca = ca;
-  double side = (double)cw * 0.06;
-  if (side < 18.0) side = 18.0;
-  double next = (double)cw * 0.05;
-  if (next < 14.0) next = 14.0;
+  double side = (double)cw * ((double)DP_TOK_CARD_SIDE_PM / 1000.0);
+  if (side < (double)DP_TOK_CARD_SIDE_MIN) side = (double)DP_TOK_CARD_SIDE_MIN;
+  double next = (double)cw * ((double)DP_TOK_CARD_NEXT_PM / 1000.0);
+  if (next < (double)DP_TOK_CARD_NEXT_MIN) next = (double)DP_TOK_CARD_NEXT_MIN;
   lay->d1 = (double)cw / 2.0 + (double)cg + side + (SLOT_K * (double)cw) / 2.0;
   lay->dn = SLOT_K * (double)cw + next;
   /* the row's place is kept in pixels of one step to the first neighbour */
   lay->card_step = js_round(lay->d1);
   /* the cursor, the tile and the label under it, centred between the bars */
-  int block = head + ch + cg * 2 + 16 + 42;
+  int block = head + ch + cg * 2 + DP_TOK_NP_GAP_BELOW_CURSOR + 42;
   lay->row_y = js_round((double)lay->top_h + (double)(stage_h - block) / 2.0 + (double)head + (double)cg +
                         (double)ch / 2.0 + (double)lay->rise);
   lay->center_x = (w - cw) / 2;
@@ -416,8 +417,8 @@ static void compute_layout(
   double chw = dp_font_ch(DP_FONT_13_5);
   if (chw < 1.0) chw = 1.0;
   double ring = 35.0, step = 12.0, fade = 7.5;
-  if (w <= 315) { ring = 27.0; step = 10.0; fade = 5.5; }
-  else if (w <= 387) { ring = 31.0; step = 10.5; fade = 6.5; }
+  if (w <= DP_TOK_BP_COMPACT_W) { ring = 27.0; step = 10.0; fade = 5.5; }
+  else if (w <= DP_TOK_BP_TINY_W) { ring = 31.0; step = 10.5; fade = 6.5; }
   lay->tabs_ch = chw;
   lay->tabs_w = js_round(ring * chw);
   lay->tabs_h = 44;
@@ -512,22 +513,22 @@ static void compute_layout(
   int box_h = 5 + text_h + 5;
   if (box_h < 42) box_h = 42;
 
-  lay->np_w = box_w + 4;
-  lay->np_h = box_h + 4;
+  lay->np_w = box_w + DP_TOK_FRAME_PX * 2;
+  lay->np_h = box_h + DP_TOK_FRAME_PX * 2;
   lay->np_x = cx - lay->np_w / 2;
   /* 16 under the cursor, which is its gap under the card's own bottom edge */
-  lay->np_y = (lay->row_y - lay->rise - ch / 2) + ch + lay->cg + 16 - 2;
+  lay->np_y = (lay->row_y - lay->rise - ch / 2) + ch + lay->cg + DP_TOK_NP_GAP_BELOW_CURSOR - DP_TOK_FRAME_PX;
   lay->np_key_w = key_w;
-  lay->np_text_x = lay->np_x + 2 + before;
-  lay->np_text_y = lay->np_y + 2 + (box_h - text_h) / 2;
+  lay->np_text_x = lay->np_x + DP_TOK_FRAME_PX + before;
+  lay->np_text_y = lay->np_y + DP_TOK_FRAME_PX + (box_h - text_h) / 2;
   lay->np_text_w = box_w - before - 14;
 
   /* Bottom corner buttons */
-  lay->corner_h = 38;
+  lay->corner_h = DP_TOK_CORNER_H;
   lay->corner_y = h - lay->bot_h + (lay->bot_h - lay->corner_h) / 2;
   lay->show_back = (ui->pane == DP_CATALOG_VIEW_INSPECT) ||
     (ui->pane == DP_CATALOG_VIEW_ROW && sys_count >= 1 && ui->filter_console[0] != '\0' && !ui->search_active);
-  int lx = 18;
+  int lx = DP_TOK_COL_PAD_NARROW_X;
   if (lay->show_back) {
     lay->btn_back_x = lx;
     lay->btn_back_w = dp_ui_corner_width_for(DP_HINT_BACK, ui->input_mode);
@@ -551,27 +552,27 @@ static void compute_layout(
 
 /* ---------- How things move: the site's lengths and curves, told by the clock ---------- */
 
-#define MOVE_ROW_MS 420u      /* .slot's transform, on --glide */
-#define MOVE_GRAB_MS 380u     /* grab() */
-#define MOVE_GLOW_WAIT_MS 80u /* .slot.is-sel .glow's delay */
-#define MOVE_GLOW_MS 450u     /* .glow's opacity */
-#define MOVE_BUMP_MS 360u     /* bump() */
-#define MOVE_TAB_MS 400u      /* the tabs' ring */
-#define MOVE_PLATE_MS 300u    /* updatePlate()'s glide */
-#define MOVE_PLATE_TEXT_MS 240u
-#define MOVE_SWAP_OUT_MS 170u /* .row.out-l */
-#define MOVE_SWAP_IN_MS 450u  /* .row's translate */
-#define MOVE_SWAP_FADE_MS 300u /* .row's opacity */
+#define MOVE_ROW_MS DP_TOK_MS_ROW_GLIDE        /* .slot's transform, on --glide */
+#define MOVE_GRAB_MS DP_TOK_MS_CURSOR_GRAB   /* grab() */
+#define MOVE_GLOW_WAIT_MS DP_TOK_MS_GLOW_WAIT /* .slot.is-sel .glow's delay */
+#define MOVE_GLOW_MS DP_TOK_MS_GLOW_FADE     /* .glow's opacity */
+#define MOVE_BUMP_MS DP_TOK_MS_BUMP          /* bump() */
+#define MOVE_TAB_MS DP_TOK_MS_TAB_RING       /* the tabs' ring */
+#define MOVE_PLATE_MS DP_TOK_MS_PLATE_GLIDE  /* updatePlate()'s glide */
+#define MOVE_PLATE_TEXT_MS DP_TOK_MS_PLATE_TEXT
+#define MOVE_SWAP_OUT_MS DP_TOK_MS_SWAP_OUT  /* .row.out-l */
+#define MOVE_SWAP_IN_MS DP_TOK_MS_SWAP_IN    /* .row's translate */
+#define MOVE_SWAP_FADE_MS DP_TOK_MS_SWAP_FADE /* .row's opacity */
 /* a game's page (openView(), closeView(), viewIn(), viewOut(), heroBack(), startShow()) */
-#define PAGE_HERO_IN_MS 560u   /* the picture's flight from its card, cubic-bezier(.2,.9,.3,1) */
-#define PAGE_HERO_OUT_MS 380u  /* and back, cubic-bezier(.3,0,.2,1) */
-#define PAGE_PART_MS 480u      /* each part's way in, cubic-bezier(.2,.9,.25,1) */
-#define PAGE_PART_WAIT_MS 60u  /* before the first part, and between one and the next */
-#define PAGE_PART_OUT_MS 160u  /* each part's way out, cubic-bezier(.4,0,1,1) */
-#define PAGE_MENU_MS 250u      /* the menu's fade under the page */
-#define PAGE_CALM_IN_MS 160u   /* Calm: the whole page fades in */
-#define PAGE_CALM_OUT_MS 120u  /* and out */
-#define PAGE_CALM_ROW_MS 60u   /* Calm: the row is back this long after the page starts to go */
+#define PAGE_HERO_IN_MS DP_TOK_MS_HERO_IN    /* the picture's flight from its card, cubic-bezier(.2,.9,.3,1) */
+#define PAGE_HERO_OUT_MS DP_TOK_MS_HERO_OUT  /* and back, cubic-bezier(.3,0,.2,1) */
+#define PAGE_PART_MS DP_TOK_MS_VIEW_PART_IN  /* each part's way in, cubic-bezier(.2,.9,.25,1) */
+#define PAGE_PART_WAIT_MS DP_TOK_MS_VIEW_PART_WAIT /* before the first part, and between one and the next */
+#define PAGE_PART_OUT_MS DP_TOK_MS_VIEW_PART_OUT   /* each part's way out, cubic-bezier(.4,0,1,1) */
+#define PAGE_MENU_MS DP_TOK_MS_VIEW_MENU_FADE      /* the menu's fade under the page */
+#define PAGE_CALM_IN_MS DP_TOK_MS_VIEW_CALM_IN     /* Calm: the whole page fades in */
+#define PAGE_CALM_OUT_MS DP_TOK_MS_VIEW_CALM_OUT   /* and out */
+#define PAGE_CALM_ROW_MS DP_TOK_MS_VIEW_CALM_ROW   /* Calm: the row is back this long after the page starts to go */
 #define PAGE_OPEN_ALL_MS (PAGE_PART_WAIT_MS * 3u + PAGE_PART_MS)
 /* a page's parts: its picture, the box to tick with Play, its words, and Back */
 #define PAGE_HERO 1
@@ -593,7 +594,10 @@ static double ease_bezier(double x1, double y1, double x2, double y2, double t) 
   return 3.0 * (1.0 - s) * (1.0 - s) * s * y1 + 3.0 * (1.0 - s) * s * s * y2 + s * s * s;
 }
 
-static double ease_glide(double t) { return ease_bezier(0.22, 1.0, 0.36, 1.0, t); } /* --glide */
+static double ease_glide(double t) {
+  return ease_bezier((double)DP_TOK_GLIDE_X1_PM / 1000.0, (double)DP_TOK_GLIDE_Y1_PM / 1000.0,
+                     (double)DP_TOK_GLIDE_X2_PM / 1000.0, (double)DP_TOK_GLIDE_Y2_PM / 1000.0, t);
+} /* --glide */
 static double ease_css(double t) { return ease_bezier(0.25, 0.1, 0.25, 1.0, t); }   /* ease */
 static double ease_out(double t) { return ease_bezier(0.0, 0.0, 0.58, 1.0, t); }    /* ease-out */
 static double ease_in(double t) { return ease_bezier(0.42, 0.0, 1.0, 1.0, t); }     /* ease-in */
@@ -658,12 +662,12 @@ static int bump_shift(const dp_catalog_ui *ui, const catalog_layout *lay) {
   return js_round(-(double)ui->bump_dir * (double)lay->card_w * 0.07 * there);
 }
 
-#define MOVE_SHAKE_MS 300u
-#define MOVE_NUDGE_MS 360u
-#define MOVE_EXTRA_MS 220u
-#define MK_OTHERS_OPEN_MS 520u
-#define MK_OTHERS_CLOSE_MS 320u
-#define MK_OTHERS_SETTLE_MS 1300u
+#define MOVE_SHAKE_MS DP_TOK_MS_EMPTY_SHAKE
+#define MOVE_NUDGE_MS DP_TOK_MS_GATE_NUDGE
+#define MOVE_EXTRA_MS DP_TOK_MS_EXTRA_PANEL
+#define MK_OTHERS_OPEN_MS DP_TOK_MS_OTHERS_OPEN
+#define MK_OTHERS_CLOSE_MS DP_TOK_MS_OTHERS_CLOSE
+#define MK_OTHERS_SETTLE_MS (DP_TOK_MS_OTHERS_BAR + DP_TOK_MS_OTHERS_BAR_WAIT + DP_TOK_MS_OTHERS_ROW_STAGGER * 5u + 10u)
 
 /* 300 ms horizontal card shake when activating an empty/unopenable slot (nope() in launcher.ts) */
 static int shake_shift(const dp_catalog_ui *ui, const catalog_layout *lay) {
@@ -1194,7 +1198,7 @@ static void render_topbar(
   const dp_theme_palette *pal,
   uint32_t *fb
 ) {
-  int mark_sz = 26;
+  int mark_sz = DP_TOK_BAR_MARK_PX;
   dp_mark_draw(fb, lay->w, lay->h, 20, (lay->top_h - mark_sz) / 2, mark_sz,
                ui->logo_pose, ui->logo_colour, ui->theme_mode, 1);
 
@@ -2315,8 +2319,8 @@ static void ins_compute(const dp_catalog_ui *ui, const dp_catalog_game *g, const
   if (L->mode == INS_WIDE) {
     L->text_y = L->view_y;
     L->text_h = L->view_h;
-    pad_top = 30.0; pad_bottom = 36.0; pad_right = 6.0;
-    L->fade_top = 26.0; L->fade_bottom = 36.0;
+    pad_top = 30.0; pad_bottom = (double)DP_TOK_FADE_PROSE_BOT_PX; pad_right = 6.0;
+    L->fade_top = (double)DP_TOK_FADE_PROSE_TOP_PX; L->fade_bottom = (double)DP_TOK_FADE_PROSE_BOT_PX;
     L->faded = 1;
   } else if (L->mode == INS_SIDEWAYS) {
     L->text_y = 0.0;
