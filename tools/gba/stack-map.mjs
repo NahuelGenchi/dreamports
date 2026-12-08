@@ -744,10 +744,14 @@ function shift(op, v, by, byRegister) {
     k %= 32;
     return constant((x >>> k) | (x << (32 - k)));
   }
-  // A parameter shifted up and back down by the same bits is its low bits, extended with zeros (lsr) or its sign (asr).
+  // A parameter shifted up and back down by the same bits is its low bits, extended with zeros (lsr) or its sign (asr),
+  // and down by fewer, those low bits shifted up by the rest, as the compiler makes a u16 << 8 with lsl 16 and lsr 8.
   if ('param' in v) {
     if (op === 'lsl' && v.shl + k < 32) return param(v.param, v.add, v.shl + k, v.bits, v.signed);
-    if ((op === 'lsr' || op === 'asr') && v.shl === k) return narrow({ ...v, shl: 0 }, 32 - k, op === 'asr');
+    if ((op === 'lsr' || op === 'asr') && k <= v.shl) {
+      const low = narrow({ ...v, shl: 0 }, 32 - v.shl, op === 'asr');
+      return k < v.shl && 'param' in low ? param(low.param, low.add, v.shl - k, low.bits, low.signed) : low;
+    }
   }
   return unknown(`${op} of ${describe(v)}`);
 }
@@ -789,6 +793,9 @@ function exported(v, base, params, bytes = 4) {
     if (isOwnValue(v, params.get(v.param), bytes)) return { param: v.param };
     // a whole word's parameter with a number added, as a pointer to one of a struct's fields is, written whole (#2117)
     if (v.add && !v.shl && v.bits === 32 && bytes === 4 && (params.get(v.param)?.bytes ?? 4) === 4) return { param: v.param, add: v.add };
+    // a parameter's own value shifted left by a number, as the compiler keeps a u16 << 8 or an s16 << 16 in a register:
+    // the C's value shifted the same, whole in a word's store
+    if (v.shl && !v.add && bytes === 4 && isOwnValue({ ...v, shl: 0 }, params.get(v.param))) return { param: v.param, shl: v.shl };
     return unknown(describe(v));
   }
   if ('sp' in v) return base === null ? unknown('an address in the frame, whose base is unknown') : { sp: v.sp - base };
