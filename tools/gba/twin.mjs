@@ -1183,14 +1183,18 @@ export function belowOf(f, aim, theirs, call, choose, bytesOf) {
   const made = seen.compares.filter(compare => [...compare.from, ...compare.also].some(origin => origin.kind) && branchAfter(f, compare.pc, bytesOf));
   // what the call was given, for an answer no comparison of a value the check can change chose, as a division's
   // and no pointer, as a smaller number in its place has the call leave
-  const given = seen.given.filter(each => each.from.kind && !(each.value >>> 24 >= 2 && each.value >>> 24 < 10));
+  const pointer = each => each.value >>> 24 >= 2 && each.value >>> 24 < 10;
+  const given = seen.given.filter(each => each.from.kind && !pointer(each));
   if (!made.length && !given.length) return;
+  // and every number it was given, wherever it came from, as a division's answer turns at a multiple of the number it
+  // divides by (#2385)
+  const numbers = seen.given.filter(each => !pointer(each));
   const order = made.length ? [choose.below(3) ? made.at(-1) : choose.from(made), made.at(-1), ...[...made].reverse()] : [];
   const compares = [...theirs.compares, ...seen.compares].sort((a, b) => a.when - b.when);
   f.aim.detours.push({
     witness: { ...call, stores: theirs.stores, ran: theirs.ran, compares, loads: theirs.loads, reads: theirs.reads, madeAt: aim.madeAt, compare: order[0] ?? aim.compare },
     branch: aim.branch, target: aim.branch, targetCompare: aim.compare, madeAt: aim.madeAt, depth: (aim.depth ?? 0) + 1, first: true,
-    beneath: { ...aim.beneath, went }, order: order.filter((compare, i) => order.indexOf(compare) === i), given,
+    beneath: { ...aim.beneath, went }, order: order.filter((compare, i) => order.indexOf(compare) === i), given, numbers,
   });
   if (f.aim.detours.length > DETOURS) f.aim.detours.shift();
 }
@@ -1199,9 +1203,14 @@ export function belowOf(f, aim, theirs, call, choose, bytesOf) {
 // first that some value sends the other way, with those before it as they went where that can be had
 export function aimedBelow(f, detour, choose, seenAt, bytesOf) {
   // where nothing it compared came from anywhere, as in a division through the BIOS, what it was given, set to a number
-  // an answer is likeliest to turn at: nothing, one, one less, or a small number
+  // an answer is likeliest to turn at: nothing, one, one less, or a small number, or, half the time where the call was
+  // given another number, that number, one less than it or it turned round, where a division by it turns, as when
+  // a total and the total with a little added are divided by a step to see whether the little passed one (#2385)
   if (detour.given.length && !detour.order.length) {
-    const each = choose.from(detour.given), want = choose.from([0, 1, 0xFFFFFFFF, choose.below(32), choose.below(256), 0x80000000]) >>> 0;
+    const each = choose.from(detour.given);
+    const turns = [...new Set((detour.numbers ?? []).filter(other => other !== each).flatMap(other => [other.value, other.value - 1, -other.value]).map(value => value >>> 0))]
+      .filter(value => value > 1 && value !== 0xFFFFFFFF);
+    const want = (turns.length && choose.below(2) ? choose.from(turns) : choose.from([0, 1, 0xFFFFFFFF, choose.below(32), choose.below(256), 0x80000000])) >>> 0;
     const call = want === each.value >>> 0 ? null : withValue(detour.witness, each.from, each.value, value => value >>> 0 === want, want, seenAt);
     if (call) return call;
   }
