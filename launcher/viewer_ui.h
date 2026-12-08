@@ -66,6 +66,8 @@ typedef struct dp_viewer_ui {
   dp_logo_colour logo_colour;
   int menu_sounds;
   int pad_connected;
+  int mouse_down;
+  dp_ui_view_anim view_anim;
 } dp_viewer_ui;
 
 /** Initializes Asset Viewer UI state cleanly. */
@@ -97,6 +99,27 @@ void dp_viewer_ui_set_note(dp_viewer_ui *ui, const char *note, int is_error);
 
 /** Marks which sound index is currently playing (`-1` when stopped). */
 void dp_viewer_ui_set_playing(dp_viewer_ui *ui, int sound_index);
+
+/** Sets whether the primary mouse button is currently held down (for 2px :active press feel). */
+void dp_viewer_ui_set_mouse_down(dp_viewer_ui *ui, int mouse_down);
+
+/** Starts the site-matching open transition from an optional `w x h` menu underlay snapshot. */
+void dp_viewer_ui_begin_open(
+  dp_viewer_ui *ui,
+  const uint32_t *underlay,
+  int w,
+  int h,
+  dp_motion_pref motion
+);
+
+/** Starts the site-matching close transition. */
+void dp_viewer_ui_begin_close(dp_viewer_ui *ui, dp_motion_pref motion);
+
+/** Advances the open/close transition by `dt_ms` milliseconds. */
+void dp_viewer_ui_tick(dp_viewer_ui *ui, uint32_t dt_ms);
+
+/** Returns 1 once a closing animation started by `dp_viewer_ui_begin_close` has completed. */
+int dp_viewer_ui_close_done(const dp_viewer_ui *ui);
 
 /** Renders the split-pane Asset Viewer into `ui->pixels` (or viewport buffer) and fills `out_frame`. */
 void dp_viewer_ui_render(

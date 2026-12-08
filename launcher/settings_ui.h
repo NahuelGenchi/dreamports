@@ -118,6 +118,7 @@ typedef struct dp_settings_ui {
   int prev_mouse_y;
   int hover_x;
   int hover_y;
+  int mouse_down;
   char note[256];
   int note_is_error;
   dp_theme_pref theme_pref;
@@ -155,6 +156,9 @@ void dp_settings_ui_free(dp_settings_ui *ui);
 
 /** Sets the native viewport size (in pixels) used for subsequent renders and hit-testing. */
 void dp_settings_ui_set_viewport(dp_settings_ui *ui, int w, int h);
+
+/** Sets whether the primary mouse button is currently held down (for 2px :active press feel). */
+void dp_settings_ui_set_mouse_down(dp_settings_ui *ui, int mouse_down);
 
 /** Starts the site-matching open transition from an optional `w x h` menu underlay snapshot. */
 void dp_settings_ui_begin_open(

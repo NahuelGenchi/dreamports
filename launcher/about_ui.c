@@ -492,11 +492,14 @@ static void about_draw_bars(
 ) {
   int W = L->w, H = L->h;
   dp_mark_draw(fb, W, H, 18, (L->top_h - 26) / 2, 26, ui->logo_pose, ui->logo_colour, ui->theme_mode, 1);
-  int snd_hov = pt_in(ui->hover_x, ui->hover_y, L->status.x, L->status.y, L->status.w, L->status.h);
-  dp_ui_draw_status_for(fb, W, H, &L->status, L->top_h, ui->menu_sounds, snd_hov, ui->input_mode, pal);
+  dp_ui_status_box st = L->status;
+  int snd_hov = pt_in(ui->hover_x, ui->hover_y, st.x, st.y, st.w, st.h);
+  if (snd_hov && ui->mouse_down) st.y += 2;
+  dp_ui_draw_status_for(fb, W, H, &st, L->top_h, ui->menu_sounds, snd_hov, ui->input_mode, pal);
   if (draw_back) {
     int back_hov = pt_in(ui->hover_x, ui->hover_y, L->back_x, L->corner_y, L->back_w, L->corner_h);
-    dp_ui_draw_corner_for(fb, W, H, L->back_x, L->corner_y, L->back_w, L->corner_h,
+    int bdy = (back_hov && ui->mouse_down) ? 2 : 0;
+    dp_ui_draw_corner_for(fb, W, H, L->back_x, L->corner_y + bdy, L->back_w, L->corner_h,
                           DP_HINT_BACK, ui->input_mode, DP_ICON_BACK, pal->ink, back_hov, pal->line, pal);
   }
 }
@@ -524,6 +527,7 @@ void dp_about_ui_free(dp_about_ui *ui) {
   ui->layer_pixels = NULL;
   ui->layer_cap = 0;
   dp_ui_bg_cache_free(&ui->bg_cache);
+  dp_ui_fade_buf_free(&ui->fade_buf);
 }
 
 void dp_about_ui_set_viewport(dp_about_ui *ui, int w, int h) {
@@ -564,6 +568,11 @@ void dp_about_ui_jump_section(dp_about_ui *ui, dp_about_section sec) {
   if (idx >= DP_ABOUT_SEC_COUNT) idx = DP_ABOUT_SEC_COUNT - 1;
   ui->active_sec = idx;
   ui->pending_jump_sec = idx;
+}
+
+void dp_about_ui_set_mouse_down(dp_about_ui *ui, int mouse_down) {
+  if (!ui) return;
+  ui->mouse_down = mouse_down ? 1 : 0;
 }
 
 void dp_about_ui_begin_open(
@@ -652,7 +661,9 @@ void dp_about_ui_render(dp_about_ui *ui, dp_frame *out_frame) {
   int animating = (ui->view_phase == 1 || ui->view_phase == 2 || ui->view_phase == 3);
   if (!animating) {
     about_draw_nav(ui, &L, pal, fb);
+    dp_ui_fade_capture(&ui->fade_buf, fb, L.w, L.h, L.prose_x, L.band_y, L.prose_w, L.band_h, 26, 36);
     about_draw_prose(ui, &L, pal, fb);
+    dp_ui_fade_apply(&ui->fade_buf, fb, L.w, L.h, L.prose_x, L.band_y, L.prose_w, L.band_h, 26, 36);
     about_draw_bars(ui, &L, pal, fb, 1);
   } else {
     int calm = (ui->anim_motion == DP_MOTION_CALM);
@@ -703,7 +714,9 @@ void dp_about_ui_render(dp_about_ui *ui, dp_frame *out_frame) {
       uint8_t a = (uint8_t)(t * 255.0 + 0.5);
       memcpy(ui->layer_pixels, fb, (size_t)need * sizeof(uint32_t));
       about_draw_nav(ui, &L, pal, ui->layer_pixels);
+      dp_ui_fade_capture(&ui->fade_buf, ui->layer_pixels, L.w, L.h, L.prose_x, L.band_y, L.prose_w, L.band_h, 26, 36);
       about_draw_prose(ui, &L, pal, ui->layer_pixels);
+      dp_ui_fade_apply(&ui->fade_buf, ui->layer_pixels, L.w, L.h, L.prose_x, L.band_y, L.prose_w, L.band_h, 26, 36);
       about_draw_bars(ui, &L, pal, ui->layer_pixels, 1);
       for (int y = 0; y < L.h; y++) {
         int sy = y - dy;

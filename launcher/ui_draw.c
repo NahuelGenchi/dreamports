@@ -924,3 +924,358 @@ void dp_ui_draw_start_plus(uint32_t *fb, int fb_w, int fb_h, int x, int y, int s
   dp_ui_blend_rect(fb, fb_w, fb_h, x + a0, y + b0, b0 - a0, b1 - b0, rgba);
   dp_ui_blend_rect(fb, fb_w, fb_h, x + b1, y + b0, a1 - b1, b1 - b0, rgba);
 }
+
+static uint32_t ui_blend_opaque(uint32_t bg, uint32_t fg, uint8_t a) {
+  if (a == 0u) return bg;
+  if (a == 255u) return fg;
+  uint32_t inv = 255u - (uint32_t)a;
+  uint32_t r = (((fg & 0xFFu) * a) + ((bg & 0xFFu) * inv) + 127u) / 255u;
+  uint32_t g = ((((fg >> 8) & 0xFFu) * a) + (((bg >> 8) & 0xFFu) * inv) + 127u) / 255u;
+  uint32_t b = ((((fg >> 16) & 0xFFu) * a) + (((bg >> 16) & 0xFFu) * inv) + 127u) / 255u;
+  return 0xFF000000u | (b << 16) | (g << 8) | r;
+}
+
+void dp_ui_fade_buf_free(dp_ui_fade_buf *buf) {
+  if (!buf) return;
+  free(buf->pixels);
+  buf->pixels = NULL;
+  buf->cap = 0;
+  buf->w = 0;
+  buf->top_h = 0;
+  buf->bot_h = 0;
+}
+
+void dp_ui_fade_capture(
+  dp_ui_fade_buf *buf,
+  const uint32_t *fb,
+  int fb_w,
+  int fb_h,
+  int x,
+  int y,
+  int w,
+  int h,
+  int top_px,
+  int bot_px
+) {
+  if (!buf || !fb || fb_w <= 0 || fb_h <= 0 || w <= 0 || h <= 0) return;
+  int x0 = x < 0 ? 0 : x;
+  int x1 = x + w > fb_w ? fb_w : x + w;
+  int y0 = y < 0 ? 0 : y;
+  int y1 = y + h > fb_h ? fb_h : y + h;
+  int cw = x1 - x0;
+  int ch = y1 - y0;
+  if (cw <= 0 || ch <= 0) {
+    buf->w = 0;
+    buf->top_h = 0;
+    buf->bot_h = 0;
+    return;
+  }
+  int tp = top_px > 0 ? top_px : 0;
+  int bp = bot_px > 0 ? bot_px : 0;
+  if (tp > ch) tp = ch;
+  if (bp > ch) bp = ch;
+  int total_rows = tp + bp;
+  if (total_rows <= 0) {
+    buf->w = 0;
+    buf->top_h = 0;
+    buf->bot_h = 0;
+    return;
+  }
+  int need = cw * total_rows;
+  if (buf->cap < need) {
+    uint32_t *p = (uint32_t *)realloc(buf->pixels, (size_t)need * sizeof(uint32_t));
+    if (!p) {
+      buf->w = 0;
+      buf->top_h = 0;
+      buf->bot_h = 0;
+      return;
+    }
+    buf->pixels = p;
+    buf->cap = need;
+  }
+  buf->w = cw;
+  buf->top_h = tp;
+  buf->bot_h = bp;
+  for (int r = 0; r < tp; r++) {
+    memcpy(buf->pixels + (size_t)r * (size_t)cw,
+           fb + (size_t)(y0 + r) * (size_t)fb_w + x0,
+           (size_t)cw * sizeof(uint32_t));
+  }
+  for (int r = 0; r < bp; r++) {
+    memcpy(buf->pixels + (size_t)(tp + r) * (size_t)cw,
+           fb + (size_t)(y1 - bp + r) * (size_t)fb_w + x0,
+           (size_t)cw * sizeof(uint32_t));
+  }
+}
+
+void dp_ui_fade_apply(
+  const dp_ui_fade_buf *buf,
+  uint32_t *fb,
+  int fb_w,
+  int fb_h,
+  int x,
+  int y,
+  int w,
+  int h,
+  int top_px,
+  int bot_px
+) {
+  (void)top_px;
+  (void)bot_px;
+  if (!buf || !buf->pixels || buf->w <= 0 || !fb || fb_w <= 0 || fb_h <= 0 || w <= 0 || h <= 0) return;
+  int x0 = x < 0 ? 0 : x;
+  int x1 = x + w > fb_w ? fb_w : x + w;
+  int y0 = y < 0 ? 0 : y;
+  int y1 = y + h > fb_h ? fb_h : y + h;
+  int cw = x1 - x0;
+  if (cw != buf->w || y1 <= y0) return;
+
+  int tp = buf->top_h;
+  int bp = buf->bot_h;
+  for (int r = 0; r < tp; r++) {
+    int ry = y0 + r;
+    if (ry < 0 || ry >= fb_h) continue;
+    uint8_t keep = (uint8_t)(((r * 2 + 1) * 255 + tp) / (tp * 2));
+    uint32_t *dst = fb + (size_t)ry * (size_t)fb_w + x0;
+    const uint32_t *under = buf->pixels + (size_t)r * (size_t)cw;
+    for (int col = 0; col < cw; col++) {
+      if (dst[col] != under[col]) dst[col] = ui_blend_opaque(under[col], dst[col], keep);
+    }
+  }
+  for (int r = 0; r < bp; r++) {
+    int ry = y1 - bp + r;
+    if (ry < 0 || ry >= fb_h) continue;
+    int from_bot = bp - 1 - r;
+    uint8_t keep = (uint8_t)(((from_bot * 2 + 1) * 255 + bp) / (bp * 2));
+    uint32_t *dst = fb + (size_t)ry * (size_t)fb_w + x0;
+    const uint32_t *under = buf->pixels + (size_t)(tp + r) * (size_t)cw;
+    for (int col = 0; col < cw; col++) {
+      if (dst[col] != under[col]) dst[col] = ui_blend_opaque(under[col], dst[col], keep);
+    }
+  }
+}
+
+#define DP_VIEW_MENU_FADE_MS 200u
+#define DP_VIEW_PART_WAIT_MS 60u
+#define DP_VIEW_PART_IN_MS 480u
+#define DP_VIEW_BAR_IN_MS 240u
+#define DP_VIEW_PART_OUT_MS 160u
+#define DP_VIEW_CALM_IN_MS 160u
+#define DP_VIEW_CALM_OUT_MS 120u
+
+static double ui_bezier(double x1, double y1, double x2, double y2, double x) {
+  if (x <= 0.0) return 0.0;
+  if (x >= 1.0) return 1.0;
+  double lo = 0.0, hi = 1.0, t = x;
+  for (int i = 0; i < 14; i++) {
+    double u = 1.0 - t;
+    double bx = 3.0 * u * u * t * x1 + 3.0 * u * t * t * x2 + t * t * t;
+    if (bx < x) lo = t;
+    else hi = t;
+    t = 0.5 * (lo + hi);
+  }
+  double u = 1.0 - t;
+  return 3.0 * u * u * t * y1 + 3.0 * u * t * t * y2 + t * t * t;
+}
+
+void dp_ui_view_anim_free(dp_ui_view_anim *a) {
+  if (!a) return;
+  free(a->underlay);
+  a->underlay = NULL;
+  a->underlay_w = 0;
+  a->underlay_h = 0;
+  free(a->layer);
+  a->layer = NULL;
+  a->layer_cap = 0;
+  a->phase = 0;
+  a->ms = 0u;
+  a->open_ms = 0u;
+}
+
+void dp_ui_view_anim_begin_open(
+  dp_ui_view_anim *a,
+  const uint32_t *underlay,
+  int w,
+  int h,
+  dp_motion_pref motion
+) {
+  if (!a) return;
+  a->phase = 1;
+  a->ms = 0u;
+  a->open_ms = 0u;
+  a->motion = motion;
+  free(a->underlay);
+  a->underlay = NULL;
+  a->underlay_w = 0;
+  a->underlay_h = 0;
+  if (underlay && w > 0 && h > 0) {
+    size_t n = (size_t)w * (size_t)h;
+    a->underlay = (uint32_t *)malloc(n * sizeof(uint32_t));
+    if (a->underlay) {
+      memcpy(a->underlay, underlay, n * sizeof(uint32_t));
+      a->underlay_w = w;
+      a->underlay_h = h;
+    }
+  }
+}
+
+void dp_ui_view_anim_begin_close(dp_ui_view_anim *a, dp_motion_pref motion) {
+  if (!a) return;
+  if (a->phase == 2 || a->phase == 3) return;
+  a->open_ms = (a->phase == 1) ? a->ms : (DP_VIEW_PART_WAIT_MS + DP_VIEW_PART_IN_MS);
+  a->phase = 2;
+  a->ms = 0u;
+  a->motion = motion;
+}
+
+void dp_ui_view_anim_tick(dp_ui_view_anim *a, uint32_t dt_ms) {
+  if (!a || (a->phase != 1 && a->phase != 2)) return;
+  a->ms += dt_ms;
+  if (a->phase == 1) {
+    uint32_t done = (a->motion == DP_MOTION_CALM)
+      ? DP_VIEW_CALM_IN_MS
+      : (DP_VIEW_PART_WAIT_MS + DP_VIEW_PART_IN_MS);
+    if (a->ms >= done) {
+      a->phase = 0;
+      a->ms = done;
+    }
+  } else if (a->phase == 2) {
+    uint32_t done = (a->motion == DP_MOTION_CALM) ? DP_VIEW_CALM_OUT_MS : DP_VIEW_PART_OUT_MS;
+    if (a->ms >= done) {
+      a->phase = 3;
+      a->ms = done;
+    }
+  }
+}
+
+int dp_ui_view_anim_active(const dp_ui_view_anim *a) {
+  return a && (a->phase == 1 || a->phase == 2 || a->phase == 3);
+}
+
+int dp_ui_view_anim_close_done(const dp_ui_view_anim *a) {
+  return a && a->phase == 3;
+}
+
+uint32_t *dp_ui_view_anim_begin_frame(dp_ui_view_anim *a, uint32_t *fb, int w, int h) {
+  if (!fb || w <= 0 || h <= 0) return NULL;
+  if (!dp_ui_view_anim_active(a)) return fb;
+
+  int need = w * h;
+  int calm = (a->motion == DP_MOTION_CALM);
+  if (a->underlay && a->underlay_w == w && a->underlay_h == h) {
+    double m_alpha = 0.0;
+    if (a->phase == 1) {
+      double denom = (double)(calm ? DP_VIEW_CALM_IN_MS : DP_VIEW_MENU_FADE_MS);
+      double p = (double)a->ms / denom;
+      if (p > 1.0) p = 1.0;
+      m_alpha = 1.0 - p;
+    } else if (a->phase == 2) {
+      double denom = (double)(calm ? DP_VIEW_CALM_OUT_MS : DP_VIEW_PART_OUT_MS);
+      double p = (double)a->ms / denom;
+      if (p > 1.0) p = 1.0;
+      m_alpha = p;
+    } else {
+      m_alpha = 1.0;
+    }
+    uint8_t ma = (uint8_t)(m_alpha * 255.0 + 0.5);
+    if (ma == 255u) {
+      memcpy(fb, a->underlay, (size_t)need * sizeof(uint32_t));
+    } else if (ma > 0u) {
+      for (int i = 0; i < need; i++) {
+        fb[i] = ui_blend_opaque(fb[i], a->underlay[i], ma);
+      }
+    }
+  }
+
+  if (a->phase == 3) return NULL;
+  if (a->layer_cap < need) {
+    uint32_t *lp = (uint32_t *)realloc(a->layer, (size_t)need * sizeof(uint32_t));
+    if (!lp) return fb;
+    a->layer = lp;
+    a->layer_cap = need;
+  }
+  memcpy(a->layer, fb, (size_t)need * sizeof(uint32_t));
+  return a->layer;
+}
+
+void dp_ui_view_anim_end_frame(
+  dp_ui_view_anim *a,
+  uint32_t *fb,
+  int w,
+  int h,
+  int top_h,
+  int bot_h
+) {
+  if (!a || !fb || !a->layer || w <= 0 || h <= 0) return;
+  if (a->phase != 1 && a->phase != 2) return;
+
+  int calm = (a->motion == DP_MOTION_CALM);
+  double t_body = 0.0;
+  double t_bar = 0.0;
+  int dy = 0;
+
+  if (a->phase == 1) {
+    if (calm) {
+      t_body = (double)a->ms / (double)DP_VIEW_CALM_IN_MS;
+      if (t_body > 1.0) t_body = 1.0;
+      t_bar = t_body;
+    } else {
+      double ub = (double)a->ms / (double)DP_VIEW_BAR_IN_MS;
+      if (ub > 1.0) ub = 1.0;
+      t_bar = ui_bezier(0.2, 0.9, 0.25, 1.0, ub);
+      double u = (a->ms > DP_VIEW_PART_WAIT_MS)
+        ? (double)(a->ms - DP_VIEW_PART_WAIT_MS) / (double)DP_VIEW_PART_IN_MS
+        : 0.0;
+      if (u > 1.0) u = 1.0;
+      t_body = ui_bezier(0.2, 0.9, 0.25, 1.0, u);
+      dy = (int)floor((1.0 - t_body) * 18.0 + 0.5);
+    }
+  } else {
+    double dur = (double)(calm ? DP_VIEW_CALM_OUT_MS : DP_VIEW_PART_OUT_MS);
+    double u = (double)a->ms / dur;
+    if (u > 1.0) u = 1.0;
+    double out = calm ? u : ui_bezier(0.4, 0.0, 1.0, 1.0, u);
+    t_body = 1.0 - out;
+    t_bar = t_body;
+    dy = calm ? 0 : (int)floor(out * 10.0 + 0.5);
+  }
+
+  uint8_t abody = (uint8_t)(t_body * 255.0 + 0.5);
+  uint8_t abar = (uint8_t)(t_bar * 255.0 + 0.5);
+
+  if (top_h < 0) top_h = 0;
+  if (top_h > h) top_h = h;
+  int bot_y = h - (bot_h > 0 ? bot_h : 0);
+  if (bot_y < top_h) bot_y = top_h;
+
+  /* Body band: iterate bottom-to-top so sy = y - dy <= y always reads untouched fb[sy]. */
+  if (abody > 0u) {
+    for (int y = bot_y - 1; y >= top_h; y--) {
+      int sy = y - dy;
+      if (sy < top_h || sy >= bot_y) continue;
+      const uint32_t *src = a->layer + (size_t)sy * (size_t)w;
+      const uint32_t *ref = fb + (size_t)sy * (size_t)w;
+      uint32_t *dst = fb + (size_t)y * (size_t)w;
+      for (int x = 0; x < w; x++) {
+        if (src[x] != ref[x]) dst[x] = ui_blend_opaque(dst[x], src[x], abody);
+      }
+    }
+  }
+  /* Top and bottom bars fade in place without vertical shift. */
+  if (abar > 0u) {
+    for (int y = 0; y < top_h; y++) {
+      const uint32_t *src = a->layer + (size_t)y * (size_t)w;
+      uint32_t *dst = fb + (size_t)y * (size_t)w;
+      for (int x = 0; x < w; x++) {
+        if (src[x] != dst[x]) dst[x] = ui_blend_opaque(dst[x], src[x], abar);
+      }
+    }
+    for (int y = bot_y; y < h; y++) {
+      const uint32_t *src = a->layer + (size_t)y * (size_t)w;
+      uint32_t *dst = fb + (size_t)y * (size_t)w;
+      for (int x = 0; x < w; x++) {
+        if (src[x] != dst[x]) dst[x] = ui_blend_opaque(dst[x], src[x], abar);
+      }
+    }
+  }
+}

@@ -194,6 +194,8 @@ void dp_controls_ui_free(dp_controls_ui *ui) {
   ui->dyn_pixels = NULL;
   ui->dyn_cap = 0;
   dp_ui_bg_cache_free(&ui->bg_cache);
+  dp_ui_view_anim_free(&ui->view_anim);
+  dp_ui_fade_buf_free(&ui->fade_buf);
 }
 
 void dp_controls_ui_set_viewport(dp_controls_ui *ui, int w, int h) {
@@ -249,6 +251,36 @@ void dp_controls_ui_set_note(dp_controls_ui *ui, const char *note, int is_error)
   ui->note_is_error = is_error ? 1 : 0;
 }
 
+void dp_controls_ui_set_mouse_down(dp_controls_ui *ui, int mouse_down) {
+  if (!ui) return;
+  ui->mouse_down = mouse_down ? 1 : 0;
+}
+
+void dp_controls_ui_begin_open(
+  dp_controls_ui *ui,
+  const uint32_t *underlay,
+  int w,
+  int h,
+  dp_motion_pref motion
+) {
+  if (!ui) return;
+  dp_ui_view_anim_begin_open(&ui->view_anim, underlay, w, h, motion);
+}
+
+void dp_controls_ui_begin_close(dp_controls_ui *ui, dp_motion_pref motion) {
+  if (!ui) return;
+  dp_ui_view_anim_begin_close(&ui->view_anim, motion);
+}
+
+void dp_controls_ui_tick(dp_controls_ui *ui, uint32_t dt_ms) {
+  if (!ui) return;
+  dp_ui_view_anim_tick(&ui->view_anim, dt_ms);
+}
+
+int dp_controls_ui_close_done(const dp_controls_ui *ui) {
+  return ui ? dp_ui_view_anim_close_done(&ui->view_anim) : 1;
+}
+
 void dp_controls_ui_render(dp_controls_ui *ui, const dp_console_controls *cc, dp_frame *out_frame) {
   if (!ui) return;
   int W = 0, H = 0;
@@ -260,127 +292,143 @@ void dp_controls_ui_render(dp_controls_ui *ui, const dp_console_controls *cc, dp
   const dp_theme_palette *pal = dp_theme_palette_for(ui->theme_mode);
   dp_ui_draw_page_bg(fb, W, H, pal, ui->theme_mode, (ui->vp_w > 0 && ui->vp_h > 0) ? &ui->bg_cache : NULL);
 
-  uint32_t *band = fb + (size_t)lay.band_y * (size_t)W;
-  int BH = lay.band_h;
-  if (lay.band_y + BH > H) BH = H - lay.band_y;
-  int oy = -ui->scroll_top;
-  int hx = ui->hover_x;
-  int hy = (ui->hover_y >= lay.band_y && ui->hover_y < lay.band_y + BH)
-    ? (ui->hover_y - lay.band_y - oy) : -100000;
-  int show_focus = ui->keyed;
+  uint32_t *dst = dp_ui_view_anim_begin_frame(&ui->view_anim, fb, W, H);
+  if (dst) {
+    uint32_t *band = dst + (size_t)lay.band_y * (size_t)W;
+    int BH = lay.band_h;
+    if (lay.band_y + BH > H) BH = H - lay.band_y;
+    int fade_top = (ui->vp_w > 0 && ui->vp_h > 0 && ui->scroll_top > 0) ? 20 : 0;
+    int fade_bot = (ui->vp_w > 0 && ui->vp_h > 0 && ui->max_scroll > 0 && ui->scroll_top < ui->max_scroll) ? 36 : 0;
+    dp_ui_fade_capture(&ui->fade_buf, dst, W, H, lay.x0 - 4, lay.band_y, lay.cw + 8, BH, fade_top, fade_bot);
 
-  const char *cname = (cc && cc->console_name[0]) ? cc->console_name : "Console";
-  dp_font_draw(band, W, BH, lay.x0, text_y(lay.title_y + oy, TITLE_LINE, DP_FONT_24),
-               DP_FONT_24, pal->ink, "Controls");
-  char sub[200];
-  snprintf(sub, sizeof sub, "%s  \xC2\xB7  Select Keyboard or Controller to rebind", cname);
-  dp_font_draw_clipped(band, W, BH, lay.x0, text_y(lay.sub_y + oy, SUB_LINE, DP_FONT_13_5),
-                       lay.cw, DP_FONT_13_5, pal->dim, sub);
+    int oy = -ui->scroll_top;
+    int hx = ui->hover_x;
+    int hy = (ui->hover_y >= lay.band_y && ui->hover_y < lay.band_y + BH)
+      ? (ui->hover_y - lay.band_y - oy) : -100000;
+    int show_focus = ui->keyed;
 
-  dp_font_draw(band, W, BH, lay.list_x + 16, text_y(lay.col_lbl_y + oy, SUB_LINE, DP_FONT_13_5),
-               DP_FONT_13_5, pal->dim, "Button");
-  dp_font_draw(band, W, BH, lay.key_x + 4, text_y(lay.col_lbl_y + oy, SUB_LINE, DP_FONT_13_5),
-               DP_FONT_13_5, pal->dim, "Keyboard");
-  dp_font_draw(band, W, BH, lay.pad_x + 4, text_y(lay.col_lbl_y + oy, SUB_LINE, DP_FONT_13_5),
-               DP_FONT_13_5, pal->dim, "Controller");
+    const char *cname = (cc && cc->console_name[0]) ? cc->console_name : "Console";
+    dp_font_draw(band, W, BH, lay.x0, text_y(lay.title_y + oy, TITLE_LINE, DP_FONT_24),
+                 DP_FONT_24, pal->ink, "Controls");
+    char sub[200];
+    snprintf(sub, sizeof sub, "%s  \xC2\xB7  Select Keyboard or Controller to rebind", cname);
+    dp_font_draw_clipped(band, W, BH, lay.x0, text_y(lay.sub_y + oy, SUB_LINE, DP_FONT_13_5),
+                         lay.cw, DP_FONT_13_5, pal->dim, sub);
 
-  /* Exact-height .set-list notched box */
-  dp_ui_draw_notched_box(band, W, BH, lay.list_x, lay.list_y + oy, lay.list_w, lay.list_h,
-                         pal->paper, pal->line, 2);
+    dp_font_draw(band, W, BH, lay.list_x + 16, text_y(lay.col_lbl_y + oy, SUB_LINE, DP_FONT_13_5),
+                 DP_FONT_13_5, pal->dim, "Button");
+    dp_font_draw(band, W, BH, lay.key_x + 4, text_y(lay.col_lbl_y + oy, SUB_LINE, DP_FONT_13_5),
+                 DP_FONT_13_5, pal->dim, "Keyboard");
+    dp_font_draw(band, W, BH, lay.pad_x + 4, text_y(lay.col_lbl_y + oy, SUB_LINE, DP_FONT_13_5),
+                 DP_FONT_13_5, pal->dim, "Controller");
 
-  int bar_row = cc ? (int)cc->button_count : 0;
-  if (!cc || cc->button_count == 0u) {
-    dp_font_draw(band, W, BH, lay.list_x + 16, text_y(lay.list_y + lay.row_pad + oy, LABEL_LINE, DP_FONT_15),
-                 DP_FONT_15, pal->dim, "No buttons declared.");
-  } else {
-    for (int idx = 0; idx < bar_row; idx++) {
-      const dp_button_binding *b = &cc->buttons[idx];
-      int ry = lay.list_y + idx * (lay.row_h + 2);
-      if (idx > 0) dp_ui_fill_rect(band, W, BH, lay.list_x, ry - 2 + oy, lay.list_w, 2, pal->line);
-      if (ry + lay.row_h + oy < 0 || ry + oy >= BH) continue;
+    /* Exact-height .set-list notched box */
+    dp_ui_draw_notched_box(band, W, BH, lay.list_x, lay.list_y + oy, lay.list_w, lay.list_h,
+                           pal->paper, pal->line, 2);
 
-      int row_foc = (ui->focus_row == idx);
-      int row_hov = point_in_box(hx, hy, lay.list_x, ry, lay.list_w, lay.row_h);
-      if (row_hov) {
-        dp_ui_fill_rect(band, W, BH, lay.list_x, ry + oy, lay.list_w, lay.row_h, pal->hover);
+    int bar_row = cc ? (int)cc->button_count : 0;
+    if (!cc || cc->button_count == 0u) {
+      dp_font_draw(band, W, BH, lay.list_x + 16, text_y(lay.list_y + lay.row_pad + oy, LABEL_LINE, DP_FONT_15),
+                   DP_FONT_15, pal->dim, "No buttons declared.");
+    } else {
+      for (int idx = 0; idx < bar_row; idx++) {
+        const dp_button_binding *b = &cc->buttons[idx];
+        int ry = lay.list_y + idx * (lay.row_h + 2);
+        if (idx > 0) dp_ui_fill_rect(band, W, BH, lay.list_x, ry - 2 + oy, lay.list_w, 2, pal->line);
+        if (ry + lay.row_h + oy < 0 || ry + oy >= BH) continue;
+
+        int row_foc = (ui->focus_row == idx);
+        int row_hov = point_in_box(hx, hy, lay.list_x, ry, lay.list_w, lay.row_h);
+        if (row_hov) {
+          dp_ui_fill_rect(band, W, BH, lay.list_x, ry + oy, lay.list_w, lay.row_h, pal->hover);
+        }
+
+        char blabel[64];
+        dp_button_label(b->name, blabel, sizeof blabel);
+        int max_bw = lay.key_x - (lay.list_x + 28);
+        int ty = ry + (lay.row_h - LABEL_LINE) / 2 + oy;
+        dp_font_draw_clipped(band, W, BH, lay.list_x + 16, text_y(ty, LABEL_LINE, DP_FONT_15),
+                             max_bw > 40 ? max_bw : 40, DP_FONT_15, pal->ink, blabel);
+
+        int cy = ry + (lay.row_h - lay.cell_h) / 2;
+        int kf = (row_foc && ui->focus_col == 0);
+        int kl = (kf && ui->listening);
+        int khov = point_in_box(hx, hy, lay.key_x, cy, lay.key_w, lay.cell_h);
+        int kdy = (khov && ui->mouse_down) ? 2 : 0;
+        int kmod = (b->key != b->default_key);
+        uint32_t kbg = kl ? pal->listen_bg : (khov ? pal->hover : pal->paper);
+        uint32_t kbd = kl ? pal->focus : (kmod ? pal->ok : (khov ? pal->blue : pal->line));
+        dp_ui_draw_notched_box(band, W, BH, lay.key_x, cy + oy + kdy, lay.key_w, lay.cell_h, kbg, kbd, 2);
+        if ((show_focus && kf) || kl) {
+          dp_ui_draw_outline(band, W, BH, lay.key_x, cy + oy + kdy, lay.key_w, lay.cell_h, 2, 2, pal->blue);
+        }
+        const char *ktxt = kl ? "Listening..." : dp_key_label(b->key);
+        int ktw = dp_font_measure(DP_FONT_13_5, ktxt);
+        int ktx = lay.key_x + (lay.key_w - ktw) / 2;
+        if (ktx < lay.key_x + 8) ktx = lay.key_x + 8;
+        dp_font_draw_clipped(band, W, BH, ktx, text_y(cy + oy + kdy, lay.cell_h, DP_FONT_13_5),
+                             lay.key_w - 16, DP_FONT_13_5, kl ? pal->listen_fg : pal->ink, ktxt);
+
+        int pf = (row_foc && ui->focus_col == 1);
+        int pl = (pf && ui->listening);
+        int phov = point_in_box(hx, hy, lay.pad_x, cy, lay.pad_w, lay.cell_h);
+        int pdy = (phov && ui->mouse_down) ? 2 : 0;
+        int pmod = (b->pad != b->default_pad);
+        uint32_t pbg = pl ? pal->listen_bg : (phov ? pal->hover : pal->paper);
+        uint32_t pbd = pl ? pal->focus : (pmod ? pal->ok : (phov ? pal->blue : pal->line));
+        dp_ui_draw_notched_box(band, W, BH, lay.pad_x, cy + oy + pdy, lay.pad_w, lay.cell_h, pbg, pbd, 2);
+        if ((show_focus && pf) || pl) {
+          dp_ui_draw_outline(band, W, BH, lay.pad_x, cy + oy + pdy, lay.pad_w, lay.cell_h, 2, 2, pal->blue);
+        }
+        const char *ptxt = pl ? "Listening..." : dp_pad_label(b->pad);
+        int ptw = dp_font_measure(DP_FONT_13_5, ptxt);
+        int ptx = lay.pad_x + (lay.pad_w - ptw) / 2;
+        if (ptx < lay.pad_x + 8) ptx = lay.pad_x + 8;
+        dp_font_draw_clipped(band, W, BH, ptx, text_y(cy + oy + pdy, lay.cell_h, DP_FONT_13_5),
+                             lay.pad_w - 16, DP_FONT_13_5, pl ? pal->listen_fg : pal->ink, ptxt);
       }
-
-      char blabel[64];
-      dp_button_label(b->name, blabel, sizeof blabel);
-      int max_bw = lay.key_x - (lay.list_x + 28);
-      int ty = ry + (lay.row_h - LABEL_LINE) / 2 + oy;
-      dp_font_draw_clipped(band, W, BH, lay.list_x + 16, text_y(ty, LABEL_LINE, DP_FONT_15),
-                           max_bw > 40 ? max_bw : 40, DP_FONT_15, pal->ink, blabel);
-
-      int cy = ry + (lay.row_h - lay.cell_h) / 2;
-      int kf = (row_foc && ui->focus_col == 0);
-      int kl = (kf && ui->listening);
-      int khov = point_in_box(hx, hy, lay.key_x, cy, lay.key_w, lay.cell_h);
-      int kmod = (b->key != b->default_key);
-      uint32_t kbg = kl ? pal->listen_bg : (khov ? pal->hover : pal->paper);
-      uint32_t kbd = kl ? pal->focus : (kmod ? pal->ok : (khov ? pal->blue : pal->line));
-      dp_ui_draw_notched_box(band, W, BH, lay.key_x, cy + oy, lay.key_w, lay.cell_h, kbg, kbd, 2);
-      if ((show_focus && kf) || kl) {
-        dp_ui_draw_outline(band, W, BH, lay.key_x, cy + oy, lay.key_w, lay.cell_h, 2, 2, pal->blue);
-      }
-      const char *ktxt = kl ? "Listening..." : dp_key_label(b->key);
-      int ktw = dp_font_measure(DP_FONT_13_5, ktxt);
-      int ktx = lay.key_x + (lay.key_w - ktw) / 2;
-      if (ktx < lay.key_x + 8) ktx = lay.key_x + 8;
-      dp_font_draw_clipped(band, W, BH, ktx, text_y(cy + oy, lay.cell_h, DP_FONT_13_5),
-                           lay.key_w - 16, DP_FONT_13_5, kl ? pal->listen_fg : pal->ink, ktxt);
-
-      int pf = (row_foc && ui->focus_col == 1);
-      int pl = (pf && ui->listening);
-      int phov = point_in_box(hx, hy, lay.pad_x, cy, lay.pad_w, lay.cell_h);
-      int pmod = (b->pad != b->default_pad);
-      uint32_t pbg = pl ? pal->listen_bg : (phov ? pal->hover : pal->paper);
-      uint32_t pbd = pl ? pal->focus : (pmod ? pal->ok : (phov ? pal->blue : pal->line));
-      dp_ui_draw_notched_box(band, W, BH, lay.pad_x, cy + oy, lay.pad_w, lay.cell_h, pbg, pbd, 2);
-      if ((show_focus && pf) || pl) {
-        dp_ui_draw_outline(band, W, BH, lay.pad_x, cy + oy, lay.pad_w, lay.cell_h, 2, 2, pal->blue);
-      }
-      const char *ptxt = pl ? "Listening..." : dp_pad_label(b->pad);
-      int ptw = dp_font_measure(DP_FONT_13_5, ptxt);
-      int ptx = lay.pad_x + (lay.pad_w - ptw) / 2;
-      if (ptx < lay.pad_x + 8) ptx = lay.pad_x + 8;
-      dp_font_draw_clipped(band, W, BH, ptx, text_y(cy + oy, lay.cell_h, DP_FONT_13_5),
-                           lay.pad_w - 16, DP_FONT_13_5, pl ? pal->listen_fg : pal->ink, ptxt);
     }
-  }
 
-  /* Reset defaults button */
-  int reset_foc = (ui->focus_row == bar_row && ui->focus_col == 0);
-  int reset_hov = point_in_box(hx, hy, lay.reset_x, lay.reset_y, lay.reset_w, lay.reset_h);
-  dp_ui_draw_notched_box(band, W, BH, lay.reset_x, lay.reset_y + oy, lay.reset_w, lay.reset_h,
-                         reset_hov ? pal->hover : pal->paper,
-                         reset_hov ? pal->blue : pal->line, 2);
-  if (show_focus && reset_foc) {
-    dp_ui_draw_outline(band, W, BH, lay.reset_x, lay.reset_y + oy, lay.reset_w, lay.reset_h, 4, 2, pal->blue);
-  }
-  const char *rlbl = "Reset defaults";
-  int rlw = dp_font_measure(DP_FONT_13_5, rlbl);
-  dp_font_draw(band, W, BH, lay.reset_x + (lay.reset_w - rlw) / 2,
-               text_y(lay.reset_y + oy, lay.reset_h, DP_FONT_13_5), DP_FONT_13_5, pal->ink, rlbl);
+    /* Reset defaults button */
+    int reset_foc = (ui->focus_row == bar_row && ui->focus_col == 0);
+    int reset_hov = point_in_box(hx, hy, lay.reset_x, lay.reset_y, lay.reset_w, lay.reset_h);
+    int reset_dy = (reset_hov && ui->mouse_down) ? 2 : 0;
+    dp_ui_draw_notched_box(band, W, BH, lay.reset_x, lay.reset_y + oy + reset_dy, lay.reset_w, lay.reset_h,
+                           reset_hov ? pal->hover : pal->paper,
+                           reset_hov ? pal->blue : pal->line, 2);
+    if (show_focus && reset_foc) {
+      dp_ui_draw_outline(band, W, BH, lay.reset_x, lay.reset_y + oy + reset_dy, lay.reset_w, lay.reset_h, 4, 2, pal->blue);
+    }
+    const char *rlbl = "Reset defaults";
+    int rlw = dp_font_measure(DP_FONT_13_5, rlbl);
+    dp_font_draw(band, W, BH, lay.reset_x + (lay.reset_w - rlw) / 2,
+                 text_y(lay.reset_y + oy + reset_dy, lay.reset_h, DP_FONT_13_5), DP_FONT_13_5, pal->ink, rlbl);
 
-  if (ui->note[0]) {
-    dp_font_draw_clipped(band, W, BH, lay.list_x, text_y(lay.note_y + oy, NOTE_LINE, DP_FONT_13_5),
-                         lay.list_w, DP_FONT_13_5, ui->note_is_error ? pal->err : pal->ok, ui->note);
-  }
+    if (ui->note[0]) {
+      dp_font_draw_clipped(band, W, BH, lay.list_x, text_y(lay.note_y + oy, NOTE_LINE, DP_FONT_13_5),
+                           lay.list_w, DP_FONT_13_5, ui->note_is_error ? pal->err : pal->ok, ui->note);
+    }
 
-  /* Top bar corners: dolphin logo and sound status button */
-  dp_mark_draw(fb, W, H, 20, (lay.top_h - 26) / 2, 26, ui->logo_pose, ui->logo_colour, ui->theme_mode, 1);
-  dp_ui_draw_status_for(fb, W, H, &lay.status, lay.top_h, ui->menu_sounds,
-                        point_in_box(ui->hover_x, ui->hover_y, lay.status.x, lay.status.y, lay.status.w, lay.status.h),
-                        ui->input_mode, pal);
+    dp_ui_fade_apply(&ui->fade_buf, dst, W, H, lay.x0 - 4, lay.band_y, lay.cw + 8, BH, fade_top, fade_bot);
 
-  /* Bottom-left ViewBar corner */
-  int back_foc = (ui->focus_row == bar_row && ui->focus_col == 1);
-  int back_hov = point_in_box(ui->hover_x, ui->hover_y, lay.back_x, lay.corner_y, lay.back_w, lay.corner_h);
-  dp_ui_draw_corner_for(fb, W, H, lay.back_x, lay.corner_y, lay.back_w, lay.corner_h,
-                        DP_HINT_BACK, ui->input_mode, DP_ICON_BACK, pal->ink, back_hov, pal->line, pal);
-  if (show_focus && back_foc) {
-    dp_ui_draw_outline(fb, W, H, lay.back_x + 2, lay.corner_y + 2, lay.back_w - 4, lay.corner_h - 4, 4, 2, pal->blue);
+    /* Top bar corners: dolphin logo and sound status button */
+    dp_mark_draw(dst, W, H, 20, (lay.top_h - 26) / 2, 26, ui->logo_pose, ui->logo_colour, ui->theme_mode, 1);
+    dp_ui_status_box st = lay.status;
+    int st_hov = point_in_box(ui->hover_x, ui->hover_y, st.x, st.y, st.w, st.h);
+    if (st_hov && ui->mouse_down) st.y += 2;
+    dp_ui_draw_status_for(dst, W, H, &st, lay.top_h, ui->menu_sounds, st_hov, ui->input_mode, pal);
+
+    /* Bottom-left ViewBar corner */
+    int back_foc = (ui->focus_row == bar_row && ui->focus_col == 1);
+    int back_hov = point_in_box(ui->hover_x, ui->hover_y, lay.back_x, lay.corner_y, lay.back_w, lay.corner_h);
+    int back_dy = (back_hov && ui->mouse_down) ? 2 : 0;
+    dp_ui_draw_corner_for(dst, W, H, lay.back_x, lay.corner_y + back_dy, lay.back_w, lay.corner_h,
+                          DP_HINT_BACK, ui->input_mode, DP_ICON_BACK, pal->ink, back_hov, pal->line, pal);
+    if (show_focus && back_foc) {
+      dp_ui_draw_outline(dst, W, H, lay.back_x + 2, lay.corner_y + back_dy + 2, lay.back_w - 4, lay.corner_h - 4, 4, 2, pal->blue);
+    }
+
+    dp_ui_view_anim_end_frame(&ui->view_anim, fb, W, H, lay.top_h, lay.bot_h);
   }
 
   if (out_frame) {

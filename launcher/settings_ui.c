@@ -553,6 +553,11 @@ void dp_settings_ui_set_viewport(dp_settings_ui *ui, int w, int h) {
   ui->vp_h = h;
 }
 
+void dp_settings_ui_set_mouse_down(dp_settings_ui *ui, int mouse_down) {
+  if (!ui) return;
+  ui->mouse_down = mouse_down ? 1 : 0;
+}
+
 void dp_settings_ui_set_theme(dp_settings_ui *ui, dp_theme_pref pref, dp_theme_mode mode) {
   if (!ui) return;
   ui->theme_pref = pref;
@@ -1104,10 +1109,11 @@ static void draw_part_back(
 ) {
   if (ui->flow_active) return;
   int back_hov = point_in_box(ui->hover_x, ui->hover_y, lay->back_x, lay->corner_y, lay->back_w, lay->corner_h);
-  dp_ui_draw_corner_for(fb, W, H, lay->back_x, lay->corner_y, lay->back_w, lay->corner_h,
+  int bdy = (back_hov && ui->mouse_down) ? 2 : 0;
+  dp_ui_draw_corner_for(fb, W, H, lay->back_x, lay->corner_y + bdy, lay->back_w, lay->corner_h,
                         DP_HINT_BACK, ui->input_mode, DP_ICON_BACK, pal->ink, back_hov, pal->line, pal);
   if (ui->keyed && ui->focus == ROW_BACK) {
-    dp_ui_draw_outline(fb, W, H, lay->back_x + 2, lay->corner_y + 2, lay->back_w - 4, lay->corner_h - 4, 4, 2, pal->blue);
+    dp_ui_draw_outline(fb, W, H, lay->back_x + 2, lay->corner_y + bdy + 2, lay->back_w - 4, lay->corner_h - 4, 4, 2, pal->blue);
   }
 }
 
@@ -1273,9 +1279,10 @@ void dp_settings_ui_render(
 
   /* the top bar's corners: the logo, and the sound's button (stay fixed across transitions) */
   dp_mark_draw(fb, W, H, 20, (lay.top_h - 26) / 2, 26, v->logo_pose, v->logo_colour, ui->theme_mode, 1);
-  dp_ui_draw_status_for(fb, W, H, &lay.status, lay.top_h, v->menu_sounds,
-                        point_in_box(ui->hover_x, ui->hover_y, lay.status.x, lay.status.y, lay.status.w, lay.status.h),
-                        ui->input_mode, pal);
+  dp_ui_status_box st = lay.status;
+  int st_hov = point_in_box(ui->hover_x, ui->hover_y, st.x, st.y, st.w, st.h);
+  if (st_hov && ui->mouse_down) st.y += 2;
+  dp_ui_draw_status_for(fb, W, H, &st, lay.top_h, v->menu_sounds, st_hov, ui->input_mode, pal);
 
   if (out_frame) {
     out_frame->pixels = fb;

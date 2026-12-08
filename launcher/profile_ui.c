@@ -185,15 +185,16 @@ static void pf_add_stop(dp_profile_ui *ui, int act, int arg, int x, int y, int w
 static void pf_draw_btn(
   uint32_t *cb, int W, int CH,
   int x, int y, int w, int h,
-  const char *label, int primary, int hov,
+  const char *label, int primary, int hov, int pressed,
   const dp_theme_palette *pal
 ) {
+  int dy = (hov && pressed) ? 2 : 0;
   uint32_t bg = primary ? (hov ? pal->act : pal->sky) : (hov ? pal->hover : pal->paper);
   uint32_t br = primary ? (hov ? pal->act : pal->sky) : (hov ? pal->sky : pal->line);
   uint32_t ink = primary ? (hov ? pal->on_act : PF_NAVY_INK) : pal->ink;
-  dp_ui_draw_notched_box(cb, W, CH, x, y, w, h, bg, br, 2);
+  dp_ui_draw_notched_box(cb, W, CH, x, y + dy, w, h, bg, br, 2);
   int tw = dp_font_measure(DP_FONT_13_5, label);
-  dp_font_draw(cb, W, CH, x + (w - tw) / 2, y + dp_font_line_top(DP_FONT_13_5, h), DP_FONT_13_5, ink, label);
+  dp_font_draw(cb, W, CH, x + (w - tw) / 2, y + dy + dp_font_line_top(DP_FONT_13_5, h), DP_FONT_13_5, ink, label);
 }
 
 /* Draws a 14x14 crisp pixel star matching .pf-star in src/scripts/profile.ts */
@@ -290,7 +291,7 @@ static int pf_box_pass(
         dp_font_draw_clipped(cb, W, CH, cx + 10, cy_ctrl + sy_off + dp_font_line_top(DP_FONT_13_5, ctrl_h),
                              ctrl_w - 20, DP_FONT_13_5, col, shown);
       } else {
-        pf_draw_btn(cb, W, CH, cx, cy_ctrl + sy_off, ctrl_w, ctrl_h, rows[i].btn_text, rows[i].kind == 1, hov, pal);
+        pf_draw_btn(cb, W, CH, cx, cy_ctrl + sy_off, ctrl_w, ctrl_h, rows[i].btn_text, rows[i].kind == 1, hov, ui->mouse_down, pal);
       }
     }
   }
@@ -648,12 +649,14 @@ static void pf_draw_bars(
   int snd = view ? view->menu_sounds : 0;
   dp_ui_input_mode mode = view ? view->input_mode : DP_UI_INPUT_KEYS;
   dp_mark_draw(fb, W, H, 18, (top_h - 26) / 2, 26, pose, colour, ui->theme_mode, 1);
-  int snd_hov = pf_pt_in(ui->hover_x, ui->hover_y, ui->last_status.x, ui->last_status.y,
-                         ui->last_status.w, ui->last_status.h);
-  dp_ui_draw_status_for(fb, W, H, &ui->last_status, top_h, snd, snd_hov, mode, pal);
+  dp_ui_status_box st = ui->last_status;
+  int snd_hov = pf_pt_in(ui->hover_x, ui->hover_y, st.x, st.y, st.w, st.h);
+  if (snd_hov && ui->mouse_down) st.y += 2;
+  dp_ui_draw_status_for(fb, W, H, &st, top_h, snd, snd_hov, mode, pal);
   int back_hov = pf_pt_in(ui->hover_x, ui->hover_y, ui->last_back_x, ui->last_back_y,
                           ui->last_back_w, ui->last_back_h);
-  dp_ui_draw_corner_for(fb, W, H, ui->last_back_x, ui->last_back_y, ui->last_back_w, ui->last_back_h,
+  int bdy = (back_hov && ui->mouse_down) ? 2 : 0;
+  dp_ui_draw_corner_for(fb, W, H, ui->last_back_x, ui->last_back_y + bdy, ui->last_back_w, ui->last_back_h,
                         DP_HINT_BACK, mode, DP_ICON_BACK, pal->ink, back_hov, pal->line, pal);
   (void)bot_h;
 }
@@ -707,6 +710,11 @@ void dp_profile_ui_set_player_mode(dp_profile_ui *ui, int is_player) {
   ui->focus = 0;
   ui->scroll_px = 0;
   ui->lookup_editing = 0;
+}
+
+void dp_profile_ui_set_mouse_down(dp_profile_ui *ui, int mouse_down) {
+  if (!ui) return;
+  ui->mouse_down = mouse_down ? 1 : 0;
 }
 
 void dp_profile_ui_begin_open(

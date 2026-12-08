@@ -56,6 +56,9 @@ typedef struct dp_downloads_ui {
   dp_logo_colour logo_colour;
   int menu_sounds;
   int pad_connected;
+  int mouse_down;
+  dp_ui_view_anim view_anim;
+  dp_ui_fade_buf fade_buf;
 } dp_downloads_ui;
 
 /** Initializes Get Games screen state cleanly. */
@@ -87,6 +90,27 @@ void dp_downloads_ui_set_bar(
 
 /** Sets the footer status or error message shown on screen. */
 void dp_downloads_ui_set_note(dp_downloads_ui *ui, const char *note, int is_error);
+
+/** Sets whether the primary mouse button is currently held down (for 2px :active press feel). */
+void dp_downloads_ui_set_mouse_down(dp_downloads_ui *ui, int mouse_down);
+
+/** Starts the site-matching open transition from an optional `w x h` menu underlay snapshot. */
+void dp_downloads_ui_begin_open(
+  dp_downloads_ui *ui,
+  const uint32_t *underlay,
+  int w,
+  int h,
+  dp_motion_pref motion
+);
+
+/** Starts the site-matching close transition. */
+void dp_downloads_ui_begin_close(dp_downloads_ui *ui, dp_motion_pref motion);
+
+/** Advances the open/close transition by `dt_ms` milliseconds. */
+void dp_downloads_ui_tick(dp_downloads_ui *ui, uint32_t dt_ms);
+
+/** Returns 1 once a closing animation started by `dp_downloads_ui_begin_close` has completed. */
+int dp_downloads_ui_close_done(const dp_downloads_ui *ui);
 
 /** Processes keyboard, gamepad, or mouse input on the Get Games screen. */
 dp_downloads_action dp_downloads_ui_step_input(

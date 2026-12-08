@@ -98,6 +98,12 @@ typedef struct dp_catalog_ui {
   int ins_others_open;/* on a Make page: whether Other languages is expanded */
   uint32_t ins_other_parts_mask; /* bitmask of expanded Gameplay proven lists inside Other languages */
   uint32_t ins_copied_ms;        /* countdown showing the copied checkmark icon on .mk-copy */
+  uint32_t ex_anim_ms;           /* extras panel switch rise/fade animation (220 ms) */
+  uint32_t nudge_ms;             /* unticked own-copy checkbox horizontal nudge (360 ms) */
+  uint32_t shake_ms;             /* empty/unopenable card horizontal shake (300 ms) */
+  uint32_t mk_others_ms;         /* Make page Other languages smooth glide clock */
+  int mk_others_dir;             /* 0 settled, 1 opening (520 ms), -1 closing (320 ms) */
+  int mouse_down;                /* 1 while primary mouse button is held down (:active press) */
   char open_url[512]; /* external URL requested by DP_CATALOG_ACT_OPEN_URL */
   char copy_text[320];/* prompt text requested by DP_CATALOG_ACT_COPY_TEXT */
   int keyed;        /* a key or a controller's button has been pressed, so focus shows (the site's .keyed) */

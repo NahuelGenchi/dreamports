@@ -59,6 +59,7 @@ typedef struct dp_about_ui {
   int keyed;
   int hover_x;
   int hover_y;
+  int mouse_down;
   int last_sound;
   dp_theme_pref theme_pref;
   dp_theme_mode theme_mode;
@@ -68,6 +69,7 @@ typedef struct dp_about_ui {
   int menu_sounds;
   int pad_connected;
   char open_url[512];
+  dp_ui_fade_buf fade_buf;
   /* site-matching view open/close transition (0 settled, 1 opening, 2 closing, 3 closed) */
   int view_phase;
   uint32_t view_ms;
@@ -106,6 +108,9 @@ void dp_about_ui_set_bar(
 
 /** Jumps immediately to `sec` (`DP_ABOUT_SEC_*`), scrolling the prose column to it. */
 void dp_about_ui_jump_section(dp_about_ui *ui, dp_about_section sec);
+
+/** Sets whether the primary mouse button is currently held down (for 2px :active press feel). */
+void dp_about_ui_set_mouse_down(dp_about_ui *ui, int mouse_down);
 
 /** Starts the site-matching open transition from an optional `w x h` menu underlay snapshot. */
 void dp_about_ui_begin_open(

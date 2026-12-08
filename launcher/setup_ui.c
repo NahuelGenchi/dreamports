@@ -276,6 +276,8 @@ void dp_setup_ui_free(dp_setup_ui *ui) {
   ui->dyn_pixels = NULL;
   ui->dyn_cap = 0;
   dp_ui_bg_cache_free(&ui->bg_cache);
+  dp_ui_view_anim_free(&ui->view_anim);
+  dp_ui_fade_buf_free(&ui->fade_buf);
 }
 
 void dp_setup_ui_set_viewport(dp_setup_ui *ui, int w, int h) {
@@ -327,6 +329,36 @@ void dp_setup_ui_set_note(dp_setup_ui *ui, const char *note, int is_error) {
   ui->note_is_error = is_error ? 1 : 0;
 }
 
+void dp_setup_ui_set_mouse_down(dp_setup_ui *ui, int mouse_down) {
+  if (!ui) return;
+  ui->mouse_down = mouse_down ? 1 : 0;
+}
+
+void dp_setup_ui_begin_open(
+  dp_setup_ui *ui,
+  const uint32_t *underlay,
+  int w,
+  int h,
+  dp_motion_pref motion
+) {
+  if (!ui) return;
+  dp_ui_view_anim_begin_open(&ui->view_anim, underlay, w, h, motion);
+}
+
+void dp_setup_ui_begin_close(dp_setup_ui *ui, dp_motion_pref motion) {
+  if (!ui) return;
+  dp_ui_view_anim_begin_close(&ui->view_anim, motion);
+}
+
+void dp_setup_ui_tick(dp_setup_ui *ui, uint32_t dt_ms) {
+  if (!ui) return;
+  dp_ui_view_anim_tick(&ui->view_anim, dt_ms);
+}
+
+int dp_setup_ui_close_done(const dp_setup_ui *ui) {
+  return ui ? dp_ui_view_anim_close_done(&ui->view_anim) : 1;
+}
+
 static void draw_band_btn(
   const dp_setup_ui *ui,
   uint32_t *band,
@@ -345,6 +377,7 @@ static void draw_band_btn(
   int ry = r->y - band_y;
   int hov = (ui->hover_y >= band_y && ui->hover_y < band_y + BH) &&
             point_in_box(ui->hover_x, ui->hover_y, r->x, r->y, r->w, r->h);
+  if (hov && ui->mouse_down) ry += 2;
   uint32_t bg = (hov && fill == pal->paper) ? pal->hover : fill;
   uint32_t bd = hov ? pal->blue : border;
   dp_ui_draw_notched_box(band, W, BH, r->x, ry, r->w, r->h, bg, bd, 2);
@@ -367,204 +400,226 @@ void dp_setup_ui_render(dp_setup_ui *ui, const dp_copies_state *copies, int drag
   const dp_theme_palette *pal = dp_theme_palette_for(ui->theme_mode);
   dp_ui_draw_page_bg(fb, W, H, pal, ui->theme_mode, (ui->vp_w > 0 && ui->vp_h > 0) ? &ui->bg_cache : NULL);
 
-  uint32_t *band = fb + (size_t)m.band_y * (size_t)W;
-  int BH = m.band_h;
-  if (m.band_y + BH > H) BH = H - m.band_y;
-  int oy = -ui->scroll_top;
-  int in_band = (ui->hover_y >= m.band_y && ui->hover_y < m.band_y + BH);
+  uint32_t *dst = dp_ui_view_anim_begin_frame(&ui->view_anim, fb, W, H);
+  if (dst) {
+    uint32_t *band = dst + (size_t)m.band_y * (size_t)W;
+    int BH = m.band_h;
+    if (m.band_y + BH > H) BH = H - m.band_y;
+    int fade_top = (ui->vp_w > 0 && ui->vp_h > 0 && ui->scroll_top > 0) ? 20 : 0;
+    int fade_bot = (ui->vp_w > 0 && ui->vp_h > 0 && ui->max_scroll > 0 && ui->scroll_top < ui->max_scroll) ? 36 : 0;
+    dp_ui_fade_capture(&ui->fade_buf, dst, W, H, m.x0 - 4, m.band_y, m.cw + 8, BH, fade_top, fade_bot);
 
-  const dp_module_info *info = copies ? copies->info : NULL;
-  const char *title = (info && info->title && info->title[0]) ? info->title : "Dreamports Launcher";
-  const char *con = (info && info->console_name && info->console_name[0]) ? info->console_name : "Console";
+    int oy = -ui->scroll_top;
+    int in_band = (ui->hover_y >= m.band_y && ui->hover_y < m.band_y + BH);
 
-  dp_font_draw_clipped(band, W, BH, m.x0, text_y(m.base_y + oy, SUB_LINE, DP_FONT_13_5),
-                       m.cw, DP_FONT_13_5, pal->blue, con);
-  dp_font_draw_clipped(band, W, BH, m.x0, text_y(m.base_y + SUB_LINE + 4 + oy, TITLE_LINE, DP_FONT_24),
-                       m.cw, DP_FONT_24, pal->ink, title);
+    const dp_module_info *info = copies ? copies->info : NULL;
+    const char *title = (info && info->title && info->title[0]) ? info->title : "Dreamports Launcher";
+    const char *con = (info && info->console_name && info->console_name[0]) ? info->console_name : "Console";
 
-  uint32_t shown_slots = copies ? copies->slot_count : 0u;
-  if (shown_slots > 6u) shown_slots = 6u;
-  uint32_t shown_extras = (copies && copies->extra_count > 0u) ? copies->extra_count : 0u;
-  if (shown_extras > 8u) shown_extras = 8u;
+    dp_font_draw_clipped(band, W, BH, m.x0, text_y(m.base_y + oy, SUB_LINE, DP_FONT_13_5),
+                         m.cw, DP_FONT_13_5, pal->blue, con);
+    dp_font_draw_clipped(band, W, BH, m.x0, text_y(m.base_y + SUB_LINE + 4 + oy, TITLE_LINE, DP_FONT_24),
+                         m.cw, DP_FONT_24, pal->ink, title);
 
-  dp_ui_draw_notched_box(band, W, BH, m.list_x, m.card_y + oy, m.list_w, m.card_h, pal->paper, pal->line, 2);
+    uint32_t shown_slots = copies ? copies->slot_count : 0u;
+    if (shown_slots > 6u) shown_slots = 6u;
+    uint32_t shown_extras = (copies && copies->extra_count > 0u) ? copies->extra_count : 0u;
+    if (shown_extras > 8u) shown_extras = 8u;
 
-  int item_cursor = 0;
-  int y = m.card_y;
-  for (uint32_t i = 0u; i < shown_slots; i++) {
-    const dp_copy_slot_state *s = &copies->slots[i];
-    if (i > 0u) {
-      dp_ui_fill_rect(band, W, BH, m.list_x, y + oy, m.list_w, 2, pal->line);
-      y += 2;
+    dp_ui_draw_notched_box(band, W, BH, m.list_x, m.card_y + oy, m.list_w, m.card_h, pal->paper, pal->line, 2);
+
+    int item_cursor = 0;
+    int y = m.card_y;
+    for (uint32_t i = 0u; i < shown_slots; i++) {
+      const dp_copy_slot_state *s = &copies->slots[i];
+      if (i > 0u) {
+        dp_ui_fill_rect(band, W, BH, m.list_x, y + oy, m.list_w, 2, pal->line);
+        y += 2;
+      }
+
+      int row_hov = in_band && point_in_box(ui->hover_x, ui->hover_y - m.band_y, m.list_x, y + oy, m.list_w, m.slot_h);
+      if (row_hov) {
+        dp_ui_fill_rect(band, W, BH, m.list_x, y + oy, m.list_w, m.slot_h, pal->hover);
+      }
+
+      int tx = m.list_x + 16;
+      if (s->ready) {
+        dp_ui_draw_notched_box(band, W, BH, tx, y + oy + (m.slot_h - 12) / 2, 12, 12, pal->blue, pal->blue, 1);
+        tx += 22;
+      }
+      int right_reserve = s->ready ? 188 : 112;
+      int max_lw = (m.list_x + m.list_w - right_reserve) - tx;
+      if (max_lw < 80) max_lw = 80;
+
+      int text_top = y + (m.slot_h - (LABEL_LINE + 4 + DESC_LINE)) / 2 + oy;
+      dp_font_draw_clipped(band, W, BH, tx, text_y(text_top, LABEL_LINE, DP_FONT_15),
+                           max_lw, DP_FONT_15, pal->ink, s->label);
+
+      char detail[256];
+      if (s->ready) {
+        char sh[9];
+        snprintf(sh, sizeof sh, "%.8s", s->sha1);
+        snprintf(detail, sizeof detail, "%s  SHA-1 %s", s->version_name, sh);
+      } else if (s->status_is_error && s->status[0]) {
+        snprintf(detail, sizeof detail, "! %s", s->status);
+      } else if (!s->required && s->disabled_extras[0]) {
+        snprintf(detail, sizeof detail, "Optional - Off: %s", s->disabled_extras);
+      } else {
+        snprintf(detail, sizeof detail, "%s", s->required ? "Required - click Add or drop file" : "Optional");
+      }
+      dp_font_draw_clipped(band, W, BH, tx, text_y(text_top + LABEL_LINE + 4, DESC_LINE, DP_FONT_13_5),
+                           max_lw, DP_FONT_13_5, s->status_is_error ? pal->err : pal->dim, detail);
+
+      if (s->ready) {
+        const dp_setup_rect *r1 = &ui->items[item_cursor];
+        int foc1 = (ui->focus == item_cursor++);
+        draw_band_btn(ui, band, W, BH, m.band_y, pal, r1, foc1, pal->paper, pal->line, pal->ink, "Change", DP_FONT_13_5);
+
+        const dp_setup_rect *r2 = &ui->items[item_cursor];
+        int foc2 = (ui->focus == item_cursor++);
+        draw_band_btn(ui, band, W, BH, m.band_y, pal, r2, foc2, pal->paper, pal->line, pal->ink, "Remove", DP_FONT_13_5);
+      } else {
+        const dp_setup_rect *r1 = &ui->items[item_cursor];
+        int foc1 = (ui->focus == item_cursor++);
+        uint32_t abg = s->required ? pal->sky : pal->paper;
+        uint32_t abd = s->required ? pal->sky : pal->line;
+        uint32_t afg = s->required ? 0xFF38170Au : pal->ink;
+        draw_band_btn(ui, band, W, BH, m.band_y, pal, r1, foc1, abg, abd, afg, "Add", DP_FONT_13_5);
+      }
+      y += m.slot_h;
     }
 
-    int row_hov = in_band && point_in_box(ui->hover_x, ui->hover_y - m.band_y, m.list_x, y + oy, m.list_w, m.slot_h);
-    if (row_hov) {
-      dp_ui_fill_rect(band, W, BH, m.list_x, y + oy, m.list_w, m.slot_h, pal->hover);
+    if (shown_extras > 0u) {
+      if (shown_slots > 0u) {
+        dp_ui_fill_rect(band, W, BH, m.list_x, y + oy, m.list_w, 2, pal->line);
+        y += 2;
+      }
+      dp_font_draw(band, W, BH, m.list_x + 16, text_y(y + 8 + oy, SUB_LINE, DP_FONT_13_5),
+                   DP_FONT_13_5, pal->dim, "Extras");
+      y += 32;
+      for (uint32_t i = 0u; i < shown_extras; i++) {
+        const dp_extra_desc *ex = &info->extras[i];
+        int avail = dp_copies_extra_available(copies, i);
+        int on = avail && copies->extra_enabled[i];
+        const dp_setup_rect *r = &ui->items[item_cursor];
+        int foc = (ui->focus == item_cursor++);
+        int ry = r->y - m.band_y;
+        int hov = in_band && point_in_box(ui->hover_x, ui->hover_y, r->x, r->y, r->w, r->h);
+        if (hov) dp_ui_fill_rect(band, W, BH, r->x, ry, r->w, r->h, pal->hover);
+        if (ui->keyed && foc) dp_ui_draw_outline(band, W, BH, r->x, ry, r->w, r->h, 0, 2, pal->blue);
+
+        char eline[160];
+        if (!avail && ex->needs_copy && ex->needs_copy[0]) {
+          int sidx = dp_copies_find_slot(copies, ex->needs_copy);
+          const char *need_lbl = sidx >= 0 ? copies->slots[sidx].label : ex->needs_copy;
+          snprintf(eline, sizeof eline, "%s (needs %s)", ex->name ? ex->name : ex->id, need_lbl);
+        } else {
+          snprintf(eline, sizeof eline, "%s", ex->name ? ex->name : ex->id);
+        }
+        dp_font_draw_clipped(band, W, BH, m.list_x + 16, text_y(y + oy, m.extra_h, DP_FONT_15),
+                             m.list_w - 84, DP_FONT_15, avail ? pal->ink : pal->dim, eline);
+
+        int sw_x = m.list_x + m.list_w - 16 - 36;
+        int sw_y = y + oy + (m.extra_h - 20) / 2;
+        if (!avail) {
+          dp_ui_draw_pixel_icon(band, W, BH, sw_x + 12, sw_y + 3, 2, DP_ICON_LOCK, pal->warn);
+        } else {
+          dp_ui_draw_switch(band, W, BH, sw_x, sw_y, on, pal);
+        }
+        y += m.extra_h;
+      }
+    } else if (shown_slots == 0u) {
+      dp_font_draw(band, W, BH, m.list_x + 16, text_y(m.card_y + oy, m.card_h, DP_FONT_15),
+                   DP_FONT_15, pal->dim, "No copies required for this game.");
     }
 
-    int tx = m.list_x + 16;
-    if (s->ready) {
-      dp_ui_draw_notched_box(band, W, BH, tx, y + oy + (m.slot_h - 12) / 2, 12, 12, pal->blue, pal->blue, 1);
-      tx += 22;
-    }
-    int right_reserve = s->ready ? 188 : 112;
-    int max_lw = (m.list_x + m.list_w - right_reserve) - tx;
-    if (max_lw < 80) max_lw = 80;
-
-    int text_top = y + (m.slot_h - (LABEL_LINE + 4 + DESC_LINE)) / 2 + oy;
-    dp_font_draw_clipped(band, W, BH, tx, text_y(text_top, LABEL_LINE, DP_FONT_15),
-                         max_lw, DP_FONT_15, pal->ink, s->label);
-
-    char detail[256];
-    if (s->ready) {
-      char sh[9];
-      snprintf(sh, sizeof sh, "%.8s", s->sha1);
-      snprintf(detail, sizeof detail, "%s  SHA-1 %s", s->version_name, sh);
-    } else if (s->status_is_error && s->status[0]) {
-      snprintf(detail, sizeof detail, "! %s", s->status);
-    } else if (!s->required && s->disabled_extras[0]) {
-      snprintf(detail, sizeof detail, "Optional - Off: %s", s->disabled_extras);
-    } else {
-      snprintf(detail, sizeof detail, "%s", s->required ? "Required - click Add or drop file" : "Optional");
-    }
-    dp_font_draw_clipped(band, W, BH, tx, text_y(text_top + LABEL_LINE + 4, DESC_LINE, DP_FONT_13_5),
-                         max_lw, DP_FONT_13_5, s->status_is_error ? pal->err : pal->dim, detail);
-
-    if (s->ready) {
-      const dp_setup_rect *r1 = &ui->items[item_cursor];
-      int foc1 = (ui->focus == item_cursor++);
-      draw_band_btn(ui, band, W, BH, m.band_y, pal, r1, foc1, pal->paper, pal->line, pal->ink, "Change", DP_FONT_13_5);
-
-      const dp_setup_rect *r2 = &ui->items[item_cursor];
-      int foc2 = (ui->focus == item_cursor++);
-      draw_band_btn(ui, band, W, BH, m.band_y, pal, r2, foc2, pal->paper, pal->line, pal->ink, "Remove", DP_FONT_13_5);
-    } else {
-      const dp_setup_rect *r1 = &ui->items[item_cursor];
-      int foc1 = (ui->focus == item_cursor++);
-      uint32_t abg = s->required ? pal->sky : pal->paper;
-      uint32_t abd = s->required ? pal->sky : pal->line;
-      uint32_t afg = s->required ? 0xFF38170Au : pal->ink;
-      draw_band_btn(ui, band, W, BH, m.band_y, pal, r1, foc1, abg, abd, afg, "Add", DP_FONT_13_5);
-    }
-    y += m.slot_h;
-  }
-
-  if (shown_extras > 0u) {
-    if (shown_slots > 0u) {
-      dp_ui_fill_rect(band, W, BH, m.list_x, y + oy, m.list_w, 2, pal->line);
-      y += 2;
-    }
-    dp_font_draw(band, W, BH, m.list_x + 16, text_y(y + 8 + oy, SUB_LINE, DP_FONT_13_5),
-                 DP_FONT_13_5, pal->dim, "Extras");
-    y += 32;
-    for (uint32_t i = 0u; i < shown_extras; i++) {
-      const dp_extra_desc *ex = &info->extras[i];
-      int avail = dp_copies_extra_available(copies, i);
-      int on = avail && copies->extra_enabled[i];
+    const dp_setup_rect *back_r = NULL;
+    int back_foc = 0;
+    while (item_cursor < ui->item_count) {
       const dp_setup_rect *r = &ui->items[item_cursor];
       int foc = (ui->focus == item_cursor++);
-      int ry = r->y - m.band_y;
-      int hov = in_band && point_in_box(ui->hover_x, ui->hover_y, r->x, r->y, r->w, r->h);
-      if (hov) dp_ui_fill_rect(band, W, BH, r->x, ry, r->w, r->h, pal->hover);
-      if (ui->keyed && foc) dp_ui_draw_outline(band, W, BH, r->x, ry, r->w, r->h, 0, 2, pal->blue);
-
-      char eline[160];
-      if (!avail && ex->needs_copy && ex->needs_copy[0]) {
-        int sidx = dp_copies_find_slot(copies, ex->needs_copy);
-        const char *need_lbl = sidx >= 0 ? copies->slots[sidx].label : ex->needs_copy;
-        snprintf(eline, sizeof eline, "%s (needs %s)", ex->name ? ex->name : ex->id, need_lbl);
-      } else {
-        snprintf(eline, sizeof eline, "%s", ex->name ? ex->name : ex->id);
+      if (r->kind == ITEM_PLAY) {
+        int can_play = copies && dp_copies_ready(copies);
+        int ry = r->y - m.band_y;
+        int hov = in_band && point_in_box(ui->hover_x, ui->hover_y, r->x, r->y, r->w, r->h);
+        if (hov && can_play && ui->mouse_down) ry += 2;
+        uint32_t pbg = can_play ? (hov ? pal->act : pal->sky) : pal->hover;
+        uint32_t pbd = can_play ? (hov ? pal->act : pal->sky) : pal->line;
+        uint32_t pfg = can_play ? (hov ? pal->on_act : 0xFF38170Au) : pal->dim;
+        dp_ui_draw_notched_box(band, W, BH, r->x, ry, r->w, r->h, pbg, pbd, 2);
+        if (ui->keyed && foc) {
+          dp_ui_draw_outline(band, W, BH, r->x, ry, r->w, r->h, 4, 2, pal->blue);
+        }
+        const char *plab = "Play";
+        int pw = dp_font_measure(DP_FONT_15, plab);
+        dp_font_draw(band, W, BH, r->x + (r->w - pw) / 2, text_y(ry, r->h, DP_FONT_15), DP_FONT_15, pfg, plab);
+      } else if (r->kind == ITEM_TOGGLE_REMEMBER) {
+        int ry = r->y - m.band_y;
+        int hov = in_band && point_in_box(ui->hover_x, ui->hover_y, r->x, r->y, r->w, r->h);
+        if (hov && ui->mouse_down) ry += 2;
+        dp_ui_draw_notched_box(band, W, BH, r->x, ry, r->w, r->h, hov ? pal->hover : pal->paper,
+                               hov ? pal->blue : pal->line, 2);
+        if (ui->keyed && foc) {
+          dp_ui_draw_outline(band, W, BH, r->x, ry, r->w, r->h, 4, 2, pal->blue);
+        }
+        int cbx = r->x + 12;
+        int cby = ry + (r->h - 14) / 2;
+        int rem = (copies && copies->remember) ? 1 : 0;
+        dp_ui_draw_notched_box(band, W, BH, cbx, cby, 14, 14, rem ? pal->blue : pal->paper,
+                               rem ? pal->blue : pal->dim, 2);
+        if (rem) dp_ui_fill_rect(band, W, BH, cbx + 4, cby + 4, 6, 6, pal->paper);
+        dp_font_draw_clipped(band, W, BH, cbx + 22, text_y(ry, r->h, DP_FONT_13_5),
+                             r->w - 38, DP_FONT_13_5, pal->ink, "Remember");
+      } else if (r->kind == ITEM_FORGET) {
+        draw_band_btn(ui, band, W, BH, m.band_y, pal, r, foc, pal->paper, pal->line, pal->ink, "Forget saved", DP_FONT_13_5);
+      } else if (r->kind == ITEM_CONTROLS) {
+        draw_band_btn(ui, band, W, BH, m.band_y, pal, r, foc, pal->paper, pal->line, pal->ink, "Controls", DP_FONT_13_5);
+      } else if (r->kind == ITEM_VIEWER) {
+        draw_band_btn(ui, band, W, BH, m.band_y, pal, r, foc, pal->paper, pal->line, pal->ink, "Assets", DP_FONT_13_5);
+      } else if (r->kind == ITEM_BACK) {
+        back_r = r;
+        back_foc = foc;
       }
-      dp_font_draw_clipped(band, W, BH, m.list_x + 16, text_y(y + oy, m.extra_h, DP_FONT_15),
-                           m.list_w - 84, DP_FONT_15, avail ? pal->ink : pal->dim, eline);
-
-      int sw_x = m.list_x + m.list_w - 16 - 36;
-      int sw_y = y + oy + (m.extra_h - 20) / 2;
-      if (!avail) {
-        dp_ui_draw_pixel_icon(band, W, BH, sw_x + 12, sw_y + 3, 2, DP_ICON_LOCK, pal->warn);
-      } else {
-        dp_ui_draw_switch(band, W, BH, sw_x, sw_y, on, pal);
-      }
-      y += m.extra_h;
     }
-  } else if (shown_slots == 0u) {
-    dp_font_draw(band, W, BH, m.list_x + 16, text_y(m.card_y + oy, m.card_h, DP_FONT_15),
-                 DP_FONT_15, pal->dim, "No copies required for this game.");
-  }
 
-  while (item_cursor < ui->item_count) {
-    const dp_setup_rect *r = &ui->items[item_cursor];
-    int foc = (ui->focus == item_cursor++);
-    if (r->kind == ITEM_PLAY) {
-      int can_play = copies && dp_copies_ready(copies);
-      int ry = r->y - m.band_y;
-      int hov = in_band && point_in_box(ui->hover_x, ui->hover_y, r->x, r->y, r->w, r->h);
-      uint32_t pbg = can_play ? (hov ? pal->act : pal->sky) : pal->hover;
-      uint32_t pbd = can_play ? (hov ? pal->act : pal->sky) : pal->line;
-      uint32_t pfg = can_play ? (hov ? pal->on_act : 0xFF38170Au) : pal->dim;
-      dp_ui_draw_notched_box(band, W, BH, r->x, ry, r->w, r->h, pbg, pbd, 2);
-      if (ui->keyed && foc) {
-        dp_ui_draw_outline(band, W, BH, r->x, ry, r->w, r->h, 4, 2, pal->blue);
-      }
-      const char *plab = "Play";
-      int pw = dp_font_measure(DP_FONT_15, plab);
-      dp_font_draw(band, W, BH, r->x + (r->w - pw) / 2, text_y(ry, r->h, DP_FONT_15), DP_FONT_15, pfg, plab);
-    } else if (r->kind == ITEM_TOGGLE_REMEMBER) {
-      int ry = r->y - m.band_y;
-      int hov = in_band && point_in_box(ui->hover_x, ui->hover_y, r->x, r->y, r->w, r->h);
-      dp_ui_draw_notched_box(band, W, BH, r->x, ry, r->w, r->h, hov ? pal->hover : pal->paper,
-                             hov ? pal->blue : pal->line, 2);
-      if (ui->keyed && foc) {
-        dp_ui_draw_outline(band, W, BH, r->x, ry, r->w, r->h, 4, 2, pal->blue);
-      }
-      int cbx = r->x + 12;
-      int cby = ry + (r->h - 14) / 2;
-      int rem = (copies && copies->remember) ? 1 : 0;
-      dp_ui_draw_notched_box(band, W, BH, cbx, cby, 14, 14, rem ? pal->blue : pal->paper,
-                             rem ? pal->blue : pal->dim, 2);
-      if (rem) dp_ui_fill_rect(band, W, BH, cbx + 4, cby + 4, 6, 6, pal->paper);
-      dp_font_draw_clipped(band, W, BH, cbx + 22, text_y(ry, r->h, DP_FONT_13_5),
-                           r->w - 38, DP_FONT_13_5, pal->ink, "Remember");
-    } else if (r->kind == ITEM_FORGET) {
-      draw_band_btn(ui, band, W, BH, m.band_y, pal, r, foc, pal->paper, pal->line, pal->ink, "Forget saved", DP_FONT_13_5);
-    } else if (r->kind == ITEM_CONTROLS) {
-      draw_band_btn(ui, band, W, BH, m.band_y, pal, r, foc, pal->paper, pal->line, pal->ink, "Controls", DP_FONT_13_5);
-    } else if (r->kind == ITEM_VIEWER) {
-      draw_band_btn(ui, band, W, BH, m.band_y, pal, r, foc, pal->paper, pal->line, pal->ink, "Assets", DP_FONT_13_5);
-    } else if (r->kind == ITEM_BACK) {
-      int hov = point_in_box(ui->hover_x, ui->hover_y, r->x, r->y, r->w, r->h);
-      dp_ui_draw_corner_for(fb, W, H, r->x, r->y, r->w, r->h,
+    if (ui->note[0]) {
+      dp_font_draw_clipped(band, W, BH, m.list_x, text_y(m.note_y + oy, NOTE_LINE, DP_FONT_13_5),
+                           m.list_w, DP_FONT_13_5, ui->note_is_error ? pal->err : pal->dim, ui->note);
+    }
+
+    dp_ui_fade_apply(&ui->fade_buf, dst, W, H, m.x0 - 4, m.band_y, m.cw + 8, BH, fade_top, fade_bot);
+
+    if (back_r) {
+      int hov = point_in_box(ui->hover_x, ui->hover_y, back_r->x, back_r->y, back_r->w, back_r->h);
+      int bdy = (hov && ui->mouse_down) ? 2 : 0;
+      dp_ui_draw_corner_for(dst, W, H, back_r->x, back_r->y + bdy, back_r->w, back_r->h,
                             DP_HINT_BACK, ui->input_mode, DP_ICON_BACK, pal->ink, hov, pal->line, pal);
-      if (ui->keyed && foc) {
-        dp_ui_draw_outline(fb, W, H, r->x + 2, r->y + 2, r->w - 4, r->h - 4, 4, 2, pal->blue);
+      if (ui->keyed && back_foc) {
+        dp_ui_draw_outline(dst, W, H, back_r->x + 2, back_r->y + bdy + 2, back_r->w - 4, back_r->h - 4, 4, 2, pal->blue);
       }
     }
-  }
 
-  if (ui->note[0]) {
-    dp_font_draw_clipped(band, W, BH, m.list_x, text_y(m.note_y + oy, NOTE_LINE, DP_FONT_13_5),
-                         m.list_w, DP_FONT_13_5, ui->note_is_error ? pal->err : pal->dim, ui->note);
-  }
+    /* Top bar corners: dolphin logo and sound status button */
+    dp_mark_draw(dst, W, H, 20, (m.top_h - 26) / 2, 26, ui->logo_pose, ui->logo_colour, ui->theme_mode, 1);
+    dp_ui_status_box st = m.status;
+    int st_hov = point_in_box(ui->hover_x, ui->hover_y, st.x, st.y, st.w, st.h);
+    if (st_hov && ui->mouse_down) st.y += 2;
+    dp_ui_draw_status_for(dst, W, H, &st, m.top_h, ui->menu_sounds, st_hov, ui->input_mode, pal);
 
-  /* Top bar corners: dolphin logo and sound status button */
-  dp_mark_draw(fb, W, H, 20, (m.top_h - 26) / 2, 26, ui->logo_pose, ui->logo_colour, ui->theme_mode, 1);
-  dp_ui_draw_status_for(fb, W, H, &m.status, m.top_h, ui->menu_sounds,
-                        point_in_box(ui->hover_x, ui->hover_y, m.status.x, m.status.y, m.status.w, m.status.h),
-                        ui->input_mode, pal);
+    if (drag_hover) {
+      dp_ui_draw_notched_box(dst, W, H, 12, 12, W - 24, H - 24, 0u, pal->blue, 2);
+      int dw = 320;
+      if (dw > W - 40) dw = W - 40;
+      int dh = 60;
+      int dx = (W - dw) / 2;
+      int dy = (H - dh) / 2;
+      dp_ui_draw_notched_box(dst, W, H, dx, dy, dw, dh, pal->paper, pal->blue, 2);
+      const char *dmsg = "Drop copy files here";
+      int dmw = dp_font_measure(DP_FONT_15, dmsg);
+      dp_font_draw(dst, W, H, dx + (dw - dmw) / 2, text_y(dy, dh, DP_FONT_15), DP_FONT_15, pal->ink, dmsg);
+    }
 
-  if (drag_hover) {
-    dp_ui_draw_notched_box(fb, W, H, 12, 12, W - 24, H - 24, 0u, pal->blue, 2);
-    int dw = 320;
-    if (dw > W - 40) dw = W - 40;
-    int dh = 60;
-    int dx = (W - dw) / 2;
-    int dy = (H - dh) / 2;
-    dp_ui_draw_notched_box(fb, W, H, dx, dy, dw, dh, pal->paper, pal->blue, 2);
-    const char *dmsg = "Drop copy files here";
-    int dmw = dp_font_measure(DP_FONT_15, dmsg);
-    dp_font_draw(fb, W, H, dx + (dw - dmw) / 2, text_y(dy, dh, DP_FONT_15), DP_FONT_15, pal->ink, dmsg);
+    dp_ui_view_anim_end_frame(&ui->view_anim, fb, W, H, m.top_h, m.bot_h);
   }
 
   if (out_frame) {

@@ -1003,6 +1003,154 @@ static void test_make_about_profile_ui(const dp_theme_palette *light, const dp_t
   (void)dark;
 }
 
+static void test_motion_fades_press_labels(const dp_theme_palette *light) {
+  /* 1. Shared dp_ui_view_anim lifecycle: Full & Calm open/close */
+  dp_ui_view_anim va;
+  memset(&va, 0, sizeof va);
+  uint32_t *under = (uint32_t *)calloc(320u * 240u, sizeof(uint32_t));
+  uint32_t *fb = (uint32_t *)calloc(320u * 240u, sizeof(uint32_t));
+  CHECK(under != NULL && fb != NULL, "alloc anim test bufs");
+  for (int i = 0; i < 320 * 240; i++) under[i] = 0xFF112233u;
+  dp_ui_view_anim_begin_open(&va, under, 320, 240, DP_MOTION_FULL);
+  CHECK(dp_ui_view_anim_active(&va) && !dp_ui_view_anim_close_done(&va), "view_anim starts opening");
+  uint32_t *dst = dp_ui_view_anim_begin_frame(&va, fb, 320, 240);
+  CHECK(dst != NULL && dst != fb, "view_anim provides scratch layer during open");
+  dp_ui_fill_rect(dst, 320, 240, 40, 80, 120, 60, 0xFFFFAA00u);
+  dp_ui_view_anim_end_frame(&va, fb, 320, 240, 50, 60);
+  dp_ui_view_anim_tick(&va, 600u);
+  CHECK(!dp_ui_view_anim_active(&va), "view_anim settles after 540 ms open");
+  dp_ui_view_anim_begin_close(&va, DP_MOTION_FULL);
+  dp_ui_view_anim_tick(&va, 200u);
+  CHECK(dp_ui_view_anim_close_done(&va), "view_anim completes 160 ms close");
+  dp_ui_view_anim_free(&va);
+
+  /* 2. Scroll fade capture/apply blends top and bottom edges cleanly */
+  dp_ui_fade_buf fbuf;
+  memset(&fbuf, 0, sizeof fbuf);
+  for (int i = 0; i < 320 * 240; i++) fb[i] = 0xFFFFFFFFu;
+  dp_ui_fade_capture(&fbuf, fb, 320, 240, 20, 40, 200, 120, 20, 36);
+  dp_ui_fill_rect(fb, 320, 240, 20, 40, 200, 120, 0xFF000000u);
+  dp_ui_fade_apply(&fbuf, fb, 320, 240, 20, 40, 200, 120, 20, 36);
+  uint32_t top_px = fb[40 * 320 + 50];
+  uint32_t mid_px = fb[100 * 320 + 50];
+  uint32_t bot_px = fb[159 * 320 + 50];
+  CHECK((top_px & 0xFFu) > 200u && (mid_px & 0xFFu) == 0u && (bot_px & 0xFFu) > 200u,
+        "dp_ui_fade_apply fades top and bottom strips while preserving center");
+  dp_ui_fade_buf_free(&fbuf);
+  free(fb);
+  free(under);
+
+  /* 3. Trophies screen renders drifting labels wall behind cards */
+  dp_achievements_ui *aui = (dp_achievements_ui *)calloc(1u, sizeof *aui);
+  dp_catalog_game *g = (dp_catalog_game *)calloc(1u, sizeof *g);
+  dp_labels_bg *lbg = dp_labels_bg_create();
+  CHECK(aui != NULL && g != NULL && lbg != NULL, "alloc ach labels test");
+  snprintf(g->game_id, sizeof g->game_id, "test-g");
+  snprintf(g->title, sizeof g->title, "Test Game");
+  dp_achievements_ui_init(aui);
+  dp_achievements_ui_set_viewport(aui, 640, 400);
+  dp_achievements_ui_set_theme(aui, DP_THEME_LIGHT, DP_THEME_MODE_LIGHT);
+  dp_frame f_plain, f_labels;
+  dp_achievements_ui_render(aui, g, NULL, &f_plain);
+  uint32_t h_plain = hash_frame(&f_plain);
+  dp_achievements_ui_set_labels(aui, dp_labels_bg_draw, lbg, DP_MOTION_FULL, 1200u, 280, 200);
+  dp_achievements_ui_render(aui, g, NULL, &f_labels);
+  CHECK(hash_frame(&f_labels) != h_plain, "Trophies renders drifting labels wall when attached");
+  dp_achievements_ui_free(aui);
+  dp_labels_bg_destroy(lbg);
+  free(aui);
+
+  /* 4. Catalog micro-animations: locked Play nudge, extras rise, empty shake, Make Other languages glide */
+  dp_catalog *cat = (dp_catalog *)calloc(1u, sizeof *cat);
+  dp_catalog_ui *cui = (dp_catalog_ui *)calloc(1u, sizeof *cui);
+  CHECK(cat != NULL && cui != NULL, "alloc catalog anim test");
+  cat->games = (dp_catalog_game *)calloc(1u, sizeof(dp_catalog_game));
+  CHECK(cat->games != NULL, "alloc catalog games");
+  cat->count = 1u;
+  dp_catalog_game *cg = &cat->games[0];
+  snprintf(cg->game_id, sizeof cg->game_id, "sonic-advance");
+  snprintf(cg->title, sizeof cg->title, "Sonic Advance Dreamport");
+  snprintf(cg->console_id, sizeof cg->console_id, "gba");
+  snprintf(cg->platform, sizeof cg->platform, "Game Boy Advance");
+  snprintf(cg->own_copy_confirm, sizeof cg->own_copy_confirm, "I have my own copy of Sonic Advance.");
+  cg->copies_ready = 0; /* locked Play */
+  cg->extra_count = 2u;
+  snprintf(cg->extras[0].id, sizeof cg->extras[0].id, "widescreen");
+  snprintf(cg->extras[0].name, sizeof cg->extras[0].name, "Widescreen");
+  snprintf(cg->extras[1].id, sizeof cg->extras[1].id, "fixes");
+  snprintf(cg->extras[1].name, sizeof cg->extras[1].name, "Bug fixes");
+  cg->version_count = 2u;
+  snprintf(cg->versions[0].language, sizeof cg->versions[0].language, "c");
+  snprintf(cg->versions[0].label, sizeof cg->versions[0].label, "C");
+  cg->versions[0].ported = 6500;
+  cg->versions[0].gameplay = 5000;
+  snprintf(cg->versions[1].language, sizeof cg->versions[1].language, "js");
+  snprintf(cg->versions[1].label, sizeof cg->versions[1].label, "JavaScript");
+  cg->versions[1].ported = 9500;
+  cg->versions[1].gameplay = 8000;
+
+  dp_catalog_ui_init(cui, cat);
+  dp_catalog_ui_set_size(cui, 1280, 760);
+  dp_catalog_ui_set_theme(cui, DP_THEME_LIGHT, DP_THEME_MODE_LIGHT);
+  cui->in_system_view = 1;
+  cui->pane = DP_CATALOG_VIEW_INSPECT;
+  cui->ins_is_make = 0;
+  /* Move from STOP_OWN (0) to STOP_PLAY (1) and activate while locked -> nudges checkbox */
+  (void)dp_catalog_ui_step_input(cui, cat, NULL, DP_UI_DOWN, -1, -1, 0, NULL);
+  CHECK(dp_catalog_ui_step_input(cui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, NULL) == DP_CATALOG_ACT_NONE,
+        "locked Play stays on game page and nudges checkbox");
+  CHECK(cui->nudge_ms > 0u && cui->last_sound == DP_UI_SND_EMPTY, "locked Play starts 360 ms checkbox nudge");
+  dp_frame f_nudge;
+  dp_catalog_ui_tick(cui, cat, 90u);
+  dp_catalog_ui_render(cui, cat, &f_nudge);
+  dp_catalog_ui_tick(cui, cat, 360u);
+  CHECK(cui->nudge_ms == 0u, "checkbox nudge finishes cleanly");
+
+  /* Step from STOP_PLAY (1) -> STOP_EXTRA 0 (2) -> STOP_EXTRA 1 (3) -> starts 220 ms panel animation */
+  (void)dp_catalog_ui_step_input(cui, cat, NULL, DP_UI_DOWN, -1, -1, 0, NULL);
+  (void)dp_catalog_ui_step_input(cui, cat, NULL, DP_UI_DOWN, -1, -1, 0, NULL);
+  CHECK(cui->extra_sel == 1 && cui->ex_anim_ms > 0u, "switching extra starts 220 ms rise/fade animation");
+  dp_catalog_ui_tick(cui, cat, 100u);
+  dp_catalog_ui_render(cui, cat, &f_nudge);
+  dp_catalog_ui_tick(cui, cat, 200u);
+  CHECK(cui->ex_anim_ms == 0u, "extra animation finishes cleanly");
+
+  /* Make page Other languages smooth open/close glide */
+  cui->ins_is_make = 1;
+  cui->detail_item = 5; /* STOP_MK_OTHERS: 0 play, 1 copy, 2 talk, 3 guide, 4 gp0, 5 others */
+  (void)dp_catalog_ui_step_input(cui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, NULL);
+  CHECK(cui->ins_others_open == 1 && cui->mk_others_dir == 1, "Other languages starts smooth open glide");
+  dp_catalog_ui_tick(cui, cat, 260u);
+  dp_catalog_ui_render(cui, cat, &f_nudge);
+  dp_catalog_ui_tick(cui, cat, 1200u);
+  CHECK(cui->mk_others_dir == 0, "Other languages open glide settles cleanly");
+  (void)dp_catalog_ui_step_input(cui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, NULL);
+  CHECK(cui->ins_others_open == 0 && cui->mk_others_dir == -1, "Other languages starts smooth close glide");
+  dp_catalog_ui_tick(cui, cat, 400u);
+  CHECK(cui->mk_others_dir == 0, "Other languages close glide settles cleanly");
+
+  /* Empty row activation starts 300 ms horizontal card shake */
+  dp_catalog *empty_cat = (dp_catalog *)calloc(1u, sizeof *empty_cat);
+  CHECK(empty_cat != NULL, "alloc empty_cat");
+  dp_catalog_ui_free(cui);
+  dp_catalog_ui_init(cui, empty_cat);
+  dp_catalog_ui_set_size(cui, 1280, 760);
+  (void)dp_catalog_ui_step_input(cui, empty_cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, NULL);
+  CHECK(cui->shake_ms > 0u && cui->last_sound == DP_UI_SND_EMPTY, "empty row activation starts 300 ms shake");
+  dp_catalog_ui_tick(cui, empty_cat, 100u);
+  dp_catalog_ui_render(cui, empty_cat, &f_nudge);
+  dp_catalog_ui_tick(cui, empty_cat, 300u);
+  CHECK(cui->shake_ms == 0u, "card shake settles cleanly");
+  free(empty_cat);
+
+  dp_catalog_ui_free(cui);
+  free(cui);
+  dp_catalog_free(cat);
+  free(cat);
+  free(g);
+  (void)light;
+}
+
 int main(void) {
   const dp_theme_palette *light = dp_theme_palette_for(DP_THEME_MODE_LIGHT);
   const dp_theme_palette *dark = dp_theme_palette_for(DP_THEME_MODE_DARK);
@@ -1019,6 +1167,7 @@ int main(void) {
   test_catalog_row_measures();
   test_catalog_game_page_details();
   test_make_about_profile_ui(light, dark);
+  test_motion_fades_press_labels(light);
 
   printf("overlay native 1280x760 tests passed\n");
   return 0;
