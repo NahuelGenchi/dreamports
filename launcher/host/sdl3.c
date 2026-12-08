@@ -131,6 +131,8 @@ struct dp_host {
   int touch_controls_active;
   int touch_seen;
   dp_ui_input_mode input_mode;
+  uint32_t pad_rep_dir;
+  uint64_t pad_rep_next_ms;
   int prev_touch_controls_visible;
   int touch_controls_visible;
   dp_touch_ui touch_ui;
@@ -730,24 +732,33 @@ const char *dp_host_android_native_lib_dir(void) {
 #endif
 }
 
+/* Non-directional controller menu buttons matching src/scripts/launcher.ts (with native X/Y kept until Profile/About). */
 static uint32_t sample_gamepad_ui_keys(SDL_Gamepad *pad) {
   if (!pad) return 0u;
-  int16_t lx = (int16_t)SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTX);
-  int16_t ly = (int16_t)SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTY);
   uint32_t held = 0u;
-  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_UP) || ly < -STICK_DEADZONE) held |= DP_UI_UP;
-  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_DOWN) || ly > STICK_DEADZONE) held |= DP_UI_DOWN;
-  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_LEFT) || lx < -STICK_DEADZONE) held |= DP_UI_LEFT;
-  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_RIGHT) || lx > STICK_DEADZONE) held |= DP_UI_RIGHT;
   if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_SOUTH)) held |= DP_UI_ACTIVATE;
   if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_WEST)) held |= DP_UI_SECONDARY;
-  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_START)) held |= DP_UI_PLAY;
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_START)) held |= DP_UI_SETTINGS;
   if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_EAST)) held |= DP_UI_BACK;
-  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_BACK)) held |= DP_UI_THEME;
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_BACK)) held |= DP_UI_SEARCH;
   if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_NORTH)) held |= DP_UI_TROPHIES;
-  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER)) held |= (DP_UI_NEXT_PANE | DP_UI_PREV_PART);
-  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER)) held |= (DP_UI_NEXT_PANE | DP_UI_NEXT_PART);
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_RIGHT_STICK)) held |= DP_UI_SOUND;
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER)) held |= (DP_UI_TAB_PREV | DP_UI_PREV_PART);
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER)) held |= (DP_UI_TAB_NEXT | DP_UI_NEXT_PART);
   return held;
+}
+
+/* Dominant controller menu direction for held-direction repeat (0.55 stick deadzone, matching launcher.ts). */
+static uint32_t sample_gamepad_ui_dir(SDL_Gamepad *pad) {
+  if (!pad) return 0u;
+  enum { MENU_STICK_DEADZONE = 18022 }; /* 0.55 * 32767 */
+  int16_t lx = (int16_t)SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTX);
+  int16_t ly = (int16_t)SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTY);
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_RIGHT) || lx > MENU_STICK_DEADZONE) return DP_UI_RIGHT;
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_LEFT) || lx < -MENU_STICK_DEADZONE) return DP_UI_LEFT;
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_DOWN) || ly > MENU_STICK_DEADZONE) return DP_UI_DOWN;
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_UP) || ly < -MENU_STICK_DEADZONE) return DP_UI_UP;
+  return 0u;
 }
 
 static void sync_held_input_state(dp_host *host) {
@@ -776,6 +787,8 @@ static void sync_held_input_state(dp_host *host) {
     int16_t rt = (int16_t)SDL_GetGamepadAxis(host->gamepad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER);
     host->prev_pad_mask = host->inj_pad_mask | sample_sdl_pad_mask(host->gamepad, lx, ly, rx, ry, lt, rt);
     host->prev_pad_ui_keys = sample_gamepad_ui_keys(host->gamepad);
+    host->pad_rep_dir = sample_gamepad_ui_dir(host->gamepad);
+    host->pad_rep_next_ms = SDL_GetTicks() + (uint64_t)DP_PAD_REPEAT_DELAY_MS;
     host->prev_guide_down = SDL_GetGamepadButton(host->gamepad, SDL_GAMEPAD_BUTTON_GUIDE) ? 1 : 0;
   } else {
     host->prev_pad_mask = host->inj_pad_mask;
@@ -1010,13 +1023,18 @@ static uint32_t ui_key_from_scancode(SDL_Scancode sc) {
     case SDL_SCANCODE_M: return DP_UI_THEME;
     case SDL_SCANCODE_T: return DP_UI_TROPHIES;
     case SDL_SCANCODE_S: return DP_UI_SETTINGS;
-    case SDL_SCANCODE_R: return DP_UI_REPORT;
+    case SDL_SCANCODE_HOME: return DP_UI_HOME;
+    case SDL_SCANCODE_END: return DP_UI_END;
+    case SDL_SCANCODE_L: return DP_UI_TAB_PREV;
+    case SDL_SCANCODE_R: return DP_UI_TAB_NEXT;
+    case SDL_SCANCODE_PAGEUP: return DP_UI_TAB_PREV;
+    case SDL_SCANCODE_PAGEDOWN: return DP_UI_TAB_NEXT;
     case SDL_SCANCODE_V: return DP_UI_VIEWER;
-    case SDL_SCANCODE_Q: return DP_UI_PREV_PART;
-    case SDL_SCANCODE_E: return DP_UI_NEXT_PART;
+    case SDL_SCANCODE_Q: return DP_UI_PREV_PART | DP_UI_TAB_PREV;
+    case SDL_SCANCODE_E: return DP_UI_NEXT_PART | DP_UI_TAB_NEXT;
     case SDL_SCANCODE_Z: return DP_UI_ZOOM;
-    case SDL_SCANCODE_LEFTBRACKET: return DP_UI_PAGE_PREV;
-    case SDL_SCANCODE_RIGHTBRACKET: return DP_UI_PAGE_NEXT;
+    case SDL_SCANCODE_LEFTBRACKET: return DP_UI_PAGE_PREV | DP_UI_TAB_PREV;
+    case SDL_SCANCODE_RIGHTBRACKET: return DP_UI_PAGE_NEXT | DP_UI_TAB_NEXT;
     case SDL_SCANCODE_SLASH: return DP_UI_SEARCH;
     case SDL_SCANCODE_G: return DP_UI_GET_GAMES;
     default: return 0u;
@@ -1167,6 +1185,7 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
 
   int16_t lx = 0, ly = 0, rx = 0, ry = 0, lt = 0, rt = 0;
   uint32_t pad_ui = 0u;
+  uint32_t pad_dir = 0u;
 
   if (host->gamepad) {
     lx = (int16_t)SDL_GetGamepadAxis(host->gamepad, SDL_GAMEPAD_AXIS_LEFTX);
@@ -1183,6 +1202,14 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
     out->input.trigger_r = rt > 0 ? (uint8_t)(rt >> 7) : 0u;
 
     pad_ui = sample_gamepad_ui_keys(host->gamepad);
+    pad_dir = sample_gamepad_ui_dir(host->gamepad);
+    /* Right stick vertical scrolls open views (launcher.ts: |ry| > 0.2 -> ry * 16 px). */
+    if (ry > 6553 || ry < -6553) {
+      int dy = (int)((double)ry / 32767.0 * 16.0);
+      if (dy == 0) dy = ry > 0 ? 1 : -1;
+      out->pad_scroll_y = dy;
+      host->input_mode = DP_UI_INPUT_PAD;
+    }
     int guide_down = SDL_GetGamepadButton(host->gamepad, SDL_GAMEPAD_BUTTON_GUIDE) ? 1 : 0;
     if (guide_down && !host->prev_guide_down) out->escape_pressed = 1;
     host->prev_guide_down = guide_down;
@@ -1209,10 +1236,12 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
     }
   }
 
-  uint32_t pad_ui_edges = pad_ui & ~host->prev_pad_ui_keys;
+  uint32_t pad_dir_step = dp_pad_repeat_step(pad_dir, (uint64_t)SDL_GetTicks(),
+                                             &host->pad_rep_dir, &host->pad_rep_next_ms);
+  uint32_t pad_ui_edges = (pad_ui & ~host->prev_pad_ui_keys) | pad_dir_step;
   if (pad_edges != 0u || pad_ui_edges != 0u) host->input_mode = DP_UI_INPUT_PAD;
   host->prev_pad_ui_keys = pad_ui;
-  host->prev_ui_keys = pad_ui;
+  host->prev_ui_keys = pad_ui | pad_dir;
   out->ui_keys = event_edges | pad_ui_edges;
 
   uint32_t mask = 0;

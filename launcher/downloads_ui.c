@@ -194,7 +194,7 @@ dp_downloads_action dp_downloads_ui_step_input(
 
   if (ui_keys & DP_UI_THEME) return DP_DOWNLOADS_ACT_THEME;
   if (ui_keys & DP_UI_BACK) return DP_DOWNLOADS_ACT_BACK;
-  if (ui_keys & DP_UI_REPORT) return DP_DOWNLOADS_ACT_REFRESH;
+  if (ui_keys & (DP_UI_REPORT | DP_UI_TAB_NEXT)) return DP_DOWNLOADS_ACT_REFRESH;
 
   ui->focus_back = (mouse_x >= 0 && mouse_y >= 0 &&
                     point_in_box(mouse_x, mouse_y, lay.back_x, lay.corner_y, lay.back_w, lay.corner_h));

@@ -68,6 +68,7 @@ typedef struct dp_host_events {
   int mouse_down;
   int mouse_clicked;
   int mouse_wheel_y;
+  int pad_scroll_y;
   int drag_hover;
   int drop_ready;
   int dialog_done;

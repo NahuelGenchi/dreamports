@@ -169,6 +169,16 @@ void dp_controls_reset_console(dp_controls_store *store, dp_console_controls *cc
 /** Clears all stored control overrides across every console. */
 void dp_controls_reset_all(dp_controls_store *store);
 
+/** Controller held-direction repeat timing matching src/scripts/launcher.ts (380 ms delay, 120 ms repeat). */
+#define DP_PAD_REPEAT_DELAY_MS 380u
+#define DP_PAD_REPEAT_STEP_MS 120u
+
+/**
+ * Advances held controller direction repeat: fires immediately when `cur_dir` changes, then after
+ * DP_PAD_REPEAT_DELAY_MS and every DP_PAD_REPEAT_STEP_MS while held. Returns the direction bit to emit or 0.
+ */
+uint32_t dp_pad_repeat_step(uint32_t cur_dir, uint64_t now_ms, uint32_t *held_dir, uint64_t *next_ms);
+
 #ifdef __cplusplus
 }
 #endif
