@@ -271,17 +271,22 @@ static void test_proof_and_row(const char *mod_dir, const char *games_dir, const
   press(ui, &cat, DP_UI_BACK);
   CHECK(ui->in_system_view == 0, "Back goes to the systems");
 
-  /* with early ones shown, both are */
+  /* with early ones shown, both are; test Home/End and edge bump sound */
   dp_catalog_ui_set_look(ui, DP_MOTION_CALM, 1, DP_LOGO_POSE_LEAP, DP_LOGO_COLOUR_DEEP);
   press(ui, &cat, DP_UI_ACTIVATE);
-  press(ui, &cat, DP_UI_DOWN);
-  CHECK(ui->selected == 1, "Settings show the early one");
+  press(ui, &cat, DP_UI_END);
+  CHECK(ui->selected == 1 && ui->last_sound == DP_UI_SND_MOVE, "End jumps to last game");
+  press(ui, &cat, DP_UI_RIGHT);
+  CHECK(ui->selected == 1 && ui->last_sound == DP_UI_SND_EDGE, "bump at end plays edge sound");
+  press(ui, &cat, DP_UI_HOME);
+  CHECK(ui->selected == 0 && ui->last_sound == DP_UI_SND_MOVE, "Home jumps to first game");
   press(ui, &cat, DP_UI_BACK);
   dp_catalog_ui_set_look(ui, DP_MOTION_CALM, 0, DP_LOGO_POSE_LEAP, DP_LOGO_COLOUR_DEEP);
 
-  /* Make: the game being made, early or not */
-  press(ui, &cat, DP_UI_NEXT_PART);
-  CHECK(ui->tab_idx == 1 && ui->in_system_view == 0, "Make starts with its systems");
+  /* Make: the game being made, early or not, switched with tab keys and directional filter sounds */
+  press(ui, &cat, DP_UI_TAB_NEXT);
+  CHECK(ui->tab_idx == 1 && ui->in_system_view == 0 && ui->last_sound == DP_UI_SND_FILTER_NEXT,
+        "DP_UI_TAB_NEXT opens Make with rising filter sound");
   press(ui, &cat, DP_UI_ACTIVATE);
   CHECK(ui->in_system_view == 1 && ui->selected == 1, "Make holds the game being made");
   press(ui, &cat, DP_UI_UP);
@@ -289,13 +294,15 @@ static void test_proof_and_row(const char *mod_dir, const char *games_dir, const
   dp_catalog_ui_render(ui, &cat, &frame);
   CHECK(frame.pixels != NULL, "Make draws");
   press(ui, &cat, DP_UI_BACK);
-  press(ui, &cat, DP_UI_PREV_PART);
-  CHECK(ui->tab_idx == 0, "back to Dreamports");
+  press(ui, &cat, DP_UI_TAB_PREV);
+  CHECK(ui->tab_idx == 0 && ui->last_sound == DP_UI_SND_FILTER_PREV,
+        "DP_UI_TAB_PREV returns to Dreamports with falling filter sound");
 
   /* with every Dreamport early and left out, the row is one empty place */
   cat.games[0].is_early = 1;
   press(ui, &cat, DP_UI_ACTIVATE);
-  CHECK(ui->in_system_view == 0 && ui->pane == DP_CATALOG_VIEW_ROW, "an empty row has nothing to go into");
+  CHECK(ui->in_system_view == 0 && ui->pane == DP_CATALOG_VIEW_ROW && ui->last_sound == DP_UI_SND_EMPTY,
+        "an empty row has nothing to go into and plays empty sound");
   dp_catalog_ui_render(ui, &cat, &frame);
   CHECK(frame.pixels != NULL, "an empty row draws");
 

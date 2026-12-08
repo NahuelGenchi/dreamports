@@ -109,8 +109,16 @@ typedef struct dp_catalog_ui {
   int drag_active;
   int drag_moved;
   int drag_start_x;
+  int drag_start_y;
   int drag_last_x;
+  int drag_start_sel;
   float drag_start_cam_x;
+  double drag_start_frac;
+  double drag_frac;
+  double drag_v;
+  uint64_t drag_last_ms;
+  uint64_t wheel_last_ms;
+  int wheel_has_last;
   uint32_t cache_tick;
   dp_catalog_thumb_slot thumb_cache[DP_CATALOG_THUMB_SLOTS];
   dp_catalog_glow_slot glow_cache[DP_CATALOG_GLOW_SLOTS];
@@ -203,8 +211,11 @@ void dp_catalog_ui_set_look(
 /** Advances silent clip playback timing, wake scanline, and smooth camera glide by `dt_ms`. */
 void dp_catalog_ui_tick(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t dt_ms);
 
-/** Scrolls the horizontal card row or inspect extras list using mouse wheel deltas. Returns 1 when changed. */
+/** Scrolls the horizontal card row (paced to 130 ms) or inspect page using wheel deltas. Returns 1 when changed. */
 int dp_catalog_ui_scroll_wheel(dp_catalog_ui *ui, const dp_catalog *cat, int wheel_y);
+
+/** Scrolls the open game page vertically by `dy` pixels (for controller right stick). Returns 1 when changed. */
+int dp_catalog_ui_scroll_pixels(dp_catalog_ui *ui, const dp_catalog *cat, int dy);
 
 /** Updates hover coordinates and horizontal mouse-drag scrolling; sets `*out_suppress_click` after drag release. */
 int dp_catalog_ui_drag(

@@ -174,9 +174,24 @@ static void test_rebind_swap_reset_and_persistence(const char *tmp_dir) {
   remove(tmp_stale);
 }
 
+static void test_pad_repeat_timing(void) {
+  uint32_t held = 0u;
+  uint64_t next = 0u;
+  CHECK(dp_pad_repeat_step(DP_UI_RIGHT, 1000u, &held, &next) == DP_UI_RIGHT, "initial direction fires at once");
+  CHECK(dp_pad_repeat_step(DP_UI_RIGHT, 1379u, &held, &next) == 0u, "no repeat before 380 ms");
+  CHECK(dp_pad_repeat_step(DP_UI_RIGHT, 1380u, &held, &next) == DP_UI_RIGHT, "first repeat at 380 ms");
+  CHECK(dp_pad_repeat_step(DP_UI_RIGHT, 1499u, &held, &next) == 0u, "no second repeat before 120 ms");
+  CHECK(dp_pad_repeat_step(DP_UI_RIGHT, 1500u, &held, &next) == DP_UI_RIGHT, "second repeat at 120 ms");
+  CHECK(dp_pad_repeat_step(DP_UI_LEFT, 1510u, &held, &next) == DP_UI_LEFT, "direction change fires immediately");
+  CHECK(dp_pad_repeat_step(DP_UI_LEFT, 1889u, &held, &next) == 0u, "new direction waits 380 ms");
+  CHECK(dp_pad_repeat_step(DP_UI_LEFT, 1890u, &held, &next) == DP_UI_LEFT, "new direction repeats at 380 ms");
+  CHECK(dp_pad_repeat_step(0u, 1900u, &held, &next) == 0u && held == 0u, "release clears held direction");
+}
+
 int main(int argc, char **argv) {
   const char *tmp_dir = (argc >= 3 && strcmp(argv[1], "--self-test") == 0) ? argv[2] : ".dreamports/tmp/test-controls";
   test_labels_and_consoles();
+  test_pad_repeat_timing();
   test_rebind_swap_reset_and_persistence(tmp_dir);
   printf("controls tests passed\n");
   return 0;

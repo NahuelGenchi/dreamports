@@ -822,6 +822,100 @@ void dp_transition_layer(
   }
 }
 
+enum {
+  UI_WAVE_TRIANGLE = 0,
+  UI_WAVE_SINE = 1,
+  UI_WAVE_SQUARE = 2
+};
+
+typedef struct ui_tone_spec {
+  double f;
+  double f2;
+  int wave;
+  double start_s;
+  double dur_s;
+  double gain;
+  double lp_hz;
+} ui_tone_spec;
+
+static void mix_ui_tone(
+  float *out,
+  int total_frames,
+  double sample_rate,
+  const ui_tone_spec *t
+) {
+  static const double PI2 = 6.28318530717958647692;
+  static const double MASTER_GAIN = 0.6;
+  static const double ENV_FLOOR = 0.0001;
+
+  int i0 = (int)(t->start_s * sample_rate + 0.5);
+  int len = (int)(t->dur_s * sample_rate + 0.5);
+  if (i0 < 0) i0 = 0;
+  if (len <= 0 || i0 >= total_frames) return;
+  int i1 = i0 + len;
+  if (i1 > total_frames) i1 = total_frames;
+
+  /* Optional Web Audio BiquadFilterNode lowpass (Q = 1.0) when lp_hz > 0. */
+  int use_lp = (t->lp_hz > 0.0 && t->lp_hz < sample_rate * 0.49);
+  double b0 = 1.0, b1 = 0.0, b2 = 0.0, a1 = 0.0, a2 = 0.0;
+  if (use_lp) {
+    double w0 = PI2 * t->lp_hz / sample_rate;
+    double cw = cos(w0);
+    double alpha = sin(w0) * 0.5;
+    double a0 = 1.0 + alpha;
+    b0 = (1.0 - cw) * 0.5 / a0;
+    b1 = (1.0 - cw) / a0;
+    b2 = b0;
+    a1 = (-2.0 * cw) / a0;
+    a2 = (1.0 - alpha) / a0;
+  }
+
+  double x1 = 0.0, x2 = 0.0, y1 = 0.0, y2 = 0.0;
+  double phase = 0.0;
+  double atk_s = t->dur_s * 0.5;
+  if (atk_s > 0.006) atk_s = 0.006;
+  double rel_s = t->dur_s - atk_s;
+  double ratio_f = (t->f2 > 0.0 && t->f > 0.0) ? (t->f2 / t->f) : 1.0;
+
+  for (int i = i0; i < i1; i++) {
+    double local_s = (double)(i - i0) / sample_rate;
+    double u = (t->dur_s > 0.0) ? (local_s / t->dur_s) : 1.0;
+    if (u > 1.0) u = 1.0;
+    double freq = (t->f2 > 0.0) ? (t->f * pow(ratio_f, u)) : t->f;
+
+    double osc = 0.0;
+    double frac = phase - floor(phase);
+    if (t->wave == UI_WAVE_SINE) {
+      osc = sin(PI2 * frac);
+    } else if (t->wave == UI_WAVE_SQUARE) {
+      osc = (frac < 0.5) ? 1.0 : -1.0;
+    } else {
+      osc = 1.0 - 4.0 * fabs(frac - 0.5);
+    }
+    phase += freq / sample_rate;
+
+    double filtered = osc;
+    if (use_lp) {
+      filtered = b0 * osc + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+      x2 = x1;
+      x1 = osc;
+      y2 = y1;
+      y1 = filtered;
+    }
+
+    double env = ENV_FLOOR;
+    if (local_s < atk_s && atk_s > 0.0) {
+      env = ENV_FLOOR * pow(t->gain / ENV_FLOOR, local_s / atk_s);
+    } else if (rel_s > 0.0) {
+      double ru = (local_s - atk_s) / rel_s;
+      if (ru > 1.0) ru = 1.0;
+      env = t->gain * pow(ENV_FLOOR / t->gain, ru);
+    }
+
+    out[i] += (float)(filtered * env * MASTER_GAIN);
+  }
+}
+
 int dp_ui_sound_synth(
   dp_ui_sound_kind kind,
   double sample_rate,
@@ -831,40 +925,74 @@ int dp_ui_sound_synth(
 ) {
   if (!out_l || !out_r || max_frames <= 0 || sample_rate <= 0.0) return 0;
 
-  double dur_s = 0.022;
-  double f0 = 520.0;
-  double f1 = 660.0;
-  double amp = 0.07;
-  if (kind == DP_UI_SND_SELECT) {
-    dur_s = 0.055;
-    f0 = 587.33;
-    f1 = 880.0;
-    amp = 0.09;
-  } else if (kind == DP_UI_SND_BACK) {
-    dur_s = 0.042;
-    f0 = 523.25;
-    f1 = 349.23;
-    amp = 0.08;
-  } else if (kind == DP_UI_SND_TOGGLE) {
-    dur_s = 0.032;
-    f0 = 740.0;
-    f1 = 784.0;
-    amp = 0.08;
+  /* Exact recipes from sound.play() in src/scripts/launcher.ts. */
+  ui_tone_spec tones[3];
+  int tone_count = 0;
+
+  switch (kind) {
+    case DP_UI_SND_MOVE:
+      tones[tone_count++] = (ui_tone_spec){ 659.25, 0.0, UI_WAVE_TRIANGLE, 0.0, 0.11, 0.09, 0.0 };
+      tones[tone_count++] = (ui_tone_spec){ 1318.51, 0.0, UI_WAVE_SINE, 0.0, 0.06, 0.025, 0.0 };
+      break;
+    case DP_UI_SND_OPEN:
+      tones[tone_count++] = (ui_tone_spec){ 659.25, 0.0, UI_WAVE_TRIANGLE, 0.0, 0.12, 0.07, 0.0 };
+      tones[tone_count++] = (ui_tone_spec){ 987.77, 0.0, UI_WAVE_TRIANGLE, 0.06, 0.16, 0.07, 0.0 };
+      break;
+    case DP_UI_SND_CLOSE:
+      tones[tone_count++] = (ui_tone_spec){ 987.77, 0.0, UI_WAVE_TRIANGLE, 0.0, 0.09, 0.06, 0.0 };
+      tones[tone_count++] = (ui_tone_spec){ 659.25, 0.0, UI_WAVE_TRIANGLE, 0.05, 0.13, 0.06, 0.0 };
+      break;
+    case DP_UI_SND_TICK:
+      tones[tone_count++] = (ui_tone_spec){ 1318.51, 0.0, UI_WAVE_SQUARE, 0.0, 0.04, 0.035, 3000.0 };
+      break;
+    case DP_UI_SND_EDGE:
+      tones[tone_count++] = (ui_tone_spec){ 150.0, 92.0, UI_WAVE_SINE, 0.0, 0.14, 0.20, 0.0 };
+      break;
+    case DP_UI_SND_EMPTY:
+      tones[tone_count++] = (ui_tone_spec){ 196.0, 130.0, UI_WAVE_SQUARE, 0.0, 0.11, 0.05, 900.0 };
+      break;
+    case DP_UI_SND_FILTER_NEXT:
+      tones[tone_count++] = (ui_tone_spec){ 659.25, 0.0, UI_WAVE_SQUARE, 0.0, 0.07, 0.06, 2400.0 };
+      tones[tone_count++] = (ui_tone_spec){ 987.77, 0.0, UI_WAVE_SQUARE, 0.055, 0.09, 0.06, 2400.0 };
+      break;
+    case DP_UI_SND_FILTER_PREV:
+      tones[tone_count++] = (ui_tone_spec){ 987.77, 0.0, UI_WAVE_SQUARE, 0.0, 0.07, 0.06, 2400.0 };
+      tones[tone_count++] = (ui_tone_spec){ 659.25, 0.0, UI_WAVE_SQUARE, 0.055, 0.09, 0.06, 2400.0 };
+      break;
+    case DP_UI_SND_ON:
+      tones[tone_count++] = (ui_tone_spec){ 523.25, 0.0, UI_WAVE_TRIANGLE, 0.0, 0.15, 0.08, 0.0 };
+      tones[tone_count++] = (ui_tone_spec){ 659.25, 0.0, UI_WAVE_TRIANGLE, 0.06, 0.15, 0.08, 0.0 };
+      tones[tone_count++] = (ui_tone_spec){ 783.99, 0.0, UI_WAVE_TRIANGLE, 0.12, 0.15, 0.08, 0.0 };
+      break;
+    case DP_UI_SND_OFF:
+      tones[tone_count++] = (ui_tone_spec){ 783.99, 0.0, UI_WAVE_TRIANGLE, 0.0, 0.13, 0.07, 0.0 };
+      tones[tone_count++] = (ui_tone_spec){ 523.25, 0.0, UI_WAVE_TRIANGLE, 0.06, 0.13, 0.07, 0.0 };
+      break;
+    default:
+      tones[tone_count++] = (ui_tone_spec){ 659.25, 0.0, UI_WAVE_TRIANGLE, 0.0, 0.11, 0.09, 0.0 };
+      break;
   }
 
-  int count = (int)(sample_rate * dur_s);
+  double total_s = 0.0;
+  for (int k = 0; k < tone_count; k++) {
+    double end_s = tones[k].start_s + tones[k].dur_s;
+    if (end_s > total_s) total_s = end_s;
+  }
+
+  int count = (int)(sample_rate * total_s + 0.5);
   if (count > max_frames) count = max_frames;
   if (count <= 0) return 0;
 
-  double phase = 0.0;
+  memset(out_l, 0, (size_t)count * sizeof(float));
+  for (int k = 0; k < tone_count; k++) {
+    mix_ui_tone(out_l, count, sample_rate, &tones[k]);
+  }
   for (int i = 0; i < count; i++) {
-    double u = (double)i / (double)(count > 1 ? count - 1 : 1);
-    double freq = f0 + (f1 - f0) * u;
-    double env = sin(3.14159265358979323846 * u);
-    float s = (float)(sin(phase) * amp * env);
+    float s = out_l[i];
+    if (s > 0.95f) s = 0.95f;
+    if (s < -0.95f) s = -0.95f;
     out_l[i] = s;
     out_r[i] = s;
-    phase += 2.0 * 3.14159265358979323846 * freq / sample_rate;
   }
   return count;
 }

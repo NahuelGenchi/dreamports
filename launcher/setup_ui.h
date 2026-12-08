@@ -121,7 +121,11 @@ enum {
   DP_UI_PAGE_NEXT = 1u << 18,
   DP_UI_SEARCH = 1u << 19,
   DP_UI_GET_GAMES = 1u << 20,
-  DP_UI_SOUND = 1u << 21
+  DP_UI_SOUND = 1u << 21,
+  DP_UI_HOME = 1u << 22,
+  DP_UI_END = 1u << 23,
+  DP_UI_TAB_PREV = 1u << 24,
+  DP_UI_TAB_NEXT = 1u << 25
 };
 
 #ifdef __cplusplus
