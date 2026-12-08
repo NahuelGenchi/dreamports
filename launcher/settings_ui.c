@@ -270,7 +270,6 @@ static void compute_layout(const dp_settings_ui *ui, settings_layout *lay) {
 #define VIEW_CLOSE_CALM_BACK_MS 60u
 #define VIEW_UNDERLAY_OUT_MS 300u
 #define SWITCH_ANIM_MS 120u
-#define MARK_MORPH_MS 220u
 
 static double ease_bezier(double x1, double y1, double x2, double y2, double x) {
   if (x <= 0.0) return 0.0;
@@ -464,7 +463,6 @@ void dp_settings_ui_init(dp_settings_ui *ui) {
   ui->last_transition = DP_TRANSITION_PIXELS;
   ui->last_pose = DP_LOGO_POSE_LEAP;
   ui->last_colour = DP_LOGO_COLOUR_DEEP;
-  ui->mark_ms = MARK_MORPH_MS;
   for (int i = 0; i < 5; i++) ui->sw_ms[i] = SWITCH_ANIM_MS;
 }
 
@@ -480,8 +478,8 @@ void dp_settings_ui_free(dp_settings_ui *ui) {
   free(ui->layer_pixels);
   ui->layer_pixels = NULL;
   ui->layer_cap = 0;
-  free(ui->mark_scratch);
-  ui->mark_scratch = NULL;
+  dp_mark_morph_destroy(ui->mark_morph);
+  ui->mark_morph = NULL;
   dp_ui_bg_cache_free(&ui->bg_cache);
 }
 
@@ -553,10 +551,7 @@ void dp_settings_ui_tick(dp_settings_ui *ui, uint32_t dt_ms) {
       if (ui->sw_ms[i] > SWITCH_ANIM_MS) ui->sw_ms[i] = SWITCH_ANIM_MS;
     }
   }
-  if (ui->mark_ms < MARK_MORPH_MS) {
-    ui->mark_ms += dt_ms;
-    if (ui->mark_ms > MARK_MORPH_MS) ui->mark_ms = MARK_MORPH_MS;
-  }
+  dp_mark_morph_tick(ui->mark_morph, dt_ms);
 }
 
 int dp_settings_ui_close_done(const dp_settings_ui *ui) {
@@ -993,48 +988,10 @@ static void draw_mark_with_morph(
   int y,
   const dp_settings_view *v
 ) {
-  if (ui->mark_ms >= MARK_MORPH_MS ||
-      (ui->mark_from_pose == v->logo_pose && ui->mark_from_colour == v->logo_colour)) {
+  if (ui->mark_morph) {
+    dp_mark_morph_draw(ui->mark_morph, fb, fw, fh, x, y, MARK_SZ);
+  } else {
     dp_mark_draw(fb, fw, fh, x, y, MARK_SZ, v->logo_pose, v->logo_colour, ui->theme_mode, 0);
-    return;
-  }
-  size_t need = (size_t)MARK_SZ * (size_t)MARK_SZ * 2u;
-  if (!ui->mark_scratch) {
-    ui->mark_scratch = (uint32_t *)calloc(need, sizeof(uint32_t));
-    if (!ui->mark_scratch) {
-      dp_mark_draw(fb, fw, fh, x, y, MARK_SZ, v->logo_pose, v->logo_colour, ui->theme_mode, 0);
-      return;
-    }
-  }
-  uint32_t *a_buf = ui->mark_scratch;
-  uint32_t *b_buf = ui->mark_scratch + (size_t)MARK_SZ * (size_t)MARK_SZ;
-  memset(a_buf, 0, (size_t)MARK_SZ * (size_t)MARK_SZ * sizeof(uint32_t));
-  memset(b_buf, 0, (size_t)MARK_SZ * (size_t)MARK_SZ * sizeof(uint32_t));
-  dp_mark_draw(a_buf, MARK_SZ, MARK_SZ, 0, 0, MARK_SZ, ui->mark_from_pose, ui->mark_from_colour, ui->theme_mode, 0);
-  dp_mark_draw(b_buf, MARK_SZ, MARK_SZ, 0, 0, MARK_SZ, v->logo_pose, v->logo_colour, ui->theme_mode, 0);
-
-  double t = (double)ui->mark_ms / (double)MARK_MORPH_MS;
-  if (t < 0.0) t = 0.0;
-  if (t > 1.0) t = 1.0;
-  double e = ease_out(t);
-  int alpha_b = (int)(e * 255.0 + 0.5);
-  int alpha_a = 255 - alpha_b;
-
-  for (int py = 0; py < MARK_SZ; py++) {
-    int dy = y + py;
-    if (dy < 0 || dy >= fh) continue;
-    uint32_t *drow = fb + (size_t)dy * (size_t)fw;
-    const uint32_t *arow = a_buf + (size_t)py * (size_t)MARK_SZ;
-    const uint32_t *brow = b_buf + (size_t)py * (size_t)MARK_SZ;
-    for (int px = 0; px < MARK_SZ; px++) {
-      int dx = x + px;
-      if (dx < 0 || dx >= fw) continue;
-      uint32_t ap = arow[px], bp = brow[px];
-      int aa = (int)(((ap >> 24) * (uint32_t)alpha_a + 127u) / 255u);
-      int ba = (int)(((bp >> 24) * (uint32_t)alpha_b + 127u) / 255u);
-      if (aa > 0) drow[dx] = blend_rgba(drow[dx], ap, aa);
-      if (ba > 0) drow[dx] = blend_rgba(drow[dx], bp, ba);
-    }
   }
 }
 
@@ -1248,16 +1205,11 @@ void dp_settings_ui_render(
     }
   }
 
-  /* Track logo pose/colour changes for smooth 220 ms crossfade */
-  if (!ui->mark_anim_init) {
-    ui->mark_anim_init = 1;
-    ui->mark_from_pose = v->logo_pose;
-    ui->mark_from_colour = v->logo_colour;
-    ui->mark_ms = MARK_MORPH_MS;
-  } else if (ui->view_synced && (v->logo_pose != ui->last_pose || v->logo_colour != ui->last_colour)) {
-    ui->mark_from_pose = ui->last_pose;
-    ui->mark_from_colour = ui->last_colour;
-    ui->mark_ms = 0u;
+  /* Track logo pose/colour/theme changes for shape morph (760 ms) and colour flow (500 ms) */
+  if (!ui->mark_morph) {
+    ui->mark_morph = dp_mark_morph_create(v->logo_pose, v->logo_colour, ui->theme_mode);
+  } else {
+    dp_mark_morph_set(ui->mark_morph, v->logo_pose, v->logo_colour, ui->theme_mode, v->motion);
   }
   ui->last_motion = v->motion;
   ui->last_transition = v->transition;

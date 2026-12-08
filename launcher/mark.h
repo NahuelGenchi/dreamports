@@ -98,6 +98,35 @@ void dp_mark_draw(
   int alone
 );
 
+/**
+ * Settings dolphin shape-morph and colour-flow engine matching `src/scripts/mark-morph.ts`
+ * (760 ms edge-angle body bend + inner-part riding + eye-to-lid close + tail fluke rigid fit
+ * on Full motion, 150 ms fade-out / 140 ms fade-in on Calm motion) and `src/styles/global.css`
+ * (500 ms CSS ease colour flow on Full motion).
+ */
+typedef struct dp_mark_morph dp_mark_morph;
+
+dp_mark_morph *dp_mark_morph_create(dp_logo_pose pose, dp_logo_colour colour, dp_theme_mode mode);
+void dp_mark_morph_destroy(dp_mark_morph *m);
+void dp_mark_morph_set(
+  dp_mark_morph *m,
+  dp_logo_pose pose,
+  dp_logo_colour colour,
+  dp_theme_mode mode,
+  dp_motion_pref motion
+);
+void dp_mark_morph_tick(dp_mark_morph *m, uint32_t dt_ms);
+int dp_mark_morph_active(const dp_mark_morph *m);
+void dp_mark_morph_draw(
+  dp_mark_morph *m,
+  uint32_t *dst,
+  int dst_w,
+  int dst_h,
+  int x,
+  int y,
+  int size
+);
+
 /** How long one move of a transition lasts, in ms, as `src/scripts/launch-transitions.ts` has it. */
 uint32_t dp_transition_ms(dp_transition_kind kind, dp_fx_phase phase);
 
