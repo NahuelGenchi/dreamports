@@ -322,14 +322,19 @@ static void show_focus(dp_settings_ui *ui, const settings_layout *lay) {
   clamp_scroll(ui, lay);
 }
 
-int dp_settings_ui_scroll_wheel(dp_settings_ui *ui, int wheel_y) {
-  if (!ui || ui->flow_active || wheel_y == 0) return 0;
+int dp_settings_ui_scroll_pixels(dp_settings_ui *ui, int dy) {
+  if (!ui || ui->flow_active || dy == 0) return 0;
   settings_layout lay;
   compute_layout(ui, &lay);
   int was = ui->scroll_px;
-  ui->scroll_px += (wheel_y < 0 ? 1 : -1) * WHEEL_STEP;
+  ui->scroll_px += dy;
   clamp_scroll(ui, &lay);
   return ui->scroll_px != was;
+}
+
+int dp_settings_ui_scroll_wheel(dp_settings_ui *ui, int wheel_y) {
+  if (!ui || ui->flow_active || wheel_y == 0) return 0;
+  return dp_settings_ui_scroll_pixels(ui, (wheel_y < 0 ? 1 : -1) * WHEEL_STEP);
 }
 
 /* ---- the controls, at the site's measures ---- */

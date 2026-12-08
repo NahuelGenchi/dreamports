@@ -370,16 +370,30 @@ static void test_mark_transitions_and_audio(void) {
   free(menu);
   free(dst);
 
-  /* UI Sound synth: all 4 kinds produce bounded finite samples */
-  float *l = (float *)malloc(3072u * sizeof(float));
-  float *r = (float *)malloc(3072u * sizeof(float));
+  /* UI Sound synth: all 10 site sound recipes produce distinct, bounded, finite samples */
+  enum { SND_CAP = 16384 };
+  float *l = (float *)malloc(SND_CAP * sizeof(float));
+  float *r = (float *)malloc(SND_CAP * sizeof(float));
   CHECK(l && r, "alloc sound");
-  for (int s = 0; s < 4; s++) {
-    int n = dp_ui_sound_synth((dp_ui_sound_kind)s, 48000.0, l, r, 3072);
-    CHECK(n > 100 && n <= 3072, "sound sample count sane");
+  uint64_t snd_hash[DP_UI_SND_COUNT];
+  for (int s = 0; s < (int)DP_UI_SND_COUNT; s++) {
+    int n = dp_ui_sound_synth((dp_ui_sound_kind)s, 48000.0, l, r, SND_CAP);
+    CHECK(n > 1000 && n <= SND_CAP, "sound sample count matches site duration");
+    double energy = 0.0;
+    uint64_t h = 1469598103934665603ULL;
     for (int i = 0; i < n; i++) {
       CHECK(isfinite(l[i]) && fabs(l[i]) <= 0.25f, "sound sample bounded");
       CHECK(l[i] == r[i], "stereo mono-centered UI chime");
+      energy += (double)l[i] * (double)l[i];
+      uint32_t bits = 0u;
+      memcpy(&bits, &l[i], sizeof bits);
+      h ^= bits;
+      h *= 1099511628211ULL;
+    }
+    CHECK(energy > 0.01, "sound has audible energy");
+    snd_hash[s] = h;
+    for (int p = 0; p < s; p++) {
+      CHECK(snd_hash[p] != snd_hash[s], "each menu sound recipe is distinct");
     }
   }
   free(l);
@@ -544,17 +558,42 @@ static void test_real_media_and_catalog_ui(const char *share_png, const char *cl
   CHECK(ui->pane == DP_CATALOG_VIEW_ROW && !ui->search_active, "back to row view");
 
   dp_catalog_ui_set_look(ui, DP_MOTION_FULL, 1, DP_LOGO_POSE_LEAP, DP_LOGO_COLOUR_DEEP);
+  ui->sys_sel = 0;
   ui->selected = 0;
-  CHECK(dp_catalog_ui_scroll_wheel(ui, cat, -1) == 1 && ui->selected == 1, "wheel down advances selection");
-  CHECK(dp_catalog_ui_scroll_wheel(ui, cat, 1) == 1 && ui->selected == 0, "wheel up steps selection back");
+  ui->wheel_has_last = 0;
+  CHECK(dp_catalog_ui_scroll_wheel(ui, cat, -1) == 1 && ui->selected == 1 && ui->last_sound == DP_UI_SND_MOVE,
+        "wheel down advances selection with move sound");
+  CHECK(dp_catalog_ui_scroll_wheel(ui, cat, 1) == 0 && ui->selected == 1,
+        "wheel throttles repeated notches within 130 ms");
+  dp_catalog_ui_tick(ui, cat, 140u);
+  CHECK(dp_catalog_ui_scroll_wheel(ui, cat, 1) == 1 && ui->selected == 0 && ui->last_sound == DP_UI_SND_MOVE,
+        "wheel up steps selection back after 130 ms");
+  dp_catalog_ui_tick(ui, cat, 140u);
+  CHECK(dp_catalog_ui_scroll_wheel(ui, cat, 1) == 1 && ui->selected == 0 && ui->last_sound == DP_UI_SND_EDGE,
+        "wheel bump at row start plays edge sound");
 
-  /* Drag across row band moves camera/selection and suppresses stray click on release */
+  /* Drag past row start rubber-bands negative, then drags right-to-left with move sound and suppresses stray click */
   int suppress_click = 0;
   dp_catalog_ui_drag(ui, cat, 320, 130, 1, &suppress_click);
+  dp_catalog_ui_drag(ui, cat, 400, 130, 1, &suppress_click);
+  CHECK(ui->cam_x < 0.0f && ui->selected == 0, "dragging past slot 0 rubber-bands negative");
+  dp_catalog_ui_tick(ui, cat, 16u);
   dp_catalog_ui_drag(ui, cat, 120, 130, 1, &suppress_click);
-  CHECK(ui->selected == 1 && ui->cam_x > 100.0f, "horizontal drag scrolls row to next game");
+  CHECK(ui->selected == 1 && ui->cam_x > 100.0f && ui->last_sound == DP_UI_SND_MOVE,
+        "horizontal drag scrolls row to next game with move sound");
   dp_catalog_ui_drag(ui, cat, 120, 130, 0, &suppress_click);
   CHECK(suppress_click == 1, "drag release suppresses accidental click");
+
+  /* Fast left fling from slot 0 advances to slot 1 even if dragged less than half a card */
+  ui->sys_sel = 0;
+  ui->selected = 0;
+  ui->cam_x = ui->cam_from = ui->cam_to = ui->cam_last = 0.0f;
+  dp_catalog_ui_drag(ui, cat, 320, 130, 1, &suppress_click);
+  dp_catalog_ui_tick(ui, cat, 16u);
+  dp_catalog_ui_drag(ui, cat, 270, 130, 1, &suppress_click);
+  dp_catalog_ui_drag(ui, cat, 270, 130, 0, &suppress_click);
+  CHECK(ui->sys_sel == 1 && ui->selected == 1 && ui->last_sound == DP_UI_SND_MOVE,
+        "fast drag release flings to next card");
 
   /* Cached thumbnail + halo render parity across repeated renders */
   ui->selected = 0;

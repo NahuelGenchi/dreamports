@@ -49,9 +49,19 @@ typedef enum dp_fx_phase {
 
 typedef enum dp_ui_sound_kind {
   DP_UI_SND_MOVE = 0,
-  DP_UI_SND_SELECT = 1,
-  DP_UI_SND_BACK = 2,
-  DP_UI_SND_TOGGLE = 3
+  DP_UI_SND_OPEN = 1,
+  DP_UI_SND_CLOSE = 2,
+  DP_UI_SND_TICK = 3,
+  DP_UI_SND_EDGE = 4,
+  DP_UI_SND_EMPTY = 5,
+  DP_UI_SND_FILTER_NEXT = 6,
+  DP_UI_SND_FILTER_PREV = 7,
+  DP_UI_SND_ON = 8,
+  DP_UI_SND_OFF = 9,
+  DP_UI_SND_COUNT = 10,
+  DP_UI_SND_SELECT = DP_UI_SND_OPEN,
+  DP_UI_SND_BACK = DP_UI_SND_CLOSE,
+  DP_UI_SND_TOGGLE = DP_UI_SND_TICK
 } dp_ui_sound_kind;
 
 dp_logo_pose dp_logo_pose_parse(const char *s, int *out_ok);

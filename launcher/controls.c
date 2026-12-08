@@ -724,3 +724,17 @@ void dp_controls_reset_all(dp_controls_store *store) {
   if (!store) return;
   store->count = 0u;
 }
+
+uint32_t dp_pad_repeat_step(uint32_t cur_dir, uint64_t now_ms, uint32_t *held_dir, uint64_t *next_ms) {
+  if (!held_dir || !next_ms) return 0u;
+  if (cur_dir != *held_dir) {
+    *held_dir = cur_dir;
+    *next_ms = now_ms + (uint64_t)DP_PAD_REPEAT_DELAY_MS;
+    return cur_dir;
+  }
+  if (cur_dir != 0u && now_ms >= *next_ms) {
+    *next_ms = now_ms + (uint64_t)DP_PAD_REPEAT_STEP_MS;
+    return cur_dir;
+  }
+  return 0u;
+}
