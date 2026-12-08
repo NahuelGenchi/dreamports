@@ -44,10 +44,14 @@
 struct OamData *OamMalloc(u8 order);
 s32 animCmd_AddHitbox(void *cursor, struct Sprite *s);
 s32 animCmd_SetSpritePriority(void *cursor, struct Sprite *s);
+s32 animCmd_ChangeAnim(void *cursor, struct Sprite *s);
 void Task_SpotlightsManagerMain(void);
 void Task_801796C(void);
 void TaskDestructor_SpotlightsManager(struct Task *t);
 void Timer1Intr(void);
+void PlayerBalanceOnPlatform(struct StagePlayer *p);
+void PlayerGroundCollisionWall(struct StagePlayer *p);
+void PlayerSpecialMove1(struct StagePlayer *p);
 // and those of the compiler's helpers and the BIOS's stubs the game takes from the kit (kit/gba/c/lib/libgcc/ and
 // bios/), which only the twins' table names
 unsigned int _call_via_r0(void), _call_via_r1(void), _call_via_r2(void), _call_via_r3(void), _call_via_r4(void);
@@ -55,6 +59,21 @@ unsigned int _call_via_r5(void), _call_via_r6(void), _call_via_r7(void), _call_v
 unsigned int _call_via_sl(void), _call_via_fp(void), _call_via_ip(void), _call_via_sp(void), _call_via_lr(void);
 int __divsi3(int numerator, int denominator);
 void __div0(void);
+unsigned int __umodsi3(unsigned int numerator, unsigned int denominator);
+struct kit_double_parts;
+struct kit_float_parts;
+unsigned long long __pack_d(const struct kit_double_parts *parts);
+void __unpack_d(const unsigned int *words, struct kit_double_parts *parts);
+int __fpcmp_parts_d(const struct kit_double_parts *a, const struct kit_double_parts *b);
+int __gtdf2(unsigned int aHigh, unsigned int aLow, unsigned int bHigh, unsigned int bLow);
+unsigned long long __floatsidf(int value);
+unsigned int __pack_f(const struct kit_float_parts *parts);
+void __unpack_f(const unsigned int *word, struct kit_float_parts *parts);
+struct kit_float_parts *_fpadd_parts_f(struct kit_float_parts *a, struct kit_float_parts *b,
+                                       struct kit_float_parts *sum);
+unsigned int __subsf3(unsigned int a, unsigned int b);
+unsigned int __floatsisf(int value);
+int __fixsfsi(unsigned int value);
 int Div(int num, int denom), Mod(int num, int denom);
 unsigned short ArcTan2(int x, int y);
 // and the cartridge's own start, in ARM code, which does nothing here (crt0.c)
@@ -251,6 +270,10 @@ void CreateEntity_GamiGami(struct MapEntity *me, u16 regionX, u16 regionY, u8 id
 void CreateEntity_Buzzer(struct MapEntity *me, u16 regionX, u16 regionY, u8 id);
 void Task_BuzzerInit(void);
 void Task_Buzzer_801E190(void);
+void Task_801E034(void);
+void CreateBuzzerProjectile(s16 worldX, s16 worldY);
+void Task_BuzzerProjectileMain(void);
+s16 sa2__sub_8004418(s16 x, s16 y);
 void CreateEntity_Kiki(struct MapEntity *me, u16 regionX, u16 regionY, u8 id);
 void Task_KikiMain(void);
 void CreateEntity_Decoration(struct MapEntity *me, u16 regionX, u16 regionY, u8 id);
@@ -272,6 +295,30 @@ void sa2__sub_8004E14(struct Sprite *s, struct PlayerSpriteInfo *transform);
 void UnusedTransform(struct Sprite *s, struct PlayerSpriteInfo *transform);
 void CreateEntity_ItemBox(struct MapEntity *me, u16 regionX, u16 regionY, u8 id);
 void Task_ItemBoxMain(void);
+void Task_Itembox2(void);
+void Task_Itembox3(void);
+void Task_Itembox4(void);
+void CreateEntity_WaterBridge(struct MapEntity *me, u16 regionX, u16 regionY, u8 id);
+void Task_WaterBridge(void);
+void TaskDestructor_WaterBridge(struct Task *t);
+void CreateEntity_WaterBridgeSplash(struct MapEntity *me, u16 regionX, u16 regionY, u8 id);
+void Task_WaterBridgeSplash(void);
+void TaskDestructor_WaterBridgeSplash(struct Task *t);
+void Task_ShrubberyMain(void);
+void CreateShrubberyParticles(s16 worldX, s16 worldY);
+void Task_ShrubberyParticles(void);
+void CreateEntity_Shrubbery(struct MapEntity *me, u16 regionX, u16 regionY, u8 id);
+void TaskDestructor_ShrubberyParticles(struct Task *t);
+void Task_Interactable034(void);
+void CreateEntity_Interactable034(struct MapEntity *me, u16 regionX, u16 regionY, u8 id);
+void Task_MiniLoop_Base(void);
+void CreateEntity_MiniLoop_Base(struct MapEntity *me, u16 regionX, u16 regionY, u8 id);
+void Task_MiniLoop_StartBoost(void);
+void Task_MiniLoop_Exit(void);
+void Task_MiniLoop_Entrance(void);
+void CreateEntity_MiniLoop_StartBoost(struct MapEntity *me, u16 regionX, u16 regionY, u8 id);
+void CreateEntity_MiniLoop_Exit(struct MapEntity *me, u16 regionX, u16 regionY, u8 id);
+void CreateEntity_MiniLoop_Entrance(struct MapEntity *me, u16 regionX, u16 regionY, u8 id);
 void TaskDestructor_ItemBox(struct Task *t);
 u32 Coll_Player_Itembox(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p);
 void CreateEntity_Spikes_Up(struct MapEntity *me, u16 regionX, u16 regionY, u8 id);

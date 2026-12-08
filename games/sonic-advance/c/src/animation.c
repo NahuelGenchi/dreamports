@@ -13,7 +13,7 @@
 s32 UpdateSpriteAnimation(struct Sprite *s) {
 #ifndef MATCHING
   u32 sAt = (u32)s;
-  TIME(0x080034CC, 0x080034DC, (s->prevVariant != s->variant) ? 0x080034E9 : 0x080034E1, sAt, sAt);
+  TIME(0x080034CC, 0x080034DE, (s->prevVariant != s->variant) ? 0x080034E9 : 0x080034E1, sAt, sAt);
   if (s->prevVariant == s->variant) {
     TIME(0x080034E0, 0x080034E6, (s->prevAnim != s->graphics.anim) ? 0x080034E9 : 0x08003501, sAt, sAt);
   }
@@ -53,7 +53,15 @@ s32 UpdateSpriteAnimation(struct Sprite *s) {
     tblAt = (u32)gRefSpriteTablesFull;
     TIME(0x0800352C, 0x08003552, *cmd < 0 ? 0x08003555 : 0x0800359D, IW, sAt, tblAt, ROM, sAt, ROM, sAt, ROM);
     while (*cmd < 0) {
-      TIME(0x08003554, 0x08003560, 0x08003567, ROM);
+#ifndef MATCHING
+      // a command timed by its own runs is called through the veneer at 0x0809984C; the rest aren't timed yet
+      if (gAnimCmdTable[~*cmd] == CODE(animCmd_GetTiles)) {
+        TIME(0x08003554, 0x08003564, 0x0809984D, ROM);
+        TIME(0x0809984C, 0x0809984C, (u32)gAnimCmdTable[~*cmd]);
+      } else {
+        TIME(0x08003554, 0x08003560, 0x08003567, ROM);
+      }
+#endif
       ret = CALL(gAnimCmdTable[~*cmd])((void *)cmd, s);
       TIME(0x08003566, 0x0800356A, ret == 1 ? 0x08003591 : 0x0800356D);
       if (ret != 1) {
@@ -103,21 +111,34 @@ s32 UpdateSpriteAnimation(struct Sprite *s) {
  *  unless the sprite keeps its own. */
 s32 animCmd_GetTiles(void *cursor, struct Sprite *s) {
   struct ACmd_GetTiles *cmd = cursor;
+#ifndef MATCHING
+  u32 sAt = (u32)s, cmdAt = (u32)cmd, tblAt = (u32)gRefSpriteTablesFull;
+#endif
 
   s->animCursor += 3;
   if ((s->frameFlags & SPRITE_FLAG_MASK_19) == 0) {
     s32 tileIndex = cmd->tileIndex;
 
     if (tileIndex < 0) {
+      TIME(0x080035F4, 0x08003620, 0x08003639, sAt, sAt, sAt, cmdAt, IW, tblAt, sAt, cmdAt);
       s->graphics.src = &gRefSpriteTablesFull->tiles_8bpp[tileIndex * 64];
       s->graphics.size = cmd->numTilesToCopy * 64;
+      TIME(0x08003638, 0x08003652, BACK, sAt, IW, IW, IW, IW);
     } else {
+      TIME(0x080035F4, 0x0800360E, 0x08003629, sAt, sAt, sAt, cmdAt);
       s->graphics.src = &gRefSpriteTablesFull->tiles_4bpp[tileIndex * 32];
       s->graphics.size = cmd->numTilesToCopy * 32;
+      TIME(0x08003628, 0x08003652, BACK, IW, tblAt, sAt, cmdAt, sAt, IW, IW, IW, IW);
     }
     gVramGraphicsCopyQueue[gVramGraphicsCopyQueueIndex] = &s->graphics;
     gVramGraphicsCopyQueueIndex = (gVramGraphicsCopyQueueIndex + 1) & 31;
   }
+#ifndef MATCHING
+  else {
+    TIME(0x080035F4, 0x08003608, 0x08003651, sAt, sAt, sAt);
+    TIME(0x08003650, 0x08003652, BACK);
+  }
+#endif
   return 1;
 }
 

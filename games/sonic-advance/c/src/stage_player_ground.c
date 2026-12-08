@@ -109,6 +109,37 @@ void PlayerClampToStageBounds(struct StagePlayer *p) {
   }
 }
 
+// the player teetering at an edge, with its back to it and facing it
+#define CHARSTATE_BALANCE_BACK 12
+#define CHARSTATE_BALANCE_FRONT 13
+
+/** PlayerBalanceOnPlatform, 0x08044D40: standing still on an object, the player teeters once it's past the object's
+ *  left or right edge, facing it or with its back to it, and stops teetering once it's back over the object by a
+ *  pixel more. */
+void PlayerBalanceOnPlatform(struct StagePlayer *p) {
+  struct Sprite *s = (struct Sprite *)p->unk28;
+  s16 worldX = gStageCamera.x + s->x;
+
+  if (p->x < ((worldX + s->hitboxes[0].left - p->unkE) + 1) << 8 && s->hitboxes[0].left != 0) {
+    if (p->moveState & 1) {
+      p->unk40 = CHARSTATE_BALANCE_BACK;
+    } else {
+      p->unk40 = CHARSTATE_BALANCE_FRONT;
+    }
+  } else if (p->x > ((worldX + s->hitboxes[0].right + p->unkE) - 2) << 8 && s->hitboxes[0].right != 0) {
+    if (p->moveState & 1) {
+      p->unk40 = CHARSTATE_BALANCE_FRONT;
+    } else {
+      p->unk40 = CHARSTATE_BALANCE_BACK;
+    }
+  } else if (p->x < ((worldX + s->hitboxes[0].left - p->unkE) + 2) << 8
+             || p->x > ((worldX + s->hitboxes[0].right + p->unkE) - 3) << 8) {
+    if (p->unk41 == CHARSTATE_BALANCE_BACK || p->unk41 == CHARSTATE_BALANCE_FRONT) {
+      p->unk40 = p->unk41;
+    }
+  }
+}
+
 /** PlayerCheckLedgeBalance, 0x08044E14: standing still with nothing under its middle, the player teeters at the ledge,
  *  facing it or with its back to it, as one foot finds the ground and the other doesn't. */
 void PlayerCheckLedgeBalance(struct StagePlayer *p) {

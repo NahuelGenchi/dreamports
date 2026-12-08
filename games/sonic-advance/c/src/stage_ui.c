@@ -3,6 +3,7 @@
 #include "stage_init.h"
 #include "ui.h"
 #include "ui_draw.h"
+#include "time.h"
 
 #ifdef MATCHING
 void *memcpy(void *, const void *, unsigned int);
@@ -107,6 +108,8 @@ void LoadStageIntroGfx(void **vramPtrs) {
   gfx.unk0.unk9 = gUiGraphics[gfx.uiGfxID].unk10;
   gfx.unk0.unkA = gUiGraphics[gfx.uiGfxID].unk14;
   gfx.unk0.unkB = gUiGraphics[gfx.uiGfxID].unk18;
+  TIME(0x08054A4C, 0x08054B12, 0x08052879, IW, IW, IW, IW, IW, ROM, IW, ROM, IW, IW, IW, IW, ROM, IW, ROM, IW, IW, ROM,
+       IW, IW, ROM, IW, IW, ROM, IW);
   sub_80528AC(&gfx);
 
   gfx.uiGfxID = 10;
@@ -123,6 +126,7 @@ void LoadStageIntroGfx(void **vramPtrs) {
   gfx.unk0.unk9 = gUiGraphics[10].unk10;
   gfx.unk0.unkA = gUiGraphics[10].unk14;
   gfx.unk0.unkB = gUiGraphics[10].unk18;
+  TIME(0x08054B14, 0x08054B88, 0x08052879, IW, IW, IW, ROM, ROM, IW, IW, ROM, ROM, IW, ROM, IW, ROM, IW, ROM, IW);
   sub_80528AC(&gfx);
 
   gfx.uiGfxID = 16;
@@ -139,8 +143,13 @@ void LoadStageIntroGfx(void **vramPtrs) {
   gfx.unk0.unk9 = gUiGraphics[16].unk10;
   gfx.unk0.unkA = gUiGraphics[16].unk14;
   gfx.unk0.unkB = gUiGraphics[16].unk18;
+  TIME(0x08054B8A, 0x08054BF6, 0x08052879, IW, IW, ROM, ROM, IW, IW, IW, ROM, ROM, IW, ROM, IW, ROM, IW, ROM, IW);
   sub_80528AC(&gfx);
 
+#ifndef MATCHING
+  if (gCurrentLevel <= 13) TIME(0x08054BF8, 0x08054C02, 0x08054C07, IW);
+  else TIME(0x08054BF8, 0x08054C04, 0x08054E29, IW);
+#endif
   if (gCurrentLevel <= 13) {
     gfx.uiGfxID = 17;
     gfx.unk2B = 9;
@@ -156,6 +165,8 @@ void LoadStageIntroGfx(void **vramPtrs) {
     gfx.unk0.unk9 = gUiGraphics[17].unk10;
     gfx.unk0.unkA = gUiGraphics[17].unk14;
     gfx.unk0.unkB = gUiGraphics[17].unk18;
+    TIME(0x08054C06, 0x08054C74, 0x08052879, IW, IW, ROM, ROM, IW, ROM, IW, IW, IW, ROM, ROM, IW, ROM, IW, ROM, IW, ROM,
+         IW);
     sub_80528AC(&gfx);
 
     gfx.uiGfxID = 17;
@@ -172,6 +183,7 @@ void LoadStageIntroGfx(void **vramPtrs) {
     gfx.unk0.unk9 = gUiGraphics[17].unk10;
     gfx.unk0.unkA = gUiGraphics[17].unk14;
     gfx.unk0.unkB = gUiGraphics[17].unk18;
+    TIME(0x08054C76, 0x08054CDC, 0x08052879, IW, IW, ROM, ROM, IW, IW, IW, ROM, ROM, IW, ROM, IW, ROM, IW, ROM, IW);
     sub_80528AC(&gfx);
 
     gfx.uiGfxID = 17;
@@ -188,6 +200,8 @@ void LoadStageIntroGfx(void **vramPtrs) {
     gfx.unk0.unk9 = gUiGraphics[17].unk10;
     gfx.unk0.unkA = gUiGraphics[17].unk14;
     gfx.unk0.unkB = gUiGraphics[17].unk18;
+    TIME(0x08054CDE, 0x08054D66, 0x08052879, IW, IW, IW, ROM, ROM, ROM, IW, ROM, IW, IW, ROM, IW, IW, ROM, ROM, IW, ROM,
+         IW, ROM, IW, ROM, IW);
     sub_80528AC(&gfx);
 
     gfx.uiGfxID = 17;
@@ -204,6 +218,7 @@ void LoadStageIntroGfx(void **vramPtrs) {
     gfx.unk0.unk9 = gUiGraphics[17].unk10;
     gfx.unk0.unkA = gUiGraphics[17].unk14;
     gfx.unk0.unkB = gUiGraphics[17].unk18;
+    TIME(0x08054D68, 0x08054DC2, 0x08052879, IW, IW, ROM, ROM, IW, IW, IW, ROM, ROM, IW, ROM, IW, ROM, IW, ROM, IW);
     sub_80528AC(&gfx);
 
     gfx.unk0.unk4 = 4;
@@ -211,7 +226,9 @@ void LoadStageIntroGfx(void **vramPtrs) {
     gfx.unk0.unk9 = 1;
     gfx.unk0.unkA = 4;
     gfx.unk0.unkB = 1;
+    TIME(0x08054DC4, 0x08054DD8, 0x08053595, IW, IW, IW, IW);
     sub_80535C8(&gfx.unk0, 9);
+    TIME(0x08054DDA, 0x08054DDA, 0x08054EE1);
   } else {
     gfx.uiGfxID = 18;
     gfx.unk2B = 9;
@@ -227,6 +244,8 @@ void LoadStageIntroGfx(void **vramPtrs) {
     gfx.unk0.unk9 = gUiGraphics[gfx.uiGfxID].unk10;
     gfx.unk0.unkA = gUiGraphics[gfx.uiGfxID].unk14;
     gfx.unk0.unkB = gUiGraphics[gfx.uiGfxID].unk18;
+    TIME(0x08054E28, 0x08054EDE, 0x08052879, IW, IW, IW, IW, ROM, IW, ROM, IW, IW, IW, IW, ROM, IW, ROM, IW, IW, ROM,
+         IW, IW, ROM, IW, IW, ROM, IW);
     sub_80528AC(&gfx);
   }
 
@@ -242,6 +261,7 @@ void LoadStageIntroGfx(void **vramPtrs) {
   gfx.unk0.unk9 = gUiGraphics[15].unk10;
   gfx.unk0.unkA = gUiGraphics[15].unk14;
   gfx.unk0.unkB = gUiGraphics[15].unk18;
+  TIME(0x08054EE0, 0x08054F42, 0x08052879, IW, IW, ROM, IW, IW, ROM, ROM, IW, ROM, IW, ROM, IW, ROM, IW);
   sub_80528AC(&gfx);
 
   gfx.uiGfxID = 15;
@@ -258,6 +278,7 @@ void LoadStageIntroGfx(void **vramPtrs) {
   gfx.unk0.unk9 = gUiGraphics[15].unk10;
   gfx.unk0.unkA = gUiGraphics[15].unk14;
   gfx.unk0.unkB = gUiGraphics[15].unk18;
+  TIME(0x08054F44, 0x08054FA2, 0x08052879, IW, IW, ROM, ROM, IW, IW, IW, ROM, ROM, IW, ROM, IW, ROM, IW, ROM, IW);
   sub_80528AC(&gfx);
 
   gfx.uiGfxID = gUnknown_08681294[gCurrentLevel] + 19;
@@ -274,6 +295,8 @@ void LoadStageIntroGfx(void **vramPtrs) {
   gfx.unk0.unk9 = gUiGraphics[gfx.uiGfxID].unk10;
   gfx.unk0.unkA = gUiGraphics[gfx.uiGfxID].unk14;
   gfx.unk0.unkB = gUiGraphics[gfx.uiGfxID].unk18;
+  TIME(0x08054FA4, 0x08055060, 0x08052879, IW, ROM, IW, IW, IW, ROM, ROM, IW, IW, IW, IW, ROM, IW, ROM, IW, IW, ROM, IW,
+       IW, ROM, IW, IW, ROM, IW);
   sub_80528AC(&gfx);
 
   gfx.unk0.unk4 = 8;
@@ -281,7 +304,9 @@ void LoadStageIntroGfx(void **vramPtrs) {
   gfx.unk0.unk9 = 1;
   gfx.unk0.unkA = 4;
   gfx.unk0.unkB = 2;
+  TIME(0x08055062, 0x0805507C, 0x08053595, IW, IW, IW, IW);
   sub_80535C8(&gfx.unk0, 2);
+  TIME(0x0805507E, 0x0805508C, BACK);
 }
 
 /** CreateStageUI, 0x080550C4: spawns the stage intro title card tasks, allocates their VRAM, and loads graphics. */
@@ -296,21 +321,48 @@ struct Task *CreateStageUI(void) {
   struct Task *mainTask;
   struct StageIntroPart *part;
   struct StageIntroMain *ui;
+#ifndef MATCHING
+  // whether the console's sprites ran out in the loop, where the original goes straight on to sub_80535FC's call
+  bool32 oamOut = FALSE;
+#endif
 
+#ifndef MATCHING
+  if (gCurrentLevel > 12) TIME(0x080550C4, 0x080550DA, 0x08055131, IW, IW);
+  else if (!(gCurrentLevel & 1)) TIME(0x080550C4, 0x080550E2, 0x08055131, IW, IW);
+  else if (gUnknown_03005020 == gCurrentLevel) TIME(0x080550C4, 0x080550EC, 0x08055131, IW, IW, IW);
+  else if (gCurrentLevel == 13) TIME(0x080550C4, 0x080550F0, 0x08055131, IW, IW, IW);
+  else TIME(0x080550C4, 0x080550F6, 0x0805511D, IW, IW, IW);
+#endif
   if (gCurrentLevel <= 12 && (gCurrentLevel & 1) && gUnknown_03005020 != gCurrentLevel && gCurrentLevel != 13) {
     u8 i;
     for (i = 0; i <= 7; i++) {
+#ifndef MATCHING
+      if (i == 0) TIME(0x0805511C, 0x08055124, 0x080047FD);
+      else TIME(0x08055104, 0x08055124, 0x080047FD, IW, IW, IW);
+#endif
       struct OamData *oam = OamMalloc(1);
       if (iwram_end == oam) break;
+      TIME(0x08055126, 0x0805512E, 0x08055105, IW);
       oam->attr0 = 0x42A;
       oam->attr1 = (i << 5) + (s16)0x8000;
       oam->attr2 = 0x6080;
     }
+#ifndef MATCHING
+    if (i <= 7) {
+      oamOut = TRUE;
+      TIME(0x08055126, 0x08055132, 0x080535C9, IW);
+    } else TIME(0x08055104, 0x0805511E, 0x08055131, IW, IW, IW);
+#endif
   }
 
+#ifndef MATCHING
+  if (!oamOut) TIME(0x08055130, 0x08055132, 0x080535C9);
+#endif
   sub_80535FC();
+  TIME(0x08055134, 0x08055136, 0x08053641);
   UiGfxStackInit();
 
+  TIME(0x08055138, 0x08055146, 0x08001589);
   task0 = TaskCreate(CODE(Task_StageIntroBanner), sizeof(struct StageIntroPart), 0x2120, 0, CODE(TaskDestructor_StageIntroPart));
   part = TASK_DATA(task0);
   part->timer = 0;
@@ -324,10 +376,12 @@ struct Task *CreateStageUI(void) {
   part->box.unk16 = 0;
   part->box.unk12 = 15;
   part->box.unk14 = 5;
+  TIME(0x08055148, 0x08055186, 0x08006B55, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
   part->vram = VramMalloc(32);
   vramPtrs[1] = part->vram;
   part->unk21 = 0;
 
+  TIME(0x08055188, 0x080551A0, 0x08001589, IW, IW);
   task1 = TaskCreate(CODE(Task_StageIntroZoneLetters), sizeof(struct StageIntroPart), 0x2120, 0, NULL);
   part = TASK_DATA(task1);
   part->timer = 0;
@@ -341,6 +395,7 @@ struct Task *CreateStageUI(void) {
   part->box.unk8 = 16;
   part->unk21 = 0;
 
+  TIME(0x080551A2, 0x080551E8, 0x08001589, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
   task4 = TaskCreate(CODE(Task_StageIntroActNumber), sizeof(struct StageIntroPart), 0x2120, 0, CODE(TaskDestructor_StageIntroPart));
   part = TASK_DATA(task4);
   part->timer = 0;
@@ -353,10 +408,12 @@ struct Task *CreateStageUI(void) {
   part->box.unk12 = 6;
   part->box.unk16 = 1;
   part->box.unk8 = 0;
+  TIME(0x080551EA, 0x0805521A, 0x08006B55, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
   part->vram = VramMalloc(12);
   vramPtrs[4] = part->vram;
   part->unk21 = 0;
 
+  TIME(0x0805521C, 0x08055236, 0x08001589, IW, IW);
   task2 = TaskCreate(CODE(Task_StageIntroZoneName), sizeof(struct StageIntroPart), 0x2120, 0, CODE(TaskDestructor_StageIntroPart));
   part = TASK_DATA(task2);
   part->timer = 0;
@@ -364,8 +421,14 @@ struct Task *CreateStageUI(void) {
   part->unk1A = 0;
   if ((gCurrentLevel & 1) && gUnknown_03005020 != gCurrentLevel && gCurrentLevel != 13) {
     part->box.qUnkA = -16;
+    TIME(0x08055238, 0x08055270, 0x080552B3, IW, IW, IW, IW, IW, IW, IW, IW);
     part->box.unkC = 42;
   } else {
+#ifndef MATCHING
+    if (!(gCurrentLevel & 1)) TIME(0x08055238, 0x08055258, 0x080552AD, IW, IW, IW, IW, IW);
+    else if (gUnknown_03005020 == gCurrentLevel) TIME(0x08055238, 0x08055264, 0x080552AD, IW, IW, IW, IW, IW, IW, IW);
+    else TIME(0x08055238, 0x08055268, 0x080552AD, IW, IW, IW, IW, IW, IW, IW);
+#endif
     part->box.qUnkA = 240;
     part->box.unkC = 126;
   }
@@ -374,10 +437,16 @@ struct Task *CreateStageUI(void) {
   part->box.unk12 = 6;
   part->box.unk16 = 1;
   part->box.unk8 = 8;
+#ifndef MATCHING
+  if ((gCurrentLevel & 1) && gUnknown_03005020 != gCurrentLevel && gCurrentLevel != 13)
+    TIME(0x080552B2, 0x080552C8, 0x08006B55, IW, IW, IW, IW, IW, IW);
+  else TIME(0x080552AC, 0x080552C8, 0x08006B55, IW, IW, IW, IW, IW, IW, IW);
+#endif
   part->vram = VramMalloc(16);
   vramPtrs[0] = part->vram;
   part->unk21 = 0;
 
+  TIME(0x080552CA, 0x080552E6, 0x08001589, IW, IW);
   task3 = TaskCreate(CODE(Task_StageIntroCharacterName), sizeof(struct StageIntroPart), 0x2120, 0, CODE(TaskDestructor_StageIntroPart));
   part = TASK_DATA(task3);
   part->timer = 0;
@@ -390,10 +459,12 @@ struct Task *CreateStageUI(void) {
   part->box.unk12 = 6;
   part->box.unk16 = 1;
   part->box.unk8 = 0;
+  TIME(0x080552E8, 0x08055320, 0x08006B55, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
   part->vram = VramMalloc(16);
   vramPtrs[2] = part->vram;
   part->unk21 = 0;
 
+  TIME(0x08055322, 0x0805533C, 0x08001589, IW, IW);
   task5 = TaskCreate(CODE(Task_StageIntroRibbon), sizeof(struct StageIntroPart), 0x2120, 0, CODE(TaskDestructor_StageIntroPart));
   part = TASK_DATA(task5);
   part->timer = 0;
@@ -406,10 +477,12 @@ struct Task *CreateStageUI(void) {
   part->box.unk12 = 6;
   part->box.unk16 = 1;
   part->box.unk8 = 0;
+  TIME(0x0805533E, 0x0805537A, 0x08006B55, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
   part->vram = VramMalloc(56);
   vramPtrs[3] = part->vram;
   part->unk21 = 0;
 
+  TIME(0x0805537C, 0x08055398, 0x08001589, IW, IW);
   mainTask = TaskCreate(CODE(Task_StageIntroMain), sizeof(struct StageIntroMain), 0x2100, 0, CODE(TaskDestructor_StageIntroMain));
   ui = TASK_DATA(mainTask);
   ui->timer = 0;
@@ -429,8 +502,11 @@ struct Task *CreateStageUI(void) {
   ui->fade.unkA = 1;
   ui->unk27 = 0;
 
+  TIME(0x0805539A, 0x080553E2, 0x08054A4D, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
   LoadStageIntroGfx(vramPtrs);
+  TIME(0x080553E4, 0x080553E8, 0x08054209);
   sub_805423C(&ui->fade);
+  TIME(0x080553EA, 0x080553FA, BACK);
   return mainTask;
 }
 

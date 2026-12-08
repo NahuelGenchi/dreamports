@@ -61,32 +61,60 @@ struct Task *TaskCreate(TaskMain main, u16 dataSize, u16 priority, u16 flags, Ta
   struct Task *slow;
   struct Task *task = NULL;
 
+#ifndef MATCHING
+  if (gNumTasks >= MAX_TASKS) {
+    TIME(0x08001588, 0x080015A0, 0x080015B1, IW);
+    TIME(0x080015B0, 0x080015B6, 0x08001613);
+  }
+#endif
   if (gNumTasks < MAX_TASKS) {
     struct Task *slot = gTaskPtrs[gNumTasks];
     gNumTasks++;
     task = slot;
+    TIME(0x08001588, slot != NULL ? 0x080015B2 : 0x080015B6, slot != NULL ? 0x080015D1 : 0x08001613, IW, IW, IW);
   }
+#ifndef MATCHING
+  if (task == NULL) TIME(0x08001612, 0x08001616, BACK);
+#endif
   if (task == NULL) return &gEmptyTask;
 
   task->main = main;
   task->dtor = dtor;
   task->priority = priority;
   task->flags = flags;
+  TIME(0x080015D0, 0x080015E0, 0x08001781, IW, IW, IW, IW);
   task->data = (u32)IwramMalloc(dataSize);
   task->parent = (u32)gCurTask;
 
   slow = gTaskPtrs[0];
+#ifndef MATCHING
+  if (TASK_AT(slow->next) == TASK_AT(0)) TIME(0x080015E2, 0x080015F8, 0x08001611, IW, IW, IW, IW, IW);
+#endif
   while (TASK_AT(slow->next) != TASK_AT(0)) {
     struct Task *fast = TASK_AT(slow->next);
+#ifndef MATCHING
+    // the first task after the list's first end is looked at in the run that comes back from IwramMalloc, and each
+    // after it in a run of its own; one that comes before the new task ends the run there
+    if (fast->priority > priority) {
+      if (slow == gTaskPtrs[0]) TIME(0x080015E2, 0x08001600, 0x080015C5, IW, IW, IW, IW, IW, IW);
+      else TIME(0x080015FA, 0x08001600, 0x080015C5, IW);
+    } else if (slow == gTaskPtrs[0]) {
+      TIME(0x080015E2, 0x0800160E, fast->next != 0 ? 0x080015FB : 0x08001611, IW, IW, IW, IW, IW, IW, IW);
+    } else {
+      TIME(0x080015FA, 0x0800160E, fast->next != 0 ? 0x080015FB : 0x08001611, IW, IW);
+    }
+#endif
     if (fast->priority > priority) {
       fast->prev = (u32)task;
       task->next = slow->next;
       task->prev = (u32)slow;
       slow->next = (u32)task;
+      TIME(0x080015C4, 0x080015CE, 0x08001611, IW, IW, IW, IW, IW);
       break;
     }
     slow = fast;
   }
+  TIME(0x08001610, 0x08001616, BACK);
   return task;
 }
 
@@ -209,13 +237,23 @@ void *IwramMalloc(u16 size) {
   u16 words = size;
 
   words = (words + 3) >> 2;
+#ifndef MATCHING
+  if (words == 0) {
+    TIME(0x08001780, 0x0800178C, 0x080017E1);
+    TIME(0x080017E0, 0x080017E6, BACK);
+  }
+#endif
   if (words == 0) return NULL;
   words = words * 4 + 4;
   cur = &gIwramHeap;
+  // each stretch is looked at in a run of its own, the first in the one that starts the function
   while (1) {
     if ((s16)words <= cur->size) {
       if ((s16)words == cur->size) {
+        TIME(cur == &gIwramHeap ? 0x08001780 : 0x0800179A, 0x080017A8, 0x080017C3, IW);
         cur->size = -words;
+        TIME(0x080017C2, 0x080017C8, 0x080017E3, IW);
+        TIME(0x080017E2, 0x080017E6, BACK);
         return cur->space;
       }
       if ((s16)(words + 4) <= cur->size) {
@@ -224,10 +262,19 @@ void *IwramMalloc(u16 size) {
         rest->size = cur->size - words;
         cur->next = (u32)rest;
         cur->size = -words;
+        TIME(cur == &gIwramHeap ? 0x08001780 : 0x0800179A, 0x080017C8, 0x080017E3, IW, IW, IW, IW, IW, IW, IW);
+        TIME(0x080017E2, 0x080017E6, BACK);
         return cur->space;
       }
     }
+    TIME(cur == &gIwramHeap ? 0x08001780 : 0x0800179A, (s16)words > cur->size ? 0x080017A4 : 0x080017B2,
+         0x080017D1, IW);
     following = NODE_AT(cur->next);
+    TIME(0x080017D0, following == NODE_AT(0) ? 0x080017DA : 0x080017DE,
+         following == NODE_AT(0) ? 0x080017E1 : 0x0800179B, IW);
+#ifndef MATCHING
+    if (following == NODE_AT(0)) TIME(0x080017E0, 0x080017E6, BACK);
+#endif
     if (following == NODE_AT(0)) return NULL;
     cur = following;
   }

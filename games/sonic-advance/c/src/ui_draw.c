@@ -1,5 +1,6 @@
 // Drawing menu text and tile strips as OAM sprites, from the table kept in gTask_03006240.
 #include "ui_draw.h"
+#include "time.h"
 
 extern void *iwram_end;
 struct OamData *OamMalloc(u8 order);
@@ -188,4 +189,5 @@ void sub_80535C8(const struct Strc0 *src, u8 slot) {
   dst->unk9 = src->unk9;
   dst->unkA = src->unkA;
   dst->unkB = src->unkB;
+  TIME(0x08053594, 0x080535C0, BACK, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
 }

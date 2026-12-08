@@ -584,6 +584,18 @@ static void bg_copy_whole(struct Background *bg, u32 flags, u32 affine, u32 xt, 
   u16 rows;
   to += left * L(8);
   rows = bg->targetTilesY;
+  // (timed but where it turns the tiles: the flags, then which way it copies)
+  TIME(0x08001B9E, (flags & BACKGROUND_FLIP_X) ? 0x08001BC0 : 0x08001BC2, (flags & BACKGROUND_FLIP_X) ? 0x08001BC5 : 0x08001CCD,
+       BG_AT(36), bg->unk24, BG_AT(12), BG_AT(34), left, BG_AT(40));
+  if (!(flags & BACKGROUND_FLIP_X)) TIME(0x08001CCC, 0x08001CD2, (flags & BACKGROUND_FLIP_Y) ? 0x08001CD5 : 0x08001D51);
+#ifndef MATCHING
+  if (!(flags & (BACKGROUND_FLIP_X | BACKGROUND_FLIP_Y))) {
+    if (!(affine & 1)) TIME(0x08001D50, 0x08001D56, 0x08001DF1);
+    else if (L(8) != 2) TIME(0x08001D50, 0x08001D5C, 0x08001DF1);
+    else if ((s32)(32 - left) <= 0) TIME(0x08001D50, 0x08001D66, 0x08001DF1);
+    else TIME(0x08001D50, 0x08001D72, (s32)(bg->targetTilesX + left - 32) > 0 ? 0x08001D75 : 0x08001DF1, BG_AT(38));
+  }
+#endif
   if (flags & BACKGROUND_FLIP_X) {
     if (flags & BACKGROUND_FLIP_Y) {
       from = (u32)bg->layout + (u32)(bg->unk20 + rows - 1) * xt * L(8);
@@ -611,23 +623,46 @@ static void bg_copy_whole(struct Background *bg, u32 flags, u32 affine, u32 xt, 
     u32 first = (32 - left) * 2, second = (bg->targetTilesX + left - 32) * 2;
     u32 control1 = 0x80000000u | (u32)((s32)first >> 1), control2 = 0x80000000u | (u32)((s32)second >> 1);
     from = (u32)bg->layout + (u32)bg->unk20 * xt * 2 + (u32)bg->unk1E * 2;
+    TIME(0x08001D74, rows != 0 ? 0x08001D94 : 0x08001D96, rows != 0 ? 0x08001D99 : 0x08002571, BG_AT(32), bg->unk20, BG_AT(16), BG_AT(30));
+#ifndef MATCHING
+    int once = 1;
+#endif
     while (rows-- != 0) {
       BG_COPY(from, to, control1);
       BG_COPY(from + first, to + L(4), control2);
+#ifndef MATCHING
+      TIME(once ? 0x08001D98 : 0x08001DAC, 0x08001DE2, rows != 0 ? 0x08001DAD : 0x08001DE5, DMA3, 0x040000D4u, 0x040000D8u,
+           0x040000DCu, 0x040000DCu, L(0));
+      once = 0;
+#endif
       to += L(12);
       step = L(0);
       from += step * L(8);
     }
+    TIME(0x08001DE4, 0x08001DE4, 0x08002571);
   } else {
     size = L(8);
     from = (u32)bg->layout + (u32)bg->unk20 * xt * size + (u32)bg->unk1E * size;
+    TIME(0x08001DF0, rows != 0 ? 0x08001E0C : 0x08001E0E, rows != 0 ? 0x08001E11 : 0x08002571, BG_AT(32), bg->unk20,
+         bg->unk20 * xt, BG_AT(16), BG_AT(30), bg->unk1E);
     if (rows == 0) return;
     step = L(0) * size;
+#ifndef MATCHING
+    int first = 1;
+#endif
     while (rows-- != 0) {
       BG_COPY(from, to, 0x80000000u | (u32)((s32)(bg->targetTilesX * L(8)) >> 1));
+#ifndef MATCHING
+      if (first) TIME(0x08001E10, 0x08001E42, rows != 0 ? 0x08001E21 : 0x08001E45, L(0), 0x040000D4u, 0x040000D8u, BG_AT(38),
+                      bg->targetTilesX, 0x040000DCu, 0x040000DCu);
+      else TIME(0x08001E20, 0x08001E42, rows != 0 ? 0x08001E21 : 0x08001E45, 0x040000D4u, 0x040000D8u, BG_AT(38),
+                bg->targetTilesX, 0x040000DCu, 0x040000DCu);
+      first = 0;
+#endif
       to += L(12);
       from += step;
     }
+    TIME(0x08001E44, 0x08001E44, 0x08002571);
   }
 }
 
@@ -864,10 +899,14 @@ bool32 sa2__sub_8002B20(void) {
       TIME(0x08001B92, 0x08001B92, 0x08001F61);
       bg_copy_scrolled(bg, flags, bgId, xTiles, frame);
     } else if (flags & BACKGROUND_FLAG_IS_LEVEL_MAP) {
+      TIME(0x08001B94, 0x08001B9C, 0x08001E51);
       S(16, bg->unk1E);
       S(20, bg->unk20);
       bg_copy_level(bg, frame, 0);
-    } else bg_copy_whole(bg, flags, affine, xTiles, frame);
+    } else {
+      TIME(0x08001B94, 0x08001B9A, 0x08001B9F);
+      bg_copy_whole(bg, flags, affine, xTiles, frame);
+    }
 
     REG_READ16(REG_VCOUNT);
     bg->prevScrollX = bg->scrollX;

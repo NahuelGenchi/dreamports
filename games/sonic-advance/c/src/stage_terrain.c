@@ -1,8 +1,19 @@
 // The level's collision: the tiles of its metatiles, how high the ground is in each, and the sensors that look for it, in
 // C.
 #include "stage_init.h"
+#include "time.h"
 
 int Div(int num, int denom);
+
+// (for the console's time: a division by the BIOS's stub at 0x080997E4, its swi and its way back)
+#ifdef MATCHING
+#define TERRAIN_DIV_TIME(num, denom)
+#else
+#define TERRAIN_DIV_TIME(num, denom)                                                                       \
+  do {                                                                                                     \
+    if (gba_clock_swi(0x080997E4, 6, (u32)(num), (u32)(denom), 0, NULL) == 0) TIME(0x080997E6, 0x080997E6, BACK); \
+  } while (0)
+#endif
 
 /** How high the ground is in a tile's column or row, and which way it turns: GetTileHeightAndRotation and its kin. */
 typedef s32 (*SensorFunc)(s32 pos, s32 other, u32 layer, u8 *outRotation);
@@ -189,11 +200,16 @@ u32 GetMetatileId(s32 x, s32 y, u32 layer) {
 #endif
 
   tile = x >> 3;
+  TIME(0x08040080, 0x08040094, gStageColCacheX.tile == tile ? 0x08040097 : 0x080400A1, IW);
   if (gStageColCacheX.tile == tile) {
+    TIME(0x08040096, 0x0804009A, 0x080400B9, IW, IW);
     inX = gStageColCacheX.mod12;
     metaX = gStageColCacheX.div12;
   } else {
     s32 div = Div(tile, 12);
+    TIME(0x080400A0, 0x080400A6, 0x080997E5);
+    TERRAIN_DIV_TIME(tile, 12);
+    TIME(0x080400A8, 0x080400B6, 0x080400B9, IW, IW, IW);
     rest = tile - div * 12;
     gStageColCacheX.tile = tile;
     gStageColCacheX.div12 = div;
@@ -204,11 +220,16 @@ u32 GetMetatileId(s32 x, s32 y, u32 layer) {
   keptX = metaX;
 
   tile = y >> 3;
+  TIME(0x080400B8, 0x080400C2, gStageColCacheY.tile == tile ? 0x080400C5 : 0x080400D1, IW);
   if (gStageColCacheY.tile == tile) {
+    TIME(0x080400C4, 0x080400C8, 0x080400EB, IW, IW);
     keptY = gStageColCacheY.mod12;
     metaY = gStageColCacheY.div12;
   } else {
     s32 div = Div(tile, 12);
+    TIME(0x080400D0, 0x080400D6, 0x080997E5);
+    TERRAIN_DIV_TIME(tile, 12);
+    TIME(0x080400D8, 0x080400E8, 0x080400EB, IW, IW, IW);
     rest = tile - div * 12;
     metaY = div;
     gStageColCacheY.tile = tile;
@@ -232,6 +253,10 @@ u32 GetMetatileId(s32 x, s32 y, u32 layer) {
   at += rowOffset;
   at += metaOffset;
   at += tileOffset;
+  // (for the console's time: the collision's pointer, its width, which the mul multiplies by, its map's pointer and the
+  // metatile's byte in it, the metatiles' pointer and the tile)
+  TIME(0x080400EA, 0x08040126, BACK, IW, (u32)coll, (u32)coll->levelX, (u32)coll,
+       (u32)&coll->map[layer][metaY * coll->levelX + keptX], (u32)coll, (u32)at);
   return *(const u16 *)at;
 }
 

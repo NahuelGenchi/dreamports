@@ -57,7 +57,7 @@ void DisplaySprite(struct Sprite *sprite) {
 
     sprWidth = sprDims->width;
     sprHeight = sprDims->height;
-    TIME(0x080041AA, 0x080041BA,
+    TIME(0x080041AA, 0x080041BC,
          (sprite->frameFlags & SPRITE_FLAG_MASK_ROT_SCALE_ENABLE) ? 0x080041BF : 0x080041E5, dimsAt, dimsAt);
     if (sprite->frameFlags & SPRITE_FLAG_MASK_ROT_SCALE_ENABLE) {
 #ifndef MATCHING
@@ -73,7 +73,7 @@ void DisplaySprite(struct Sprite *sprite) {
       }
     } else {
 #ifndef MATCHING
-      TIME(0x080041E4, 0x080041EA, (sprite->frameFlags & SPRITE_FLAG_MASK_Y_FLIP) ? 0x080041ED : 0x08004201);
+      TIME(0x080041E4, 0x080041EC, (sprite->frameFlags & SPRITE_FLAG_MASK_Y_FLIP) ? 0x080041ED : 0x08004201);
       if (sprite->frameFlags & SPRITE_FLAG_MASK_Y_FLIP) TIME(0x080041EE, 0x080041FE, 0x0800420D, dimsAt);
       else TIME(0x08004200, 0x0800420A, 0x0800420D, dimsAt);
       TIME(0x0800420C, 0x08004216, (sprite->frameFlags & SPRITE_FLAG_MASK_X_FLIP) ? 0x08004219 : 0x0800422B, spAt);
@@ -181,7 +181,7 @@ void DisplaySprite(struct Sprite *sprite) {
 #endif
         if (oam->attr0 & (1 << 13)) oam->attr2 += oam->attr2 & 0x3FF;
         oam->attr2 += ((u32)sprite->graphics.dest - 0x06010000) / 32;
-        TIME(0x0800440E, 0x0800442E, i + 1 < sprDims->numSubframes ? 0x08004269 : 0x08004431, spAt, IW, IW, dimsAt);
+        TIME(0x0800440E, i + 1 < sprDims->numSubframes ? 0x0800442E : 0x0800442C, i + 1 < sprDims->numSubframes ? 0x08004269 : 0x08004431, spAt, IW, IW, dimsAt);
       }
     }
 #ifndef MATCHING

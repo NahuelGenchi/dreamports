@@ -45,6 +45,7 @@ struct BrakingDustPuff {
 void StageInitCounters(void) {
   DMA3_FILL32(0, &gStageColCacheX, sizeof(struct StageColCache));
   DMA3_FILL32(0, &gStageColCacheY, sizeof(struct StageColCache));
+  TIME(0x0804012C, 0x08040152, BACK, DMA3, DMA3);
 }
 
 /** CreateBrakingDustEffect, 0x0804046C: a puff of braking dust at a place, flipped at random, while the braking dust's
@@ -108,9 +109,17 @@ void Task_BrakingDustEffect(void) {
 /** CreateBrakingDustTask, 0x080405B0: spawns the braking-dust placeholder task if not already present. */
 void CreateBrakingDustTask(void) {
   if (gStageBrakingDust.t == NULL) {
+    TIME(0x080405B0, 0x080405CC, 0x08001589, IW);
     gStageBrakingDust.t = TaskCreate(CODE(Task_BrakingDustDummy), 0, 0x4000, 0, CODE(TaskDestructor_BrakingDust));
     gStageBrakingDust.unk0 = 20;
+    TIME(0x080405CE, 0x080405DA, BACK, IW, IW);
   }
+#ifndef MATCHING
+  else {
+    TIME(0x080405B0, 0x080405BA, 0x080405D5, IW);
+    TIME(0x080405D4, 0x080405DA, BACK);
+  }
+#endif
 }
 
 /** TaskDestructor_BrakingDust, 0x08040604: the braking dust's task gone, none is kept. */
@@ -143,43 +152,64 @@ void InitPlayerSprite(s32 character, s32 level, struct StagePlayer *player) {
 
   if (id == 0) {
     if (level == 13) {
+      TIME(0x08041FF8, 0x0804201C, 0x08042035, IW);
+      TIME(0x08042034, 0x08042038, 0x08001589);
       player->spriteTask = TaskCreate(CODE(Task_PlayerMoonZone), 140, 0x3000, 0, CODE(TaskDestructor_Player));
     } else {
+      TIME(0x08041FF8, 0x0804200E, 0x08042029, IW);
+      TIME(0x08042028, 0x08042038, 0x08001589);
       player->spriteTask = TaskCreate(CODE(Task_PlayerMain), 8, 0x3000, 0, CODE(TaskDestructor_Player));
     }
     data = TASK_DATA(player->spriteTask);
     data->id = id;
     data->unk4 = 0;
 
+    TIME(0x0804203A, 0x08042050, 0x080423F5, IW, IW, IW, IW, IW);
     PlayerResetSpriteBuffers(player);
+    TIME(0x08042052, 0x08042054, 0x080405B1);
     CreateBrakingDustTask();
+    TIME(0x08042056, 0x08042058, 0x080409C5);
     CreateRingsScatterTask();
 
     {
       s32 mode = gInputRecorder.mode;
+      // the original tests for 1 and goes to the call, tests for 2 and goes on into it, or goes past it
+      TIME(0x0804205A, mode == 1 ? 0x08042060 : mode == 2 ? 0x08042068 : 0x08042064,
+           mode == 1 ? 0x08042067 : mode == 2 ? 0x0804CC79 : 0x080420A3, IW);
       if (mode == 1) {
+        TIME(0x08042066, 0x08042068, 0x0804CC79);
         goto reset_recorder;
       }
       if (mode == 2) {
       reset_recorder:
         InputRecorderReset();
         gInputRecorder.mode = mode;
+        TIME(0x0804206A, 0x0804206C, 0x080420A3, IW);
       }
     }
   } else {
+#ifndef MATCHING
+    TIME(0x08041FF8, 0x0804200A, 0x0804207D, IW);
+    TIME(0x0804207C, 0x0804208A, 0x08001589);
+#endif
     struct Task *t = TaskCreate(CODE(Task_PartnerMain), 8, 0x3001, 0, CODE(TaskDestructor_Player));
     player->spriteTask = t;
     data = TASK_DATA(t);
     data->id = id;
     data->unk4 = 0;
+    TIME(0x0804208C, 0x080420A0, 0x080423F5, IW, IW, IW, IW);
     PlayerResetSpriteBuffers(player);
   }
 
+  TIME(0x080420A2, 0x080420A8, 0x080420D1, IW);
   InitPlayerBodySprite(player, player->bodySprite);
+  TIME(0x080420AA, 0x080420B0, 0x08042179, IW);
   InitPlayerTailSprite(player, player->tailSprite);
+  TIME(0x080420B2, level == 13 ? 0x080420BA : 0x080420B4, level == 13 ? 0x0804A185 : 0x080420BD);
   if (level == 13) {
     InitMoonZonePlayer(player);
   }
+  TIME(0x080420BC, 0x080420C2, BACK);
 }
 
 /** TaskDestructor_Player, 0x08047320: a player's task gone, its player keeps none, and the partner's body and Tails's
@@ -218,8 +248,11 @@ void InitPlayerBodySprite(struct StagePlayer *p, struct PlayerSpriteInfo *info) 
   struct PlayerSprite2 *s = &info->s;
 
   if (id == 0) {
+    TIME(0x080420D0, 0x080420E6, 0x080420F3, IW);
     s->graphics.dest = (void *)OBJ_VRAM0;
   } else {
+    TIME(0x080420D0, 0x080420E2, 0x080420ED, IW);
+    TIME(0x080420EC, 0x080420F0, 0x08006B55);
     s->graphics.dest = VramMalloc(64);
   }
 
@@ -236,7 +269,14 @@ void InitPlayerBodySprite(struct StagePlayer *p, struct PlayerSpriteInfo *info) 
   s->frameFlags = 0x2000;
   if (gGameMode > 1) {
     s->frameFlags |= 0xC0000;
+    // the original's run goes on, split here where the C's two ways meet again
+    TIME(0x080420F2, 0x0804214A, 0x0804214D, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
   }
+#ifndef MATCHING
+  else {
+    TIME(0x080420F2, 0x08042142, 0x0804214D, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
+  }
+#endif
   s->frameFlags |= 0x20;
   s->frameFlags |= id;
   s->hitboxes[0].index = -1;
@@ -247,6 +287,7 @@ void InitPlayerBodySprite(struct StagePlayer *p, struct PlayerSpriteInfo *info) 
   info->scaleY = 0x100;
   info->x = 0;
   info->y = 0;
+  TIME(0x0804214C, 0x08042170, BACK, IW, IW, IW, IW, IW, IW, IW, IW, IW);
 }
 
 /** InitPlayerTailSprite, 0x08042178: initializes Tails' secondary tail sprite and transform fields. */
@@ -255,6 +296,7 @@ void InitPlayerTailSprite(struct StagePlayer *p, struct PlayerSpriteInfo *info) 
   s32 character = p->character;
 
   if (character == 1) {
+    TIME(0x08042178, 0x08042190, 0x08006B55, IW);
     s->graphics.dest = VramMalloc(16);
     s->graphics.size = 0;
     s->graphics.anim = 107;
@@ -273,5 +315,12 @@ void InitPlayerTailSprite(struct StagePlayer *p, struct PlayerSpriteInfo *info) 
     info->scaleY = 0x100;
     info->x = 0;
     info->y = 0;
+    TIME(0x08042192, 0x080421E2, BACK, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
   }
+#ifndef MATCHING
+  else {
+    TIME(0x08042178, 0x0804218A, 0x080421DF, IW);
+    TIME(0x080421DE, 0x080421E2, BACK);
+  }
+#endif
 }
