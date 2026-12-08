@@ -1279,3 +1279,144 @@ void dp_ui_view_anim_end_frame(
     }
   }
 }
+
+void dp_ui_draw_opening_cover(
+  uint32_t *fb,
+  int w,
+  int h,
+  const char *game_title,
+  uint32_t elapsed_ms,
+  dp_logo_pose pose,
+  dp_logo_colour colour,
+  dp_motion_pref motion,
+  dp_ui_input_mode input_mode,
+  int back_hover,
+  int back_focused,
+  int out_back_rect[4]
+) {
+  if (out_back_rect) {
+    out_back_rect[0] = 0;
+    out_back_rect[1] = 0;
+    out_back_rect[2] = 0;
+    out_back_rect[3] = 0;
+  }
+  if (!fb || w <= 0 || h <= 0) return;
+
+  /* .game-cover: solid night #050a24 */
+  const uint32_t night = 0xFF240A05u;
+  const uint32_t sky = 0xFFFFD18Fu;       /* #8fd1ff */
+  const uint32_t sky_hover = 0xFFFFE6BFu; /* #bfe6ff */
+  const uint32_t on_sky = 0xFF38170Au;    /* #0a1738 */
+  dp_ui_fill_rect(fb, w, h, 0, 0, w, h, night);
+
+  /* a game that opens at once (< 700 ms) shows night alone */
+  if (elapsed_ms < 700u) return;
+
+  float op = 1.0f;
+  if (motion != DP_MOTION_CALM && elapsed_ms < 1000u) {
+    float t = (float)(elapsed_ms - 700u) / 300.0f;
+    if (t < 0.0f) t = 0.0f;
+    if (t > 1.0f) t = 1.0f;
+    op = 1.0f - (1.0f - t) * (1.0f - t);
+  }
+  uint8_t op_u8 = (uint8_t)(op * 255.0f + 0.5f);
+  if (op_u8 == 0u) return;
+
+  int show_back = (elapsed_ms >= 6000u) ? 1 : 0;
+  const int mark_sz = 64;
+  const int gap = 18;
+  const int line_h = 20;
+  const int back_inner_h = 46;
+  const int back_outer_h = back_inner_h + 4;
+  int total_h = mark_sz + gap + line_h + (show_back ? (gap + back_outer_h) : 0);
+  int top_y = (h - total_h) / 2;
+  if (top_y < 16) top_y = 16;
+
+  /* 64x64 La Plata dolphin mark in dark palette on night */
+  int mx = (w - mark_sz) / 2;
+  int my = top_y;
+  dp_mark_draw(fb, w, h, mx, my, mark_sz, pose, colour, DP_THEME_MODE_DARK, 0);
+  if (op_u8 < 255u) {
+    int y0 = my < 0 ? 0 : my;
+    int y1 = my + mark_sz > h ? h : my + mark_sz;
+    int x0 = mx < 0 ? 0 : mx;
+    int x1 = mx + mark_sz > w ? w : mx + mark_sz;
+    for (int y = y0; y < y1; y++) {
+      uint32_t *row = fb + (size_t)y * (size_t)w;
+      for (int x = x0; x < x1; x++) {
+        if (row[x] != night) row[x] = ui_blend_opaque(night, row[x], op_u8);
+      }
+    }
+  }
+
+  /* "Opening <title>" + fixed 3ch animated dots slot (.bo-line, 14px/20px, #8fd1ff) */
+  char line[192];
+  const char *prefix = "Opening ";
+  const char *title = (game_title && game_title[0]) ? game_title : "game";
+  size_t plen = strlen(prefix);
+  size_t tlen = strlen(title);
+  if (plen + tlen >= sizeof line) tlen = sizeof(line) - 1u - plen;
+  memcpy(line, prefix, plen);
+  memcpy(line + plen, title, tlen);
+  line[plen + tlen] = '\0';
+
+  const char *dots = "";
+  if (motion != DP_MOTION_CALM) {
+    static const char *const DOTS[4] = {"", ".", "..", "..."};
+    dots = DOTS[((elapsed_ms - 700u) / 300u) % 4u];
+  }
+  int dots_w = dp_font_measure(DP_FONT_14, "...");
+  int max_line_w = w - 48 - dots_w;
+  if (max_line_w < 40) max_line_w = 40;
+  int text_w = dp_font_measure(DP_FONT_14, line);
+  if (text_w > max_line_w) text_w = max_line_w;
+
+  int full_w = text_w + dots_w;
+  int lx = (w - full_w) / 2;
+  int ly = my + mark_sz + gap + dp_font_line_top(DP_FONT_14, line_h);
+  uint32_t ink = ui_blend_opaque(night, sky, op_u8);
+  dp_font_draw_clipped(fb, w, h, lx, ly, max_line_w, DP_FONT_14, ink, line);
+  if (dots[0]) dp_font_draw(fb, w, h, lx + text_w, ly, DP_FONT_14, ink, dots);
+
+  /* .bo-back button revealed after 6000 ms */
+  if (show_back) {
+    int hw = dp_ui_hint_width(DP_HINT_BACK, input_mode);
+    int pad_x = (hw > 0) ? 10 : 16;
+    int inner_w = (hw > 0) ? (pad_x + hw + 10 + CORNER_ICON + pad_x) : (pad_x + CORNER_ICON + pad_x);
+    int bw = inner_w + 4;
+    int bh = back_outer_h;
+    int bx = (w - bw) / 2;
+    int by = my + mark_sz + gap + line_h + gap;
+    uint32_t bg = back_hover ? sky_hover : sky;
+    dp_ui_draw_notched_box(fb, w, h, bx + 2, by + 2, inner_w, back_inner_h, bg, bg, 2);
+
+    /* Keycap / pad hint inside .bo-back uses rgba(10, 23, 56, 0.14) over bg with #0a1738 ink */
+    dp_theme_palette back_pal = *dp_theme_palette_for(DP_THEME_MODE_DARK);
+    back_pal.chip = ui_blend_opaque(bg, on_sky, 36u); /* ~0.14 alpha */
+    back_pal.on_chip = on_sky;
+    back_pal.act = back_pal.chip;
+    back_pal.on_act = on_sky;
+
+    if (hw > 0) {
+      int cx = bx + 2 + pad_x;
+      dp_ui_draw_hint(fb, w, h, cx, by, bh, DP_HINT_BACK, input_mode, &back_pal, 0);
+      dp_ui_draw_pixel_icon_fit(
+        fb, w, h, cx + hw + 10, by + (bh - CORNER_ICON) / 2,
+        CORNER_ICON, CORNER_ICON, DP_ICON_BACK, on_sky
+      );
+    } else {
+      dp_ui_draw_pixel_icon_fit(
+        fb, w, h, bx + (bw - CORNER_ICON) / 2, by + (bh - CORNER_ICON) / 2,
+        CORNER_ICON, CORNER_ICON, DP_ICON_BACK, on_sky
+      );
+    }
+    if (back_focused) dp_ui_draw_outline(fb, w, h, bx + 2, by + 2, inner_w, back_inner_h, 5, 2, sky);
+
+    if (out_back_rect) {
+      out_back_rect[0] = bx;
+      out_back_rect[1] = by;
+      out_back_rect[2] = bw;
+      out_back_rect[3] = bh;
+    }
+  }
+}

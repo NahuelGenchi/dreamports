@@ -1483,6 +1483,75 @@ static void play_ui_sound(
 
 /* whether Dive flew a picture as the last game started: its way off the game, and back over it, are the same picture's */
 static int s_dive_flew;
+static uint64_t s_launch_began_ns;
+
+/*
+ * Draws and presents the delayed "Opening <title>..." launch cover (.game-cover)
+ * when a game launch has crossed 700 ms since cover completed. Returns 1 if the
+ * user cancelled launch via Esc / B / clicking Back after 6000 ms, -1 on window
+ * close, or 0 to continue launching.
+ */
+static int maybe_present_opening_cover(
+  dp_host *host,
+  uint32_t **io_pixels,
+  size_t *io_cap,
+  const char *title,
+  const dp_profile *profile,
+  int use_profile,
+  int *io_shown,
+  int *out_window_closed
+) {
+  if (!host || !s_launch_began_ns) return 0;
+  uint64_t now = dp_host_now_ns();
+  if (now <= s_launch_began_ns) return 0;
+  uint64_t elapsed_ms = (now - s_launch_began_ns) / 1000000ULL;
+  if (elapsed_ms < 700ULL) return 0;
+
+  int w = 0, h = 0;
+  dp_host_window_size(host, &w, &h);
+  if (w <= 0 || h <= 0) return 0;
+  size_t need = (size_t)w * (size_t)h;
+  if (need > *io_cap) {
+    uint32_t *np = (uint32_t *)realloc(*io_pixels, need * sizeof(uint32_t));
+    if (!np) return 0;
+    *io_pixels = np;
+    *io_cap = need;
+  }
+
+  dp_logo_pose pose = (use_profile && profile) ? dp_logo_pose_parse(profile->settings.logo_pose, NULL) : DP_LOGO_POSE_LEAP;
+  dp_logo_colour colour = (use_profile && profile) ? dp_logo_colour_parse(profile->settings.logo_colour, NULL) : DP_LOGO_COLOUR_DEEP;
+  dp_motion_pref motion = (use_profile && profile) ? dp_motion_parse(profile->settings.motion, NULL) : DP_MOTION_FULL;
+  dp_ui_input_mode imode = dp_host_input_mode(host);
+
+  int back_rect[4] = {0, 0, 0, 0};
+  uint32_t ems = elapsed_ms > 0xFFFFFFFFULL ? 0xFFFFFFFFu : (uint32_t)elapsed_ms;
+  dp_ui_draw_opening_cover(*io_pixels, w, h, title, ems, pose, colour, motion, imode, 0, ems >= 6000u ? 1 : 0, back_rect);
+  dp_frame f;
+  f.pixels = *io_pixels;
+  f.width = w;
+  f.height = h;
+  f.stride_pixels = w;
+  if (dp_host_set_cover(host, &f)) {
+    (void)dp_host_present_again(host);
+    if (io_shown) *io_shown = 1;
+  }
+
+  dp_host_events ev;
+  dp_host_poll(host, &ev);
+  if (ev.quit) {
+    if (out_window_closed) *out_window_closed = 1;
+    return -1;
+  }
+  if (ems >= 6000u) {
+    if (ev.escape_pressed || (ev.ui_keys & DP_UI_BACK) != 0u) return 1;
+    if (ev.mouse_clicked && back_rect[2] > 0 && back_rect[3] > 0 &&
+        ev.mouse_x >= back_rect[0] && ev.mouse_x < back_rect[0] + back_rect[2] &&
+        ev.mouse_y >= back_rect[1] && ev.mouse_y < back_rect[1] + back_rect[3]) {
+      return 1;
+    }
+  }
+  return 0;
+}
 
 /* The game's half of a transition at `t` of its length, laid over the whole window as the host's cover. */
 static int game_fx_cover(
@@ -1574,6 +1643,8 @@ static void play_catalog_transition(
     if (t >= 1.0f) break;
     dp_host_pace_ui_frame(host, &last_frame_ns, NULL);
   }
+  if (entering) s_launch_began_ns = dp_host_now_ns();
+  else s_launch_began_ns = 0ULL;
   free(tmp);
 }
 
@@ -2680,6 +2751,18 @@ static int run_game_module(
     goto cleanup;
   }
 
+  int opening_cover_shown = 0;
+  if (catalog_mode && !opts->headless && !opts->ui_keys_script) {
+    const char *ltitle = (sync_game && sync_game->title[0]) ? sync_game->title : (info->title ? info->title : "game");
+    int cstat = maybe_present_opening_cover(
+      host, &fx_pixels, &fx_cap, ltitle, profile, use_profile, &opening_cover_shown, out_window_closed
+    );
+    if (cstat != 0) {
+      exit_code = 0;
+      goto cleanup;
+    }
+  }
+
   if (!dp_save_guard_check_external(&save_guard, err, sizeof err)) {
     fprintf(stderr, "%s\n", err);
     goto cleanup;
@@ -2693,6 +2776,16 @@ static int run_game_module(
   if (!api->start() || api->stopped()) {
     fprintf(stderr, "%s\n", api->last_error() ? api->last_error() : "game start failed");
     goto cleanup;
+  }
+  if (catalog_mode && !opts->headless && !opts->ui_keys_script) {
+    const char *ltitle = (sync_game && sync_game->title[0]) ? sync_game->title : (info->title ? info->title : "game");
+    int cstat = maybe_present_opening_cover(
+      host, &fx_pixels, &fx_cap, ltitle, profile, use_profile, &opening_cover_shown, out_window_closed
+    );
+    if (cstat != 0) {
+      exit_code = 0;
+      goto cleanup;
+    }
   }
 
   FILE *buttons_file = opts->buttons_path ? fopen(opts->buttons_path, "r") : NULL;
@@ -2732,9 +2825,14 @@ static int run_game_module(
   if (use_profile && profile && dp_motion_parse(profile->settings.motion, NULL) == DP_MOTION_CALM) fx_kind = DP_TRANSITION_FADE;
   const dp_media_frame *fx_picture = NULL;
   if (fx_kind == DP_TRANSITION_DIVE) {
-    if (s_dive_flew && sync_game && sync_game->preview.frame_count > 0u) fx_picture = &sync_game->preview.frames[0];
-    else fx_kind = DP_TRANSITION_FADE;
+    /* launch-transitions.ts settle(): once the opening cover has shown, Dive reveals with a plain fade */
+    if (!opening_cover_shown && s_dive_flew && sync_game && sync_game->preview.frame_count > 0u) {
+      fx_picture = &sync_game->preview.frames[0];
+    } else {
+      fx_kind = DP_TRANSITION_FADE;
+    }
   }
+  s_launch_began_ns = 0ULL;
   int fx_revealing = fx_on;
   uint64_t fx_began = 0ULL;
   uint64_t next_frame_at = dp_host_now_ns();
@@ -4180,6 +4278,44 @@ static void dir_from_argv0(const char *argv0, char *out, size_t out_size) {
   out[len] = '\0';
 }
 
+static int has_labels_json(const char *dir) {
+  if (!dir || !dir[0]) return 0;
+  char path[1024];
+  int n = snprintf(path, sizeof path, "%s/labels.json", dir);
+  if (n <= 0 || (size_t)n >= sizeof path) return 0;
+  FILE *f = fopen(path, "rb");
+  if (!f) return 0;
+  fclose(f);
+  return 1;
+}
+
+static void load_catalog_labels(dp_labels_bg *bg, const char *argv0, const launcher_opts *opts) {
+  if (!bg) return;
+  char cand[1024];
+  if (opts && opts->entries_dir && opts->entries_dir[0] &&
+      snprintf(cand, sizeof cand, "%s/../public/labels", opts->entries_dir) < (int)sizeof cand &&
+      has_labels_json(cand)) {
+    (void)dp_labels_bg_load_dir(bg, cand, 0);
+    return;
+  }
+  if (has_labels_json("public/labels")) {
+    (void)dp_labels_bg_load_dir(bg, "public/labels", 0);
+    return;
+  }
+  char exe_dir[768];
+  dir_from_argv0(argv0, exe_dir, sizeof exe_dir);
+  if (exe_dir[0]) {
+    if (snprintf(cand, sizeof cand, "%s/public/labels", exe_dir) < (int)sizeof cand && has_labels_json(cand)) {
+      (void)dp_labels_bg_load_dir(bg, cand, 0);
+      return;
+    }
+    if (snprintf(cand, sizeof cand, "%s/../share/dreamports/labels", exe_dir) < (int)sizeof cand && has_labels_json(cand)) {
+      (void)dp_labels_bg_load_dir(bg, cand, 0);
+      return;
+    }
+  }
+}
+
 static int run_catalog_mode(
   const char *argv0,
   launcher_opts *opts,
@@ -4266,6 +4402,7 @@ static int run_catalog_mode(
     return 1;
   }
   dp_catalog_ui_init(ui, &cat);
+  if (ui->labels_bg) load_catalog_labels(ui->labels_bg, argv0, opts);
   if (hcfg.native_ui) {
     int ww = 0, wh = 0;
     dp_host_window_size(host, &ww, &wh);

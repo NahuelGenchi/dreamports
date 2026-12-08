@@ -9,10 +9,12 @@
 
 #include "catalog.h"
 #include "catalog_ui.h"
+#include "labels_bg.h"
 #include "mark.h"
 #include "media.h"
 #include "profile.h"
 #include "settings_ui.h"
+#include "ui_draw.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -629,6 +631,133 @@ static void test_real_media_and_catalog_ui(const char *share_png, const char *cl
   free(ui);
 }
 
+static void test_community_labels_and_opening_cover(const char *work_dir) {
+  /* 1. Community labels (labels.json 30-day UTC filtering, safe path checks, PNG decoding & furthest-row placement) */
+  if (work_dir && work_dir[0]) {
+    char png_path[512];
+    char json_path[512];
+    snprintf(png_path, sizeof png_path, "%s/demo-label.png", work_dir);
+    snprintf(json_path, sizeof json_path, "%s/labels.json", work_dir);
+
+    /* Build a valid 4x4 bright-red RGBA PNG so its tinted pixels clearly differ from procedural scenes */
+    uint8_t scan[4 * (1 + 4 * 4)];
+    for (int y = 0; y < 4; y++) {
+      uint8_t *row = scan + y * (1 + 16);
+      row[0] = 0u; /* filter None */
+      for (int x = 0; x < 4; x++) {
+        row[1 + x * 4 + 0] = 255u;
+        row[1 + x * 4 + 1] = 20u;
+        row[1 + x * 4 + 2] = 20u;
+        row[1 + x * 4 + 3] = 255u;
+      }
+    }
+    uint8_t png_buf[1024];
+    size_t png_len = build_test_png(png_buf, 4, 4, 6u, scan, sizeof scan, NULL, 0u, NULL, 0u);
+    FILE *pf = fopen(png_path, "wb");
+    CHECK(pf != NULL && fwrite(png_buf, 1u, png_len, pf) == png_len, "write demo-label.png");
+    fclose(pf);
+
+    const char *json =
+      "[\n"
+      "  {\"src\":\"/labels/demo-label.png\",\"start\":\"2026-12-01\",\"name\":\"Active\"},\n"
+      "  {\"src\":\"/labels/demo-label.png\",\"start\":\"2026-10-01\",\"name\":\"Expired\"},\n"
+      "  {\"src\":\"/labels/demo-label.png\",\"start\":\"2026-12-20\",\"name\":\"Future\"},\n"
+      "  {\"src\":\"../demo-label.png\",\"start\":\"2026-12-01\",\"name\":\"Traversal\"}\n"
+      "]\n";
+    FILE *jf = fopen(json_path, "wb");
+    CHECK(jf != NULL && fwrite(json, 1u, strlen(json), jf) == strlen(json), "write labels.json");
+    fclose(jf);
+
+    /* 2026-12-10T12:00:00Z = 1796904000000 ms */
+    const int64_t now_ms = 1796904000000LL;
+    dp_labels_bg *bg_plain = dp_labels_bg_create();
+    dp_labels_bg *bg_loaded = dp_labels_bg_create();
+    CHECK(bg_plain != NULL && bg_loaded != NULL, "alloc labels_bg");
+
+    int loaded = dp_labels_bg_load_dir(bg_loaded, work_dir, now_ms);
+    CHECK(loaded == 1 && dp_labels_bg_label_count(bg_loaded) == 1,
+          "labels.json loads strictly the 1 active safe entry (ignoring expired, future, and traversal)");
+
+    const int w = 1280, h = 760;
+    uint32_t *fb_plain = (uint32_t *)calloc((size_t)w * (size_t)h, sizeof(uint32_t));
+    uint32_t *fb_loaded = (uint32_t *)calloc((size_t)w * (size_t)h, sizeof(uint32_t));
+    CHECK(fb_plain != NULL && fb_loaded != NULL, "alloc label fbs");
+    const dp_theme_palette *pal = dp_theme_palette_for(DP_THEME_MODE_LIGHT);
+    dp_labels_bg_draw(bg_plain, fb_plain, w, h, 435, 368, pal, DP_THEME_MODE_LIGHT, DP_MOTION_CALM, 0u, 1, NULL);
+    dp_labels_bg_draw(bg_loaded, fb_loaded, w, h, 435, 368, pal, DP_THEME_MODE_LIGHT, DP_MOTION_CALM, 0u, 1, NULL);
+
+    /* At h=760, row 12 (top band y=0..40, far=370) is furthest from center (row 0 is far=350),
+     * so the single active label must appear in the top band and leave the center band untouched. */
+    int top_diff = 0;
+    for (int y = 0; y < 40; y++) {
+      for (int x = 0; x < w; x++) {
+        if (fb_plain[(size_t)y * (size_t)w + (size_t)x] != fb_loaded[(size_t)y * (size_t)w + (size_t)x]) top_diff++;
+      }
+    }
+    int mid_diff = 0;
+    for (int y = 340; y < 400; y++) {
+      for (int x = 0; x < w; x++) {
+        if (fb_plain[(size_t)y * (size_t)w + (size_t)x] != fb_loaded[(size_t)y * (size_t)w + (size_t)x]) mid_diff++;
+      }
+    }
+    CHECK(top_diff > 1000 && mid_diff == 0, "active community label renders into furthest-from-center row only");
+
+    /* Missing directory clears loaded labels cleanly */
+    CHECK(dp_labels_bg_load_dir(bg_loaded, "/nonexistent/dreamports-labels-dir", now_ms) == 0 &&
+          dp_labels_bg_label_count(bg_loaded) == 0,
+          "missing labels directory resets count to 0 cleanly");
+
+    free(fb_plain);
+    free(fb_loaded);
+    dp_labels_bg_destroy(bg_plain);
+    dp_labels_bg_destroy(bg_loaded);
+    remove(json_path);
+    remove(png_path);
+  }
+
+  /* 2. Delayed Opening launch cover (.game-cover) */
+  const int cw = 1280, ch = 760;
+  uint32_t *fb0 = (uint32_t *)calloc((size_t)cw * (size_t)ch, sizeof(uint32_t));
+  uint32_t *fb1 = (uint32_t *)calloc((size_t)cw * (size_t)ch, sizeof(uint32_t));
+  CHECK(fb0 != NULL && fb1 != NULL, "alloc opening cover fbs");
+
+  int rect[4] = {1, 1, 1, 1};
+  dp_ui_draw_opening_cover(fb0, cw, ch, "Sonic Advance Dreamport", 500u,
+                           DP_LOGO_POSE_LEAP, DP_LOGO_COLOUR_DEEP, DP_MOTION_FULL, DP_UI_INPUT_KEYS, 0, 0, rect);
+  CHECK(rect[2] == 0 && rect[3] == 0, "Opening cover hides Back button before 6000 ms");
+  int non_night = 0;
+  for (size_t i = 0; i < (size_t)cw * (size_t)ch; i++) {
+    if (fb0[i] != 0xFF240A05u) non_night++;
+  }
+  CHECK(non_night == 0, "Opening cover shows solid night alone before 700 ms");
+
+  dp_ui_draw_opening_cover(fb0, cw, ch, "Sonic Advance Dreamport", 1200u,
+                           DP_LOGO_POSE_LEAP, DP_LOGO_COLOUR_DEEP, DP_MOTION_FULL, DP_UI_INPUT_KEYS, 0, 0, rect);
+  CHECK(rect[2] == 0 && rect[3] == 0, "Opening cover still hides Back button at 1200 ms");
+  uint64_t h1200 = hash_pixels(fb0, (size_t)cw * (size_t)ch);
+  dp_ui_draw_opening_cover(fb1, cw, ch, "Sonic Advance Dreamport", 1500u,
+                           DP_LOGO_POSE_LEAP, DP_LOGO_COLOUR_DEEP, DP_MOTION_FULL, DP_UI_INPUT_KEYS, 0, 0, rect);
+  CHECK(hash_pixels(fb1, (size_t)cw * (size_t)ch) != h1200, "Opening cover animates dots every 300 ms on Full motion");
+
+  dp_ui_draw_opening_cover(fb0, cw, ch, "Sonic Advance Dreamport", 1200u,
+                           DP_LOGO_POSE_LEAP, DP_LOGO_COLOUR_DEEP, DP_MOTION_CALM, DP_UI_INPUT_KEYS, 0, 0, rect);
+  uint64_t hcalm0 = hash_pixels(fb0, (size_t)cw * (size_t)ch);
+  dp_ui_draw_opening_cover(fb1, cw, ch, "Sonic Advance Dreamport", 1500u,
+                           DP_LOGO_POSE_LEAP, DP_LOGO_COLOUR_DEEP, DP_MOTION_CALM, DP_UI_INPUT_KEYS, 0, 0, rect);
+  CHECK(hash_pixels(fb1, (size_t)cw * (size_t)ch) == hcalm0, "Opening cover holds dots still under Calm motion");
+
+  int rect_keys[4] = {0}, rect_touch[4] = {0};
+  dp_ui_draw_opening_cover(fb0, cw, ch, "Sonic Advance Dreamport", 6000u,
+                           DP_LOGO_POSE_LEAP, DP_LOGO_COLOUR_DEEP, DP_MOTION_FULL, DP_UI_INPUT_KEYS, 0, 1, rect_keys);
+  CHECK(rect_keys[2] > 40 && rect_keys[3] == 50, "Opening cover reveals 50px Back button at 6000 ms");
+  dp_ui_draw_opening_cover(fb1, cw, ch, "Sonic Advance Dreamport", 6000u,
+                           DP_LOGO_POSE_LEAP, DP_LOGO_COLOUR_DEEP, DP_MOTION_FULL, DP_UI_INPUT_TOUCH, 1, 0, rect_touch);
+  CHECK(rect_touch[2] > 0 && rect_touch[2] < rect_keys[2], "Touch Back button omits keycap and narrows cleanly");
+
+  free(fb0);
+  free(fb1);
+}
+
 int main(int argc, char **argv) {
   const char *share_png = (argc >= 2) ? argv[1] : "";
   const char *clip_dir = (argc >= 3) ? argv[2] : "";
@@ -636,6 +765,7 @@ int main(int argc, char **argv) {
   test_mark_transitions_and_audio();
   test_forget_choices_and_settings_ui();
   test_real_media_and_catalog_ui(share_png, clip_dir);
+  test_community_labels_and_opening_cover(clip_dir);
   printf("look tests passed\n");
   return 0;
 }

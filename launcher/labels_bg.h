@@ -25,6 +25,20 @@ dp_labels_bg *dp_labels_bg_create(void);
 void dp_labels_bg_destroy(dp_labels_bg *bg);
 
 /**
+ * Reads `<labels_dir>/labels.json`, filters entries active at `now_utc_ms` (within
+ * 30 UTC days of `start` `YYYY-MM-DD`, matching `src/scripts/labels.ts`; pass `<= 0`
+ * to use the current UTC wall clock), decodes each label image (`240 x 60` PNG or
+ * lossless WebP) inside `labels_dir`, and invalidates cached row strips so the next
+ * draw places them into the rows furthest from the center first.
+ * Missing or empty `labels.json` clears any loaded labels and returns 0.
+ * Returns the number of active community labels loaded.
+ */
+int dp_labels_bg_load_dir(dp_labels_bg *bg, const char *labels_dir, int64_t now_utc_ms);
+
+/** Returns the number of active community labels currently loaded into `bg`. */
+int dp_labels_bg_label_count(const dp_labels_bg *bg);
+
+/**
  * Draws the radial page-glow background and (when `show_rows != 0`) the cached
  * drifting 60px rows of the site's own scenes (label_scenes.c), cleared around the game: the clearing is
  * `card_w` * 1.6 wide and centred on the game's row, `row_y` from the top.
