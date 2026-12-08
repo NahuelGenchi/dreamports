@@ -2,7 +2,8 @@
  * The native launcher's Settings screen, drawn as the site's Settings card (src/components/SettingsCard.astro):
  * menu sounds, appearance, motion, early Dreamports, transitions and the logo, then the settings only the
  * launcher has (sound, scaling, touch buttons, controls, the profile file and syncing), with Forget my choices
- * under them. Renders at the window's own size (640x400 when none is set) with zero SDL3 dependencies.
+ * under them. Supports the site's opening/closing transitions, 4-step switch knob animation, logo crossfade,
+ * and exact radio-option clicking. Renders at the window's own size with zero SDL3 dependencies.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -52,7 +53,22 @@ typedef enum dp_settings_action {
   DP_SETTINGS_ACT_COLOUR_PREV = 25,
   DP_SETTINGS_ACT_FORGET_CHOICES = 26,
   DP_SETTINGS_ACT_TOUCH_OPACITY_DOWN = 27,
-  DP_SETTINGS_ACT_TOUCH_OPACITY_UP = 28
+  DP_SETTINGS_ACT_TOUCH_OPACITY_UP = 28,
+  DP_SETTINGS_ACT_THEME_PREV = 29,
+  DP_SETTINGS_ACT_THEME_SYSTEM = 30,
+  DP_SETTINGS_ACT_THEME_LIGHT = 31,
+  DP_SETTINGS_ACT_THEME_DARK = 32,
+  DP_SETTINGS_ACT_MOTION_FULL = 33,
+  DP_SETTINGS_ACT_MOTION_CALM = 34,
+  DP_SETTINGS_ACT_TRANSITION_PIXELS = 35,
+  DP_SETTINGS_ACT_TRANSITION_POWER = 36,
+  DP_SETTINGS_ACT_TRANSITION_DIVE = 37,
+  DP_SETTINGS_ACT_POSE_LEAP = 38,
+  DP_SETTINGS_ACT_POSE_JUMP = 39,
+  DP_SETTINGS_ACT_POSE_SLEEP = 40,
+  DP_SETTINGS_ACT_COLOUR_DEEP = 41,
+  DP_SETTINGS_ACT_COLOUR_SOFT = 42,
+  DP_SETTINGS_ACT_COLOUR_LAGOON = 43
 } dp_settings_action;
 
 typedef struct dp_settings_view {
@@ -105,6 +121,33 @@ typedef struct dp_settings_ui {
   int note_is_error;
   dp_theme_pref theme_pref;
   dp_theme_mode theme_mode;
+  /* last rendered radio selections, so clicking an already-picked option is a no-op like <input type="radio"> */
+  int view_synced;
+  dp_motion_pref last_motion;
+  dp_transition_kind last_transition;
+  dp_logo_pose last_pose;
+  dp_logo_colour last_colour;
+  /* 4-step 120 ms knob slide state for the 5 switches (global.css .switch-knob) */
+  uint8_t sw_init[5];
+  uint8_t sw_from[5];
+  uint8_t sw_to[5];
+  uint32_t sw_ms[5];
+  /* 220 ms crossfade for the 96px Settings logo when pose or colour changes */
+  int mark_anim_init;
+  dp_logo_pose mark_from_pose;
+  dp_logo_colour mark_from_colour;
+  uint32_t mark_ms;
+  uint32_t *mark_scratch;
+  /* site-matching view open/close animation (0 settled, 1 opening, 2 closing, 3 closed) */
+  int view_phase;
+  uint32_t view_ms;
+  uint32_t open_ms;
+  dp_motion_pref anim_motion;
+  uint32_t *underlay_pixels;
+  int underlay_w;
+  int underlay_h;
+  uint32_t *layer_pixels;
+  int layer_cap;
 } dp_settings_ui;
 
 /** Initializes Settings screen state cleanly. */
@@ -115,6 +158,27 @@ void dp_settings_ui_free(dp_settings_ui *ui);
 
 /** Sets the native viewport size (in pixels) used for subsequent renders and hit-testing. */
 void dp_settings_ui_set_viewport(dp_settings_ui *ui, int w, int h);
+
+/** Starts the site-matching open transition from an optional `w x h` menu underlay snapshot. */
+void dp_settings_ui_begin_open(
+  dp_settings_ui *ui,
+  const uint32_t *underlay,
+  int w,
+  int h,
+  dp_motion_pref motion
+);
+
+/** Starts the site-matching close transition (leaving from any in-progress open position). */
+void dp_settings_ui_begin_close(dp_settings_ui *ui, dp_motion_pref motion);
+
+/** Drops the cached menu underlay (used when theme changed so closing does not flash the old theme). */
+void dp_settings_ui_drop_underlay(dp_settings_ui *ui);
+
+/** Advances Settings view, switch-knob, and logo animations by `dt_ms` milliseconds. */
+void dp_settings_ui_tick(dp_settings_ui *ui, uint32_t dt_ms);
+
+/** Returns 1 once a closing animation started by `dp_settings_ui_begin_close` has completed. */
+int dp_settings_ui_close_done(const dp_settings_ui *ui);
 
 /** Moves the page by a mouse wheel's notches (`wheel_y > 0` moves it down, to what is above). */
 int dp_settings_ui_scroll_wheel(dp_settings_ui *ui, int wheel_y);

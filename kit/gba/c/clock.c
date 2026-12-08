@@ -173,6 +173,8 @@ static struct {
   int64_t vblank_at[16];   // when the latest ones were
 } video;
 static void (*interrupt_handler)(void);
+static void (*swi_back)(void);
+void gba_clock_on_swi_back(void (*back)(void)) { swi_back = back; }
 static void (*line_drawn)(int y);
 void gba_clock_on_line(void (*line)(int y)) { line_drawn = line; }
 static uint32_t interrupt_address;
@@ -837,6 +839,7 @@ static void swi_leave(uint32_t pc, int off) {
   bios(0);
   bios(bios_block(3, 0));
   bios_status(jump_time(pc + 2, 1), off);
+  if (swi_back) swi_back();
 }
 
 // The BIOS's wait for an interrupt (IntrWait, and VBlankIntrWait, which is one for the V-blank's with the flag
@@ -920,6 +923,7 @@ int gba_clock_swi(uint32_t pc, uint8_t number, uint32_t r0, uint32_t r1, uint32_
     wait.region = (pc >> 24) & 15;
     end(1 + wait.s16[wait.region] + 45 + 2 * wait.n16[wait.region] + wait.s16[wait.region]);
     wait_if_ended();
+    if (swi_back) swi_back();
     return 0;
   }
   int off = irq.off;

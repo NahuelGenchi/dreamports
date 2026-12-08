@@ -52,6 +52,11 @@ void gba_clock_arm(uint32_t pc, uint32_t op, uint32_t next, uint32_t cpsr, uint3
  *  the clock doesn't know. */
 int gba_clock_swi(uint32_t pc, uint8_t number, uint32_t r0, uint32_t r1, uint32_t r2, void (*unit)(uint32_t index));
 
+/** What the clock calls as each swi it times goes back to the game's code, the BIOS's way back done: for a game that
+ *  keeps the console's stack, gba_stack_swi_back (stack.h), as the processor leaves the BIOS there with what a swi
+ *  leaves, whatever an interrupt its wait took left before. */
+void gba_clock_on_swi_back(void (*back)(void));
+
 /** A register the instruction timed last writes, as it runs: the DMA channels', the timers', the sound's and WAITCNT. */
 void gba_clock_write16(uint32_t address, uint16_t value);
 
