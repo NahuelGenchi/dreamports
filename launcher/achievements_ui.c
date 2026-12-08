@@ -79,7 +79,7 @@ static void compute_layout(const dp_achievements_ui *ui, ach_layout *lay) {
   lay->corner_h = (h >= 520) ? 38 : 30;
   lay->corner_y = h - lay->bot_h + (lay->bot_h - lay->corner_h) / 2;
   lay->back_x = 18;
-  lay->back_w = 64;
+  lay->back_w = dp_ui_corner_width_for(DP_HINT_BACK, ui ? ui->input_mode : DP_UI_INPUT_KEYS);
 
   lay->card_w = (w >= 760) ? 620 : ((w >= 620) ? 580 : (w - 32));
   if (lay->card_w < 300) lay->card_w = 300;
@@ -100,23 +100,6 @@ static void compute_layout(const dp_achievements_ui *ui, ach_layout *lay) {
   if (vis > 12) vis = 12;
   lay->vis_rows = vis;
   lay->list_h = vis * lay->row_h;
-}
-
-static void draw_trophy_icon(uint32_t *px, int bw, int bh, int x, int y, int scale, int earned, uint32_t dim_col) {
-  static const uint8_t ROWS[9] = {
-    0x7Eu, 0xFFu, 0xFFu, 0x7Eu, 0x3Cu, 0x18u, 0x18u, 0x3Cu, 0x7Eu
-  };
-  uint32_t body = earned ? TROPHY_GOLD_LIGHT : dim_col;
-  uint32_t hi = earned ? TROPHY_GOLD_HIGHLIGHT : dim_col;
-  for (int r = 0; r < 9; r++) {
-    uint8_t bits = ROWS[r];
-    for (int c = 0; c < 8; c++) {
-      if (bits & (1u << (7 - c))) {
-        uint32_t col = (earned && r < 4 && c >= 2 && c <= 3) ? hi : body;
-        dp_ui_fill_rect(px, bw, bh, x + c * scale, y + r * scale, scale, scale, col);
-      }
-    }
-  }
 }
 
 static void clamp_scroll(dp_achievements_ui *ui, const dp_catalog_game *game, int vis_rows) {
@@ -184,6 +167,11 @@ void dp_achievements_ui_set_theme(dp_achievements_ui *ui, dp_theme_pref pref, dp
   if (!ui) return;
   ui->theme_pref = pref;
   ui->theme_mode = mode;
+}
+
+void dp_achievements_ui_set_input_mode(dp_achievements_ui *ui, dp_ui_input_mode mode) {
+  if (!ui) return;
+  ui->input_mode = mode;
 }
 
 void dp_achievements_ui_render(
@@ -287,11 +275,11 @@ void dp_achievements_ui_render(
                                0u, pal->focus, 2);
       }
 
-      draw_trophy_icon(fb, W, H, lay.card_x + 16, ry + (lay.row_h - 18) / 2, 2, is_earned, pal->line);
+      dp_ui_draw_trophy(fb, W, H, lay.card_x + 14, ry + (lay.row_h - DP_UI_TROPHY_H * 2) / 2, 2, is_earned);
 
-      int tx = lay.card_x + 44;
+      int tx = lay.card_x + 48;
       int date_w = 94;
-      int max_aw = lay.card_w - 58 - date_w;
+      int max_aw = lay.card_w - 62 - date_w;
       if (max_aw < 100) max_aw = 100;
       if (lay.row_h >= 46) {
         dp_font_draw_clipped(fb, W, H, tx, ry + 7, max_aw, DP_FONT_MD, is_earned ? pal->ink : pal->dim, a->title);
@@ -329,16 +317,11 @@ void dp_achievements_ui_render(
     }
   }
 
-  /* Bottom-left ViewBar corner: [Esc <-] */
+  /* Bottom-left ViewBar corner: [Esc/B <-] */
   int back_hov = point_in_box(ui->hover_x, ui->hover_y, lay.back_x, lay.corner_y, lay.back_w, lay.corner_h);
-  dp_ui_draw_notched_box(fb, W, H, lay.back_x + 2, lay.corner_y + 2,
-                         lay.back_w - 4, lay.corner_h - 4,
-                         back_hov ? pal->hover : pal->paper,
-                         ui->focus_back ? pal->focus : pal->line, 2);
-  int kw = dp_ui_draw_keycap(fb, W, H, lay.back_x + 6, lay.corner_y + (lay.corner_h - 22) / 2,
-                             "Esc", pal, 0);
-  dp_ui_draw_pixel_icon(fb, W, H, lay.back_x + 6 + kw + 6, lay.corner_y + (lay.corner_h - 9) / 2,
-                        1, DP_ICON_BACK, pal->ink);
+  dp_ui_draw_corner_for(fb, W, H, lay.back_x, lay.corner_y, lay.back_w, lay.corner_h,
+                        DP_HINT_BACK, ui->input_mode, DP_ICON_BACK, pal->ink, back_hov,
+                        ui->focus_back ? pal->focus : pal->line, pal);
 
   if (out_frame) {
     out_frame->pixels = fb;
@@ -434,10 +417,10 @@ void dp_achievements_render_toast(
   const dp_theme_palette *pal = dp_theme_palette_for(mode);
   dp_ui_fill_rect(pixels, width, height, 0, 0, width, height, pal->paper);
   dp_ui_draw_notched_box(pixels, width, height, 0, 0, width, height, pal->paper, TROPHY_GOLD_LIGHT, 2);
-  draw_trophy_icon(pixels, width, height, 10, (height - 18) / 2, 2, 1, pal->line);
-  dp_font_draw_clipped(pixels, width, height, 34, 6, width - 42, DP_FONT_SM,
+  dp_ui_draw_trophy(pixels, width, height, 10, (height - DP_UI_TROPHY_H * 2) / 2, 2, 1);
+  dp_font_draw_clipped(pixels, width, height, 42, 6, width - 50, DP_FONT_SM,
                        TROPHY_GOLD_LIGHT, "Achievement unlocked");
-  dp_font_draw_clipped(pixels, width, height, 34, 22, width - 42, DP_FONT_MD,
+  dp_font_draw_clipped(pixels, width, height, 42, 22, width - 50, DP_FONT_MD,
                        pal->ink, title ? title : "");
   if (out_frame) {
     out_frame->pixels = pixels;

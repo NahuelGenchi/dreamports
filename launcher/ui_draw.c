@@ -346,20 +346,29 @@ static const pixel_rect ICON_GET_R[] = {
 static const pixel_rect ICON_TROPHY_R[] = {
   {2,0,6,1}, {0,1,9,2}, {1,3,8,1}, {2,4,6,1}, {4,5,2,2}, {3,7,4,1}, {2,8,6,1}
 };
+/* Controller Menu/Start and Select/View button hints (Launcher.astro 5x4 SVGs at 10x8). */
+static const pixel_rect ICON_PAD_MENU_R[] = {
+  {0,0,10,2}, {0,3,10,2}, {0,6,10,2}
+};
+static const pixel_rect ICON_PAD_SELECT_R[] = {
+  {0,0,6,2}, {0,2,2,2}, {4,2,6,2}, {0,4,6,2}, {8,4,2,2}, {4,6,6,2}
+};
 
 static const pixel_icon_def PIXEL_ICONS[DP_ICON_COUNT] = {
-  /* BACK      */ {  9, 9, 7, 0, ICON_BACK_R, NULL },
-  /* SETTINGS  */ {  9, 9, 6, 0, ICON_SETTINGS_R, NULL },
-  /* INFO      */ {  9, 9, 10, 0, ICON_INFO_R, NULL },
-  /* PROFILE   */ {  9, 9, 3, 0, ICON_PROFILE_R, NULL },
-  /* SEARCH    */ {  9, 9, 6, 0, ICON_SEARCH_R, NULL },
-  /* CLOSE     */ {  7, 7, 13, 0, ICON_CLOSE_R, NULL },
-  /* SOUND_ON  */ { 11, 9, 6, 0, ICON_SOUND_ON_R, NULL },
-  /* SOUND_OFF */ { 11, 9, 13, 0, ICON_SOUND_OFF_R, NULL },
-  /* PAD       */ { 13, 8, 7, 5, ICON_PAD_R, ICON_PAD_NEG },
-  /* LOCK      */ {  8, 7, 7, 0, ICON_LOCK_R, NULL },
-  /* GET       */ {  9, 9, 6, 0, ICON_GET_R, NULL },
-  /* TROPHY    */ {  9, 9, 7, 0, ICON_TROPHY_R, NULL }
+  /* BACK       */ {  9, 9, 7, 0, ICON_BACK_R, NULL },
+  /* SETTINGS   */ {  9, 9, 6, 0, ICON_SETTINGS_R, NULL },
+  /* INFO       */ {  9, 9, 10, 0, ICON_INFO_R, NULL },
+  /* PROFILE    */ {  9, 9, 3, 0, ICON_PROFILE_R, NULL },
+  /* SEARCH     */ {  9, 9, 6, 0, ICON_SEARCH_R, NULL },
+  /* CLOSE      */ {  7, 7, 13, 0, ICON_CLOSE_R, NULL },
+  /* SOUND_ON   */ { 11, 9, 6, 0, ICON_SOUND_ON_R, NULL },
+  /* SOUND_OFF  */ { 11, 9, 13, 0, ICON_SOUND_OFF_R, NULL },
+  /* PAD        */ { 13, 8, 7, 5, ICON_PAD_R, ICON_PAD_NEG },
+  /* LOCK       */ {  8, 7, 7, 0, ICON_LOCK_R, NULL },
+  /* GET        */ {  9, 9, 6, 0, ICON_GET_R, NULL },
+  /* TROPHY     */ {  9, 9, 7, 0, ICON_TROPHY_R, NULL },
+  /* PAD_MENU   */ { 10, 8, 3, 0, ICON_PAD_MENU_R, NULL },
+  /* PAD_SELECT */ { 10, 8, 6, 0, ICON_PAD_SELECT_R, NULL }
 };
 
 void dp_ui_pixel_icon_size(dp_ui_icon_id icon, int *out_w, int *out_h) {
@@ -573,10 +582,112 @@ int dp_ui_key_width(const char *key) {
   return kw + 4;
 }
 
+typedef struct hint_def {
+  const char *key_label;
+  const char *pad_label;
+  int pad_icon;
+  int pad_round;
+} hint_def;
+
+static const hint_def HINT_DEFS[DP_HINT_COUNT] = {
+  /* BACK     */ { "Esc",   "B",  -1,                 1 },
+  /* ACTIVATE */ { "Enter", "A",  -1,                 1 },
+  /* SOUND    */ { "M",     "RS", -1,                 1 },
+  /* SETTINGS */ { "S",     NULL, DP_ICON_PAD_MENU,   0 },
+  /* SEARCH   */ { "/",     NULL, DP_ICON_PAD_SELECT, 0 },
+  /* ABOUT    */ { "A",     "Y",  -1,                 1 },
+  /* PROFILE  */ { "P",     "X",  -1,                 1 },
+  /* GET      */ { "G",     NULL, -1,                 0 },
+  /* TROPHIES */ { "T",     "Y",  -1,                 1 }
+};
+
+int dp_ui_hint_width(dp_ui_hint_id hint, dp_ui_input_mode mode) {
+  int idx = (int)hint;
+  if (idx < 0 || idx >= (int)DP_HINT_COUNT) return 0;
+  if (mode == DP_UI_INPUT_TOUCH) return 0;
+  const hint_def *d = &HINT_DEFS[idx];
+  if (mode == DP_UI_INPUT_PAD) {
+    if (d->pad_round && d->pad_label) return 20;
+    if (d->pad_icon >= 0) return 24;
+    return 0;
+  }
+  return d->key_label ? dp_ui_key_width(d->key_label) : 0;
+}
+
+/* Exact 20x20 pixel circle matching :root[data-input='pad'] .key.round clip-path in global.css. */
+static void draw_round_pad_chip(
+  uint32_t *fb,
+  int fb_w,
+  int fb_h,
+  int x,
+  int y,
+  const char *label,
+  const dp_theme_palette *pal,
+  int active
+) {
+  uint32_t bg = active ? pal->act : pal->chip;
+  uint32_t fg = active ? pal->on_act : pal->on_chip;
+  dp_ui_blend_rect(fb, fb_w, fb_h, x + 6, y + 0,  8, 2, bg);
+  dp_ui_blend_rect(fb, fb_w, fb_h, x + 3, y + 2, 14, 2, bg);
+  dp_ui_blend_rect(fb, fb_w, fb_h, x + 2, y + 4, 16, 2, bg);
+  dp_ui_blend_rect(fb, fb_w, fb_h, x + 0, y + 6, 20, 8, bg);
+  dp_ui_blend_rect(fb, fb_w, fb_h, x + 2, y + 14, 16, 2, bg);
+  dp_ui_blend_rect(fb, fb_w, fb_h, x + 3, y + 16, 14, 2, bg);
+  dp_ui_blend_rect(fb, fb_w, fb_h, x + 6, y + 18,  8, 2, bg);
+  const char *text = label ? label : "";
+  int tw = dp_font_measure(DP_FONT_11, text);
+  int tx = x + (20 - tw) / 2;
+  int ty = y + (20 - 11 + 1) / 2 + dp_font_line_top(DP_FONT_11, 11);
+  dp_font_draw(fb, fb_w, fb_h, tx, ty, DP_FONT_11, fg, text);
+}
+
+int dp_ui_draw_hint(
+  uint32_t *fb,
+  int fb_w,
+  int fb_h,
+  int x,
+  int y,
+  int box_h,
+  dp_ui_hint_id hint,
+  dp_ui_input_mode mode,
+  const dp_theme_palette *pal,
+  int active
+) {
+  int idx = (int)hint;
+  if (!fb || !pal || idx < 0 || idx >= (int)DP_HINT_COUNT) return 0;
+  if (mode == DP_UI_INPUT_TOUCH) return 0;
+  const hint_def *d = &HINT_DEFS[idx];
+  if (mode == DP_UI_INPUT_PAD) {
+    if (d->pad_round && d->pad_label) {
+      draw_round_pad_chip(fb, fb_w, fb_h, x, y + (box_h - 20) / 2, d->pad_label, pal, active);
+      return 20;
+    }
+    if (d->pad_icon >= 0) {
+      int ky = y + (box_h - 22) / 2;
+      uint32_t bg = active ? pal->act : pal->chip;
+      uint32_t fg = active ? pal->on_act : pal->on_chip;
+      dp_ui_draw_notched_box(fb, fb_w, fb_h, x + 2, ky + 2, 20, 18, bg, bg, 2);
+      dp_ui_draw_pixel_icon(fb, fb_w, fb_h, x + 2 + (20 - 10) / 2, ky + 2 + (18 - 8) / 2,
+                            1, (dp_ui_icon_id)d->pad_icon, fg);
+      return 24;
+    }
+    return 0;
+  }
+  if (!d->key_label) return 0;
+  return dp_ui_draw_keycap(fb, fb_w, fb_h, x, y + (box_h - 22) / 2, d->key_label, pal, active);
+}
+
 #define CORNER_ICON 15
 
 int dp_ui_corner_width(const char *key) {
   return 2 + 6 + dp_ui_key_width(key) + 8 + CORNER_ICON + 6 + 2;
+}
+
+int dp_ui_corner_width_for(dp_ui_hint_id hint, dp_ui_input_mode mode) {
+  int hw = dp_ui_hint_width(hint, mode);
+  if (hw > 0) return 2 + 6 + hw + 8 + CORNER_ICON + 6 + 2;
+  /* .corner.no-label with no hint (.key hidden on touch): padding 0 10px + 2px margin each side. */
+  return 2 + 10 + CORNER_ICON + 10 + 2;
 }
 
 void dp_ui_draw_corner(
@@ -599,19 +710,55 @@ void dp_ui_draw_corner(
                             pal->ink);
 }
 
+void dp_ui_draw_corner_for(
+  uint32_t *fb,
+  int fb_w,
+  int fb_h,
+  int x,
+  int y,
+  int w,
+  int h,
+  dp_ui_hint_id hint,
+  dp_ui_input_mode mode,
+  dp_ui_icon_id icon,
+  uint32_t icon_rgba,
+  int hover,
+  uint32_t border_rgba,
+  const dp_theme_palette *pal
+) {
+  if (!fb || !pal) return;
+  uint32_t ic = icon_rgba ? icon_rgba : pal->ink;
+  uint32_t bd = border_rgba ? border_rgba : pal->line;
+  dp_ui_draw_notched_box(fb, fb_w, fb_h, x + 2, y + 2, w - 4, h - 4, hover ? pal->hover : pal->paper, bd, 2);
+  int hw = dp_ui_hint_width(hint, mode);
+  if (hw > 0) {
+    dp_ui_draw_hint(fb, fb_w, fb_h, x + 8, y, h, hint, mode, pal, 0);
+    dp_ui_draw_pixel_icon_fit(fb, fb_w, fb_h, x + 8 + hw + 8, y + (h - CORNER_ICON) / 2,
+                              CORNER_ICON, CORNER_ICON, icon, ic);
+  } else {
+    dp_ui_draw_pixel_icon_fit(fb, fb_w, fb_h, x + (w - CORNER_ICON) / 2, y + (h - CORNER_ICON) / 2,
+                              CORNER_ICON, CORNER_ICON, icon, ic);
+  }
+}
+
 /* the sound's and the controller's icons, 13 high and as wide as their drawings make them (.status svg) */
 #define SOUND_ICON_W 16
 #define PAD_ICON_W 21
 #define STATUS_ICON_H 13
 
 void dp_ui_status_layout(int w, int top_h, int pad_connected, dp_ui_status_box *out) {
+  dp_ui_status_layout_for(w, top_h, pad_connected, DP_UI_INPUT_KEYS, out);
+}
+
+void dp_ui_status_layout_for(int w, int top_h, int pad_connected, dp_ui_input_mode mode, dp_ui_status_box *out) {
   if (!out) return;
   /*
    * .status: the sound's key, a 6px gap and its icon 13 high, with 8px each side, reaching 6px into the bar's
    * 18px of padding. With little room the key goes first, sooner beside a controller's icon, and then that icon.
    */
-  out->key = !(w <= 519) && !(pad_connected && w <= 619);
-  out->w = 8 + (out->key ? dp_ui_key_width("M") + 6 : 0) + SOUND_ICON_W + 8;
+  int hw = dp_ui_hint_width(DP_HINT_SOUND, mode);
+  out->key = (hw > 0) && !(w <= 519) && !(pad_connected && w <= 619);
+  out->w = 8 + (out->key ? hw + 6 : 0) + SOUND_ICON_W + 8;
   out->h = 30;
   out->x = w - 12 - out->w;
   out->y = (top_h - out->h) / 2;
@@ -629,10 +776,24 @@ void dp_ui_draw_status(
   int hover,
   const dp_theme_palette *pal
 ) {
+  dp_ui_draw_status_for(fb, fb_w, fb_h, box, top_h, sound_on, hover, DP_UI_INPUT_KEYS, pal);
+}
+
+void dp_ui_draw_status_for(
+  uint32_t *fb,
+  int fb_w,
+  int fb_h,
+  const dp_ui_status_box *box,
+  int top_h,
+  int sound_on,
+  int hover,
+  dp_ui_input_mode mode,
+  const dp_theme_palette *pal
+) {
   if (!fb || !box || !pal) return;
   if (hover) dp_ui_fill_rect(fb, fb_w, fb_h, box->x, box->y, box->w, box->h, pal->hover);
   int sx = box->x + 8;
-  if (box->key) sx += dp_ui_draw_keycap(fb, fb_w, fb_h, sx, box->y + (box->h - 22) / 2, "M", pal, sound_on) + 6;
+  if (box->key) sx += dp_ui_draw_hint(fb, fb_w, fb_h, sx, box->y, box->h, DP_HINT_SOUND, mode, pal, sound_on) + 6;
   dp_ui_draw_pixel_icon_fit(fb, fb_w, fb_h, sx, box->y + (box->h - STATUS_ICON_H) / 2, SOUND_ICON_W, STATUS_ICON_H,
                             sound_on ? DP_ICON_SOUND_ON : DP_ICON_SOUND_OFF, sound_on ? pal->ink : pal->dim);
   if (box->pad_w > 0) {
@@ -704,4 +865,62 @@ void dp_ui_draw_trophy(uint32_t *fb, int fb_w, int fb_h, int x, int y, int scale
       if (col) dp_ui_fill_rect(fb, fb_w, fb_h, x + tx * scale, y + ty * scale, scale, scale, col);
     }
   }
+}
+
+void dp_ui_draw_star(uint32_t *fb, int fb_w, int fb_h, int x, int y, int w, int h, int opacity) {
+  /* Exact 20x22 sprite from public/images/star.png: A #0a0a0a, B #f5b800, C #ffffff, D #b47c00. */
+  static const char *const STAR[DP_UI_STAR_H] = {
+    ".........AA.........",
+    "........ABBA........",
+    "........ABBA........",
+    ".......ABBBBA.......",
+    ".......ABBBBA.......",
+    "......ABBBBBBA......",
+    "AAAAAAABBBBBBAAAAAAA",
+    "ABBBBBBBBBBBBBBBBBBA",
+    "ACBBBBBBBBBBBBBBBBCA",
+    "ADCBBBBBBBBBBBBBBCDA",
+    "ADDCBBBBBBBBBBBBCDDA",
+    ".ADDCBBBBBBBBBBCDDA.",
+    "..ADDBBBBBBBBBBDDA..",
+    "...ADBBBBBBBBBBDA...",
+    "....ABBBBBBBBBBA....",
+    "...ABBBBBCCBBBBBA...",
+    "...ABBBCCDDCCBBBA...",
+    "..ABBCCDDDDDDCCBBA..",
+    "..ACCDDDDAADDDDCCA..",
+    "..ADDDDAA..AADDDDA..",
+    "..ADDAA......AADDA..",
+    "..AAA..........AAA..",
+  };
+  if (!fb || w <= 0 || h <= 0 || opacity <= 0) return;
+  if (opacity > 255) opacity = 255;
+  uint32_t a = (uint32_t)opacity << 24;
+  for (int gy = 0; gy < DP_UI_STAR_H; gy++) {
+    int y0 = (gy * h * 2 + DP_UI_STAR_H) / (DP_UI_STAR_H * 2);
+    int y1 = ((gy + 1) * h * 2 + DP_UI_STAR_H) / (DP_UI_STAR_H * 2);
+    if (y1 <= y0) continue;
+    for (int gx = 0; gx < DP_UI_STAR_W; gx++) {
+      char c = STAR[gy][gx];
+      if (c == '.') continue;
+      uint32_t rgb = (c == 'A') ? 0x000A0A0Au : (c == 'B') ? 0x0000B8F5u : (c == 'C') ? 0x00FFFFFFu : 0x00007CB4u;
+      int x0 = (gx * w * 2 + DP_UI_STAR_W) / (DP_UI_STAR_W * 2);
+      int x1 = ((gx + 1) * w * 2 + DP_UI_STAR_W) / (DP_UI_STAR_W * 2);
+      if (x1 <= x0) continue;
+      dp_ui_blend_rect(fb, fb_w, fb_h, x + x0, y + y0, x1 - x0, y1 - y0, a | rgb);
+    }
+  }
+}
+
+void dp_ui_draw_start_plus(uint32_t *fb, int fb_w, int fb_h, int x, int y, int size, uint32_t rgba) {
+  if (!fb || size <= 0 || ((rgba >> 24) & 0xFFu) == 0u) return;
+  /* Slot.astro .st-plus: viewBox="0 0 16 16", M7 2h2v12H7zM2 7h12v2H2z. Split to avoid double-blending center. */
+  int a0 = (2 * size * 2 + 16) / 32;
+  int a1 = (14 * size * 2 + 16) / 32;
+  int b0 = (7 * size * 2 + 16) / 32;
+  int b1 = (9 * size * 2 + 16) / 32;
+  if (b1 <= b0) b1 = b0 + 1;
+  dp_ui_blend_rect(fb, fb_w, fb_h, x + b0, y + a0, b1 - b0, a1 - a0, rgba);
+  dp_ui_blend_rect(fb, fb_w, fb_h, x + a0, y + b0, b0 - a0, b1 - b0, rgba);
+  dp_ui_blend_rect(fb, fb_w, fb_h, x + b1, y + b0, a1 - b1, b1 - b0, rgba);
 }

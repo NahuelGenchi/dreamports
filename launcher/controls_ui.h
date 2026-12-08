@@ -47,6 +47,7 @@ typedef struct dp_controls_ui {
   int note_is_error;
   dp_theme_pref theme_pref;
   dp_theme_mode theme_mode;
+  dp_ui_input_mode input_mode;
 } dp_controls_ui;
 
 /** Initializes controls remapping UI state for `cc`. */
@@ -63,6 +64,9 @@ int dp_controls_ui_scroll_wheel(dp_controls_ui *ui, const dp_console_controls *c
 
 /** Updates the active theme preference and resolved mode rendered on screen. */
 void dp_controls_ui_set_theme(dp_controls_ui *ui, dp_theme_pref pref, dp_theme_mode mode);
+
+/** Updates the active input hint mode (keys, controller, or touch). */
+void dp_controls_ui_set_input_mode(dp_controls_ui *ui, dp_ui_input_mode mode);
 
 /** Sets the footer status message shown on the controls screen. */
 void dp_controls_ui_set_note(dp_controls_ui *ui, const char *note, int is_error);

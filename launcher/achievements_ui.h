@@ -47,6 +47,7 @@ typedef struct dp_achievements_ui {
   int hover_y;
   dp_theme_pref theme_pref;
   dp_theme_mode theme_mode;
+  dp_ui_input_mode input_mode;
 } dp_achievements_ui;
 
 /** Initializes selection and scroll state for the Achievements screen. */
@@ -63,6 +64,9 @@ int dp_achievements_ui_scroll_wheel(dp_achievements_ui *ui, const dp_catalog_gam
 
 /** Updates the theme preference and resolved mode rendered on screen. */
 void dp_achievements_ui_set_theme(dp_achievements_ui *ui, dp_theme_pref pref, dp_theme_mode mode);
+
+/** Updates the active input hint mode (keys, controller, or touch). */
+void dp_achievements_ui_set_input_mode(dp_achievements_ui *ui, dp_ui_input_mode mode);
 
 /**
  * Renders the 640x400 Achievements screen for `game` (using `game->achievements`

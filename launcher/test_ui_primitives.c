@@ -160,7 +160,7 @@ static void test_theme_and_ui_primitives(void) {
   dp_ui_draw_seg(fb, W, H, 20, 60, 210, 32, opts, 3, 2, dark);
   CHECK(count_diff(fb, n, dark->page) > 200u, "segmented control renders");
 
-  /* All 10 crisp pixel icons render non-zero pixels. */
+  /* All pixel icons render non-zero pixels. */
   for (int id = 0; id < (int)DP_ICON_COUNT; id++) {
     int iw = 0, ih = 0;
     dp_ui_pixel_icon_size((dp_ui_icon_id)id, &iw, &ih);
@@ -169,6 +169,54 @@ static void test_theme_and_ui_primitives(void) {
     dp_ui_draw_pixel_icon(fb, W, H, 10, 10, 2, (dp_ui_icon_id)id, 0xFFFFFFFFu);
     CHECK(count_diff(fb, n, bg) > 0u, "pixel icon renders non-zero pixels");
   }
+
+  /* Dreamports star (20x22 from public/images/star.png) and Start a Dreamport plus. */
+  fill_bg(fb, n, bg);
+  dp_ui_draw_star(fb, W, H, 10, 10, DP_UI_STAR_W, DP_UI_STAR_H, 255);
+  CHECK(fb[10 * W + 10] == bg, "star corner stays clear");
+  CHECK(fb[10 * W + 19] == 0xFF0A0A0Au, "star outline pixel matches star.png");
+  CHECK(fb[17 * W + 19] == 0xFF00B8F5u, "star yellow pixel matches star.png");
+  CHECK(fb[18 * W + 11] == 0xFFFFFFFFu, "star white highlight matches star.png");
+  CHECK(fb[19 * W + 11] == 0xFF007CB4u, "star shade pixel matches star.png");
+  fill_bg(fb, n, bg);
+  dp_ui_draw_star(fb, W, H, 10, 10, 82, 90, 140);
+  CHECK(count_diff(fb, n, bg) > 1500u, "scaled translucent star draws");
+
+  fill_bg(fb, n, bg);
+  dp_ui_draw_start_plus(fb, W, H, 20, 20, 32, 0xFFAA5511u);
+  CHECK(fb[20 * W + 20] == bg && fb[51 * W + 51] == bg, "start plus corners stay clear");
+  CHECK(fb[36 * W + 36] == 0xFFAA5511u, "start plus center filled");
+
+  /* Input-mode button hints: keyboard keycaps, controller circles/icons, and hidden on touch. */
+  CHECK(dp_ui_hint_width(DP_HINT_BACK, DP_UI_INPUT_KEYS) == 34, "Esc key hint width");
+  CHECK(dp_ui_hint_width(DP_HINT_ACTIVATE, DP_UI_INPUT_KEYS) == 49, "Enter key hint width");
+  CHECK(dp_ui_hint_width(DP_HINT_BACK, DP_UI_INPUT_PAD) == 20, "round B pad hint width");
+  CHECK(dp_ui_hint_width(DP_HINT_ACTIVATE, DP_UI_INPUT_PAD) == 20, "round A pad hint width");
+  CHECK(dp_ui_hint_width(DP_HINT_SOUND, DP_UI_INPUT_PAD) == 20, "round RS pad hint width");
+  CHECK(dp_ui_hint_width(DP_HINT_ABOUT, DP_UI_INPUT_PAD) == 20, "round Y pad hint width");
+  CHECK(dp_ui_hint_width(DP_HINT_PROFILE, DP_UI_INPUT_PAD) == 20, "round X pad hint width");
+  CHECK(dp_ui_hint_width(DP_HINT_SETTINGS, DP_UI_INPUT_PAD) == 24, "menu icon pad hint width");
+  CHECK(dp_ui_hint_width(DP_HINT_SEARCH, DP_UI_INPUT_PAD) == 24, "select icon pad hint width");
+  CHECK(dp_ui_hint_width(DP_HINT_GET, DP_UI_INPUT_PAD) == 0, "native-only Get hides hint in pad mode");
+  CHECK(dp_ui_hint_width(DP_HINT_BACK, DP_UI_INPUT_TOUCH) == 0, "touch hides button hints");
+  CHECK(dp_ui_corner_width_for(DP_HINT_BACK, DP_UI_INPUT_KEYS) == 73, "Back corner width with Esc");
+  CHECK(dp_ui_corner_width_for(DP_HINT_BACK, DP_UI_INPUT_PAD) == 59, "Back corner width with round B");
+  CHECK(dp_ui_corner_width_for(DP_HINT_BACK, DP_UI_INPUT_TOUCH) == 39, "Back corner width on touch");
+
+  fill_bg(fb, n, light->page);
+  CHECK(dp_ui_draw_hint(fb, W, H, 10, 10, 20, DP_HINT_BACK, DP_UI_INPUT_PAD, light, 0) == 20, "draw round B");
+  CHECK(fb[10 * W + 10] == light->page, "round pad button corner clipped open");
+  CHECK(fb[10 * W + 16] == light->chip, "round pad button top edge filled");
+  uint64_t pad_b_hash = fnv1a64_rgba(fb, n);
+  fill_bg(fb, n, light->page);
+  CHECK(dp_ui_draw_hint(fb, W, H, 10, 10, 22, DP_HINT_BACK, DP_UI_INPUT_KEYS, light, 0) == 34, "draw Esc key");
+  CHECK(fnv1a64_rgba(fb, n) != pad_b_hash, "keys and pad hints differ visually");
+  fill_bg(fb, n, light->page);
+  CHECK(dp_ui_draw_hint(fb, W, H, 10, 10, 22, DP_HINT_SETTINGS, DP_UI_INPUT_PAD, light, 0) == 24, "draw Menu pad hint");
+  CHECK(count_diff(fb, n, light->page) > 100u, "Menu pad hint draws box and icon");
+  fill_bg(fb, n, light->page);
+  CHECK(dp_ui_draw_hint(fb, W, H, 10, 10, 22, DP_HINT_BACK, DP_UI_INPUT_TOUCH, light, 0) == 0, "touch draws no hint");
+  CHECK(count_diff(fb, n, light->page) == 0u, "touch hint writes zero pixels");
 
   /* All 12 baked console system icons render gradient ink at 22px and 96px. */
   static const char *const CONSOLES[12] = {

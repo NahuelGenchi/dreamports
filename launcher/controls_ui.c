@@ -82,7 +82,7 @@ static void compute_layout(const dp_controls_ui *ui, controls_layout *lay) {
   lay->corner_h = (h >= 520) ? 38 : 30;
   lay->corner_y = h - lay->bot_h + (lay->bot_h - lay->corner_h) / 2;
   lay->back_x = 18;
-  lay->back_w = 64;
+  lay->back_w = dp_ui_corner_width_for(DP_HINT_BACK, ui ? ui->input_mode : DP_UI_INPUT_KEYS);
 
   lay->card_w = (w >= 760) ? 640 : ((w >= 620) ? 592 : (w - 32));
   if (lay->card_w < 300) lay->card_w = 300;
@@ -190,6 +190,11 @@ void dp_controls_ui_set_theme(dp_controls_ui *ui, dp_theme_pref pref, dp_theme_m
   if (!ui) return;
   ui->theme_pref = pref;
   ui->theme_mode = mode;
+}
+
+void dp_controls_ui_set_input_mode(dp_controls_ui *ui, dp_ui_input_mode mode) {
+  if (!ui) return;
+  ui->input_mode = mode;
 }
 
 void dp_controls_ui_set_note(dp_controls_ui *ui, const char *note, int is_error) {
@@ -328,17 +333,12 @@ void dp_controls_ui_render(dp_controls_ui *ui, const dp_console_controls *cc, dp
                          ui->note_is_error ? pal->err : pal->ok, ui->note);
   }
 
-  /* Bottom-left ViewBar corner: [Esc <-] */
+  /* Bottom-left ViewBar corner: [Esc/B <-] */
   int back_foc = (ui->focus_row == bar_row && ui->focus_col == 1);
   int back_hov = point_in_box(ui->hover_x, ui->hover_y, lay.back_x, lay.corner_y, lay.back_w, lay.corner_h);
-  dp_ui_draw_notched_box(fb, W, H, lay.back_x + 2, lay.corner_y + 2,
-                         lay.back_w - 4, lay.corner_h - 4,
-                         back_hov ? pal->hover : pal->paper,
-                         back_foc ? pal->focus : pal->line, 2);
-  int kw = dp_ui_draw_keycap(fb, W, H, lay.back_x + 6, lay.corner_y + (lay.corner_h - 22) / 2,
-                             "Esc", pal, 0);
-  dp_ui_draw_pixel_icon(fb, W, H, lay.back_x + 6 + kw + 6, lay.corner_y + (lay.corner_h - 9) / 2,
-                        1, DP_ICON_BACK, pal->ink);
+  dp_ui_draw_corner_for(fb, W, H, lay.back_x, lay.corner_y, lay.back_w, lay.corner_h,
+                        DP_HINT_BACK, ui->input_mode, DP_ICON_BACK, pal->ink, back_hov,
+                        back_foc ? pal->focus : pal->line, pal);
 
   if (out_frame) {
     out_frame->pixels = fb;

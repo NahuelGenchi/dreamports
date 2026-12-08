@@ -130,6 +130,7 @@ struct dp_host {
   dp_touch_mode touch_mode;
   int touch_controls_active;
   int touch_seen;
+  dp_ui_input_mode input_mode;
   int prev_touch_controls_visible;
   int touch_controls_visible;
   dp_touch_ui touch_ui;
@@ -1048,6 +1049,7 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
     if (ev.type == SDL_EVENT_QUIT) {
       out->quit = 1;
     } else if (ev.type == SDL_EVENT_KEY_DOWN) {
+      host->input_mode = DP_UI_INPUT_KEYS;
       if (!ev.key.repeat) {
         if (ev.key.scancode == SDL_SCANCODE_M) {
           event_edges |= (ev.key.mod & SDL_KMOD_SHIFT) ? DP_UI_THEME : DP_UI_SOUND;
@@ -1084,6 +1086,7 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
         }
       }
     } else if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+      if (ev.button.which != SDL_TOUCH_MOUSEID) host->input_mode = DP_UI_INPUT_KEYS;
       if (ev.button.button == SDL_BUTTON_LEFT) {
         host->last_mouse_wx = ev.button.x;
         host->last_mouse_wy = ev.button.y;
@@ -1141,6 +1144,7 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
         if (host->gamepad) host->gamepad_id = ev.gdevice.which;
       }
     } else if (ev.type == SDL_EVENT_FINGER_DOWN) {
+      host->input_mode = DP_UI_INPUT_TOUCH;
       handle_touch_pointer(host, (uint64_t)ev.tfinger.fingerID, DP_TOUCH_DOWN, ev.tfinger.x, ev.tfinger.y);
     } else if (ev.type == SDL_EVENT_FINGER_MOTION) {
       handle_touch_pointer(host, (uint64_t)ev.tfinger.fingerID, DP_TOUCH_MOVE, ev.tfinger.x, ev.tfinger.y);
@@ -1206,6 +1210,7 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
   }
 
   uint32_t pad_ui_edges = pad_ui & ~host->prev_pad_ui_keys;
+  if (pad_edges != 0u || pad_ui_edges != 0u) host->input_mode = DP_UI_INPUT_PAD;
   host->prev_pad_ui_keys = pad_ui;
   host->prev_ui_keys = pad_ui;
   out->ui_keys = event_edges | pad_ui_edges;
@@ -1672,6 +1677,15 @@ dp_system_theme dp_host_system_theme(const dp_host *host) {
 
 int dp_host_gamepad_connected(const dp_host *host) {
   return (host && host->gamepad != NULL) ? 1 : 0;
+}
+
+dp_ui_input_mode dp_host_input_mode(const dp_host *host) {
+  return host ? host->input_mode : DP_UI_INPUT_KEYS;
+}
+
+void dp_host_set_input_mode(dp_host *host, dp_ui_input_mode mode) {
+  if (!host) return;
+  host->input_mode = mode;
 }
 
 void dp_host_set_clear_color(dp_host *host, uint32_t rgba) {

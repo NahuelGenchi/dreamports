@@ -46,6 +46,7 @@ typedef struct dp_downloads_ui {
   int note_is_error;
   dp_theme_pref theme_pref;
   dp_theme_mode theme_mode;
+  dp_ui_input_mode input_mode;
 } dp_downloads_ui;
 
 /** Initializes Get Games screen state cleanly. */
@@ -62,6 +63,9 @@ int dp_downloads_ui_scroll_wheel(dp_downloads_ui *ui, const dp_download_list *li
 
 /** Updates the active theme preference and resolved mode rendered on screen. */
 void dp_downloads_ui_set_theme(dp_downloads_ui *ui, dp_theme_pref pref, dp_theme_mode mode);
+
+/** Updates the active input hint mode (keys, controller, or touch). */
+void dp_downloads_ui_set_input_mode(dp_downloads_ui *ui, dp_ui_input_mode mode);
 
 /** Sets the footer status or error message shown on screen. */
 void dp_downloads_ui_set_note(dp_downloads_ui *ui, const char *note, int is_error);

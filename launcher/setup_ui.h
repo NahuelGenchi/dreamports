@@ -57,6 +57,7 @@ typedef struct dp_setup_ui {
   int extras_dirty;
   dp_theme_pref theme_pref;
   dp_theme_mode theme_mode;
+  dp_ui_input_mode input_mode;
 } dp_setup_ui;
 
 /** Initializes copy setup screen state and sets initial focus cleanly. */
@@ -73,6 +74,9 @@ int dp_setup_ui_scroll_wheel(dp_setup_ui *ui, int wheel_y);
 
 /** Updates the active theme preference and resolved mode rendered on screen. */
 void dp_setup_ui_set_theme(dp_setup_ui *ui, dp_theme_pref pref, dp_theme_mode mode);
+
+/** Updates the active input hint mode (keys, controller, or touch). */
+void dp_setup_ui_set_input_mode(dp_setup_ui *ui, dp_ui_input_mode mode);
 
 /** Updates the footer status line shown above/beside the Play button. */
 void dp_setup_ui_set_note(dp_setup_ui *ui, const char *note, int is_error);
