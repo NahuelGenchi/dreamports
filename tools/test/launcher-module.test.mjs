@@ -2790,10 +2790,10 @@ test('launcher look: PNG decoder, La Plata dolphin mark, cards, clips, search, l
     assert.match(setTsv1, /\blogo_pose\tjump\n/);
     assert.match(setTsv1, /\blogo_colour\tsoft\n/);
 
-    // 3. Forget my choices (after the 20 settings) resets look choices to defaults while preserving saves and trophies.
+    // 3. Forget my choices (after the 12 settings) resets look choices to defaults while preserving saves and trophies.
     const forgetRes = spawnSync(launcher, [
       '--headless', '--settings', '--profile', prof,
-      '--ui-keys', `${'D'.repeat(20)}AB`,
+      '--ui-keys', `${'D'.repeat(12)}AB`,
     ], { encoding: 'utf8', env: envDummy });
     assert.equal(forgetRes.status, 0, forgetRes.stderr || forgetRes.stdout);
     const setTsv2 = readFileSync(join(prof, 'settings.tsv'), 'utf8');
@@ -3760,7 +3760,7 @@ test('touch controls, button opacity, headless portrait overlay, and android sig
 
     const fgtRes = spawnSync(launcher, [
       '--headless', '--profile', profDir, '--settings',
-      '--ui-keys', `${'D'.repeat(20)}AB`,
+      '--ui-keys', `${'D'.repeat(12)}AB`,
     ], { encoding: 'utf8', env: envDummy });
     assert.equal(fgtRes.status, 0, fgtRes.stderr || fgtRes.stdout);
     assert.match(readFileSync(join(profDir, 'settings.tsv'), 'utf8'), /^touch_opacity\t60$/m);
@@ -4327,6 +4327,8 @@ test('launcher overlay UIs and Inspect ViewBar render at native 1280x760 with Mo
       join(LAUNCHER_DIR, 'labels_bg.c'),
       join(LAUNCHER_DIR, 'label_scenes.c'),
       join(LAUNCHER_DIR, 'settings_ui.c'),
+      join(LAUNCHER_DIR, 'about_ui.c'),
+      join(LAUNCHER_DIR, 'profile_ui.c'),
       join(LAUNCHER_DIR, 'setup_ui.c'),
       join(LAUNCHER_DIR, 'controls.c'),
       join(LAUNCHER_DIR, 'controls_ui.c'),
@@ -4387,7 +4389,7 @@ test('launcher overlay UIs and Inspect ViewBar render at native 1280x760 with Mo
       }
     }
 
-    for (const f of ['settings_ui.c', 'setup_ui.c', 'controls_ui.c', 'achievements_ui.c', 'downloads_ui.c', 'viewer_ui.c', 'report_ui.c']) {
+    for (const f of ['settings_ui.c', 'about_ui.c', 'profile_ui.c', 'setup_ui.c', 'controls_ui.c', 'achievements_ui.c', 'downloads_ui.c', 'viewer_ui.c', 'report_ui.c']) {
       const s = readFileSync(join(LAUNCHER_DIR, f), 'utf8');
       assert.equal(s.includes('FONT5X7'), false, `${f} must not use legacy 5x7 font`);
     }

@@ -68,7 +68,8 @@ typedef enum dp_settings_action {
   DP_SETTINGS_ACT_POSE_SLEEP = 40,
   DP_SETTINGS_ACT_COLOUR_DEEP = 41,
   DP_SETTINGS_ACT_COLOUR_SOFT = 42,
-  DP_SETTINGS_ACT_COLOUR_LAGOON = 43
+  DP_SETTINGS_ACT_COLOUR_LAGOON = 43,
+  DP_SETTINGS_ACT_PRIVACY = 44
 } dp_settings_action;
 
 typedef struct dp_settings_view {

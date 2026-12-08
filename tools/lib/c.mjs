@@ -1167,6 +1167,8 @@ export function buildLauncher(out, { extraObjects = [], rpaths = null } = {}) {
     join(LAUNCHER_DIR, 'label_scenes.c'),
     join(LAUNCHER_DIR, 'setup_ui.c'),
     join(LAUNCHER_DIR, 'settings_ui.c'),
+    join(LAUNCHER_DIR, 'about_ui.c'),
+    join(LAUNCHER_DIR, 'profile_ui.c'),
     join(LAUNCHER_DIR, 'viewer.c'),
     join(LAUNCHER_DIR, 'viewer_ui.c'),
     join(LAUNCHER_DIR, 'achievements.c'),

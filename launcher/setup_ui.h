@@ -142,7 +142,9 @@ enum {
   DP_UI_HOME = 1u << 22,
   DP_UI_END = 1u << 23,
   DP_UI_TAB_PREV = 1u << 24,
-  DP_UI_TAB_NEXT = 1u << 25
+  DP_UI_TAB_NEXT = 1u << 25,
+  DP_UI_ABOUT = 1u << 26,
+  DP_UI_PROFILE = 1u << 27
 };
 
 #ifdef __cplusplus
