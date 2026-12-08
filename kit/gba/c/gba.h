@@ -127,6 +127,8 @@ void gba_console_memory(int cartridge);
 /** Writes one byte to video memory at byte `at`, as the console does: video memory takes 16 bits at a time, so the byte
  *  lands in both halves of its halfword, and one written among the sprites' tiles is lost. */
 void gba_vram_write8(uint32_t at, uint8_t value);
+// a load of the original's where the console has no memory (bus.h)
+#include "bus.h"
 
 /** The buttons held at the V-blank that ends this frame, as KEYINPUT has them, for a game that reads them there as
  *  well as at the frame's start, as a soft reset's V-blank does: what the page finds held as the frame ends, or what a
