@@ -63,7 +63,8 @@ typedef enum dp_catalog_action {
   DP_CATALOG_ACT_REPORT = 9,
   DP_CATALOG_ACT_VIEWER = 10,
   DP_CATALOG_ACT_GET_GAMES = 11,
-  DP_CATALOG_ACT_TOGGLE_SOUND = 12
+  DP_CATALOG_ACT_TOGGLE_SOUND = 12,
+  DP_CATALOG_ACT_OPEN_URL = 13
 } dp_catalog_action;
 
 typedef enum dp_catalog_view_mode {
@@ -87,6 +88,10 @@ typedef struct dp_catalog_ui {
   int detail_item;  /* on a game's page: which of what a key or a controller's button can land on has focus */
   int extra_sel;    /* on a game's page: the extra whose words show under the squares */
   int ins_scroll;   /* on a game's page: how far its words (a phone's whole page) have moved up, in pixels */
+  int ins_parts_open; /* on a game's page: whether Gameplay proven's parts list is expanded */
+  int ins_built_open; /* on a game's page: whether Built with is expanded */
+  int ins_lang_idx;   /* on a game's page: active language version index in g->versions[] */
+  char open_url[512]; /* external URL requested by DP_CATALOG_ACT_OPEN_URL */
   int keyed;        /* a key or a controller's button has been pressed, so focus shows (the site's .keyed) */
   int filter_idx;
   char filter_console[24];

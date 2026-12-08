@@ -49,32 +49,55 @@ static void test_entry_parser(void) {
     "    text: \"Break into an \\\"even faster\\\" run.\"\r\n"
     "    needs: Sonic Advance 2\r\n"
     "    icon: speed-fast\r\n"
+    "lead: NahuelGenchi\r\n"
+    "kit: gba\r\n"
+    "issue: 146\r\n"
+    "preview: https://preview.example/sonic\r\n"
+    "facts:\r\n"
+    "  - label: Article\r\n"
+    "    href: https://nahuelgenchi.com/gaming/onsoku-advance/\r\n"
+    "sources:\r\n"
+    "  - name: mGBA window drawing\r\n"
+    "    href: https://github.com/mgba-emu/mgba\r\n"
+    "    license: MPL-2.0\r\n"
+    "    use: code\r\n"
     "glow: '#8fd1ff'\r\n"
     "---\r\n"
-    "Body ignored.\r\n";
+    "## Notes\r\n"
+    "Body text kept.\r\n";
 
-  dp_entry_meta m;
-  CHECK(dp_entry_parse_text(sonic, strlen(sonic), &m), "parse valid Sonic entry");
-  CHECK(m.has_frontmatter == 1, "has_frontmatter");
-  CHECK(strcmp(m.title, "Sonic Advance Dreamport") == 0, "title");
-  CHECK(strcmp(m.platform, "Game Boy Advance") == 0, "platform");
-  CHECK(strcmp(m.year, "2001") == 0, "year");
-  CHECK(strcmp(m.developer, "Dimps, Sonic Team") == 0, "developer inline comment stripped");
-  CHECK(strcmp(m.publisher, "Sega") == 0, "publisher");
-  CHECK(strcmp(m.summary, "Plays on your device. No browser needed.") == 0, "folded summary");
-  CHECK(strcmp(m.needs, "A Sonic Advance (USA) ROM (.gba)") == 0, "needs");
-  CHECK(strcmp(m.own_copy_confirm, "I own Sonic Advance") == 0, "ownCopy.confirm");
-  CHECK(m.has_glow == 1, "has_glow");
-  CHECK(m.glow_rgba == 0xFFFFD18Fu, "glow RGBA little-endian match");
-  CHECK(m.extra_count == 2u, "parsed 2 extras ignoring screen sub-block");
-  CHECK(strcmp(m.extras[0].name, "Widescreen") == 0, "extra 0 name");
-  CHECK(strcmp(m.extras[0].text, "See more of each act cleanly.") == 0, "extra 0 text");
-  CHECK(strcmp(m.extras[1].name, "Boost Mode") == 0, "extra 1 name");
-  CHECK(strcmp(m.extras[1].text, "Break into an \"even faster\" run.") == 0, "extra 1 escaped quotes");
-  CHECK(strcmp(m.extras[1].needs, "Sonic Advance 2") == 0, "extra 1 needs");
-  CHECK(strcmp(m.extras[0].icon, "aspect-ratio") == 0, "extra 0 icon");
-  CHECK(strcmp(m.extras[1].icon, "speed-fast") == 0, "extra 1 icon after its needs");
-  CHECK(m.controls == (DP_CONTROLS_KEYBOARD | DP_CONTROLS_CONTROLLER | DP_CONTROLS_TOUCH), "controls list");
+  dp_entry_meta *mp = (dp_entry_meta *)calloc(1u, sizeof *mp);
+  CHECK(mp != NULL, "alloc entry_meta");
+  CHECK(dp_entry_parse_text(sonic, strlen(sonic), mp), "parse valid Sonic entry");
+  CHECK(mp->has_frontmatter == 1, "has_frontmatter");
+  CHECK(strcmp(mp->title, "Sonic Advance Dreamport") == 0, "title");
+  CHECK(strcmp(mp->platform, "Game Boy Advance") == 0, "platform");
+  CHECK(strcmp(mp->year, "2001") == 0, "year");
+  CHECK(strcmp(mp->developer, "Dimps, Sonic Team") == 0, "developer inline comment stripped");
+  CHECK(strcmp(mp->publisher, "Sega") == 0, "publisher");
+  CHECK(strcmp(mp->summary, "Plays on your device. No browser needed.") == 0, "folded summary");
+  CHECK(strcmp(mp->needs, "A Sonic Advance (USA) ROM (.gba)") == 0, "needs");
+  CHECK(strcmp(mp->own_copy_confirm, "I own Sonic Advance") == 0, "ownCopy.confirm");
+  CHECK(strcmp(mp->lead, "NahuelGenchi") == 0, "lead");
+  CHECK(strcmp(mp->kit, "gba") == 0, "kit");
+  CHECK(mp->issue == 146, "issue");
+  CHECK(strcmp(mp->preview, "https://preview.example/sonic") == 0, "preview");
+  CHECK(mp->fact_count == 1u && strcmp(mp->facts[0].label, "Article") == 0 &&
+        strcmp(mp->facts[0].href, "https://nahuelgenchi.com/gaming/onsoku-advance/") == 0, "parsed entry facts");
+  CHECK(mp->source_count == 1u && strcmp(mp->sources[0].name, "mGBA window drawing") == 0 &&
+        strcmp(mp->sources[0].license, "MPL-2.0") == 0 && strcmp(mp->sources[0].use, "code") == 0, "parsed entry sources");
+  CHECK(strstr(mp->body, "Body text kept.") != NULL, "parsed markdown body");
+  CHECK(mp->has_glow == 1, "has_glow");
+  CHECK(mp->glow_rgba == 0xFFFFD18Fu, "glow RGBA little-endian match");
+  CHECK(mp->extra_count == 2u, "parsed 2 extras ignoring screen sub-block");
+  CHECK(strcmp(mp->extras[0].name, "Widescreen") == 0, "extra 0 name");
+  CHECK(strcmp(mp->extras[0].text, "See more of each act cleanly.") == 0, "extra 0 text");
+  CHECK(strcmp(mp->extras[1].name, "Boost Mode") == 0, "extra 1 name");
+  CHECK(strcmp(mp->extras[1].text, "Break into an \"even faster\" run.") == 0, "extra 1 escaped quotes");
+  CHECK(strcmp(mp->extras[1].needs, "Sonic Advance 2") == 0, "extra 1 needs");
+  CHECK(strcmp(mp->extras[0].icon, "aspect-ratio") == 0, "extra 0 icon");
+  CHECK(strcmp(mp->extras[1].icon, "speed-fast") == 0, "extra 1 icon after its needs");
+  CHECK(mp->controls == (DP_CONTROLS_KEYBOARD | DP_CONTROLS_CONTROLLER | DP_CONTROLS_TOUCH), "controls list");
 
   /* Single quotes + short hex #RGB glow + literal block */
   const char *sq =
@@ -85,17 +108,28 @@ static void test_entry_parser(void) {
     "  NES\n"
     "glow: #abc\n"
     "...\n";
-  CHECK(dp_entry_parse_text(sq, strlen(sq), &m), "parse single-quote and ... end");
-  CHECK(strcmp(m.title, "Ghosts'n Goblins") == 0, "single quote '' unescape");
-  CHECK(strcmp(m.summary, "Classic NES") == 0, "literal summary collapsed cleanly");
-  CHECK(m.has_glow && m.glow_rgba == 0xFFCCBBAAu, "3-digit hex #RGB");
+  CHECK(dp_entry_parse_text(sq, strlen(sq), mp), "parse single-quote and ... end");
+  CHECK(strcmp(mp->title, "Ghosts'n Goblins") == 0, "single quote '' unescape");
+  CHECK(strcmp(mp->summary, "Classic NES") == 0, "literal summary collapsed cleanly");
+  CHECK(mp->has_glow && mp->glow_rgba == 0xFFCCBBAAu, "3-digit hex #RGB");
 
   /* Malformed / unclosed / no frontmatter */
   const char *bad1 = "title: missing fences\n";
   const char *bad2 = "---\ntitle: unclosed\n";
-  CHECK(!dp_entry_parse_text(bad1, strlen(bad1), &m), "reject missing opening fence");
-  CHECK(!dp_entry_parse_text(bad2, strlen(bad2), &m), "reject missing closing fence");
-  CHECK(!dp_entry_parse_text("", 0u, &m), "reject empty input");
+  CHECK(!dp_entry_parse_text(bad1, strlen(bad1), mp), "reject missing opening fence");
+  CHECK(!dp_entry_parse_text(bad2, strlen(bad2), mp), "reject missing closing fence");
+  CHECK(!dp_entry_parse_text("", 0u, mp), "reject empty input");
+  free(mp);
+
+  /* Proof shortPercent formatting rules */
+  char pct[32];
+  dp_proof_format_percent(-1, 0, pct, sizeof pct); CHECK(strcmp(pct, "Not measured yet") == 0, "unmeasured title case");
+  dp_proof_format_percent(-1, 1, pct, sizeof pct); CHECK(strcmp(pct, "not measured yet") == 0, "unmeasured lowercase");
+  dp_proof_format_percent(0, 0, pct, sizeof pct); CHECK(strcmp(pct, "0%") == 0, "0%");
+  dp_proof_format_percent(42, 0, pct, sizeof pct); CHECK(strcmp(pct, "<1%") == 0, "<1%");
+  dp_proof_format_percent(9950, 0, pct, sizeof pct); CHECK(strcmp(pct, "99%") == 0, "99% cap below 100");
+  dp_proof_format_percent(10000, 0, pct, sizeof pct); CHECK(strcmp(pct, "100%") == 0, "100%");
+  CHECK(strcmp(dp_kit_display_name("gba"), "Game Boy Advance kit") == 0, "kit display name");
 
   /* Traversal protection in dp_catalog_find_entry */
   char out[512];
@@ -235,10 +269,15 @@ static void test_proof_and_row(const char *mod_dir, const char *games_dir, const
   CHECK(dp_proof_read(path, &proof) == 1 && proof.found == 1, "a proof is found");
   CHECK(proof.ported == 1000, "code ported is its C version's, without the function with a stop");
   CHECK(proof.done == 1, "its main version has nothing left to do");
+  CHECK(proof.version_count == 2u && strcmp(proof.versions[0].language, "c") == 0 &&
+        strcmp(proof.versions[1].language, "js") == 0, "versions ordered C then JavaScript");
+  dp_proof_free(&proof);
   snprintf(path, sizeof path, "%s/cat-sonic", games_dir);
   CHECK(dp_proof_read(path, &proof) == 1 && proof.ported == 1000 && proof.done == 0, "a proof with code left to port");
+  dp_proof_free(&proof);
   snprintf(path, sizeof path, "%s/no-such-game", games_dir);
   CHECK(dp_proof_read(path, &proof) == 0 && proof.found == 0, "no proof without the copy it is measured on");
+  dp_proof_free(&proof);
 
   dp_profile prof;
   char err[256];

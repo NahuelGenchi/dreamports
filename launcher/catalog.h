@@ -21,6 +21,9 @@ extern "C" {
 
 #define DP_CATALOG_MAX_EXTRAS 64u
 #define DP_ENTRY_MAX_EXTRAS 32u
+#define DP_ENTRY_MAX_FACTS 12u
+#define DP_ENTRY_MAX_SOURCES 16u
+#define DP_PROOF_MAX_VERSIONS 4u
 #define DP_CATALOG_PATH_MAX 4096u
 
 typedef struct dp_entry_extra {
@@ -29,6 +32,42 @@ typedef struct dp_entry_extra {
   char needs[128];
   char icon[32]; /* the site's pixel icon for it (src/lib/icons.ts) */
 } dp_entry_extra;
+
+typedef struct dp_entry_fact {
+  char label[64];
+  char value[160];
+  char href[256];
+  char note[160];
+} dp_entry_fact;
+
+typedef struct dp_entry_source {
+  char name[160];
+  char href[256];
+  char license[48];
+  char use[16];
+} dp_entry_source;
+
+typedef struct dp_proof_part {
+  char name[128];
+  char recording[96];
+  char note[256];
+  int proven;
+  int from_frame;
+  int to_frame;
+} dp_proof_part;
+
+typedef struct dp_proof_version {
+  char language[16]; /* "c" or "js" */
+  char label[32];    /* "C" or "JavaScript" */
+  int ported;        /* hundredths of a percent (0..10000), or -1 if unmeasured */
+  int gameplay;      /* hundredths of a percent (0..10000), or -1 if unmeasured */
+  int has_port_map;
+  int has_recordings;
+  uint32_t proven_parts;
+  uint32_t total_parts;
+  dp_proof_part *parts;
+  uint32_t part_count;
+} dp_proof_version;
 
 /* the ways a game plays, as its entry's `controls` lists them */
 #define DP_CONTROLS_KEYBOARD 1u
@@ -45,6 +84,10 @@ typedef struct dp_entry_meta {
   char summary[512];
   char needs[256];
   char own_copy_confirm[256];
+  char lead[64];
+  char kit[32];
+  char preview[256];
+  int issue;
   uint32_t controls; /* DP_CONTROLS_* */
   uint32_t glow_rgba;
   int has_glow;
@@ -52,6 +95,11 @@ typedef struct dp_entry_meta {
   int has_screen; /* its entry names a real capture for its card */
   dp_entry_extra extras[DP_ENTRY_MAX_EXTRAS];
   uint32_t extra_count;
+  dp_entry_fact facts[DP_ENTRY_MAX_FACTS];
+  uint32_t fact_count;
+  dp_entry_source sources[DP_ENTRY_MAX_SOURCES];
+  uint32_t source_count;
+  char body[4096];
 } dp_entry_meta;
 
 typedef struct dp_catalog_extra {
@@ -87,13 +135,22 @@ typedef struct dp_catalog_game {
   char summary[512];
   char needs[256];
   char own_copy_confirm[256];
+  char lead[64];
+  char kit[32];
+  char kit_name[64];
+  char preview_url[256];
+  int issue;
   uint32_t controls; /* DP_CONTROLS_* */
   uint32_t glow_rgba;
   int has_glow;
   int has_entry;
+  int has_proof;
   int is_early;
   int is_making; /* still being made, so it has a place in Make */
   int ported;    /* code ported in the version a player plays first, in hundredths of a percent, or -1 with no proof to read */
+  int gameplay;  /* gameplay proven in the version a player plays first, in hundredths of a percent, or -1 if unmeasured */
+  uint32_t proven_parts;
+  uint32_t total_parts;
   char module_path[DP_CATALOG_PATH_MAX];
   char entry_path[DP_CATALOG_PATH_MAX];
   dp_media_clip preview;
@@ -105,6 +162,13 @@ typedef struct dp_catalog_game {
   char disabled_extras[256];
   dp_catalog_extra extras[DP_CATALOG_MAX_EXTRAS];
   uint32_t extra_count;
+  dp_entry_fact facts[DP_ENTRY_MAX_FACTS];
+  uint32_t fact_count;
+  dp_entry_source sources[DP_ENTRY_MAX_SOURCES];
+  uint32_t source_count;
+  dp_proof_version versions[DP_PROOF_MAX_VERSIONS];
+  uint32_t version_count;
+  char *body;
   dp_achievement_desc *module_achievements;
   dp_catalog_achievement *achievements;
   uint32_t achievement_count;
@@ -122,18 +186,32 @@ typedef struct dp_catalog {
   char media_dir[DP_CATALOG_PATH_MAX];
 } dp_catalog;
 
-/** What a game's proof folder says of it, as far as the launcher's row needs. */
+/** What a game's proof folder says of it, across its versions (playOrder: C first when present). */
 typedef struct dp_proof {
-  int found;  /* it names the copy it is measured on (proof/original.json) */
-  int ported; /* code ported in the version a player plays first, its C one where it has one, in hundredths of a percent */
-  int done;   /* nothing is left to do in its main version */
+  int found;    /* it names the copy it is measured on (proof/original.json) */
+  int ported;   /* code ported in the version a player plays first, its C one where it has one, in hundredths of a percent */
+  int gameplay; /* gameplay proven in the version a player plays first, in hundredths of a percent, or -1 if unmeasured */
+  uint32_t proven_parts;
+  uint32_t total_parts;
+  int done;     /* nothing is left to do in its main version */
+  dp_proof_version versions[DP_PROOF_MAX_VERSIONS];
+  uint32_t version_count;
 } dp_proof;
 
 /**
  * Reads a game's proof from its own folder, `game_dir`, such as games/sonic-battle: proof/ and, for its C version,
- * c/proof/. Returns 1 with a proof found, 0 without one.
+ * c/proof/. Returns 1 with a proof found, 0 without one. Free allocated parts with `dp_proof_free`.
  */
 int dp_proof_read(const char *game_dir, dp_proof *out);
+
+/** Frees any heap-allocated part lists owned by `out`. */
+void dp_proof_free(dp_proof *out);
+
+/** Formats a proof share in hundredths of a percent (`shortPercent` in src/lib/entries.mjs). */
+void dp_proof_format_percent(int hundredths, int lowercase_unmeasured, char *out, size_t out_size);
+
+/** Returns the human-readable kit name for a kit id such as "gba" -> "Game Boy Advance kit". */
+const char *dp_kit_display_name(const char *kit_id);
 
 /** Parses YAML frontmatter metadata from an `entry.md` buffer cleanly into `out`. Returns 1 when frontmatter parsed. */
 int dp_entry_parse_text(const char *text, size_t len, dp_entry_meta *out);

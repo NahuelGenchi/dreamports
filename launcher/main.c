@@ -3710,6 +3710,14 @@ static int run_catalog_mode(
       continue;
     }
 
+    if (act == DP_CATALOG_ACT_OPEN_URL && ui->open_url[0]) {
+      if (!opts->headless && !dp_host_open_url(host, ui->open_url)) {
+        dp_catalog_ui_set_note(ui, "Could not open link in browser.", 1);
+      }
+      ui->open_url[0] = '\0';
+      continue;
+    }
+
     if (act == DP_CATALOG_ACT_REPORT) {
       if (!last_session || last_session->frames == 0u) {
         dp_catalog_ui_set_note(ui, "Play a game first, then report a problem.", 1);

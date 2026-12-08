@@ -702,6 +702,141 @@ static void test_catalog_row_measures(void) {
   free(cat);
 }
 
+/* Full game page sections (Progress, Gameplay proven parts, Built with, Advanced/Play it in, Credits, prose, links)
+ * and Make tab nameplate stats. */
+static void test_catalog_game_page_details(void) {
+  dp_catalog *cat = (dp_catalog *)calloc(1u, sizeof *cat);
+  dp_catalog_ui *ui = (dp_catalog_ui *)calloc(1u, sizeof *ui);
+  CHECK(cat != NULL && ui != NULL, "alloc catalog details");
+  cat->count = 1u;
+  cat->games = (dp_catalog_game *)calloc(1u, sizeof(dp_catalog_game));
+  CHECK(cat->games != NULL, "alloc game");
+
+  dp_catalog_game *g = &cat->games[0];
+  snprintf(g->game_id, sizeof g->game_id, "detail-game");
+  snprintf(g->title, sizeof g->title, "Comet Advance Dreamport");
+  snprintf(g->console_id, sizeof g->console_id, "gba");
+  snprintf(g->platform, sizeof g->platform, "Game Boy Advance");
+  snprintf(g->year, sizeof g->year, "2001");
+  snprintf(g->developer, sizeof g->developer, "Dimps, Sonic Team");
+  snprintf(g->publisher, sizeof g->publisher, "Sega");
+  snprintf(g->needs, sizeof g->needs, "A Comet Advance ROM (.gba)");
+  snprintf(g->own_copy_confirm, sizeof g->own_copy_confirm, "I own Comet Advance");
+  snprintf(g->lead, sizeof g->lead, "NahuelGenchi");
+  snprintf(g->kit, sizeof g->kit, "gba");
+  snprintf(g->kit_name, sizeof g->kit_name, "Game Boy Advance kit");
+  snprintf(g->preview_url, sizeof g->preview_url, "https://preview.example/comet");
+  g->controls = DP_CONTROLS_KEYBOARD | DP_CONTROLS_CONTROLLER;
+  g->has_proof = 1;
+  g->is_making = 1;
+  g->ported = 3812;
+  g->gameplay = 340;
+  g->proven_parts = 2u;
+  g->total_parts = 5u;
+
+  g->fact_count = 1u;
+  snprintf(g->facts[0].label, sizeof g->facts[0].label, "Article");
+  snprintf(g->facts[0].href, sizeof g->facts[0].href, "https://example.org/article");
+
+  g->source_count = 1u;
+  snprintf(g->sources[0].name, sizeof g->sources[0].name, "mGBA window drawing");
+  snprintf(g->sources[0].href, sizeof g->sources[0].href, "https://github.com/mgba-emu/mgba");
+  snprintf(g->sources[0].license, sizeof g->sources[0].license, "MPL-2.0");
+  snprintf(g->sources[0].use, sizeof g->sources[0].use, "code");
+
+  g->version_count = 2u;
+  snprintf(g->versions[0].language, sizeof g->versions[0].language, "c");
+  snprintf(g->versions[0].label, sizeof g->versions[0].label, "C");
+  g->versions[0].ported = 3812;
+  g->versions[0].gameplay = 340;
+  g->versions[0].has_port_map = 1;
+  g->versions[0].has_recordings = 1;
+  g->versions[0].proven_parts = 1u;
+  g->versions[0].total_parts = 2u;
+  g->versions[0].part_count = 2u;
+  g->versions[0].parts = (dp_proof_part *)calloc(2u, sizeof(dp_proof_part));
+  snprintf(g->versions[0].parts[0].name, sizeof g->versions[0].parts[0].name, "Title screen");
+  snprintf(g->versions[0].parts[0].recording, sizeof g->versions[0].parts[0].recording, "intro");
+  g->versions[0].parts[0].proven = 1;
+  snprintf(g->versions[0].parts[1].name, sizeof g->versions[0].parts[1].name, "Zone 1 act 1");
+  snprintf(g->versions[0].parts[1].recording, sizeof g->versions[0].parts[1].recording, "z1a1");
+  snprintf(g->versions[0].parts[1].note, sizeof g->versions[0].parts[1].note, "Frames 100 to 500 of z1a1, frame 250 differs");
+
+  snprintf(g->versions[1].language, sizeof g->versions[1].language, "js");
+  snprintf(g->versions[1].label, sizeof g->versions[1].label, "JavaScript");
+  g->versions[1].ported = 7200;
+  g->versions[1].gameplay = 5000;
+  g->versions[1].has_port_map = 1;
+  g->versions[1].has_recordings = 1;
+
+  const char *body = "## About this port\nA smooth **native** Dreamport.\n- First note\n- Second note\n";
+  g->body = (char *)malloc(strlen(body) + 1u);
+  CHECK(g->body != NULL, "alloc body");
+  memcpy(g->body, body, strlen(body) + 1u);
+
+  dp_catalog_ui_init(ui, cat);
+  dp_catalog_ui_set_size(ui, 1280, 760);
+  dp_catalog_ui_set_look(ui, DP_MOTION_CALM, 1, DP_LOGO_POSE_LEAP, DP_LOGO_COLOUR_DEEP);
+
+  /* Switch to Make tab -> enter system -> nameplate shows Code ported & Gameplay proven */
+  int gidx = -1;
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, &gidx);
+  dp_frame f_dp, f_mk;
+  dp_catalog_ui_render(ui, cat, &f_dp);
+  uint32_t h_dp = hash_frame(&f_dp);
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_TAB_NEXT, -1, -1, 0, &gidx);
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, &gidx);
+  dp_catalog_ui_render(ui, cat, &f_mk);
+  CHECK(hash_frame(&f_mk) != h_dp, "Make tab nameplate renders Code ported and Gameplay proven");
+
+  /* Open game page and step down through entry link, Gameplay proven toggle, Built with toggle, Play it in, and Credits lead */
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, &gidx);
+  CHECK(ui->pane == DP_CATALOG_VIEW_INSPECT, "opened game page");
+
+  /* Walk down to entry link fact ("Article") and activate -> returns DP_CATALOG_ACT_OPEN_URL */
+  int saw_article = 0, saw_gp_toggle = 0, saw_built_toggle = 0, saw_lang_switch = 0, saw_lead = 0;
+  for (int step = 0; step < 24; step++) {
+    dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_DOWN, -1, -1, 0, &gidx);
+    int prev_parts = ui->ins_parts_open;
+    int prev_built = ui->ins_built_open;
+    int prev_lang = ui->ins_lang_idx;
+    int act = dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, &gidx);
+    if (act == DP_CATALOG_ACT_OPEN_URL && strcmp(ui->open_url, "https://example.org/article") == 0) saw_article = 1;
+    if (act == DP_CATALOG_ACT_OPEN_URL && strcmp(ui->open_url, "https://github.com/NahuelGenchi") == 0) saw_lead = 1;
+    if (ui->ins_parts_open != prev_parts) {
+      saw_gp_toggle = 1;
+      dp_frame f_open;
+      dp_catalog_ui_render(ui, cat, &f_open);
+    }
+    if (ui->ins_built_open != prev_built) {
+      saw_built_toggle = 1;
+      dp_frame f_built;
+      dp_catalog_ui_render(ui, cat, &f_built);
+    }
+    if (ui->ins_lang_idx != prev_lang) {
+      saw_lang_switch = 1;
+      dp_frame f_lang;
+      dp_catalog_ui_render(ui, cat, &f_lang);
+    }
+  }
+  CHECK(saw_article, "Article link fact opens external URL");
+  CHECK(saw_gp_toggle && ui->ins_parts_open == 1, "Gameplay proven expands parts list");
+  CHECK(saw_built_toggle && ui->ins_built_open == 1, "Built with expands kit and sources");
+  CHECK(saw_lang_switch && ui->ins_lang_idx == 1, "Play it in switches active version to JavaScript");
+  CHECK(saw_lead, "Credits Made by link opens GitHub profile URL");
+
+  /* Scroll to the bottom to render Credits + Prose cleanly */
+  dp_catalog_ui_scroll_pixels(ui, cat, 4000);
+  dp_frame f_end;
+  dp_catalog_ui_render(ui, cat, &f_end);
+  CHECK(ui->ins_scroll > 0, "game page scrolls through Progress, Advanced, Credits, and prose");
+
+  dp_catalog_ui_free(ui);
+  free(ui);
+  dp_catalog_free(cat);
+  free(cat);
+}
+
 int main(void) {
   const dp_theme_palette *light = dp_theme_palette_for(DP_THEME_MODE_LIGHT);
   const dp_theme_palette *dark = dp_theme_palette_for(DP_THEME_MODE_DARK);
@@ -716,6 +851,7 @@ int main(void) {
   test_report_native(light, dark);
   test_catalog_inspect_viewbar_native();
   test_catalog_row_measures();
+  test_catalog_game_page_details();
 
   printf("overlay native 1280x760 tests passed\n");
   return 0;

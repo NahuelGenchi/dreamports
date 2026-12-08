@@ -290,6 +290,17 @@ static void format_nameplate_text(
   int vpos = find_visible_pos(vis, vis_count, ui->selected);
   const dp_catalog_game *g = &cat->games[vis[vpos]];
   snprintf(l1, l1_sz, "%.150s", g->title);
+  if (ui->tab_idx == 1) {
+    /* Make row nameplate shows Code ported and Gameplay proven (Slot.astro + entries.mjs numbersText) */
+    char cp[32], gp[32];
+    dp_proof_format_percent(g->ported, 1, cp, sizeof cp);
+    dp_proof_format_percent(g->gameplay, 1, gp, sizeof gp);
+    snprintf(l2, l2_sz, "Code ported %s \xC2\xB7 Gameplay proven %s", cp, gp);
+    if (g->total_parts > 0u) {
+      snprintf(l3, l3_sz, "%u of %u parts proven", (unsigned)g->proven_parts, (unsigned)g->total_parts);
+    }
+    return;
+  }
   if (g->year[0]) {
     snprintf(l2, l2_sz, "%.110s \xC2\xB7 %.31s", g->platform, g->year);
   } else {
@@ -742,10 +753,21 @@ static void clamp_state(dp_catalog_ui *ui, const dp_catalog *cat) {
 
   /* a game's page: its focus on one of its stops, and its picked extra one it has */
   const dp_catalog_game *g = &cat->games[ui->selected];
-  int max_detail = 2 + (int)g->extra_count + (g->achievement_count > 0u ? 1 : 0) + 3 - 1;
+  int fact_links = 0;
+  for (uint32_t fi = 0u; fi < g->fact_count; fi++) {
+    if (g->facts[fi].label[0] && g->facts[fi].href[0]) fact_links++;
+  }
+  int prog_stops = (g->has_proof || g->kit[0] || g->source_count > 0u || g->preview_url[0])
+    ? (2 + (g->preview_url[0] ? 1 : 0) + (ui->ins_built_open ? 1 : 0))
+    : 0;
+  int lang_stops = (g->version_count > 1u) ? (int)(g->version_count > DP_PROOF_MAX_VERSIONS ? DP_PROOF_MAX_VERSIONS : g->version_count) : 0;
+  int cred_stops = g->lead[0] ? 1 : 0;
+  int max_detail = 2 + (int)g->extra_count + (g->achievement_count > 0u ? 1 : 0) +
+                   fact_links + 3 + prog_stops + lang_stops + cred_stops - 1;
   if (ui->detail_item < 0) ui->detail_item = 0;
   if (ui->detail_item > max_detail) ui->detail_item = max_detail;
   if (ui->extra_sel < 0 || (uint32_t)ui->extra_sel >= g->extra_count) ui->extra_sel = 0;
+  if (ui->ins_lang_idx < 0 || (g->version_count > 0u && (uint32_t)ui->ins_lang_idx >= g->version_count)) ui->ins_lang_idx = 0;
 }
 
 static uint32_t blend_over(uint32_t bg, uint32_t fg, uint8_t a) {
@@ -1237,14 +1259,29 @@ static void render_corners(
 enum { INS_WIDE = 0, INS_SIDEWAYS = 1, INS_PHONE = 2 };
 
 /* what a key or a controller's button can land on, in the order the site's page has them */
-enum { STOP_OWN = 0, STOP_PLAY = 1, STOP_EXTRA = 2, STOP_TROPHIES = 3, STOP_LINK = 4, STOP_SWITCH = 5 };
+enum {
+  STOP_OWN = 0,
+  STOP_PLAY = 1,
+  STOP_EXTRA = 2,
+  STOP_TROPHIES = 3,
+  STOP_FACT_LINK = 4,
+  STOP_LINK = 5,
+  STOP_GP_TOGGLE = 6,
+  STOP_PREVIEW = 7,
+  STOP_BUILT_TOGGLE = 8,
+  STOP_SOURCE = 9,
+  STOP_LANG = 10,
+  STOP_LEAD = 11,
+  STOP_SWITCH = 12
+};
 
 #define INS_LINKS 3
-#define INS_MAX_STOPS (2 + (int)DP_CATALOG_MAX_EXTRAS + 1 + INS_LINKS)
-#define INS_MAX_FACTS 3
+#define INS_MAX_FACTS (3 + (int)DP_ENTRY_MAX_FACTS)
+#define INS_MAX_STOPS (2 + (int)DP_CATALOG_MAX_EXTRAS + 1 + INS_MAX_FACTS + INS_LINKS + 6 + (int)DP_PROOF_MAX_VERSIONS)
 #define INS_MAX_TOKENS 48
 #define INS_MAX_LINES 16
 #define INS_WHEEL_STEP 48
+#define DP_SOURCE_URL "https://github.com/NahuelGenchi/dreamports"
 
 /* what only the launcher has, as links at the end of The game, as the site's own links are */
 static const char *const INS_LINK_LABEL[INS_LINKS] = { "Change controls", "Assets", "Report a problem" };
@@ -1255,7 +1292,21 @@ typedef struct ins_stop {
   int index;
 } ins_stop;
 
-static int ins_stops(const dp_catalog_game *g, ins_stop out[INS_MAX_STOPS]) {
+static const dp_proof_version *ins_active_version(const dp_catalog_ui *ui, const dp_catalog_game *g) {
+  if (!g || g->version_count == 0u) return NULL;
+  int idx = (ui && ui->ins_lang_idx >= 0 && (uint32_t)ui->ins_lang_idx < g->version_count) ? ui->ins_lang_idx : 0;
+  return &g->versions[idx];
+}
+
+static int ins_has_progress(const dp_catalog_game *g) {
+  return g && (g->has_proof || g->kit[0] || g->source_count > 0u || g->preview_url[0]);
+}
+
+static int ins_has_credits(const dp_catalog_game *g) {
+  return g && (g->developer[0] || g->publisher[0] || g->lead[0]);
+}
+
+static int ins_stops(const dp_catalog_ui *ui, const dp_catalog_game *g, ins_stop out[INS_MAX_STOPS]) {
   int n = 0;
   out[n].kind = STOP_OWN; out[n++].index = 0;
   out[n].kind = STOP_PLAY; out[n++].index = 0;
@@ -1267,9 +1318,40 @@ static int ins_stops(const dp_catalog_game *g, ins_stop out[INS_MAX_STOPS]) {
     out[n].kind = STOP_TROPHIES;
     out[n++].index = 0;
   }
+  int base_facts = (g->platform[0] || g->year[0] ? 1 : 0) + (g->needs[0] ? 1 : 0) + (g->controls ? 1 : 0);
+  int plain_facts = base_facts;
+  for (uint32_t i = 0u; i < g->fact_count; i++) {
+    if (g->facts[i].label[0] && !g->facts[i].href[0]) plain_facts++;
+  }
+  int link_idx = plain_facts;
+  for (uint32_t i = 0u; i < g->fact_count; i++) {
+    if (g->facts[i].label[0] && g->facts[i].href[0]) {
+      out[n].kind = STOP_FACT_LINK;
+      out[n++].index = link_idx++;
+    }
+  }
   for (int i = 0; i < INS_LINKS; i++) {
     out[n].kind = STOP_LINK;
     out[n++].index = i;
+  }
+  if (ins_has_progress(g)) {
+    out[n].kind = STOP_GP_TOGGLE; out[n++].index = 0;
+    if (g->preview_url[0]) {
+      out[n].kind = STOP_PREVIEW; out[n++].index = 0;
+    }
+    out[n].kind = STOP_BUILT_TOGGLE; out[n++].index = 0;
+    if (ui && ui->ins_built_open) {
+      out[n].kind = STOP_SOURCE; out[n++].index = 0;
+    }
+  }
+  if (g->version_count > 1u) {
+    for (uint32_t i = 0u; i < g->version_count && i < DP_PROOF_MAX_VERSIONS; i++) {
+      out[n].kind = STOP_LANG;
+      out[n++].index = (int)i;
+    }
+  }
+  if (ins_has_credits(g) && g->lead[0]) {
+    out[n].kind = STOP_LEAD; out[n++].index = 0;
   }
   return n;
 }
@@ -1444,9 +1526,12 @@ static void ins_title_draw(uint32_t *fb, int fw, int fh, const ins_title *t, dou
 
 typedef struct ins_fact {
   const char *label;
-  char value[300];
+  char value[256];
+  const char *href;
+  const char *note;
   uint32_t controls;
   double y, h;
+  double link_y, link_w;
 } ins_fact;
 
 typedef struct ins_layout {
@@ -1485,9 +1570,412 @@ typedef struct ins_layout {
   double facts_y, facts_h, facts_dl_y, links_y, dd_x;
   ins_fact facts[INS_MAX_FACTS];
   int fact_count;
+  /* Progress */
+  int has_progress;
+  double prog_y, prog_h;
+  double prog_code_y;
+  double prog_gp_y, prog_gp_sum_h, prog_gp_h;
+  double prog_preview_y, prog_preview_h, prog_preview_w;
+  double prog_built_y, prog_built_h;
+  double prog_source_y, prog_source_w;
+  /* Advanced (Play it in) */
+  int has_advanced;
+  double adv_y, adv_h, adv_seg_x, adv_seg_y, adv_seg_w, adv_seg_h, adv_desc_y;
+  double adv_opt_x[DP_PROOF_MAX_VERSIONS], adv_opt_w[DP_PROOF_MAX_VERSIONS];
+  /* Credits */
+  int has_credits;
+  double cred_y, cred_h, cred_dl_y;
+  int cred_count;
+  const char *cred_label[3];
+  char cred_val[3][304];
+  int cred_is_lead[3];
+  double cred_row_y[3], cred_row_h[3];
+  double cred_lead_y, cred_lead_w;
+  /* Prose */
+  int has_prose;
+  double prose_y, prose_h;
   /* Back */
   int back_y;
 } ins_layout;
+
+/* Pixel disclosure triangle (6x10 right-pointing when closed, 10x6 down-pointing when open; global.css:3679) */
+static void ins_draw_triangle(uint32_t *fb, int fw, int fh, int x, int y, int open, uint32_t col) {
+  if (!open) {
+    for (int r = 0; r < 10; r++) {
+      int dist = r < 5 ? r : (9 - r);
+      int w = dist + 1;
+      if (w > 6) w = 6;
+      dp_ui_fill_rect(fb, fw, fh, x, y + r, w, 1, col);
+    }
+  } else {
+    for (int r = 0; r < 6; r++) {
+      int w = 10 - r * 2;
+      if (w > 0) dp_ui_fill_rect(fb, fw, fh, x + r, y + r, w, 1, col);
+    }
+  }
+}
+
+/* Crisp 7x7 north-east arrow drawn in pixels since Monocraft omits U+2197 */
+#define INS_EXT_ARROW_SPACE 12
+static void ins_draw_ext_arrow(uint32_t *fb, int fw, int fh, int x, int y, uint32_t col) {
+  dp_ui_fill_rect(fb, fw, fh, x + 2, y, 5, 1, col);
+  dp_ui_fill_rect(fb, fw, fh, x + 6, y, 1, 5, col);
+  for (int i = 0; i < 7; i++) {
+    dp_ui_fill_rect(fb, fw, fh, x + 6 - i, y + i, 1, 1, col);
+  }
+}
+
+static void ins_draw_link(uint32_t *fb, int fw, int fh, int x, int draw_y, const char *text, uint32_t col, int ext) {
+  if (!text || !text[0]) return;
+  int tw = dp_font_measure(DP_FONT_13_5, text);
+  dp_font_draw(fb, fw, fh, x, draw_y, DP_FONT_13_5, col, text);
+  if (ext) {
+    ins_draw_ext_arrow(fb, fw, fh, x + tw + 5, draw_y + dp_font_baseline(DP_FONT_13_5) - 8, col);
+  }
+  dp_ui_fill_rect(fb, fw, fh, x, draw_y + dp_font_baseline(DP_FONT_13_5) + 3,
+                  tw + (ext ? INS_EXT_ARROW_SPACE : 0), 1, col);
+}
+
+static void ins_draw_meter(
+  uint32_t *fb,
+  int fw,
+  int fh,
+  double x,
+  double y,
+  double w,
+  const char *label,
+  int with_triangle,
+  int tri_open,
+  int percent_hundredths,
+  const dp_theme_palette *pal
+) {
+  int ix = js_round(x);
+  int head_y = js_round(y);
+  int lbl_y = head_y + ins_line_top(DP_FONT_13_5, 20.0);
+  dp_font_draw(fb, fw, fh, ix, lbl_y, DP_FONT_13_5, with_triangle ? pal->blue : pal->ink, label);
+  if (with_triangle) {
+    int lw = dp_font_measure(DP_FONT_13_5, label);
+    ins_draw_triangle(fb, fw, fh, ix + lw + 8, head_y + (tri_open ? 7 : 5), tri_open, pal->blue);
+  }
+  char num[32];
+  dp_proof_format_percent(percent_hundredths, 0, num, sizeof num);
+  int nw = dp_font_measure(DP_FONT_16, num);
+  int head_base = ins_line_top(DP_FONT_13_5, 20.0) + dp_font_baseline(DP_FONT_13_5);
+  int num_base = ins_line_top(DP_FONT_16, 20.0) + dp_font_baseline(DP_FONT_16);
+  dp_font_draw(fb, fw, fh, js_round(x + w) - nw,
+               head_y + (head_base - num_base) + ins_line_top(DP_FONT_16, 20.0), DP_FONT_16, pal->ink, num);
+  int bx0 = js_round(x), by0 = js_round(y + 26.0), bw0 = js_round(x + w) - bx0;
+  dp_ui_fill_rect(fb, fw, fh, bx0, by0, bw0, 10, pal->line);
+  if (percent_hundredths > 0) {
+    double frac = (double)percent_hundredths / 10000.0;
+    if (frac > 1.0) frac = 1.0;
+    int fill = js_round(x + w * frac) - bx0;
+    if (fill < 1) fill = 1;
+    dp_ui_fill_rect(fb, fw, fh, bx0, by0, fill, 10, pal->blue);
+  }
+}
+
+/* Shared measure/draw/hit-test for expanded Gameplay proven parts + evidence links (Parts.astro) */
+static double ins_parts_content(
+  const dp_catalog_game *g,
+  const dp_proof_version *ver,
+  double x,
+  double y,
+  double w,
+  uint32_t *fb,
+  int fw,
+  int fh,
+  const dp_theme_palette *pal,
+  int hit_x,
+  int hit_y,
+  char *out_url,
+  size_t out_url_sz
+) {
+  double cy = y;
+  int st[INS_MAX_LINES], ln[INS_MAX_LINES];
+  if (ver && ver->part_count > 0u && ver->parts) {
+    cy += 10.0;
+    double tx = x + 18.0;
+    double tw = w - 18.0;
+    if (tw < 60.0) tw = 60.0;
+    for (uint32_t i = 0u; i < ver->part_count; i++) {
+      const dp_proof_part *pt = &ver->parts[i];
+      double py = cy + 2.0;
+      int nlines = ins_wrap(DP_FONT_13_5, pt->name, tw, st, ln);
+      if (nlines < 1) nlines = 1;
+      int note_lines = pt->note[0] ? ins_wrap(DP_FONT_13_5, pt->note, tw, st, ln) : 0;
+      double item_h = 20.0 * (double)(nlines + note_lines) + 4.0;
+      if (fb && pal) {
+        dp_ui_fill_rect(fb, fw, fh, js_round(x), js_round(py + 5.0), 10, 10, pt->proven ? pal->blue : pal->line);
+        uint32_t col = pt->recording[0] ? pal->blue : (pt->proven ? pal->ink : pal->dim);
+        ins_draw_wrapped(fb, fw, fh, tx, py, tw, 20.0, DP_FONT_13_5, col, pt->name);
+        if (pt->recording[0]) {
+          int first_w = dp_font_measure(DP_FONT_13_5, pt->name);
+          if ((double)first_w > tw) first_w = js_round(tw);
+          int dy0 = js_round(py) + ins_line_top(DP_FONT_13_5, 20.0);
+          dp_ui_fill_rect(fb, fw, fh, js_round(tx), dy0 + dp_font_baseline(DP_FONT_13_5) + 3, first_w, 1, pal->blue);
+        }
+        if (pt->note[0]) {
+          ins_draw_wrapped(fb, fw, fh, tx, py + 20.0 * (double)nlines, tw, 20.0, DP_FONT_13_5, pal->dim, pt->note);
+        }
+      } else if (out_url && pt->recording[0] && hit_x >= js_round(tx) && hit_x < js_round(tx + tw) &&
+                 hit_y >= js_round(py) && hit_y < js_round(py + 20.0 * (double)nlines)) {
+        snprintf(out_url, out_url_sz, "%s/blob/main/games/%s/proof/recordings/%s.json",
+                 DP_SOURCE_URL, g->game_id, pt->recording);
+        return -1.0;
+      }
+      cy += item_h;
+    }
+  }
+  /* Evidence links row: The port map · The recordings · How it's measured */
+  cy += 10.0;
+  const char *ev_lbl[3];
+  char ev_url[3][256];
+  int ev_n = 0;
+  const char *ver_path = (ver && strcmp(ver->language, "c") == 0) ? "c/proof" : "proof";
+  if (ver && ver->has_port_map) {
+    ev_lbl[ev_n] = "The port map";
+    snprintf(ev_url[ev_n], sizeof ev_url[ev_n], "%s/blob/main/games/%s/%s/port-map.json",
+             DP_SOURCE_URL, g->game_id, ver_path);
+    ev_n++;
+  }
+  if (ver && ver->has_recordings) {
+    ev_lbl[ev_n] = "The recordings";
+    snprintf(ev_url[ev_n], sizeof ev_url[ev_n], "%s/tree/main/games/%s/proof/recordings",
+             DP_SOURCE_URL, g->game_id);
+    ev_n++;
+  }
+  ev_lbl[ev_n] = "How it's measured";
+  snprintf(ev_url[ev_n], sizeof ev_url[ev_n], "%s/blob/main/docs/STANDARD.md#how-progress-is-measured", DP_SOURCE_URL);
+  ev_n++;
+
+  double pen = x;
+  double row_y = cy;
+  const char *sep = " \xC2\xB7 ";
+  int sep_w = dp_font_measure(DP_FONT_13_5, sep);
+  for (int i = 0; i < ev_n; i++) {
+    int lw = dp_font_measure(DP_FONT_13_5, ev_lbl[i]);
+    if (i > 0) {
+      if (pen + (double)(sep_w + lw) > x + w + 0.5) {
+        row_y += 20.0;
+        pen = x;
+      } else {
+        if (fb && pal) {
+          dp_font_draw(fb, fw, fh, js_round(pen), js_round(row_y) + ins_line_top(DP_FONT_13_5, 20.0),
+                       DP_FONT_13_5, pal->dim, sep);
+        }
+        pen += (double)sep_w;
+      }
+    }
+    if (fb && pal) {
+      ins_draw_link(fb, fw, fh, js_round(pen), js_round(row_y) + ins_line_top(DP_FONT_13_5, 20.0),
+                    ev_lbl[i], pal->blue, 0);
+    } else if (out_url && hit_x >= js_round(pen) && hit_x < js_round(pen) + lw &&
+               hit_y >= js_round(row_y) && hit_y < js_round(row_y + 20.0)) {
+      snprintf(out_url, out_url_sz, "%s", ev_url[i]);
+      return -1.0;
+    }
+    pen += (double)lw;
+  }
+  return (row_y + 20.0) - y;
+}
+
+/* Shared measure/draw/hit-test for expanded Built with list + Source code link (InspectCard.astro:162-173) */
+static double ins_built_content(
+  const dp_catalog_game *g,
+  double x,
+  double y,
+  double w,
+  uint32_t *fb,
+  int fw,
+  int fh,
+  const dp_theme_palette *pal,
+  int hit_x,
+  int hit_y,
+  double *out_source_y,
+  double *out_source_w,
+  char *out_url,
+  size_t out_url_sz
+) {
+  double cy = y + 10.0;
+  int st[INS_MAX_LINES], ln[INS_MAX_LINES];
+
+  if (g->kit[0]) {
+    char kit_lbl[96];
+    snprintf(kit_lbl, sizeof kit_lbl, "The %s", g->kit_name[0] ? g->kit_name : g->kit);
+    int nlines = ins_wrap(DP_FONT_13_5, kit_lbl, w, st, ln);
+    if (nlines < 1) nlines = 1;
+    if (fb && pal) {
+      ins_draw_wrapped(fb, fw, fh, x, cy, w, 20.0, DP_FONT_13_5, pal->blue, kit_lbl);
+      int lw = dp_font_measure(DP_FONT_13_5, kit_lbl);
+      if ((double)lw > w) lw = js_round(w);
+      int dy0 = js_round(cy) + ins_line_top(DP_FONT_13_5, 20.0);
+      dp_ui_fill_rect(fb, fw, fh, js_round(x), dy0 + dp_font_baseline(DP_FONT_13_5) + 3, lw, 1, pal->blue);
+    } else if (out_url && hit_x >= js_round(x) && hit_x < js_round(x + w) &&
+               hit_y >= js_round(cy) && hit_y < js_round(cy + 20.0 * (double)nlines)) {
+      snprintf(out_url, out_url_sz, "%s/tree/main/kit/%s", DP_SOURCE_URL, g->kit);
+      return -1.0;
+    }
+    cy += 20.0 * (double)nlines + 6.0;
+  }
+
+  for (uint32_t i = 0u; i < g->source_count; i++) {
+    const dp_entry_source *src = &g->sources[i];
+    if (!src->name[0]) continue;
+    int nlines = ins_wrap(DP_FONT_13_5, src->name, w, st, ln);
+    if (nlines < 1) nlines = 1;
+    char note[128];
+    const char *how = (strcmp(src->use, "guide") == 0) ? "Read as a guide" : "Code brought in";
+    const char *lic = (!src->license[0] || strcmp(src->license, "none") == 0) ? "no license" : src->license;
+    snprintf(note, sizeof note, "%s, %s", how, lic);
+    int note_lines = ins_wrap(DP_FONT_13_5, note, w, st, ln);
+    if (note_lines < 1) note_lines = 1;
+    if (fb && pal) {
+      uint32_t col = src->href[0] ? pal->blue : pal->ink;
+      ins_draw_wrapped(fb, fw, fh, x, cy, w, 20.0, DP_FONT_13_5, col, src->name);
+      if (src->href[0]) {
+        int lw = dp_font_measure(DP_FONT_13_5, src->name);
+        if ((double)lw > w) lw = js_round(w);
+        int dy0 = js_round(cy) + ins_line_top(DP_FONT_13_5, 20.0);
+        dp_ui_fill_rect(fb, fw, fh, js_round(x), dy0 + dp_font_baseline(DP_FONT_13_5) + 3, lw, 1, pal->blue);
+      }
+      ins_draw_wrapped(fb, fw, fh, x, cy + 20.0 * (double)nlines, w, 20.0, DP_FONT_13_5, pal->dim, note);
+    } else if (out_url && src->href[0] && hit_x >= js_round(x) && hit_x < js_round(x + w) &&
+               hit_y >= js_round(cy) && hit_y < js_round(cy + 20.0 * (double)nlines)) {
+      snprintf(out_url, out_url_sz, "%s", src->href);
+      return -1.0;
+    }
+    cy += 20.0 * (double)(nlines + note_lines) + 6.0;
+  }
+
+  cy += 4.0;
+  const char *src_lbl = "Source code";
+  int sw = dp_font_measure(DP_FONT_13_5, src_lbl) + INS_EXT_ARROW_SPACE;
+  if (out_source_y) *out_source_y = cy;
+  if (out_source_w) *out_source_w = (double)sw;
+  if (fb && pal) {
+    ins_draw_link(fb, fw, fh, js_round(x), js_round(cy) + ins_line_top(DP_FONT_13_5, 20.0), src_lbl, pal->blue, 1);
+  }
+  cy += 20.0;
+  return cy - y;
+}
+
+/* Strips inline markdown punctuation (**bold**, *em*, `code`, [label](url) -> label) cleanly */
+static void ins_strip_md(const char *src, size_t slen, char *out, size_t out_sz) {
+  size_t o = 0u;
+  for (size_t i = 0u; i < slen && o + 1u < out_sz; ) {
+    if (src[i] == '[') {
+      size_t close_b = i + 1u;
+      while (close_b < slen && src[close_b] != ']') close_b++;
+      if (close_b + 1u < slen && src[close_b] == ']' && src[close_b + 1u] == '(') {
+        size_t close_p = close_b + 2u;
+        while (close_p < slen && src[close_p] != ')') close_p++;
+        if (close_p < slen && src[close_p] == ')') {
+          for (size_t k = i + 1u; k < close_b && o + 1u < out_sz; k++) out[o++] = src[k];
+          i = close_p + 1u;
+          continue;
+        }
+      }
+    }
+    if (src[i] == '*' || src[i] == '`') { i++; continue; }
+    out[o++] = src[i++];
+  }
+  out[o] = '\0';
+}
+
+/* Shared measure/draw pass for entry.md markdown body (.prose in global.css:2182-2270) */
+static double ins_prose_pass(
+  const char *body,
+  double x,
+  double y,
+  double w,
+  uint32_t *fb,
+  int fw,
+  int fh,
+  const dp_theme_palette *pal
+) {
+  if (!body || !body[0]) return 0.0;
+  double cy = y;
+  int first_block = 1;
+  int ord_idx = 0;
+  const char *p = body;
+  int st[INS_MAX_LINES], ln[INS_MAX_LINES];
+  char clean[512];
+
+  while (*p) {
+    while (*p == '\r' || *p == '\n') p++;
+    if (!*p) break;
+    const char *ls = p;
+    while (*p && *p != '\r' && *p != '\n') p++;
+    size_t ll = (size_t)(p - ls);
+    while (ll > 0u && (*ls == ' ' || *ls == '\t')) { ls++; ll--; }
+    if (ll == 0u) continue;
+
+    if (ls[0] == '#') {
+      ord_idx = 0;
+      size_t h = 0u;
+      while (h < ll && ls[h] == '#') h++;
+      while (h < ll && (ls[h] == ' ' || ls[h] == '\t')) h++;
+      ins_strip_md(ls + h, ll - h, clean, sizeof clean);
+      cy += first_block ? 2.0 : 30.0;
+      int n = ins_wrap(DP_FONT_16, clean, w, st, ln);
+      if (n < 1) n = 1;
+      if (fb && pal) ins_draw_wrapped(fb, fw, fh, x, cy, w, 26.0, DP_FONT_16, pal->ink, clean);
+      cy += 26.0 * (double)n;
+      first_block = 0;
+    } else if (ll >= 2u && (ls[0] == '-' || ls[0] == '*') && ls[1] == ' ') {
+      ord_idx = 0;
+      ins_strip_md(ls + 2u, ll - 2u, clean, sizeof clean);
+      cy += first_block ? 0.0 : 12.0;
+      int n = ins_wrap(DP_FONT_15, clean, w - 24.0, st, ln);
+      if (n < 1) n = 1;
+      if (fb && pal) {
+        dp_ui_fill_rect(fb, fw, fh, js_round(x + 2.0), js_round(cy + 9.0), 6, 6, pal->sky);
+        ins_draw_wrapped(fb, fw, fh, x + 24.0, cy, w - 24.0, 24.0, DP_FONT_15, pal->dim, clean);
+      }
+      cy += 24.0 * (double)n;
+      first_block = 0;
+    } else if (ls[0] >= '0' && ls[0] <= '9') {
+      size_t d = 0u;
+      while (d < ll && ls[d] >= '0' && ls[d] <= '9') d++;
+      if (d + 1u < ll && ls[d] == '.' && ls[d + 1u] == ' ') {
+        ord_idx++;
+        ins_strip_md(ls + d + 2u, ll - (d + 2u), clean, sizeof clean);
+        cy += first_block ? 0.0 : 12.0;
+        int n = ins_wrap(DP_FONT_15, clean, w - 34.0, st, ln);
+        if (n < 1) n = 1;
+        if (fb && pal) {
+          char num[12];
+          snprintf(num, sizeof num, "%02d", ord_idx);
+          dp_font_draw(fb, fw, fh, js_round(x), js_round(cy) + ins_line_top(DP_FONT_12_5, 24.0),
+                       DP_FONT_12_5, pal->blue, num);
+          ins_draw_wrapped(fb, fw, fh, x + 34.0, cy, w - 34.0, 24.0, DP_FONT_15, pal->dim, clean);
+        }
+        cy += 24.0 * (double)n;
+        first_block = 0;
+        continue;
+      }
+      ord_idx = 0;
+      ins_strip_md(ls, ll, clean, sizeof clean);
+      cy += first_block ? 0.0 : 10.0;
+      int n = ins_wrap(DP_FONT_15, clean, w, st, ln);
+      if (n < 1) n = 1;
+      if (fb && pal) ins_draw_wrapped(fb, fw, fh, x, cy, w, 24.0, DP_FONT_15, pal->dim, clean);
+      cy += 24.0 * (double)n;
+      first_block = 0;
+    } else {
+      ord_idx = 0;
+      ins_strip_md(ls, ll, clean, sizeof clean);
+      cy += first_block ? 0.0 : 10.0;
+      int n = ins_wrap(DP_FONT_15, clean, w, st, ln);
+      if (n < 1) n = 1;
+      if (fb && pal) ins_draw_wrapped(fb, fw, fh, x, cy, w, 24.0, DP_FONT_15, pal->dim, clean);
+      cy += 24.0 * (double)n;
+      first_block = 0;
+    }
+  }
+  return cy - y;
+}
 
 static double ins_clamp(double v, double lo, double hi) {
   return v < lo ? lo : (v > hi ? hi : v);
@@ -1710,6 +2198,15 @@ static void ins_compute(const dp_catalog_ui *ui, const dp_catalog_game *g, const
     L->facts[nf].controls = g->controls;
     nf++;
   }
+  for (uint32_t i = 0u; i < g->fact_count && nf < INS_MAX_FACTS; i++) {
+    if (!g->facts[i].label[0] || g->facts[i].href[0]) continue;
+    L->facts[nf].label = g->facts[i].label;
+    if (g->facts[i].value[0]) {
+      snprintf(L->facts[nf].value, sizeof L->facts[nf].value, "%s", g->facts[i].value);
+    }
+    L->facts[nf].note = g->facts[i].note[0] ? g->facts[i].note : NULL;
+    nf++;
+  }
   L->fact_count = nf;
   double fy = L->facts_dl_y;
   for (int i = 0; i < nf; i++) {
@@ -1717,15 +2214,159 @@ static void ins_compute(const dp_catalog_ui *ui, const dp_catalog_game *g, const
     if (!L->facts[i].controls) {
       int st[INS_MAX_LINES], ln[INS_MAX_LINES];
       int lines = ins_wrap(DP_FONT_13_5, L->facts[i].value, dd_w, st, ln);
-      body = 20.0 * (lines > 0 ? lines : 1);
+      int nlines = L->facts[i].note ? ins_wrap(DP_FONT_13_5, L->facts[i].note, dd_w, st, ln) : 0;
+      body = 20.0 * (double)((lines > 0 ? lines : 1) + nlines);
     }
     L->facts[i].y = fy;
     L->facts[i].h = 2.0 + 8.0 + body + (i == nf - 1 ? 0.0 : 8.0);
     fy += L->facts[i].h;
   }
-  L->links_y = (nf > 0 ? fy : L->facts_y + 14.0 + 22.4) + 12.0;
+  /* Entry link facts (<ul class="fact-links"> in Facts.astro) sit right below the <dl>, before launcher links */
+  double fl_y = (nf > 0 ? fy : L->facts_y + 14.0 + 22.4) + 12.0;
+  for (uint32_t i = 0u; i < g->fact_count && nf < INS_MAX_FACTS; i++) {
+    if (!g->facts[i].label[0] || !g->facts[i].href[0]) continue;
+    int is_ext = (g->facts[i].href[0] != '/');
+    L->facts[nf].label = g->facts[i].label;
+    snprintf(L->facts[nf].value, sizeof L->facts[nf].value, "%s", g->facts[i].label);
+    L->facts[nf].href = g->facts[i].href;
+    L->facts[nf].note = g->facts[i].note[0] ? g->facts[i].note : NULL;
+    L->facts[nf].link_y = fl_y;
+    double lw = (double)(dp_font_measure(DP_FONT_13_5, g->facts[i].label) + (is_ext ? INS_EXT_ARROW_SPACE : 0));
+    L->facts[nf].link_w = lw > L->in_w ? L->in_w : lw;
+    int st[INS_MAX_LINES], ln[INS_MAX_LINES];
+    int nlines = L->facts[nf].note ? ins_wrap(DP_FONT_13_5, L->facts[nf].note, L->in_w, st, ln) : 0;
+    L->facts[nf].y = fl_y;
+    L->facts[nf].h = 20.0 * (double)(1 + nlines);
+    fl_y += L->facts[nf].h + 6.0;
+    nf++;
+  }
+  L->fact_count = nf;
+  L->links_y = fl_y;
   L->facts_h = L->links_y + 20.0 * INS_LINKS + 6.0 * (INS_LINKS - 1) + 14.0 - L->facts_y;
-  double end = L->facts_y + L->facts_h + pad_bottom;
+  y = L->facts_y + L->facts_h;
+
+  /* Progress: Code ported, expandable Gameplay proven + parts, optional Team preview, expandable Built with */
+  if (ins_has_progress(g)) {
+    L->has_progress = 1;
+    L->prog_y = y + 24.0;
+    double py = L->prog_y + 14.0 + 22.4;
+    L->prog_code_y = py + 12.0;
+    py = L->prog_code_y + 36.0; /* 20px head + 6px gap + 10px bar */
+    L->prog_gp_y = py + 12.0;
+    L->prog_gp_sum_h = 36.0;
+    double gp_extra = 0.0;
+    if (ui->ins_parts_open) {
+      gp_extra = ins_parts_content(g, ins_active_version(ui, g), L->in_x, L->prog_gp_y + 36.0, L->in_w,
+                                   NULL, 0, 0, NULL, -1, -1, NULL, 0u);
+    }
+    L->prog_gp_h = 36.0 + gp_extra;
+    py = L->prog_gp_y + L->prog_gp_h;
+    if (g->preview_url[0]) {
+      L->prog_preview_y = py + 12.0;
+      char pnote[192];
+      snprintf(pnote, sizeof pnote, "Not reviewed yet: play it only if you trust %.64s.", g->lead[0] ? g->lead : "the author");
+      int st[INS_MAX_LINES], ln[INS_MAX_LINES];
+      int nlines = ins_wrap(DP_FONT_13_5, pnote, L->in_w, st, ln);
+      L->prog_preview_w = (double)(dp_font_measure(DP_FONT_13_5, "Team preview") + INS_EXT_ARROW_SPACE);
+      L->prog_preview_h = 20.0 * (double)(1 + (nlines > 0 ? nlines : 1));
+      py = L->prog_preview_y + L->prog_preview_h;
+    }
+    L->prog_built_y = py + 12.0;
+    double built_extra = 0.0;
+    if (ui->ins_built_open) {
+      built_extra = ins_built_content(g, L->in_x, L->prog_built_y + 20.0, L->in_w, NULL, 0, 0, NULL,
+                                      -1, -1, &L->prog_source_y, &L->prog_source_w, NULL, 0u);
+    }
+    L->prog_built_h = 20.0 + built_extra;
+    L->prog_h = L->prog_built_y + L->prog_built_h + 14.0 - L->prog_y;
+    y = L->prog_y + L->prog_h;
+  }
+
+  /* Advanced: Play it in language choice when a game has versions in more than one language */
+  if (g->version_count > 1u) {
+    L->has_advanced = 1;
+    L->adv_y = y + 24.0;
+    double ay = L->adv_y + 14.0 + 22.4 + 10.0;
+    double seg_w = 0.0;
+    for (uint32_t i = 0u; i < g->version_count && i < DP_PROOF_MAX_VERSIONS; i++) {
+      const char *lbl = g->versions[i].label[0] ? g->versions[i].label : g->versions[i].language;
+      double ow = (double)dp_font_measure(DP_FONT_13_5, lbl) + 24.0;
+      L->adv_opt_w[i] = ow;
+      seg_w += ow + (i > 0u ? 2.0 : 0.0);
+    }
+    L->adv_seg_w = seg_w;
+    L->adv_seg_h = 32.0;
+    L->adv_seg_x = L->in_x + L->in_w - 2.0 - seg_w;
+    L->adv_seg_y = ay + 10.0;
+    double ox = L->adv_seg_x;
+    for (uint32_t i = 0u; i < g->version_count && i < DP_PROOF_MAX_VERSIONS; i++) {
+      L->adv_opt_x[i] = ox;
+      ox += L->adv_opt_w[i] + 2.0;
+    }
+    L->adv_desc_y = L->adv_seg_y + L->adv_seg_h + 10.0;
+    const char *first_lang = g->versions[0].label[0] ? g->versions[0].label : "C";
+    char desc[256];
+    snprintf(desc, sizeof desc, "It is written in %s. Play opens the one in %s unless you pick %s.",
+             g->version_count == 2u ? "two languages" : "more than one language",
+             first_lang, g->version_count == 2u ? "the other" : "another");
+    int st[INS_MAX_LINES], ln[INS_MAX_LINES];
+    int dlines = ins_wrap(DP_FONT_13_5, desc, L->in_w, st, ln);
+    L->adv_h = L->adv_desc_y + 20.0 * (double)(dlines > 0 ? dlines : 1) + 14.0 - L->adv_y;
+    y = L->adv_y + L->adv_h;
+  }
+
+  /* Credits: Original by, Publisher, Made by (Credits.astro) */
+  if (ins_has_credits(g)) {
+    L->has_credits = 1;
+    L->cred_y = y + 24.0;
+    L->cred_dl_y = L->cred_y + 14.0 + 22.4 + 10.0;
+    int nc = 0;
+    if (g->developer[0]) {
+      L->cred_label[nc] = "Original by";
+      snprintf(L->cred_val[nc], sizeof L->cred_val[nc], "%s", g->developer);
+      L->cred_is_lead[nc] = 0;
+      nc++;
+    }
+    if (g->publisher[0]) {
+      L->cred_label[nc] = "Publisher";
+      snprintf(L->cred_val[nc], sizeof L->cred_val[nc], "%s%s%s", g->publisher, g->year[0] ? ", " : "", g->year);
+      L->cred_is_lead[nc] = 0;
+      nc++;
+    }
+    if (g->lead[0]) {
+      L->cred_label[nc] = "Made by";
+      snprintf(L->cred_val[nc], sizeof L->cred_val[nc], "%s", g->lead);
+      L->cred_is_lead[nc] = 1;
+      nc++;
+    }
+    L->cred_count = nc;
+    double cy = L->cred_dl_y;
+    for (int i = 0; i < nc; i++) {
+      int st[INS_MAX_LINES], ln[INS_MAX_LINES];
+      int lines = ins_wrap(DP_FONT_13_5, L->cred_val[i], dd_w, st, ln);
+      double body = 20.0 * (double)(lines > 0 ? lines : 1);
+      L->cred_row_y[i] = cy;
+      L->cred_row_h[i] = 2.0 + 8.0 + body + (i == nc - 1 ? 0.0 : 8.0);
+      if (L->cred_is_lead[i]) {
+        L->cred_lead_y = cy + 2.0 + 8.0;
+        double lw = (double)dp_font_measure(DP_FONT_13_5, L->cred_val[i]);
+        L->cred_lead_w = lw > dd_w ? dd_w : lw;
+      }
+      cy += L->cred_row_h[i];
+    }
+    L->cred_h = cy + 14.0 - L->cred_y;
+    y = L->cred_y + L->cred_h;
+  }
+
+  /* Optional entry.md prose body (.prose in global.css) */
+  if (g->body && g->body[0]) {
+    L->has_prose = 1;
+    L->prose_y = y + 26.0;
+    L->prose_h = ins_prose_pass(g->body, L->box_x, L->prose_y, L->box_w, NULL, 0, 0, NULL);
+    y = L->prose_y + L->prose_h;
+  }
+
+  double end = y + pad_bottom;
 
   double room_end = L->view_y + L->view_h;
   int max_scroll = (int)ceil(end - room_end);
@@ -1764,11 +2405,60 @@ static int ins_stop_box(const ins_layout *L, const dp_catalog_game *g, ins_stop 
       *bw = L->ach_tile * tiles + 8.0 * (tiles - 1); *bh = L->ach_tile;
       return 1;
     }
+    case STOP_FACT_LINK:
+      if (s.index < 0 || s.index >= L->fact_count || !L->facts[s.index].href) return 0;
+      *x = L->in_x;
+      *y = L->facts[s.index].link_y + 3.0;
+      *bw = L->facts[s.index].link_w;
+      *bh = 14.0;
+      return 1;
     case STOP_LINK:
       if (s.index < 0 || s.index >= INS_LINKS) return 0;
       *x = L->in_x;
       *y = L->links_y + 26.0 * s.index + 3.0;
       *bw = (double)dp_font_measure(DP_FONT_13_5, INS_LINK_LABEL[s.index]);
+      *bh = 14.0;
+      return 1;
+    case STOP_GP_TOGGLE:
+      if (!L->has_progress) return 0;
+      *x = L->in_x;
+      *y = L->prog_gp_y;
+      *bw = L->in_w;
+      *bh = L->prog_gp_sum_h;
+      return 1;
+    case STOP_PREVIEW:
+      if (!L->has_progress || !g->preview_url[0]) return 0;
+      *x = L->in_x;
+      *y = L->prog_preview_y + 3.0;
+      *bw = L->prog_preview_w;
+      *bh = 14.0;
+      return 1;
+    case STOP_BUILT_TOGGLE:
+      if (!L->has_progress) return 0;
+      *x = L->in_x;
+      *y = L->prog_built_y;
+      *bw = 18.0 + (double)dp_font_measure(DP_FONT_13_5, "Built with");
+      *bh = 20.0;
+      return 1;
+    case STOP_SOURCE:
+      if (!L->has_progress || L->prog_source_w <= 0.0) return 0;
+      *x = L->in_x;
+      *y = L->prog_source_y + 3.0;
+      *bw = L->prog_source_w;
+      *bh = 14.0;
+      return 1;
+    case STOP_LANG:
+      if (!L->has_advanced || s.index < 0 || (uint32_t)s.index >= g->version_count) return 0;
+      *x = L->adv_opt_x[s.index];
+      *y = L->adv_seg_y;
+      *bw = L->adv_opt_w[s.index];
+      *bh = L->adv_seg_h;
+      return 1;
+    case STOP_LEAD:
+      if (!L->has_credits || !g->lead[0]) return 0;
+      *x = L->dd_x;
+      *y = L->cred_lead_y + 3.0;
+      *bw = L->cred_lead_w;
       *bh = 14.0;
       return 1;
     case STOP_SWITCH: {
@@ -1956,6 +2646,14 @@ static void ins_draw_words(dp_catalog_ui *ui, const dp_catalog_game *g, const in
   double dd_w = L->in_x + L->in_w - L->dd_x;
   for (int i = 0; i < L->fact_count; i++) {
     const ins_fact *f = &L->facts[i];
+    if (f->href) {
+      int draw_y = js_round(f->link_y + oy) + ins_line_top(DP_FONT_13_5, 20.0);
+      ins_draw_link(cb, W, CH, js_round(L->in_x), draw_y, f->value, pal->blue, f->href[0] != '/');
+      if (f->note) {
+        ins_draw_wrapped(cb, W, CH, L->in_x, f->link_y + 20.0 + oy, L->in_w, 20.0, DP_FONT_13_5, pal->dim, f->note);
+      }
+      continue;
+    }
     ins_box_px(L->in_x, f->y + oy, L->in_w, 2.0, &x0, &y0, &w0, &h0);
     dp_ui_fill_rect(cb, W, CH, x0, y0, w0, 2, pal->line);
     double ry = f->y + 2.0 + 8.0 + oy;
@@ -1964,17 +2662,115 @@ static void ins_draw_words(dp_catalog_ui *ui, const dp_catalog_game *g, const in
     if (f->controls) {
       ins_draw_controls(cb, W, CH, js_round(L->dd_x), js_round(ry), f->controls, pal->ink);
     } else {
+      int st[INS_MAX_LINES], ln[INS_MAX_LINES];
+      int vlines = ins_wrap(DP_FONT_13_5, f->value, dd_w, st, ln);
       ins_draw_wrapped(cb, W, CH, L->dd_x, ry, dd_w, 20.0, DP_FONT_13_5, pal->ink, f->value);
+      if (f->note) {
+        ins_draw_wrapped(cb, W, CH, L->dd_x, ry + 20.0 * (double)(vlines > 0 ? vlines : 1), dd_w, 20.0,
+                         DP_FONT_13_5, pal->dim, f->note);
+      }
     }
   }
   for (int i = 0; i < INS_LINKS; i++) {
     double ly = L->links_y + 26.0 * i + oy;
     int lx = js_round(L->in_x);
     int draw_y = js_round(ly) + ins_line_top(DP_FONT_13_5, 20.0);
-    dp_font_draw(cb, W, CH, lx, draw_y, DP_FONT_13_5, pal->blue, INS_LINK_LABEL[i]);
-    /* underlined 3 under the letters' line, 1 thick (a's text-underline-offset) */
-    dp_ui_fill_rect(cb, W, CH, lx, draw_y + dp_font_baseline(DP_FONT_13_5) + 3,
-                    dp_font_measure(DP_FONT_13_5, INS_LINK_LABEL[i]), 1, pal->blue);
+    ins_draw_link(cb, W, CH, lx, draw_y, INS_LINK_LABEL[i], pal->blue, 0);
+  }
+
+  /* Progress: Code ported, expandable Gameplay proven + parts, optional Team preview, expandable Built with */
+  if (L->has_progress) {
+    const dp_proof_version *ver = ins_active_version(ui, g);
+    int p_ported = ver ? ver->ported : g->ported;
+    int p_gp = ver ? ver->gameplay : g->gameplay;
+    ins_box_px(L->box_x, L->prog_y + oy, L->box_w, L->prog_h, &x0, &y0, &w0, &h0);
+    dp_ui_draw_notched_box(cb, W, CH, x0, y0, w0, h0, pal->paper, pal->line, 2);
+    dp_font_draw(cb, W, CH, js_round(L->in_x), js_round(L->prog_y + 14.0 + oy) + ins_line_top(DP_FONT_16, 22.4),
+                 DP_FONT_16, pal->ink, "Progress");
+    ins_draw_meter(cb, W, CH, L->in_x, L->prog_code_y + oy, L->in_w, "Code ported", 0, 0, p_ported, pal);
+    ins_draw_meter(cb, W, CH, L->in_x, L->prog_gp_y + oy, L->in_w, "Gameplay proven", 1, ui->ins_parts_open, p_gp, pal);
+    if (ui->ins_parts_open) {
+      (void)ins_parts_content(g, ver, L->in_x, L->prog_gp_y + 36.0 + oy, L->in_w, cb, W, CH, pal, -1, -1, NULL, 0u);
+    }
+    if (g->preview_url[0]) {
+      double pry = L->prog_preview_y + oy;
+      ins_draw_link(cb, W, CH, js_round(L->in_x), js_round(pry) + ins_line_top(DP_FONT_13_5, 20.0),
+                    "Team preview", pal->blue, 1);
+      char pnote[192];
+      snprintf(pnote, sizeof pnote, "Not reviewed yet: play it only if you trust %.64s.", g->lead[0] ? g->lead : "the author");
+      ins_draw_wrapped(cb, W, CH, L->in_x, pry + 20.0, L->in_w, 20.0, DP_FONT_13_5, pal->dim, pnote);
+    }
+    int by = js_round(L->prog_built_y + oy);
+    ins_draw_triangle(cb, W, CH, js_round(L->in_x) + (ui->ins_built_open ? 0 : 2),
+                      by + (ui->ins_built_open ? 7 : 5), ui->ins_built_open, pal->blue);
+    dp_font_draw(cb, W, CH, js_round(L->in_x) + 18, by + ins_line_top(DP_FONT_13_5, 20.0),
+                 DP_FONT_13_5, pal->blue, "Built with");
+    if (ui->ins_built_open) {
+      (void)ins_built_content(g, L->in_x, L->prog_built_y + 20.0 + oy, L->in_w, cb, W, CH, pal,
+                              -1, -1, NULL, NULL, NULL, 0u);
+    }
+  }
+
+  /* Advanced: Play it in language picker (InspectCard.astro:175-195) */
+  if (L->has_advanced) {
+    ins_box_px(L->box_x, L->adv_y + oy, L->box_w, L->adv_h, &x0, &y0, &w0, &h0);
+    dp_ui_draw_notched_box(cb, W, CH, x0, y0, w0, h0, pal->paper, pal->line, 2);
+    dp_font_draw(cb, W, CH, js_round(L->in_x), js_round(L->adv_y + 14.0 + oy) + ins_line_top(DP_FONT_16, 22.4),
+                 DP_FONT_16, pal->ink, "Advanced");
+    double sep_y = L->adv_y + 14.0 + 22.4 + 10.0 + oy;
+    ins_box_px(L->in_x, sep_y, L->in_w, 2.0, &x0, &y0, &w0, &h0);
+    dp_ui_fill_rect(cb, W, CH, x0, y0, w0, 2, pal->line);
+    dp_font_draw(cb, W, CH, js_round(L->in_x),
+                 js_round(L->adv_seg_y + oy + (L->adv_seg_h - 20.0) / 2.0) + ins_line_top(DP_FONT_15, 20.0),
+                 DP_FONT_15, pal->ink, "Play it in");
+    int active_lang = (ui->ins_lang_idx >= 0 && (uint32_t)ui->ins_lang_idx < g->version_count) ? ui->ins_lang_idx : 0;
+    ins_box_px(L->adv_seg_x, L->adv_seg_y + oy, L->adv_seg_w, L->adv_seg_h, &x0, &y0, &w0, &h0);
+    dp_ui_draw_notched_box(cb, W, CH, x0, y0, w0, h0, pal->paper, pal->line, 2);
+    for (uint32_t i = 0u; i < g->version_count && i < DP_PROOF_MAX_VERSIONS; i++) {
+      int ox0, oy0, ow0, oh0;
+      ins_box_px(L->adv_opt_x[i], L->adv_seg_y + oy, L->adv_opt_w[i], L->adv_seg_h, &ox0, &oy0, &ow0, &oh0);
+      if (i > 0u) dp_ui_fill_rect(cb, W, CH, ox0 - 2, oy0, 2, oh0, pal->line);
+      int picked = ((int)i == active_lang);
+      int hov = !picked && point_in_box(ui->hover_x, ui->hover_y - clip_y0, ox0, oy0, ow0, oh0);
+      if (picked) dp_ui_fill_rect(cb, W, CH, ox0, oy0, ow0, oh0, pal->sky);
+      else if (hov) dp_ui_fill_rect(cb, W, CH, ox0, oy0, ow0, oh0, pal->hover);
+      const char *lbl = g->versions[i].label[0] ? g->versions[i].label : g->versions[i].language;
+      int lw = dp_font_measure(DP_FONT_13_5, lbl);
+      dp_font_draw(cb, W, CH, ox0 + (ow0 - lw) / 2, oy0 + 6 + ins_line_top(DP_FONT_13_5, 20.0),
+                   DP_FONT_13_5, picked ? DP_NAVY_INK : (hov ? pal->ink : pal->dim), lbl);
+    }
+    const char *first_lang = g->versions[0].label[0] ? g->versions[0].label : "C";
+    char desc[256];
+    snprintf(desc, sizeof desc, "It is written in %s. Play opens the one in %s unless you pick %s.",
+             g->version_count == 2u ? "two languages" : "more than one language",
+             first_lang, g->version_count == 2u ? "the other" : "another");
+    ins_draw_wrapped(cb, W, CH, L->in_x, L->adv_desc_y + oy, L->in_w, 20.0, DP_FONT_13_5, pal->dim, desc);
+  }
+
+  /* Credits: Original by, Publisher, Made by (Credits.astro) */
+  if (L->has_credits) {
+    ins_box_px(L->box_x, L->cred_y + oy, L->box_w, L->cred_h, &x0, &y0, &w0, &h0);
+    dp_ui_draw_notched_box(cb, W, CH, x0, y0, w0, h0, pal->paper, pal->line, 2);
+    dp_font_draw(cb, W, CH, js_round(L->in_x), js_round(L->cred_y + 14.0 + oy) + ins_line_top(DP_FONT_16, 22.4),
+                 DP_FONT_16, pal->ink, "Credits");
+    for (int i = 0; i < L->cred_count; i++) {
+      ins_box_px(L->in_x, L->cred_row_y[i] + oy, L->in_w, 2.0, &x0, &y0, &w0, &h0);
+      dp_ui_fill_rect(cb, W, CH, x0, y0, w0, 2, pal->line);
+      double ry = L->cred_row_y[i] + 2.0 + 8.0 + oy;
+      dp_font_draw_clipped(cb, W, CH, js_round(L->in_x), js_round(ry) + ins_line_top(DP_FONT_13_5, 20.0),
+                           js_round(13.5 * 7.4), DP_FONT_13_5, pal->dim, L->cred_label[i]);
+      if (L->cred_is_lead[i]) {
+        ins_draw_link(cb, W, CH, js_round(L->dd_x), js_round(ry) + ins_line_top(DP_FONT_13_5, 20.0),
+                      L->cred_val[i], pal->blue, 0);
+      } else {
+        ins_draw_wrapped(cb, W, CH, L->dd_x, ry, dd_w, 20.0, DP_FONT_13_5, pal->ink, L->cred_val[i]);
+      }
+    }
+  }
+
+  /* Entry prose body */
+  if (L->has_prose) {
+    (void)ins_prose_pass(g->body, L->box_x, L->prose_y + oy, L->box_w, cb, W, CH, pal);
   }
 
   /* focus, once a key or a button has been pressed: 2 wide, 4 outside (:focus-visible) */
@@ -2100,7 +2896,7 @@ static void render_inspect_view(
   ins_compute(ui, g, lay, &L);
   ui->ins_scroll = L.scroll;
   ins_stop stops[INS_MAX_STOPS];
-  int nstops = ins_stops(g, stops);
+  int nstops = ins_stops(ui, g, stops);
   if (ui->detail_item < 0) ui->detail_item = 0;
   if (ui->detail_item >= nstops) ui->detail_item = nstops - 1;
   const ins_stop *focus = &stops[ui->detail_item];
@@ -2949,13 +3745,48 @@ static int ins_hit(const ins_layout *L, const dp_catalog_game *g, const ins_stop
     if (!ins_stop_box(L, g, stops[i], &x, &y, &bw, &bh)) continue;
     /* the box to tick takes its words too, as a label does, and a link its whole line */
     if (stops[i].kind == STOP_OWN) { x = L->check_x; y = L->check_y; bw = L->check_w; bh = L->check_h; }
-    if (stops[i].kind == STOP_LINK) { y -= 3.0; bh = 20.0; }
+    if (stops[i].kind == STOP_LINK || stops[i].kind == STOP_FACT_LINK ||
+        stops[i].kind == STOP_PREVIEW || stops[i].kind == STOP_SOURCE || stops[i].kind == STOP_LEAD) {
+      y -= 3.0;
+      bh = 20.0;
+    }
     y += ins_dy(L, stops[i].kind);
     ins_room(L, stops[i].kind, &top, &bottom);
     if (my < top || my >= bottom) continue;
     if (mx >= x && mx < x + bw && my >= y && my < y + bh) return i;
   }
   return -1;
+}
+
+/* Clicks on nested links inside expanded Gameplay proven (recordings/evidence) or Built with (kit/sources) */
+static int ins_hit_detail_link(
+  const ins_layout *L,
+  const dp_catalog_ui *ui,
+  const dp_catalog_game *g,
+  int mx,
+  int my,
+  char *out_url,
+  size_t out_url_sz
+) {
+  if (!L->has_progress || !out_url || out_url_sz == 0u) return 0;
+  double top, bottom;
+  ins_room(L, STOP_GP_TOGGLE, &top, &bottom);
+  if ((double)my < top || (double)my >= bottom) return 0;
+  int doc_y = my + L->scroll;
+  out_url[0] = '\0';
+  if (ui->ins_parts_open) {
+    if (ins_parts_content(g, ins_active_version(ui, g), L->in_x, L->prog_gp_y + 36.0, L->in_w,
+                          NULL, 0, 0, NULL, mx, doc_y, out_url, out_url_sz) < 0.0 && out_url[0]) {
+      return 1;
+    }
+  }
+  if (ui->ins_built_open) {
+    if (ins_built_content(g, L->in_x, L->prog_built_y + 20.0, L->in_w, NULL, 0, 0, NULL,
+                          mx, doc_y, NULL, NULL, out_url, out_url_sz) < 0.0 && out_url[0]) {
+      return 1;
+    }
+  }
+  return 0;
 }
 
 /* the picked extra's switch, when it shows one */
@@ -2987,7 +3818,7 @@ static void ins_show_stop(dp_catalog_ui *ui, const ins_layout *L, const dp_catal
 }
 
 /* Enter, A or a click on a stop */
-static int ins_press(dp_catalog_ui *ui, dp_catalog_game *g, ins_stop s, dp_profile *profile) {
+static int ins_press(dp_catalog_ui *ui, const ins_layout *L, dp_catalog_game *g, ins_stop s, dp_profile *profile) {
   switch (s.kind) {
     case STOP_OWN:
       ui->last_sound = DP_UI_SND_SELECT;
@@ -3002,10 +3833,49 @@ static int ins_press(dp_catalog_ui *ui, dp_catalog_game *g, ins_stop s, dp_profi
     case STOP_TROPHIES:
       ui->last_sound = DP_UI_SND_SELECT;
       return DP_CATALOG_ACT_ACHIEVEMENTS;
+    case STOP_FACT_LINK:
+      if (L && s.index >= 0 && s.index < L->fact_count && L->facts[s.index].href) {
+        snprintf(ui->open_url, sizeof ui->open_url, "%s", L->facts[s.index].href);
+        ui->last_sound = DP_UI_SND_OPEN;
+        return DP_CATALOG_ACT_OPEN_URL;
+      }
+      return DP_CATALOG_ACT_NONE;
     case STOP_LINK:
       if (s.index < 0 || s.index >= INS_LINKS) return DP_CATALOG_ACT_NONE;
       ui->last_sound = DP_UI_SND_SELECT;
       return INS_LINK_ACT[s.index];
+    case STOP_GP_TOGGLE:
+      ui->ins_parts_open = !ui->ins_parts_open;
+      ui->last_sound = DP_UI_SND_TICK;
+      return DP_CATALOG_ACT_NONE;
+    case STOP_PREVIEW:
+      if (g->preview_url[0]) {
+        snprintf(ui->open_url, sizeof ui->open_url, "%s", g->preview_url);
+        ui->last_sound = DP_UI_SND_OPEN;
+        return DP_CATALOG_ACT_OPEN_URL;
+      }
+      return DP_CATALOG_ACT_NONE;
+    case STOP_BUILT_TOGGLE:
+      ui->ins_built_open = !ui->ins_built_open;
+      ui->last_sound = DP_UI_SND_TICK;
+      return DP_CATALOG_ACT_NONE;
+    case STOP_SOURCE:
+      snprintf(ui->open_url, sizeof ui->open_url, "%s/tree/main/games/%s", DP_SOURCE_URL, g->game_id);
+      ui->last_sound = DP_UI_SND_OPEN;
+      return DP_CATALOG_ACT_OPEN_URL;
+    case STOP_LANG:
+      if (s.index >= 0 && (uint32_t)s.index < g->version_count && s.index != ui->ins_lang_idx) {
+        ui->ins_lang_idx = s.index;
+        ui->last_sound = DP_UI_SND_TICK;
+      }
+      return DP_CATALOG_ACT_NONE;
+    case STOP_LEAD:
+      if (g->lead[0]) {
+        snprintf(ui->open_url, sizeof ui->open_url, "https://github.com/%s", g->lead);
+        ui->last_sound = DP_UI_SND_OPEN;
+        return DP_CATALOG_ACT_OPEN_URL;
+      }
+      return DP_CATALOG_ACT_NONE;
     default:
       return DP_CATALOG_ACT_NONE;
   }
@@ -3017,6 +3887,10 @@ static void open_inspect(dp_catalog_ui *ui) {
   ui->detail_item = 0;
   ui->extra_sel = 0;
   ui->ins_scroll = 0;
+  ui->ins_parts_open = 0;
+  ui->ins_built_open = 0;
+  ui->ins_lang_idx = 0;
+  ui->open_url[0] = '\0';
   ui->last_sound = DP_UI_SND_SELECT;
 }
 
@@ -3453,7 +4327,7 @@ int dp_catalog_ui_step_input(
   ins_layout L;
   ins_compute(ui, g, &lay, &L);
   ins_stop stops[INS_MAX_STOPS];
-  int nstops = ins_stops(g, stops);
+  int nstops = ins_stops(ui, g, stops);
   if (ui->detail_item >= nstops) ui->detail_item = nstops - 1;
 
   if (mouse_clicked) {
@@ -3469,7 +4343,11 @@ int dp_catalog_ui_step_input(
         ui->last_sound = DP_UI_SND_TICK;
         return DP_CATALOG_ACT_NONE;
       }
-      return ins_press(ui, g, stops[hit], profile);
+      return ins_press(ui, &L, g, stops[hit], profile);
+    }
+    if (ins_hit_detail_link(&L, ui, g, mouse_x, mouse_y, ui->open_url, sizeof ui->open_url)) {
+      ui->last_sound = DP_UI_SND_OPEN;
+      return DP_CATALOG_ACT_OPEN_URL;
     }
   }
 
@@ -3521,7 +4399,7 @@ int dp_catalog_ui_step_input(
     ui->last_sound = DP_UI_SND_SELECT;
     return DP_CATALOG_ACT_COPIES;
   }
-  if (ui_keys & DP_UI_ACTIVATE) return ins_press(ui, g, stops[ui->detail_item], profile);
+  if (ui_keys & DP_UI_ACTIVATE) return ins_press(ui, &L, g, stops[ui->detail_item], profile);
   return DP_CATALOG_ACT_NONE;
 }
 
