@@ -128,6 +128,10 @@ const DETOURS = 16, DETOUR_DEPTH = 6;
 // was chosen by are compared inside: those are aimed at one at a time, each leaving the ones before it as they went,
 // until the answer sends the branch the other way, this many deep (#2185)
 const BENEATH_DEPTH = 24, BENEATH_LOOKS = 12;
+// A branch that goes by a loop's own count, as a loop over the characters tests whether it's the partner's turn, has no
+// value to change either, and only another pass of the loop takes its other way: that pass is aimed back onto the way
+// there, test by test, from this many witnesses' calls each, this many tests deep (#2399)
+const PASS_TRIES = 2, PASS_DEPTH = 16;
 // how many structs, one through another, a call is made again with, each time it leaves through a pointer to one, and
 // how many times it's made again with another for each
 const MADE_UP = 5, MADE_AGAIN = 8;
@@ -325,7 +329,10 @@ class Original {
         };
       };
       return Array.from({ length: count }, (_, i) => ({
-        pc: kept.readUInt32LE(i * AIM_BYTES), test: (kept.readUInt32LE(i * AIM_BYTES + 4) & 0xFF) === 1, answered: kept.readUInt32LE(i * AIM_BYTES + 4) >>> 8 === 1,
+        pc: kept.readUInt32LE(i * AIM_BYTES), test: (kept.readUInt32LE(i * AIM_BYTES + 4) & 0xFF) === 1, answered: (kept.readUInt32LE(i * AIM_BYTES + 4) >>> 8 & 0xFF) === 1,
+        // which time in the call it was made there, as a loop makes it once each time round (#2399), and 0 for one of a
+        // function it called
+        nth: kept.readUInt32LE(i * AIM_BYTES + 4) >>> 16,
         a: kept.readUInt32LE(i * AIM_BYTES + 8), b: kept.readUInt32LE(i * AIM_BYTES + 12),
         from: [origin(i * AIM_BYTES + 16), origin(i * AIM_BYTES + 16 + ORIGIN_BYTES)],
         when: kept.readUInt32LE(i * AIM_BYTES + 16 + 2 * ORIGIN_BYTES),
@@ -986,8 +993,8 @@ export function keeping(f, branch, witness, origin, now, wanted, bytesOf, anothe
   for (const compare of witness.compares ?? []) {
     if (compare.when >= witness.compare.when) continue;
     const after = branchAfter(f, compare.pc, bytesOf);
-    // an `and` before this branch's own `cmp` is no earlier test
-    if (!after || after.where === branch.where) continue;
+    // an `and` before this branch's own `cmp` is no earlier test, but the same test on a loop's earlier pass is (#2399)
+    if (!after || (after.where === branch.where && (compare.nth ?? 1) === (witness.compare.nth ?? 1))) continue;
     const sides = [0, 1].map(side => [compare.from[side], compare.also?.[side]].find(ofPlace) ?? null);
     if (!sides[0] && !sides[1]) continue;
     const reads = [0, 1].map(side => (sides[side] ? readsOf(sides[side].steps, side ? compare.b : compare.a) : [() => (side ? compare.b : compare.a)]));
@@ -1116,6 +1123,8 @@ function movedAlong(witness, store, by, changed, kept, alongside) {
 // aimed at (DETOURS): each of `compares` a call made, with the branch it goes by, at most four instructions on, gone
 // one way in that call, as `ran` says. Each is aimed at from that call, with the comparison's way still the aim.
 const originIn = compare => compare.from.some(origin => origin.kind) || (compare.also ?? []).some(origin => origin.kind);
+// the same comparison of two calls: at the same place, the same time in the call it was made there (#2399)
+const samePass = (one, other) => one.pc === other.pc && (one.nth ?? 1) === (other.nth ?? 1);
 
 function aroundTarget(f, compares, when, branchWhere, bytesOf) {
   const eligible = compare => originIn(compare) && (!bytesOf || ![undefined, branchWhere].includes(branchAfter(f, compare.pc, bytesOf)?.where));
@@ -1179,7 +1188,12 @@ export function belowOf(f, aim, theirs, call, choose, bytesOf) {
   if (((ways.get(aim.branch.where) ?? 0) & (aim.branch.taken ? 2 : 4)) || !seen || (aim.depth ?? 0) >= BENEATH_DEPTH) return;
   const after = branchAfter(f, aim.beneath.pc, bytesOf);
   const went = after && holds(after.cond, seen.a, seen.b, seen.test);
-  if (typeof went !== 'boolean' || (aim.beneath.went ?? went) !== went) return;
+  if (typeof went !== 'boolean') return;
+  if ((aim.beneath.went ?? went) !== went) {
+    // the comparison asked about went the other way: another pass sent back onto a way goes on along it (#2399)
+    if (aim.pass) passOn(f, aim, theirs, call, bytesOf);
+    return;
+  }
   const made = seen.compares.filter(compare => [...compare.from, ...compare.also].some(origin => origin.kind) && branchAfter(f, compare.pc, bytesOf));
   // what the call was given, for an answer no comparison of a value the check can change chose, as a division's
   // and no pointer, as a smaller number in its place has the call leave
@@ -1194,7 +1208,7 @@ export function belowOf(f, aim, theirs, call, choose, bytesOf) {
   f.aim.detours.push({
     witness: { ...call, stores: theirs.stores, ran: theirs.ran, compares, loads: theirs.loads, reads: theirs.reads, madeAt: aim.madeAt, compare: order[0] ?? aim.compare },
     branch: aim.branch, target: aim.branch, targetCompare: aim.compare, madeAt: aim.madeAt, depth: (aim.depth ?? 0) + 1, first: true,
-    beneath: { ...aim.beneath, went }, order: order.filter((compare, i) => order.indexOf(compare) === i), given, numbers,
+    beneath: { ...aim.beneath, went }, order: order.filter((compare, i) => order.indexOf(compare) === i), given, numbers, pass: aim.pass,
   });
   if (f.aim.detours.length > DETOURS) f.aim.detours.shift();
 }
@@ -1242,7 +1256,7 @@ export function detoursOf(f, aim, theirs, call, bytesOf) {
     // comparison, or after its start where it never made it, the last first, a few, as one of them led it there
     // the last branch it went one way before it left, but one that only skips a few instructions, after its
     // comparison: the test that sent it where it left, as the rail's test of its place on the screen
-    const at = theirs.compares.find(compare => compare.pc === aim.compare.pc)?.when ?? -1;
+    const at = (theirs.compares.find(compare => samePass(compare, aim.compare)) ?? theirs.compares.find(compare => compare.pc === aim.compare.pc))?.when ?? -1;
     const last = theirs.compares.filter(compare => compare.when > at).sort((a, b) => b.when - a.when).filter(compare => {
       const branch = branchAfter(f, compare.pc, bytesOf)?.where;
       return branch !== undefined && (ways.get(branch) === 2 || ways.get(branch) === 4) && !joins(f, branch, bytesOf);
@@ -1251,15 +1265,18 @@ export function detoursOf(f, aim, theirs, call, bytesOf) {
     return;
   }
   if ((ways.get(aim.branch.where) ?? 0) & (aim.branch.taken ? 2 : 4)) return;
-  const reached = originIn(aim.compare)
+  // another pass of a loop sent back onto the way to the comparison: on along it from where it parted now (#2399)
+  if (aim.pass && passOn(f, aim, theirs, call, bytesOf)) return;
+  // the comparison aimed at, the same time in the call it was made where a loop's passes are each said
+  const reached = (typeof aim.compare.nth === 'number' ? theirs.compares.find(compare => samePass(compare, aim.compare)) : null) ?? (originIn(aim.compare)
     ? theirs.compares.find(compare => compare.pc === aim.compare.pc)
-    : theirs.compares.findLast(compare => compare.pc === aim.compare.pc);
+    : theirs.compares.findLast(compare => compare.pc === aim.compare.pc));
   if (aim.back) {
     // a call with what an earlier test compared the place with at the end of its range (atTheEnd): aimed at again from
     // where it is, when it makes the comparison, and brought back to it when it doesn't, at the first test on its way
     // that went another way than its witness's, each with the tests before going as they went (#2180)
     const parted = reached ? null : aim.witness.compares.map(was => {
-      const compare = theirs.compares.find(made => made.pc === was.pc), after = compare && branchAfter(f, was.pc, bytesOf);
+      const compare = theirs.compares.find(made => samePass(made, was)), after = compare && branchAfter(f, was.pc, bytesOf);
       const went = after && holds(after.cond, was.a, was.b, was.test);
       return after && typeof went === 'boolean' && holds(after.cond, compare.a, compare.b, compare.test) !== went ? { compare, after, went } : null;
     }).find(Boolean);
@@ -1295,6 +1312,118 @@ export function detoursFrom(f, branch, witness, bytesOf) {
   detours(f, { target: branch, targetCompare: compare, compares, ran: witness.ran, call: witness, madeAt: witness.madeAt, depth: 0, anyWay }, bytesOf);
 }
 
+// A loop's passes (#2399). The places of a function's code from which `to` is reached going only forward, as a pass of a
+// loop gets there before it goes round again: each instruction goes on to the next, a branch on a condition to either
+// way, a `b` to where it goes, a call to after it, and a return nowhere.
+function forwardTo(f, to, bytesOf) {
+  const at = f.address & ~1, code = bytesOf(at, f.span), reach = new Uint8Array(Math.max(0, (to - at) >> 1));
+  const reaches = where => where === to || (where >= at && where < to && reach[(where - at) >> 1] === 1);
+  for (let pc = to - 2; pc >= at; pc -= 2) {
+    const op = code.readUInt16LE(pc - at);
+    const next = (op & 0xF000) === 0xD000 && (op >> 8 & 15) < 14 ? [pc + 2, pc + 4 + ((op & 0xFF) << 24 >> 23)]
+      : (op & 0xF800) === 0xE000 ? [pc + 4 + ((op & 0x7FF) << 21 >> 20)]
+        : (op & 0xF800) === 0xF000 ? [pc + 4]
+          : (op & 0xFF80) === 0x4700 || (op & 0xFF00) === 0xBD00 || (op & 0xFF87) === 0x4687 ? [] : [pc + 2];
+    reach[(pc - at) >> 1] = next.some(where => where > pc && reaches(where)) ? 1 : 0;
+  }
+  return reaches;
+}
+
+// Where another pass of the loop `compare` was made in turned off the way to it, an earlier one first: the first test it
+// made at a place from which the comparison is reached going forward, whose branch went where it isn't and whose other
+// way leads there, with that branch the way to go, the place as how far along it is, and when the pass that made the
+// comparison started, after the last test made further on in the code than it, as the loop's end is. A test both of whose
+// ways lead there, as of the loop's own count, which picks the player's or the partner's struct and so runs another copy
+// of the same tests at other places, or a clamp of a number that only skips a store, isn't one, and an `and` or a shift
+// before its branch's own `cmp` doesn't decide the branch. Null when none turned off, or the first did by a value nothing
+// a call can change gave.
+function partedFrom(f, compares, compare, bytesOf) {
+  const reaches = forwardTo(f, compare.pc, bytesOf), at = f.address & ~1, code = bytesOf(at, f.span);
+  const made = compares.toSorted((a, b) => a.when - b.when), made_ = made.findIndex(each => each.when === compare.when);
+  if (made_ < 0) return null;
+  let since = made_;
+  while (since > 0 && made[since - 1].pc < compare.pc) since--;
+  for (const [i, each] of made.entries()) {
+    if ((i >= since && i <= made_) || each.pc === compare.pc || !reaches(each.pc)) continue;
+    const after = branchAfter(f, each.pc, bytesOf), next = made[i + 1];
+    if (!after || (next && next.pc > each.pc && next.pc < after.where && branchAfter(f, next.pc, bytesOf)?.where === after.where)) continue;
+    const went = holds(after.cond, each.a, each.b, each.test);
+    if (typeof went !== 'boolean') continue;
+    const taken = after.where + 4 + ((code.readUInt16LE(after.where - at) & 0xFF) << 24 >> 23), on = after.where + 2;
+    if (reaches(went ? taken : on) || !reaches(went ? on : taken)) continue;
+    if (!originIn(each) && !each.answered) return null;
+    return { compare: each, branch: { where: after.where, cond: after.cond, taken: !went }, step: each.pc, since: made[since].when };
+  }
+  return null;
+}
+
+// Where the loop `compare` was made in didn't go round again, for a call with no later pass: the first test made after it
+// that decides its branch, where the branch's other way leads back up before it, a branch back or the `b` back after a
+// branch over it, as a loop's end goes back to its start, with the way that leads back. Null where that test went back,
+// or compares nothing a call can change, as a loop's count that's a number in the code does.
+function roundAgain(f, compares, compare, bytesOf) {
+  const at = f.address & ~1, code = bytesOf(at, f.span);
+  const back = where => {
+    if (where < at || where + 2 > at + f.span) return false;
+    const op = code.readUInt16LE(where - at);
+    return (op & 0xF800) === 0xE000 && where + 4 + ((op & 0x7FF) << 21 >> 20) <= compare.pc;
+  };
+  const made = compares.filter(each => each.when > compare.when).toSorted((a, b) => a.when - b.when);
+  for (const [i, each] of made.entries()) {
+    const after = branchAfter(f, each.pc, bytesOf), next = made[i + 1];
+    if (!after || (next && next.pc > each.pc && next.pc < after.where && branchAfter(f, next.pc, bytesOf)?.where === after.where)) continue;
+    const op = code.readUInt16LE(after.where - at), to = after.where + 4 + ((op & 0xFF) << 24 >> 23);
+    const taken = to <= compare.pc || back(to) ? true : back(after.where + 2) ? false : null;
+    if (taken === null) continue;
+    const went = holds(after.cond, each.a, each.b, each.test);
+    if (typeof went !== 'boolean' || went === taken || (!originIn(each) && !each.answered)) return null;
+    return { compare: each, branch: { where: after.where, cond: after.cond, taken }, step: -1 };
+  }
+  return null;
+}
+
+// The call a witness was, aimed so its comparison sends `branch` the way it says: one of its values changed, leaving the
+// call's earlier tests of the same place as they went where that can be had, or, for a value worked out from what a
+// called function gave back, the call made again as it was, asked about the comparisons made inside the call before that
+// time the comparison was made, as it is too where no change of a value does it. A value from a place the tests of the
+// pass that made the comparison read, made from `since` till `before`, or one the call was given, is changed last: that
+// pass has to get where it got as it did, as the player's does where the partner's place is tested against the rope's
+// own, and the partner's is changed first. Null when it can't be had.
+function onTheWay(f, witness, branch, seenAt, bytesOf, another = null, since = -Infinity, before = Infinity) {
+  const { compare } = witness;
+  const asked = compare.answered ? { args: witness.args, changed: witness.changed, beneath: { pc: compare.pc, nth: compare.nth } } : null;
+  if (!originIn(compare)) return asked;
+  const read = new Set((witness.compares ?? []).filter(each => each.when >= since && each.when < before)
+    .flatMap(each => [...each.from, ...(each.also ?? [])]).filter(origin => origin?.kind === 1).map(origin => origin.where));
+  const shared = origin => origin.kind !== 1 || read.has(origin.where);
+  const tries = [0, 1].flatMap(side => [compare.from[side], compare.also?.[side]].filter(each => each?.kind).map(origin => ({ side, origin })));
+  for (const { side, origin } of [...tries.filter(each => !shared(each.origin)), ...tries.filter(each => shared(each.origin))]) {
+    const wanted = value => holds(branch.cond, side ? compare.a : value, side ? value : compare.b, compare.test) === branch.taken;
+    const now = side ? compare.b : compare.a, other = side ? compare.a : compare.b;
+    const call = keeping(f, branch, witness, origin, now, wanted, bytesOf, another)
+      ?? landing(witness, origin, now, wanted, other | 0) ?? withValue(witness, origin, now, wanted, other, seenAt, another);
+    if (call) return call;
+  }
+  return asked;
+}
+
+// After a call aimed at another pass, `aim.pass` { step, since, before }: where that pass now turns off the way to the
+// comparison, further along it than before, aimed at next from this call, with when the pass that makes the comparison
+// started and made it
+function passOn(f, aim, theirs, call, bytesOf) {
+  if ((aim.depth ?? 0) >= PASS_DEPTH) return false;
+  const made = theirs.compares.find(compare => samePass(compare, aim.compare));
+  const parting = made && partedFrom(f, theirs.compares, made, bytesOf);
+  if (!parting || parting.step <= aim.pass.step) return false;
+  const call_ = { ...call, stores: theirs.stores, ran: theirs.ran, compares: theirs.compares, loads: theirs.loads, reads: theirs.reads, madeAt: theirs.compares.map(compare => compare.pc) };
+  f.aim.detours.push({
+    witness: { ...call_, compare: parting.compare }, branch: parting.branch, target: aim.branch, targetCompare: aim.compare,
+    madeAt: aim.madeAt, depth: (aim.depth ?? 0) + 1, first: true, pass: { step: parting.step, since: parting.since, before: made.when },
+  });
+  if (f.aim.detours.length > DETOURS) f.aim.detours.shift();
+  return true;
+}
+
 // A call aimed at one of a function's branches its calls haven't taken both ways: a call that made the comparison
 // before it, again, with one of the two values it compared changed so that the branch goes the other way, or a store
 // of its own moved onto a place one of them was read from. Null when there's none to aim at, or no value found does it.
@@ -1316,9 +1445,14 @@ function aimed(f, choose, seenAt = () => [], bytesOf = null) {
     const [detour] = f.aim.detours.splice(deepest, 1), { witness, branch } = detour, { compare } = witness;
     if (detour.beneath) {
       const call = aimedBelow(f, detour, choose, seenAt, bytesOf);
-      if (call) return { ...call, witness, branch: detour.target, compare: detour.targetCompare, madeAt: detour.madeAt, depth: detour.depth, beneath: detour.beneath };
+      if (call) return { ...call, witness, branch: detour.target, compare: detour.targetCompare, madeAt: detour.madeAt, depth: detour.depth, beneath: detour.beneath, pass: detour.pass };
     }
-    for (const side of detour.beneath ? [] : [0, 1]) {
+    // another pass of a loop, where it parted from the way to the comparison aimed at: sent back onto it (#2399)
+    if (detour.pass && !detour.beneath) {
+      const call = onTheWay(f, witness, branch, seenAt, bytesOf, null, detour.pass.since, detour.pass.before);
+      if (call) return { ...call, witness, onto: false, branch: detour.target, compare: detour.targetCompare, madeAt: detour.madeAt, depth: detour.depth, pass: detour.pass };
+    }
+    for (const side of detour.beneath || detour.pass ? [] : [0, 1]) {
       const wanted = value => holds(branch.cond, side ? compare.a : value, side ? value : compare.b, compare.test) === branch.taken;
       if (detour.back) {
         // brought back to a comparison: only by a value that leaves the tests before it as they went
@@ -1379,15 +1513,25 @@ function aimed(f, choose, seenAt = () => [], bytesOf = null) {
       return { ...call, witness, onto: onto !== null, back: end !== null, branch, compare, madeAt: witness.madeAt, depth: 0, side };
     }
   }
+  // a comparison of nothing a call can change, as of a loop's own count, made on one pass of the loop: another pass that
+  // turned off the way to it, sent back onto that way, as the partner's pass of a loop over the characters takes the
+  // partner's way of a test of whose turn it is only once it gets that far, and the player's the player's, and where the
+  // loop didn't go round again, its end sent back to its start first, as a stage played alone has one character (#2399)
+  if (bytesOf && f.span && !originIn(compare) && typeof compare.nth === 'number' && (witness.passed ?? 0) < PASS_TRIES) {
+    witness.passed = (witness.passed ?? 0) + 1;
+    const parting = partedFrom(f, witness.compares ?? [], compare, bytesOf) ?? roundAgain(f, witness.compares ?? [], compare, bytesOf);
+    const call = parting && onTheWay(f, { ...witness, compare: parting.compare }, parting.branch, seenAt, bytesOf, witness.passed > 1 ? choose.below : null, parting?.since, compare.when);
+    if (call) return { ...call, witness, onto: false, branch, compare, madeAt: witness.madeAt, depth: 0, pass: { step: parting.step, since: parting.since, before: compare.when } };
+  }
   // a value from nowhere the check can change, as what a called function gave back, at this comparison or at an earlier
   // one that led here: the call is made again as it was, asked about the comparisons made inside the call before it,
-  // any of the first few times the comparison is made, as the loop over the characters makes one each time round (#2185)
+  // that time the comparison was made, as the loop over the characters makes one each time round (#2185, #2399)
   const looks = f.aim.looks.get(branch.where) ?? 0;
   const answers = bytesOf && f.span ? (witness.compares ?? []).filter(each => each.answered && each.when <= compare.when && branchAfter(f, each.pc, bytesOf)) : [];
   if (answers.length && looks < BENEATH_LOOKS + (f.aim.fresh.get(comparedAt(branch)) ?? 0)) {
     f.aim.looks.set(branch.where, looks + 1);
     const about = choose.below(2) && answers.some(each => each.pc === compare.pc) ? compare : choose.from(answers);
-    return { args: witness.args, changed: witness.changed, witness, onto: false, branch, compare, madeAt: witness.madeAt, depth: 0, beneath: { pc: about.pc, nth: 1 + (about === compare ? 0 : choose.below(3)) } };
+    return { args: witness.args, changed: witness.changed, witness, onto: false, branch, compare, madeAt: witness.madeAt, depth: 0, beneath: { pc: about.pc, nth: about.nth || 1 + (about === compare ? 0 : choose.below(3)) } };
   }
   if (bytesOf && f.span) detoursFrom(f, branch, witness, bytesOf);
   return null;
@@ -1615,7 +1759,7 @@ export async function compareCalls({ original, twins, start, functions, options,
     if (theirs.ended === 0 && options.aim !== false) noteAlongside(f.aim.alongside, theirs);
     // a call aimed by a change to the first value a comparison compared, gone before it: its witness changes the second
     // first every other time it's aimed at again (aimed)
-    if (aim?.side === 0 && (theirs.ended === 0 || theirs.ended === 2) && !theirs.compares.some(made => made.pc === aim.compare.pc)) (aim.witness.short ??= new Set()).add(aim.branch.where);
+    if (aim?.side === 0 && (theirs.ended === 0 || theirs.ended === 2) && !theirs.compares.some(made => made.pc === aim.compare.pc && (made.nth ?? 1) >= (aim.compare.nth ?? 1))) (aim.witness.short ??= new Set()).add(aim.branch.where);
     if (aim?.branch && !aim.beneath && (theirs.ended === 0 || theirs.ended === 2) && bytesOf && f.span) detoursOf(f, aim, theirs, { start: Buffer.from(startedFrom), changed: changed.map(change => [...change]), args: [...args], top, spare, based }, bytesOf);
     if (aim?.forAim && !aim.branch && theirs.ended === 0 && bytesOf && f.span) {
       const ways = new Map(theirs.ran), { target, targetCompare, onto, root } = aim.forAim;

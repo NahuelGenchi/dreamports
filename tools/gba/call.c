@@ -47,10 +47,11 @@
 //                         went on: 2 somewhere else, as a branch taken does, 4 to the instruction after it, or both
 //                         how many comparisons of the function's own it made, and each: its address, 0 for a cmp or
 //                         1 for a tst, with 256 added where a value was worked out from what a called function gave
-//                         back, its two values, and where each came from, as from[] below keeps it: its kind,
-//                         bytes and how many steps since (in one word), where, and each of ten steps, a kind and a
-//                         number; how many instructions into the call it was made; and where each value's second
-//                         came from, as also[] below keeps it
+//                         back and 65536 times which time in the call it was made there, a loop's first few passes
+//                         each one of its own (#2399), its two values, and where each came from, as from[] below
+//                         keeps it: its kind, bytes and how many steps since (in one word), where, and each of ten
+//                         steps, a kind and a number; how many instructions into the call it was made; and where each
+//                         value's second came from, as also[] below keeps it
 //                         how many stores of the function's own it made whose address came from somewhere, and each:
 //                         its address, where it wrote, how many bytes, how many instructions into the call, and where
 //                         its address came from, as a comparison's values (#2170)
@@ -192,10 +193,10 @@ static size_t ranCount;
 // Where each register's value came from, so the check can aim a call at a branch no call took yet (twin.mjs): a
 // value read from the image, at `where`, `bytes` long, or the argument `where`, and the steps since that made the
 // register's value of it: a number added, a shift, a mask, turning it round, or a multiplication. A load sets it, a
-// move carries it, adding or taking away a number or another register, which counts as the number it holds, a shift,
-// an and with a value from nowhere, a neg or multiplying by another register, which counts the same, adds a step, and
-// anything else that changes the register forgets it, as does a seventh step. At
-// each comparison of the function's own, the two values and where each came from are kept.
+// move carries it, adding or taking away a number or another register, which counts as the number it holds, a shift
+// by a number or by a register, which counts the same (#2399), an and with a value from nowhere, a neg or multiplying
+// by another register, which counts the same, adds a step, and anything else that changes the register forgets it, as
+// does a seventh step. At each comparison of the function's own, the two values and where each came from are kept.
 enum { CAME_FROM_NOWHERE = 0, CAME_FROM_MEMORY = 1, CAME_FROM_ARGUMENT = 2 };
 enum { STEP_ADD = 1, STEP_LSL = 2, STEP_LSR = 3, STEP_ASR = 4, STEP_AND = 5, STEP_NEG = 6, STEP_ORR = 7, STEP_EOR = 8, STEP_MUL = 9 };
 #define STEPS 10
@@ -274,6 +275,13 @@ static int storedAt(uint32_t at, uint32_t bytes) {
 #define AIM_WORDS (4 + 4 * (2 + 2 * STEPS) + 1)
 static uint32_t aims[AIMS][AIM_WORDS];
 static size_t aimCount;
+// How many times each comparison of the function's own was made in this call, a place for every two bytes of it, as
+// ran[] has them: each of its first PASSES is kept, a loop's passes each with its own values and where they came from,
+// as a loop over the characters tests the partner's bit after the player's (#2399), and the rest are folded together
+#define PASSES 8
+static uint16_t passes[PLACES];
+static uint32_t passedAt[PLACES];
+static size_t passedCount;
 // Each store of the function's own whose address came from a value the call read or was given, so the check can aim a
 // call at a place a later comparison reads by moving the store onto it (#2170): its pc, where it wrote, how many bytes,
 // when in the call, and where its address came from. The first of each pc and origin is kept.
@@ -493,6 +501,13 @@ static void carry(uint32_t op, const uint32_t* was, uint32_t pc, int mine) {
 		from[rd] = o;
 		also[rd] = o2;
 		handled = rd;
+	} else if ((op & 0xFFC0) == 0x4080 || (op & 0xFFC0) == 0x40C0 || (op & 0xFFC0) == 0x4100) {
+		// a shift by a register, an lsl, an lsr or an asr: a shift by the number its low byte holds now, as a loop over the
+		// characters tests each one's bit of a byte by the loop's count (#2399)
+		int rd = op & 7, rs = op >> 3 & 7;
+		uint32_t by = was[rs] & 0xFF, kind = (op & 0xFFC0) == 0x4080 ? STEP_LSL : (op & 0xFFC0) == 0x40C0 ? STEP_LSR : STEP_ASR;
+		if (by) { stepped(&from[rd], kind, by); stepped(&also[rd], kind, by); }
+		handled = rd;
 	} else if ((op & 0xFF00) == 0x4600) {
 		int rd = (op & 7) | (op >> 4 & 8), rs = op >> 3 & 15;
 		from[rd] = from[rs];
@@ -530,11 +545,12 @@ static int comparison(uint32_t op, const uint32_t* r, int* outKind, int* outA, i
 	return 1;
 }
 
-// the words of a comparison as the reply has it: what it compared, and where each value and its second came from
-static void compareWords(uint32_t* kept, uint32_t pc, int kind, int a, int b, uint32_t bValue, const uint32_t* r) {
+// the words of a comparison as the reply has it: what it compared, which time in the call it was made there, 0 for
+// one of a function it called, and where each value and its second came from
+static void compareWords(uint32_t* kept, uint32_t pc, int kind, int a, int b, uint32_t bValue, const uint32_t* r, uint32_t nth) {
 	struct origin none = { 0 }, oa = from[a], ob = b >= 0 ? from[b] : none, oa2 = also[a], ob2 = b >= 0 ? also[b] : none;
 	const struct origin* both[2] = { &oa, &ob };
-	kept[0] = pc; kept[1] = (uint32_t) kind | (uint32_t) (answered[a] | (b >= 0 ? answered[b] : 0)) << 8; kept[2] = r[a]; kept[3] = bValue;
+	kept[0] = pc; kept[1] = (uint32_t) kind | (uint32_t) (answered[a] | (b >= 0 ? answered[b] : 0)) << 8 | nth << 16; kept[2] = r[a]; kept[3] = bValue;
 	for (int side = 0; side < 2; side++) originWords(kept + 4 + side * (2 + 2 * STEPS), both[side]);
 	kept[4 + 2 * (2 + 2 * STEPS)] = stepNow;
 	originWords(kept + 5 + 2 * (2 + 2 * STEPS), &oa2);
@@ -556,23 +572,29 @@ static void madeBeneath(uint32_t pc, uint32_t op, const uint32_t* r) {
 	int kind, a, b;
 	uint32_t bValue;
 	if (!comparison(op, r, &kind, &a, &b, &bValue)) return;
-	compareWords(beneath[beneathTotal++ % BENEATH], pc, kind, a, b, bValue, r);
+	compareWords(beneath[beneathTotal++ % BENEATH], pc, kind, a, b, bValue, r, 0);
 }
 
-// a comparison of the function's own, kept for the check to aim with: a cmp or a tst, its two values and their origins
-static void compared(uint32_t pc, uint32_t op, const uint32_t* r) {
+// a comparison of the function's own, kept for the check to aim with: a cmp or a tst, its two values and their origins,
+// and which time in the call it was made there. Past its first PASSES, one made again from the same places is folded
+// into the last kept of them, with the latest values where neither came from anywhere and the first where one did.
+// `place` is its place in the function, as ran[] has it.
+static void compared(uint32_t pc, uint32_t op, const uint32_t* r, uint32_t place) {
 	int kind, a, b;
 	uint32_t bValue;
 	if (!comparison(op, r, &kind, &a, &b, &bValue)) return;
+	if (!passes[place]) passedAt[passedCount++] = place;
+	if (passes[place] < 0xFFFF) passes[place]++;
+	const uint32_t nth = passes[place];
 	struct origin none = { 0 }, oa = from[a], ob = b >= 0 ? from[b] : none;
-	for (size_t i = 0; i < aimCount; i++) {
+	for (size_t i = aimCount; nth > PASSES && i-- > 0;) {
 		if (aims[i][0] == pc && aims[i][5] == oa.where && aims[i][5 + 2 + 2 * STEPS] == ob.where && aims[i][4] == (oa.kind | oa.bytes << 8 | oa.steps << 16)) {
-			if (!oa.kind && !ob.kind) compareWords(aims[i], pc, kind, a, b, bValue, r);
+			if (!oa.kind && !ob.kind) compareWords(aims[i], pc, kind, a, b, bValue, r, nth);
 			return;
 		}
 	}
 	if (aimCount >= AIMS) return;
-	compareWords(aims[aimCount++], pc, kind, a, b, bValue, r);
+	compareWords(aims[aimCount++], pc, kind, a, b, bValue, r, nth);
 }
 
 // where an address is in the image, or -1
@@ -827,6 +849,8 @@ static void call(void* state) {
 	if (span > PLACES * 2) span = PLACES * 2;
 	for (size_t i = 0; i < ranCount; i++) ran[ranAt[i]] = 0;
 	ranCount = 0;
+	for (size_t i = 0; i < passedCount; i++) passes[passedAt[i]] = 0;
+	passedCount = 0;
 	for (int i = 0; i < 4; i++) r[i] = in32();
 	uint32_t limit = in32(), onStack = in32(), words[16] = { 0 };
 	for (uint32_t i = 0; i < onStack; i++) {
@@ -944,7 +968,7 @@ static void call(void* state) {
 			else if ((opcode & 0xFF00) == 0x4500) pair(cpu->gprs[(opcode & 7) | (opcode >> 4 & 8)], cpu->gprs[opcode >> 3 & 15]);
 			stepNow = steps;
 			if (pc >= own && pc - own < span) {
-				compared(pc, opcode, (const uint32_t*) cpu->gprs);
+				compared(pc, opcode, (const uint32_t*) cpu->gprs, (pc - own) >> 1);
 				// the comparison asked about, and the last call before it, whose own comparisons start again at each
 				if (beneathPc && !beneathFound) {
 					int kind, a, b;

@@ -539,13 +539,16 @@ uint32_t gba_clock_frame(void) { return frame; }
 int gba_clock_frame_ended(void) { return frame_ended; }
 
 static void interrupt(uint32_t pc, int thumb);
+static void pay_frames(void);
 
 // before the instruction at `pc`: the events due, an interrupt if the processor took one, with the game's handler,
-// and whether the instruction is the first of a new frame's to start after its end
+// and whether the instruction is the first of a new frame's to start after its end. A frame that ended earlier in the
+// same run is over before the handler starts, as on the console, where the interrupt comes after the frame's end
 static void begin(uint32_t pc, int thumb) {
   run_events();
   while (irq.taken) {
     irq.taken = 0;
+    pay_frames();
     interrupt(pc, thumb);
     run_events();
   }
@@ -660,6 +663,16 @@ static int waiting_count, late;
 static void (*frame_wait)(void);
 
 void gba_clock_on_frame_end(void (*wait)(void)) { frame_wait = wait; }
+
+// the frames that ended in a run and that the game's wait hasn't ended the Dreamport's frame at yet: the run ends
+// them as it ends, or an interrupt it takes first does, before its handler
+static int frames_owed;
+static void pay_frames(void) {
+  while (frames_owed > 0) {
+    frames_owed--;
+    if (frame_wait) frame_wait();
+  }
+}
 
 // the frame over, if it ended: the game's wait ends the Dreamport's frame here
 static void wait_if_ended(void) {
@@ -783,7 +796,7 @@ void gba_clock_start(void) {
   soundcnt_high = soundcnt_x = 0;
   frame = 0;
   frame_ended = 0;
-  waiting_count = late = 0;
+  waiting_count = late = frames_owed = 0;
   // the BIOS from its reset: a branch to its start, which reads the cartridge's first instruction's top byte and,
   // with one there, goes on to the cartridge's start in ARM code
   bios(jump_time(BIOS_CODE, 0));
@@ -1218,20 +1231,19 @@ void gba_clock_run(uint32_t from, uint32_t to, uint32_t next, const uint32_t *at
     }
     gba_clock_thumb(pc, op, pc == to ? next : pc + 2, value, a, n);
     if (registers) take_written(a[0].address, reach, 0);
-    if (frame_ended) ended++;
+    if (frame_ended) ended++, frames_owed++;
     // a store to the work memory after the frame's end, in a run the game did whole before the call, is one the
     // Dreamport's frame has and the console's doesn't: the run should end there
     else if (ended && thumb_writes(op) && !((op & 0xF000) == 0x9000 || (op & 0xF600) == 0xB400) && n && (a[0].address >> 24) != 4) late++;
   }
-  while (ended-- > 0)
-    if (frame_wait) frame_wait();
+  pay_frames();
 }
 
 static uint32_t code32(uint32_t at) { return (uint32_t)code16(at) | (uint32_t)code16(at + 2) << 16; }
 
 void gba_clock_run_arm(uint32_t from, uint32_t to, uint32_t next, const uint32_t *at, int count) {
   if (!running) return;
-  int k = 0, ended = 0;
+  int k = 0;
   for (uint32_t pc = from; pc <= to; pc += 4) {
     uint32_t op = code32(pc);
     gba_access a[1] = { { 0, 0, 0, 0 } };
@@ -1262,10 +1274,9 @@ void gba_clock_run_arm(uint32_t from, uint32_t to, uint32_t next, const uint32_t
     }
     gba_clock_arm(pc, op, after, 0, 0, a, n);
     if (registers) take_written(a[0].address, a[0].bytes, 0);
-    if (frame_ended) ended++;
+    if (frame_ended) frames_owed++;
   }
-  while (ended-- > 0)
-    if (frame_wait) frame_wait();
+  pay_frames();
 }
 
 // ---------------------------------------------------------------------------------------------------------------

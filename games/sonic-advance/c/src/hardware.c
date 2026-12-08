@@ -443,6 +443,8 @@ void console_vblank_intr_wait(void) {
     console_vblank();
   } while (!(*(vu16 *)0x03007FF8 & 1));
   *(vu16 *)0x03007FF8 &= ~1;
+  // and the swi goes back, its wait's interrupts taken
+  gba_stack_swi_back();
 }
 
 // where a pointer the game gives the BIOS is: the colours, the video memory and the sprites' list are the kit's, and
@@ -558,6 +560,8 @@ void console_power_on(void) {
   gba_clock_registers(console_io);
   gba_clock_on_interrupt(0x030004B0, console_intr_main);
   gba_clock_on_wait(console_intr_check, console_intr_checked);
+  // each swi's way back leaves the BIOS's addresses as the console's code reads them, after any interrupt its wait took
+  gba_clock_on_swi_back(gba_stack_swi_back);
   // each line of the picture drawn as the console draws it, when its time reaches the line's H-blank
   gba_clock_on_line(gba_draw_line_now);
   console_io[IO_RCNT >> 1] = 0x8000;

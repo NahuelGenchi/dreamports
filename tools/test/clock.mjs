@@ -8,12 +8,17 @@
 // its interrupts on, and the clock has to take each one the emulator does, before the same instruction: the V-blank's
 // out of the BIOS's wait for it, and a timer's in the middle of running code and out of the BIOS's waits, with the
 // BIOS's code to the program's handler and back timed by the clock alone.
+//
+// And in one run of many instructions, as a game's C times a stretch at once, where the frame's end and then the
+// V-blank's interrupt both fall (clock/frame-before-interrupt.c), the frame is over before the handler starts, as on the
+// console and as when the two fall in two runs.
 
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { LOCAL } from '../lib/paths.mjs';
+import { LOCAL, REPO } from '../lib/paths.mjs';
+import { buildWasm } from '../lib/c.mjs';
 import { CLOCK, build, isBuilt, isClockBuilt } from '../gba/build.mjs';
 import { assemble } from '../gba/thumb.mjs';
 import { madeUpGame } from './made-up-game.mjs';
@@ -85,6 +90,14 @@ const after = again.stdout.trim().split('\n').filter(line => line.startsWith('{'
 const sum = after.find(line => 'compared' in line), ends = after.filter(line => 'frame' in line && line.frame > SKIPPED);
 check(ends.length >= 2 && ends.every(f => f.clock === f.emulator) && again.status === 0, `the frames after it end after the same instruction, each under its own number by the clock's count, and the clock says it's stopped and running when it is: ${ends.map(f => `${f.frame}: ${f.emulator}${f.clock === f.emulator ? '' : ` (clock ${f.clock})`}`).join(', ')}`);
 check(sum && sum.compared > 0 && sum.compared < total.compared && sum.differ === 0, `with frame ${SKIPPED} left untimed and the clock resumed after it, every instruction it's told of still starts at the emulator's time: ${sum ? `${sum.compared} compared, ${sum.differ} differ${sum.differ ? `, the first at 0x${sum.first.pc.toString(16)}, ${sum.first.clock} by the clock and ${sum.first.emulator} in the emulator` : ''}` : again.stderr}`);
+
+// one run that a frame's end and then the V-blank's interrupt fall in: the game's wait ends the frame first
+const kitFolders = [join(REPO, 'kit', 'c'), join(REPO, 'kit', 'gba', 'c')];
+const order = join(WORK, 'frame-before-interrupt.wasm');
+await buildWasm([join(HERE, 'frame-before-interrupt.c'), join(kitFolders[1], 'clock.c'), join(kitFolders[0], 'libc.c')], order, { folders: kitFolders });
+const { instance } = await WebAssembly.instantiate(readFileSync(order), { env: new Proxy({}, { get: (_, name) => () => { throw new Error(`called ${String(name)}`); } }) });
+const seen = instance.exports.run(), ended = instance.exports.ended();
+check(ended === 1 && seen === 1, `in one run, the frame that ended before the V-blank's interrupt is over when the handler starts: ${ended} frame${ended === 1 ? '' : 's'} ended, ${seen} of them before the handler`);
 
 if (failed) {
   console.log(`${failed} failed.`);
