@@ -49,6 +49,9 @@ void Task_SpotlightsManagerMain(void);
 void Task_801796C(void);
 void TaskDestructor_SpotlightsManager(struct Task *t);
 void Timer1Intr(void);
+void PlayerBalanceOnPlatform(struct StagePlayer *p);
+void PlayerGroundCollisionWall(struct StagePlayer *p);
+void PlayerSpecialMove1(struct StagePlayer *p);
 // and those of the compiler's helpers and the BIOS's stubs the game takes from the kit (kit/gba/c/lib/libgcc/ and
 // bios/), which only the twins' table names
 unsigned int _call_via_r0(void), _call_via_r1(void), _call_via_r2(void), _call_via_r3(void), _call_via_r4(void);
