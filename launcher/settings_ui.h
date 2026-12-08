@@ -68,7 +68,8 @@ typedef enum dp_settings_action {
   DP_SETTINGS_ACT_POSE_SLEEP = 40,
   DP_SETTINGS_ACT_COLOUR_DEEP = 41,
   DP_SETTINGS_ACT_COLOUR_SOFT = 42,
-  DP_SETTINGS_ACT_COLOUR_LAGOON = 43
+  DP_SETTINGS_ACT_COLOUR_LAGOON = 43,
+  DP_SETTINGS_ACT_PRIVACY = 44
 } dp_settings_action;
 
 typedef struct dp_settings_view {
@@ -117,12 +118,14 @@ typedef struct dp_settings_ui {
   int prev_mouse_y;
   int hover_x;
   int hover_y;
+  int mouse_down;
   char note[256];
   int note_is_error;
   dp_theme_pref theme_pref;
   dp_theme_mode theme_mode;
   /* last rendered radio selections, so clicking an already-picked option is a no-op like <input type="radio"> */
   int view_synced;
+  int has_choices; /* 1 when any remembered choice differs from default (#forget-wrap[hidden]) */
   dp_motion_pref last_motion;
   dp_transition_kind last_transition;
   dp_logo_pose last_pose;
@@ -154,6 +157,9 @@ void dp_settings_ui_free(dp_settings_ui *ui);
 
 /** Sets the native viewport size (in pixels) used for subsequent renders and hit-testing. */
 void dp_settings_ui_set_viewport(dp_settings_ui *ui, int w, int h);
+
+/** Sets whether the primary mouse button is currently held down (for 2px :active press feel). */
+void dp_settings_ui_set_mouse_down(dp_settings_ui *ui, int mouse_down);
 
 /** Starts the site-matching open transition from an optional `w x h` menu underlay snapshot. */
 void dp_settings_ui_begin_open(

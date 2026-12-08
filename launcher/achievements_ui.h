@@ -11,6 +11,7 @@
 
 #include "achievements.h"
 #include "catalog.h"
+#include "labels_bg.h"
 #include "mark.h"
 #include "setup_ui.h"
 #include "theme.h"
@@ -31,6 +32,21 @@ typedef enum dp_achievements_action {
   DP_ACHIEVEMENTS_ACT_THEME = 2,
   DP_ACHIEVEMENTS_ACT_SOUND = 3
 } dp_achievements_action;
+
+typedef void (*dp_achievements_labels_fn)(
+  dp_labels_bg *bg,
+  uint32_t *fb,
+  int w,
+  int h,
+  int card_w,
+  int row_y,
+  const dp_theme_palette *pal,
+  dp_theme_mode mode,
+  dp_motion_pref motion,
+  uint64_t anim_ms,
+  int show_rows,
+  dp_ui_bg_cache *bg_cache
+);
 
 typedef struct dp_achievements_ui {
   uint32_t pixels[DP_ACHIEVEMENTS_UI_WIDTH * DP_ACHIEVEMENTS_UI_HEIGHT];
@@ -55,6 +71,15 @@ typedef struct dp_achievements_ui {
   dp_logo_colour logo_colour;
   int menu_sounds;
   int pad_connected;
+  int mouse_down;
+  dp_labels_bg *labels_bg;
+  dp_achievements_labels_fn labels_draw;
+  dp_motion_pref motion;
+  uint64_t anim_ms;
+  int labels_card_w;
+  int labels_row_y;
+  dp_ui_view_anim view_anim;
+  dp_ui_fade_buf fade_buf;
 } dp_achievements_ui;
 
 /** Initializes selection and scroll state for the Achievements screen. */
@@ -83,6 +108,38 @@ void dp_achievements_ui_set_bar(
   int menu_sounds,
   int pad_connected
 );
+
+/** Attaches the shared drifting labels wall and animation clock shown behind the Trophies screen. */
+void dp_achievements_ui_set_labels(
+  dp_achievements_ui *ui,
+  dp_achievements_labels_fn draw_fn,
+  dp_labels_bg *labels_bg,
+  dp_motion_pref motion,
+  uint64_t anim_ms,
+  int card_w,
+  int row_y
+);
+
+/** Sets whether the primary mouse button is currently held down (for 2px :active press feel). */
+void dp_achievements_ui_set_mouse_down(dp_achievements_ui *ui, int mouse_down);
+
+/** Starts the site-matching open transition from an optional `w x h` menu underlay snapshot. */
+void dp_achievements_ui_begin_open(
+  dp_achievements_ui *ui,
+  const uint32_t *underlay,
+  int w,
+  int h,
+  dp_motion_pref motion
+);
+
+/** Starts the site-matching close transition. */
+void dp_achievements_ui_begin_close(dp_achievements_ui *ui, dp_motion_pref motion);
+
+/** Advances the open/close transition and background labels drift by `dt_ms` milliseconds. */
+void dp_achievements_ui_tick(dp_achievements_ui *ui, uint32_t dt_ms);
+
+/** Returns 1 once a closing animation started by `dp_achievements_ui_begin_close` has completed. */
+int dp_achievements_ui_close_done(const dp_achievements_ui *ui);
 
 /**
  * Renders the Achievements screen for `game` (using `game->achievements`

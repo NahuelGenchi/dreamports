@@ -220,6 +220,9 @@ void dp_host_clear_dialog(dp_host *host);
  *  returning 0 immediately without opening a browser). Returns 1 if launched. */
 int dp_host_open_url(dp_host *host, const char *url);
 
+/** Copies UTF-8 `text` to the OS clipboard (no-op returning 1 in headless mode). Returns 1 on success. */
+int dp_host_set_clipboard_text(dp_host *host, const char *text);
+
 /** Enables or disables OS text-input events (used while typing into catalog search). */
 void dp_host_set_text_input(dp_host *host, int enabled);
 

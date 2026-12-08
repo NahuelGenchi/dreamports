@@ -1,0 +1,213 @@
+/*
+ * Pure-C11 Dreamports Profile and Player screens matching
+ * src/components/ProfileCard.astro, src/components/PlayerCard.astro, and
+ * src/scripts/profile.ts: sign-in (browser loopback and device code),
+ * achievement cloud sync controls, per-game earned achievements with stars
+ * and dates, local profile export/import, Get games shortcut, and public
+ * player profile view. Zero SDL3 headers.
+ *
+ * SPDX-License-Identifier: MIT
+ */
+
+#ifndef DREAMPORTS_LAUNCHER_PROFILE_UI_H
+#define DREAMPORTS_LAUNCHER_PROFILE_UI_H
+
+#include <stdint.h>
+#include "catalog.h"
+#include "mark.h"
+#include "setup_ui.h"
+#include "theme.h"
+#include "ui_draw.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define DP_PROFILE_UI_WIDTH DP_SETUP_WIDTH
+#define DP_PROFILE_UI_HEIGHT DP_SETUP_HEIGHT
+
+#define DP_PLAYER_MAX_GAMES 16
+#define DP_PLAYER_MAX_ACHS 64
+
+typedef enum dp_profile_action {
+  DP_PROFILE_ACT_NONE = 0,
+  DP_PROFILE_ACT_BACK = 1,
+  DP_PROFILE_ACT_TOGGLE_SOUND = 2,
+  DP_PROFILE_ACT_SIGN_IN_BROWSER = 3,
+  DP_PROFILE_ACT_SIGN_IN_CODE = 4,
+  DP_PROFILE_ACT_SYNC_TOGGLE = 5,
+  DP_PROFILE_ACT_SYNC_NOW = 6,
+  DP_PROFILE_ACT_SERVER_RESET = 7,
+  DP_PROFILE_ACT_SIGN_OUT = 8,
+  DP_PROFILE_ACT_FLOW_CANCEL = 9,
+  DP_PROFILE_ACT_EXPORT = 10,
+  DP_PROFILE_ACT_IMPORT = 11,
+  DP_PROFILE_ACT_GET_GAMES = 12,
+  DP_PROFILE_ACT_GAME_TROPHIES = 13,
+  DP_PROFILE_ACT_PRIVACY = 14,
+  DP_PROFILE_ACT_VIEW_PLAYER = 15,
+  DP_PROFILE_ACT_OPEN_URL = 16
+} dp_profile_action;
+
+typedef struct dp_player_ach_item {
+  char title[96];
+  char description[160];
+  int64_t earned_ms;
+} dp_player_ach_item;
+
+typedef struct dp_player_game_block {
+  char game_id[64];
+  char title[128];
+  uint32_t total_count;
+  uint32_t earned_count;
+  dp_player_ach_item items[DP_PLAYER_MAX_ACHS];
+} dp_player_game_block;
+
+typedef struct dp_player_view {
+  char name[64];
+  char since[48];
+  char status[256];
+  int status_is_error;
+  char web_url[256];
+  uint32_t game_count;
+  dp_player_game_block games[DP_PLAYER_MAX_GAMES];
+} dp_player_view;
+
+typedef struct dp_profile_view {
+  int signed_in;
+  int sync_enabled;
+  const char *player_name;
+  const char *server_url;
+  int flow_kind; /* 0 none, 1 browser loopback, 2 device code */
+  const char *flow_code;
+  const char *flow_url;
+  uint32_t save_count;
+  uint32_t achievement_count;
+  int drag_hover;
+  int menu_sounds;
+  int pad_connected;
+  dp_ui_input_mode input_mode;
+  dp_logo_pose logo_pose;
+  dp_logo_colour logo_colour;
+  const dp_catalog *catalog;
+} dp_profile_view;
+
+typedef struct dp_profile_ui {
+  uint32_t pixels[DP_PROFILE_UI_WIDTH * DP_PROFILE_UI_HEIGHT];
+  int vp_w;
+  int vp_h;
+  uint32_t *dyn_pixels;
+  int dyn_cap;
+  dp_ui_bg_cache bg_cache;
+  int is_player; /* 0 = own Profile, 1 = public PlayerCard view */
+  int focus;
+  int scroll_px;
+  int max_scroll;
+  int keyed;
+  int hover_x;
+  int hover_y;
+  int mouse_down;
+  int last_sound;
+  int selected_game_idx; /* catalog index set on DP_PROFILE_ACT_GAME_TROPHIES */
+  int lookup_editing;    /* 1 while typing a player handle to inspect */
+  char player_query[64];
+  char open_url[512];
+  char note[256];
+  int note_is_error;
+  dp_theme_pref theme_pref;
+  dp_theme_mode theme_mode;
+  /* site-matching view open/close transition (0 settled, 1 opening, 2 closing, 3 closed) */
+  int view_phase;
+  uint32_t view_ms;
+  uint32_t open_ms;
+  dp_motion_pref anim_motion;
+  uint32_t *underlay_pixels;
+  int underlay_w;
+  int underlay_h;
+  uint32_t *layer_pixels;
+  int layer_cap;
+  /* cached hit-boxes from latest layout */
+  int stop_count;
+  int stop_act[96];
+  int stop_arg[96];
+  int stop_x[96];
+  int stop_y[96];
+  int stop_w[96];
+  int stop_h[96];
+  int last_band_y, last_band_h;
+  int last_back_x, last_back_y, last_back_w, last_back_h;
+  dp_ui_status_box last_status;
+} dp_profile_ui;
+
+/** Initializes the Profile/Player screen cleanly. */
+void dp_profile_ui_init(dp_profile_ui *ui);
+
+/** Frees any dynamic native-resolution framebuffer and cached background on `ui`. */
+void dp_profile_ui_free(dp_profile_ui *ui);
+
+/** Sets the native viewport size (in pixels) used for rendering and hit-testing. */
+void dp_profile_ui_set_viewport(dp_profile_ui *ui, int w, int h);
+
+/** Updates the active theme preference and resolved mode. */
+void dp_profile_ui_set_theme(dp_profile_ui *ui, dp_theme_pref pref, dp_theme_mode mode);
+
+/** Sets the footer/banner status or error note shown on the Profile screen. */
+void dp_profile_ui_set_note(dp_profile_ui *ui, const char *note, int is_error);
+
+/** Switches between own Profile (`is_player == 0`) and public Player view (`is_player == 1`). */
+void dp_profile_ui_set_player_mode(dp_profile_ui *ui, int is_player);
+
+/** Sets whether the primary mouse button is currently held down (for 2px :active press feel). */
+void dp_profile_ui_set_mouse_down(dp_profile_ui *ui, int mouse_down);
+
+/** Starts the site-matching open transition from an optional `w x h` menu underlay snapshot. */
+void dp_profile_ui_begin_open(
+  dp_profile_ui *ui,
+  const uint32_t *underlay,
+  int w,
+  int h,
+  dp_motion_pref motion
+);
+
+/** Starts the site-matching close transition. */
+void dp_profile_ui_begin_close(dp_profile_ui *ui, dp_motion_pref motion);
+
+/** Advances the open/close transition by `dt_ms` milliseconds. */
+void dp_profile_ui_tick(dp_profile_ui *ui, uint32_t dt_ms);
+
+/** Returns 1 once a closing animation started by `dp_profile_ui_begin_close` has completed. */
+int dp_profile_ui_close_done(const dp_profile_ui *ui);
+
+/** Handles typed characters when the player-lookup input is active. */
+void dp_profile_ui_text_input(dp_profile_ui *ui, const char *utf8_text, int backspace);
+
+/** Scrolls the Profile/Player column by mouse wheel notches (`wheel_y > 0` scrolls up). */
+int dp_profile_ui_scroll_wheel(dp_profile_ui *ui, int wheel_y);
+
+/** Scrolls the Profile/Player column vertically by `dy` pixels. Returns 1 when changed. */
+int dp_profile_ui_scroll_pixels(dp_profile_ui *ui, int dy);
+
+/** Renders either Profile (`is_player == 0`) or Player (`is_player == 1`, using `player`) and fills `out_frame`. */
+void dp_profile_ui_render(
+  dp_profile_ui *ui,
+  const dp_profile_view *view,
+  const dp_player_view *player,
+  dp_frame *out_frame
+);
+
+/** Handles one frame of keyboard, controller, and mouse input. Returns `DP_PROFILE_ACT_*`. */
+int dp_profile_ui_step_input(
+  dp_profile_ui *ui,
+  const dp_profile_view *view,
+  const dp_player_view *player,
+  uint32_t ui_keys,
+  int mouse_x,
+  int mouse_y,
+  int mouse_clicked
+);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

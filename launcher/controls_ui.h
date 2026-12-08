@@ -57,6 +57,9 @@ typedef struct dp_controls_ui {
   dp_logo_colour logo_colour;
   int menu_sounds;
   int pad_connected;
+  int mouse_down;
+  dp_ui_view_anim view_anim;
+  dp_ui_fade_buf fade_buf;
 } dp_controls_ui;
 
 /** Initializes controls remapping UI state for `cc`. */
@@ -88,6 +91,27 @@ void dp_controls_ui_set_bar(
 
 /** Sets the footer status message shown on the controls screen. */
 void dp_controls_ui_set_note(dp_controls_ui *ui, const char *note, int is_error);
+
+/** Sets whether the primary mouse button is currently held down (for 2px :active press feel). */
+void dp_controls_ui_set_mouse_down(dp_controls_ui *ui, int mouse_down);
+
+/** Starts the site-matching open transition from an optional `w x h` menu underlay snapshot. */
+void dp_controls_ui_begin_open(
+  dp_controls_ui *ui,
+  const uint32_t *underlay,
+  int w,
+  int h,
+  dp_motion_pref motion
+);
+
+/** Starts the site-matching close transition. */
+void dp_controls_ui_begin_close(dp_controls_ui *ui, dp_motion_pref motion);
+
+/** Advances the open/close transition by `dt_ms` milliseconds. */
+void dp_controls_ui_tick(dp_controls_ui *ui, uint32_t dt_ms);
+
+/** Returns 1 once a closing animation started by `dp_controls_ui_begin_close` has completed. */
+int dp_controls_ui_close_done(const dp_controls_ui *ui);
 
 /** Renders the per-button Keyboard/Controller grid, Reset defaults, and Back buttons. */
 void dp_controls_ui_render(dp_controls_ui *ui, const dp_console_controls *cc, dp_frame *out_frame);

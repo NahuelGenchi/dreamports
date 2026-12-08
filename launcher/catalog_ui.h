@@ -64,7 +64,10 @@ typedef enum dp_catalog_action {
   DP_CATALOG_ACT_VIEWER = 10,
   DP_CATALOG_ACT_GET_GAMES = 11,
   DP_CATALOG_ACT_TOGGLE_SOUND = 12,
-  DP_CATALOG_ACT_OPEN_URL = 13
+  DP_CATALOG_ACT_OPEN_URL = 13,
+  DP_CATALOG_ACT_ABOUT = 14,
+  DP_CATALOG_ACT_PROFILE = 15,
+  DP_CATALOG_ACT_COPY_TEXT = 16
 } dp_catalog_action;
 
 typedef enum dp_catalog_view_mode {
@@ -91,7 +94,18 @@ typedef struct dp_catalog_ui {
   int ins_parts_open; /* on a game's page: whether Gameplay proven's parts list is expanded */
   int ins_built_open; /* on a game's page: whether Built with is expanded */
   int ins_lang_idx;   /* on a game's page: active language version index in g->versions[] */
+  int ins_is_make;    /* 1 when the open page is a Make page (MakeCard.astro), 0 for Play page */
+  int ins_others_open;/* on a Make page: whether Other languages is expanded */
+  uint32_t ins_other_parts_mask; /* bitmask of expanded Gameplay proven lists inside Other languages */
+  uint32_t ins_copied_ms;        /* countdown showing the copied checkmark icon on .mk-copy */
+  uint32_t ex_anim_ms;           /* extras panel switch rise/fade animation (220 ms) */
+  uint32_t nudge_ms;             /* unticked own-copy checkbox horizontal nudge (360 ms) */
+  uint32_t shake_ms;             /* empty/unopenable card horizontal shake (300 ms) */
+  uint32_t mk_others_ms;         /* Make page Other languages smooth glide clock */
+  int mk_others_dir;             /* 0 settled, 1 opening (520 ms), -1 closing (320 ms) */
+  int mouse_down;                /* 1 while primary mouse button is held down (:active press) */
   char open_url[512]; /* external URL requested by DP_CATALOG_ACT_OPEN_URL */
+  char copy_text[320];/* prompt text requested by DP_CATALOG_ACT_COPY_TEXT */
   int keyed;        /* a key or a controller's button has been pressed, so focus shows (the site's .keyed) */
   int filter_idx;
   char filter_console[24];
@@ -157,7 +171,7 @@ typedef struct dp_catalog_ui {
   uint32_t page_open_ms;         /* closing: how far its opening had come, so it leaves from there */
   float menu_level;              /* how much of the menu shows, 0 to 1 */
   int menu_ready;                /* the menu's level has been set once */
-  int page_game, page_item, page_extra, page_scroll; /* the page as it last stood, to draw while it goes */
+  int page_game, page_item, page_extra, page_scroll, page_is_make; /* the page as it last stood, to draw while it goes */
   uint32_t *page_a, *page_s;     /* two pictures the size of the window, to put the layers together */
   int page_cap_px;
   /* how the main screen moves, each told by the clock as the site's are (src/scripts/launcher.ts) */

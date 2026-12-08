@@ -10,10 +10,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "about_ui.h"
 #include "achievements_ui.h"
 #include "catalog_ui.h"
 #include "controls_ui.h"
 #include "downloads_ui.h"
+#include "profile_ui.h"
 #include "report_ui.h"
 #include "settings_ui.h"
 #include "setup_ui.h"
@@ -789,9 +791,11 @@ static void test_catalog_game_page_details(void) {
   dp_catalog_ui_render(ui, cat, &f_mk);
   CHECK(hash_frame(&f_mk) != h_dp, "Make tab nameplate renders Code ported and Gameplay proven");
 
-  /* Open game page and step down through entry link, Gameplay proven toggle, Built with toggle, Play it in, and Credits lead */
+  /* Switch back to Dreamports tab -> enter system -> open Play game page */
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_TAB_PREV, -1, -1, 0, &gidx);
   dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, &gidx);
-  CHECK(ui->pane == DP_CATALOG_VIEW_INSPECT, "opened game page");
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, &gidx);
+  CHECK(ui->pane == DP_CATALOG_VIEW_INSPECT && ui->ins_is_make == 0, "opened Play game page");
 
   /* Walk down to entry link fact ("Article") and activate -> returns DP_CATALOG_ACT_OPEN_URL */
   int saw_article = 0, saw_gp_toggle = 0, saw_built_toggle = 0, saw_lang_switch = 0, saw_lead = 0;
@@ -837,6 +841,347 @@ static void test_catalog_game_page_details(void) {
   free(cat);
 }
 
+static void test_make_about_profile_ui(const dp_theme_palette *light, const dp_theme_palette *dark) {
+  /* 1. Make page + Start a Dreamport + About/Profile corner shortcuts */
+  dp_catalog *cat = (dp_catalog *)calloc(1u, sizeof *cat);
+  dp_catalog_ui *cui = (dp_catalog_ui *)calloc(1u, sizeof *cui);
+  CHECK(cat != NULL && cui != NULL, "alloc catalog for make/about/profile test");
+  cat->count = 1u;
+  cat->games = (dp_catalog_game *)calloc(1u, sizeof(dp_catalog_game));
+  CHECK(cat->games != NULL, "alloc game");
+  dp_catalog_game *g = &cat->games[0];
+  snprintf(g->game_id, sizeof g->game_id, "sonic-advance");
+  snprintf(g->title, sizeof g->title, "Sonic Advance Dreamport");
+  snprintf(g->console_id, sizeof g->console_id, "gba");
+  snprintf(g->platform, sizeof g->platform, "Game Boy Advance");
+  snprintf(g->module_path, sizeof g->module_path, "/tmp/fake.so");
+  g->is_making = 1;
+  g->has_proof = 1;
+  g->issue = 123;
+  g->ported = 4200;
+  g->gameplay = 500;
+  g->version_count = 2u;
+  snprintf(g->versions[0].language, sizeof g->versions[0].language, "c");
+  snprintf(g->versions[0].label, sizeof g->versions[0].label, "C");
+  g->versions[0].ported = 4200;
+  g->versions[0].gameplay = 500;
+  g->versions[0].total_parts = 2u;
+  g->versions[0].proven_parts = 1u;
+  snprintf(g->versions[1].language, sizeof g->versions[1].language, "js");
+  snprintf(g->versions[1].label, sizeof g->versions[1].label, "JavaScript");
+  g->versions[1].ported = 9800;
+  g->versions[1].gameplay = 8000;
+  g->achievement_count = 1u;
+  g->achievements_earned = 1u;
+  g->achievements = (dp_catalog_achievement *)calloc(1u, sizeof(dp_catalog_achievement));
+  CHECK(g->achievements != NULL, "alloc ach");
+  snprintf(g->achievements[0].id, sizeof g->achievements[0].id, "first");
+  snprintf(g->achievements[0].title, sizeof g->achievements[0].title, "First Act");
+  snprintf(g->achievements[0].description, sizeof g->achievements[0].description, "Clear act 1.");
+  g->achievements[0].earned = 1;
+  g->achievements[0].timestamp_ms = 1765152000000LL;
+
+  dp_catalog_ui_init(cui, cat);
+  dp_catalog_ui_set_size(cui, 1280, 760);
+  dp_catalog_ui_set_theme(cui, DP_THEME_LIGHT, DP_THEME_MODE_LIGHT);
+  CHECK(dp_catalog_ui_step_input(cui, cat, NULL, DP_UI_ABOUT, -1, -1, 0, NULL) == DP_CATALOG_ACT_ABOUT,
+        "A/Y shortcut opens About");
+  CHECK(dp_catalog_ui_step_input(cui, cat, NULL, DP_UI_PROFILE, -1, -1, 0, NULL) == DP_CATALOG_ACT_PROFILE,
+        "P/X shortcut opens Profile");
+
+  /* Switch to Make tab -> Start a Dreamport is at index 1; activating it opens MAKING guide */
+  cui->tab_idx = 1;
+  cui->in_system_view = 0;
+  cui->sys_sel = 1;
+  CHECK(dp_catalog_ui_step_input(cui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, NULL) == DP_CATALOG_ACT_OPEN_URL,
+        "Start a Dreamport opens making guide URL");
+  CHECK(strstr(cui->open_url, "#make-a-dreamport") != NULL, "Start a Dreamport URL matches MAKE_GUIDE_URL");
+
+  /* Enter GBA system in Make tab and open Make page */
+  cui->sys_sel = 0;
+  (void)dp_catalog_ui_step_input(cui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, NULL);
+  CHECK(cui->in_system_view == 1, "entered GBA in Make tab");
+  (void)dp_catalog_ui_step_input(cui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, NULL);
+  CHECK(cui->pane == DP_CATALOG_VIEW_INSPECT && cui->ins_is_make == 1, "Make tab opens Make page");
+  dp_frame f_make;
+  dp_catalog_ui_render(cui, cat, &f_make);
+  CHECK(f_make.width == 1280 && f_make.height == 760, "Make page renders at 1280x760");
+
+  /* Step from Play it as it is (0) to Copy prompt (1) and activate it */
+  (void)dp_catalog_ui_step_input(cui, cat, NULL, DP_UI_DOWN, -1, -1, 0, NULL);
+  CHECK(dp_catalog_ui_step_input(cui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, NULL) == DP_CATALOG_ACT_COPY_TEXT,
+        "Make copy button triggers DP_CATALOG_ACT_COPY_TEXT");
+  CHECK(strstr(cui->copy_text, "https://dreamports.net/code") != NULL &&
+        strstr(cui->copy_text, "Sonic Advance Dreamport") != NULL, "Make prompt text matches MakeCard.astro");
+  CHECK(cui->ins_copied_ms > 0u, "Make copy button turns into copied checkmark");
+
+  /* Step to Talk about it on GitHub (2) and verify issue link, then inline coding agent guide (3) */
+  (void)dp_catalog_ui_step_input(cui, cat, NULL, DP_UI_DOWN, -1, -1, 0, NULL);
+  CHECK(dp_catalog_ui_step_input(cui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, NULL) == DP_CATALOG_ACT_OPEN_URL,
+        "Talk about it on GitHub opens issue URL");
+  CHECK(strstr(cui->open_url, "/issues/123") != NULL, "Talk link targets game issue #123");
+  (void)dp_catalog_ui_step_input(cui, cat, NULL, DP_UI_DOWN, -1, -1, 0, NULL);
+  CHECK(dp_catalog_ui_step_input(cui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, NULL) == DP_CATALOG_ACT_OPEN_URL,
+        "Inline coding agent link opens making guide URL");
+  CHECK(strstr(cui->open_url, "#make-a-dreamport") != NULL, "Inline coding agent link targets MAKE_GUIDE_URL");
+
+  /* Play it as it is (0) switches smoothly from Make page to Play page */
+  cui->detail_item = 0;
+  (void)dp_catalog_ui_step_input(cui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, NULL);
+  CHECK(cui->pane == DP_CATALOG_VIEW_INSPECT && cui->ins_is_make == 0, "Play it as it is switches to Play page");
+
+  /* 2. About screen: light/dark render, section nav, #privacy jump, Back */
+  dp_about_ui *aui = (dp_about_ui *)calloc(1u, sizeof *aui);
+  CHECK(aui != NULL, "alloc about_ui");
+  dp_about_ui_init(aui);
+  dp_about_ui_set_viewport(aui, 1280, 760);
+  dp_about_ui_set_theme(aui, DP_THEME_LIGHT, DP_THEME_MODE_LIGHT);
+  dp_frame f_al, f_ad;
+  dp_about_ui_render(aui, &f_al);
+  CHECK(f_al.width == 1280 && f_al.height == 760 && f_al.pixels[0] != 0u, "About light renders 1280x760");
+  uint32_t h_al = hash_frame(&f_al);
+  dp_about_ui_set_theme(aui, DP_THEME_DARK, DP_THEME_MODE_DARK);
+  dp_about_ui_render(aui, &f_ad);
+  CHECK(hash_frame(&f_ad) != h_al, "About dark differs from light");
+  dp_about_ui_jump_section(aui, DP_ABOUT_SEC_PRIVACY);
+  dp_about_ui_render(aui, &f_ad);
+  CHECK(aui->active_sec == DP_ABOUT_SEC_PRIVACY && aui->scroll_px > 0, "About jumps to #privacy");
+  /* Tab cycles into inline prose links and Enter opens the focused link */
+  (void)dp_about_ui_step_input(aui, DP_UI_NEXT_PANE, -1, -1, 0);
+  CHECK(aui->focus_link == 0, "About Tab focuses first inline prose link");
+  CHECK(dp_about_ui_step_input(aui, DP_UI_ACTIVATE, -1, -1, 0) == DP_ABOUT_ACT_OPEN_URL,
+        "About Enter activates focused inline link");
+  CHECK(aui->open_url[0] != '\0', "About inline link populates open_url");
+  CHECK(dp_about_ui_step_input(aui, DP_UI_BACK, -1, -1, 0) == DP_ABOUT_ACT_BACK, "About Back exits");
+  dp_about_ui_free(aui);
+  free(aui);
+
+  /* 3. Profile & Player screens: signed-out .pf-door, signed-in #pf-in, and public Player view */
+  dp_profile_ui *pui = (dp_profile_ui *)calloc(1u, sizeof *pui);
+  CHECK(pui != NULL, "alloc profile_ui");
+  dp_profile_ui_init(pui);
+  dp_profile_ui_set_viewport(pui, 1280, 760);
+  dp_profile_ui_set_theme(pui, DP_THEME_LIGHT, DP_THEME_MODE_LIGHT);
+  dp_profile_view pv;
+  memset(&pv, 0, sizeof pv);
+  pv.server_url = "https://dreamports.net";
+  pv.catalog = cat;
+  dp_frame f_pl, f_pd;
+  dp_profile_ui_render(pui, &pv, NULL, &f_pl);
+  CHECK(f_pl.width == 1280 && f_pl.height == 760 && pui->stop_count == 7,
+        "Signed-out Profile door renders 7 stops (browser, code, privacy, export, import, get, view)");
+  uint32_t h_pl = hash_frame(&f_pl);
+  int saw_export = 0, saw_import = 0, saw_get = 0, saw_priv = 0, saw_troph = 0;
+  for (int i = 0; i < pui->stop_count; i++) {
+    if (pui->stop_act[i] == DP_PROFILE_ACT_EXPORT) saw_export = 1;
+    if (pui->stop_act[i] == DP_PROFILE_ACT_IMPORT) saw_import = 1;
+    if (pui->stop_act[i] == DP_PROFILE_ACT_GET_GAMES) saw_get = 1;
+    if (pui->stop_act[i] == DP_PROFILE_ACT_PRIVACY) saw_priv = 1;
+  }
+  CHECK(saw_export && saw_import && saw_get && saw_priv,
+        "Signed-out Profile door exposes Export, Import, Get games, and Your privacy");
+  /* Signed-in view (#pf-in) renders Sync switch, per-game Achievements, This device, and footer */
+  pv.signed_in = 1;
+  pv.player_name = "alice";
+  dp_profile_ui_render(pui, &pv, NULL, &f_pd);
+  for (int i = 0; i < pui->stop_count; i++) {
+    if (pui->stop_act[i] == DP_PROFILE_ACT_GAME_TROPHIES) saw_troph = 1;
+  }
+  CHECK(saw_troph, "Signed-in Profile exposes game Trophies link");
+  pv.signed_in = 0;
+  dp_profile_ui_set_theme(pui, DP_THEME_DARK, DP_THEME_MODE_DARK);
+  dp_profile_ui_render(pui, &pv, NULL, &f_pd);
+  CHECK(hash_frame(&f_pd) != h_pl, "Profile dark differs from light");
+
+  dp_player_view *plv = (dp_player_view *)calloc(1u, sizeof *plv);
+  CHECK(plv != NULL, "alloc player_view");
+  snprintf(plv->name, sizeof plv->name, "alice");
+  snprintf(plv->since, sizeof plv->since, "Joined 8 Dec 2026");
+  snprintf(plv->web_url, sizeof plv->web_url, "https://dreamports.net/players/alice/");
+  plv->game_count = 1u;
+  snprintf(plv->games[0].title, sizeof plv->games[0].title, "Sonic Advance Dreamport");
+  plv->games[0].total_count = 1u;
+  plv->games[0].earned_count = 1u;
+  snprintf(plv->games[0].items[0].title, sizeof plv->games[0].items[0].title, "First Act");
+  plv->games[0].items[0].earned_ms = 1765152000000LL;
+  dp_profile_ui_set_player_mode(pui, 1);
+  dp_profile_ui_render(pui, &pv, plv, &f_pd);
+  CHECK(pui->stop_count == 1 && pui->stop_act[0] == DP_PROFILE_ACT_OPEN_URL, "Player screen renders web link");
+  CHECK(dp_profile_ui_step_input(pui, &pv, plv, DP_UI_ACTIVATE, -1, -1, 0) == DP_PROFILE_ACT_OPEN_URL, "Player link activates");
+  CHECK(strstr(pui->open_url, "/players/alice/") != NULL, "Player link opens public player URL");
+  CHECK(dp_profile_ui_step_input(pui, &pv, plv, DP_UI_BACK, -1, -1, 0) == DP_PROFILE_ACT_BACK, "Player Back exits");
+  free(plv);
+
+  dp_profile_ui_free(pui);
+  free(pui);
+  dp_catalog_ui_free(cui);
+  free(cui);
+  dp_catalog_free(cat);
+  free(cat);
+  (void)light;
+  (void)dark;
+}
+
+static void test_motion_fades_press_labels(const dp_theme_palette *light) {
+  /* 1. Shared dp_ui_view_anim lifecycle: Full & Calm open/close */
+  dp_ui_view_anim va;
+  memset(&va, 0, sizeof va);
+  uint32_t *under = (uint32_t *)calloc(320u * 240u, sizeof(uint32_t));
+  uint32_t *fb = (uint32_t *)calloc(320u * 240u, sizeof(uint32_t));
+  CHECK(under != NULL && fb != NULL, "alloc anim test bufs");
+  for (int i = 0; i < 320 * 240; i++) under[i] = 0xFF112233u;
+  dp_ui_view_anim_begin_open(&va, under, 320, 240, DP_MOTION_FULL);
+  CHECK(dp_ui_view_anim_active(&va) && !dp_ui_view_anim_close_done(&va), "view_anim starts opening");
+  uint32_t *dst = dp_ui_view_anim_begin_frame(&va, fb, 320, 240);
+  CHECK(dst != NULL && dst != fb, "view_anim provides scratch layer during open");
+  dp_ui_fill_rect(dst, 320, 240, 40, 80, 120, 60, 0xFFFFAA00u);
+  dp_ui_view_anim_end_frame(&va, fb, 320, 240, 50, 60);
+  dp_ui_view_anim_tick(&va, 600u);
+  CHECK(!dp_ui_view_anim_active(&va), "view_anim settles after 540 ms open");
+  dp_ui_view_anim_begin_close(&va, DP_MOTION_FULL);
+  dp_ui_view_anim_tick(&va, 200u);
+  CHECK(dp_ui_view_anim_close_done(&va), "view_anim completes 160 ms close");
+  dp_ui_view_anim_free(&va);
+
+  /* 2. Scroll fade capture/apply blends top and bottom edges cleanly */
+  dp_ui_fade_buf fbuf;
+  memset(&fbuf, 0, sizeof fbuf);
+  for (int i = 0; i < 320 * 240; i++) fb[i] = 0xFFFFFFFFu;
+  dp_ui_fade_capture(&fbuf, fb, 320, 240, 20, 40, 200, 120, 20, 36);
+  dp_ui_fill_rect(fb, 320, 240, 20, 40, 200, 120, 0xFF000000u);
+  dp_ui_fade_apply(&fbuf, fb, 320, 240, 20, 40, 200, 120, 20, 36);
+  uint32_t top_px = fb[40 * 320 + 50];
+  uint32_t mid_px = fb[100 * 320 + 50];
+  uint32_t bot_px = fb[159 * 320 + 50];
+  CHECK((top_px & 0xFFu) > 200u && (mid_px & 0xFFu) == 0u && (bot_px & 0xFFu) > 200u,
+        "dp_ui_fade_apply fades top and bottom strips while preserving center");
+  dp_ui_fade_buf_free(&fbuf);
+  free(fb);
+  free(under);
+
+  /* 3. Trophies screen renders drifting labels wall behind cards */
+  dp_achievements_ui *aui = (dp_achievements_ui *)calloc(1u, sizeof *aui);
+  dp_catalog_game *g = (dp_catalog_game *)calloc(1u, sizeof *g);
+  dp_labels_bg *lbg = dp_labels_bg_create();
+  CHECK(aui != NULL && g != NULL && lbg != NULL, "alloc ach labels test");
+  snprintf(g->game_id, sizeof g->game_id, "test-g");
+  snprintf(g->title, sizeof g->title, "Test Game");
+  dp_achievements_ui_init(aui);
+  dp_achievements_ui_set_viewport(aui, 640, 400);
+  dp_achievements_ui_set_theme(aui, DP_THEME_LIGHT, DP_THEME_MODE_LIGHT);
+  dp_frame f_plain, f_labels;
+  dp_achievements_ui_render(aui, g, NULL, &f_plain);
+  uint32_t h_plain = hash_frame(&f_plain);
+  dp_achievements_ui_set_labels(aui, dp_labels_bg_draw, lbg, DP_MOTION_FULL, 1200u, 280, 200);
+  dp_achievements_ui_render(aui, g, NULL, &f_labels);
+  CHECK(hash_frame(&f_labels) != h_plain, "Trophies renders drifting labels wall when attached");
+  dp_achievements_ui_free(aui);
+  dp_labels_bg_destroy(lbg);
+  free(aui);
+
+  /* 4. Catalog micro-animations: locked Play nudge, extras rise, empty shake, Make Other languages glide */
+  dp_catalog *cat = (dp_catalog *)calloc(1u, sizeof *cat);
+  dp_catalog_ui *cui = (dp_catalog_ui *)calloc(1u, sizeof *cui);
+  CHECK(cat != NULL && cui != NULL, "alloc catalog anim test");
+  cat->games = (dp_catalog_game *)calloc(1u, sizeof(dp_catalog_game));
+  CHECK(cat->games != NULL, "alloc catalog games");
+  cat->count = 1u;
+  dp_catalog_game *cg = &cat->games[0];
+  snprintf(cg->game_id, sizeof cg->game_id, "sonic-advance");
+  snprintf(cg->title, sizeof cg->title, "Sonic Advance Dreamport");
+  snprintf(cg->console_id, sizeof cg->console_id, "gba");
+  snprintf(cg->platform, sizeof cg->platform, "Game Boy Advance");
+  snprintf(cg->own_copy_confirm, sizeof cg->own_copy_confirm, "I have my own copy of Sonic Advance.");
+  cg->copies_ready = 0; /* locked Play */
+  cg->extra_count = 2u;
+  snprintf(cg->extras[0].id, sizeof cg->extras[0].id, "widescreen");
+  snprintf(cg->extras[0].name, sizeof cg->extras[0].name, "Widescreen");
+  snprintf(cg->extras[1].id, sizeof cg->extras[1].id, "fixes");
+  snprintf(cg->extras[1].name, sizeof cg->extras[1].name, "Bug fixes");
+  cg->version_count = 2u;
+  snprintf(cg->versions[0].language, sizeof cg->versions[0].language, "c");
+  snprintf(cg->versions[0].label, sizeof cg->versions[0].label, "C");
+  cg->versions[0].ported = 6500;
+  cg->versions[0].gameplay = 5000;
+  snprintf(cg->versions[1].language, sizeof cg->versions[1].language, "js");
+  snprintf(cg->versions[1].label, sizeof cg->versions[1].label, "JavaScript");
+  cg->versions[1].ported = 9500;
+  cg->versions[1].gameplay = 8000;
+
+  dp_catalog_ui_init(cui, cat);
+  dp_catalog_ui_set_size(cui, 1280, 760);
+  dp_catalog_ui_set_theme(cui, DP_THEME_LIGHT, DP_THEME_MODE_LIGHT);
+  cui->in_system_view = 1;
+  cui->pane = DP_CATALOG_VIEW_INSPECT;
+  cui->ins_is_make = 0;
+  /* Move from STOP_OWN (0) to STOP_PLAY (1) and activate while locked -> nudges checkbox */
+  (void)dp_catalog_ui_step_input(cui, cat, NULL, DP_UI_DOWN, -1, -1, 0, NULL);
+  CHECK(dp_catalog_ui_step_input(cui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, NULL) == DP_CATALOG_ACT_NONE,
+        "locked Play stays on game page and nudges checkbox");
+  CHECK(cui->nudge_ms > 0u && cui->last_sound == DP_UI_SND_EMPTY, "locked Play starts 360 ms checkbox nudge");
+  dp_frame f_nudge;
+  dp_catalog_ui_tick(cui, cat, 90u);
+  dp_catalog_ui_render(cui, cat, &f_nudge);
+  dp_catalog_ui_tick(cui, cat, 360u);
+  CHECK(cui->nudge_ms == 0u, "checkbox nudge finishes cleanly");
+
+  /* Step from STOP_PLAY (1) -> STOP_EXTRA 0 (2) -> STOP_EXTRA 1 (3) -> starts 220 ms panel animation */
+  (void)dp_catalog_ui_step_input(cui, cat, NULL, DP_UI_DOWN, -1, -1, 0, NULL);
+  (void)dp_catalog_ui_step_input(cui, cat, NULL, DP_UI_DOWN, -1, -1, 0, NULL);
+  CHECK(cui->extra_sel == 1 && cui->ex_anim_ms > 0u, "switching extra starts 220 ms rise/fade animation");
+  dp_catalog_ui_tick(cui, cat, 100u);
+  dp_catalog_ui_render(cui, cat, &f_nudge);
+  dp_catalog_ui_tick(cui, cat, 200u);
+  CHECK(cui->ex_anim_ms == 0u, "extra animation finishes cleanly");
+
+  /* Make page Other languages smooth open/close glide */
+  cui->ins_is_make = 1;
+  cui->detail_item = 5; /* STOP_MK_OTHERS: 0 play, 1 copy, 2 talk, 3 guide, 4 gp0, 5 others */
+  (void)dp_catalog_ui_step_input(cui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, NULL);
+  CHECK(cui->ins_others_open == 1 && cui->mk_others_dir == 1, "Other languages starts smooth open glide");
+  dp_catalog_ui_tick(cui, cat, 260u);
+  dp_catalog_ui_render(cui, cat, &f_nudge);
+  dp_catalog_ui_tick(cui, cat, 1200u);
+  CHECK(cui->mk_others_dir == 0, "Other languages open glide settles cleanly");
+  (void)dp_catalog_ui_step_input(cui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, NULL);
+  CHECK(cui->ins_others_open == 0 && cui->mk_others_dir == -1, "Other languages starts smooth close glide");
+  dp_catalog_ui_tick(cui, cat, 400u);
+  CHECK(cui->mk_others_dir == 0, "Other languages close glide settles cleanly");
+
+  /* Empty row activation starts 300 ms horizontal card shake */
+  dp_catalog *empty_cat = (dp_catalog *)calloc(1u, sizeof *empty_cat);
+  CHECK(empty_cat != NULL, "alloc empty_cat");
+  dp_catalog_ui_free(cui);
+  dp_catalog_ui_init(cui, empty_cat);
+  dp_catalog_ui_set_size(cui, 1280, 760);
+  (void)dp_catalog_ui_step_input(cui, empty_cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, NULL);
+  CHECK(cui->shake_ms > 0u && cui->last_sound == DP_UI_SND_EMPTY, "empty row activation starts 300 ms shake");
+  dp_catalog_ui_tick(cui, empty_cat, 100u);
+  dp_catalog_ui_render(cui, empty_cat, &f_nudge);
+  dp_catalog_ui_tick(cui, empty_cat, 300u);
+  CHECK(cui->shake_ms == 0u, "card shake settles cleanly");
+  free(empty_cat);
+
+  dp_catalog_ui_free(cui);
+  free(cui);
+  dp_catalog_free(cat);
+  free(cat);
+  free(g);
+  (void)light;
+
+  /* Sanitizer-checked Opening cover render across fade-in and Back reveal */
+  uint32_t *cover_fb = (uint32_t *)calloc(1280u * 760u, sizeof(uint32_t));
+  CHECK(cover_fb != NULL, "alloc cover_fb");
+  int brect[4] = {0};
+  dp_ui_draw_opening_cover(cover_fb, 1280, 760, "Sonic Advance Dreamport", 850u,
+                           DP_LOGO_POSE_JUMP, DP_LOGO_COLOUR_LAGOON, DP_MOTION_FULL, DP_UI_INPUT_PAD, 0, 0, dp_mark_draw, brect);
+  CHECK(brect[2] == 0, "cover_fb mid-fade hides Back");
+  dp_ui_draw_opening_cover(cover_fb, 1280, 760, "Sonic Advance Dreamport", 6500u,
+                           DP_LOGO_POSE_SLEEP, DP_LOGO_COLOUR_SOFT, DP_MOTION_FULL, DP_UI_INPUT_PAD, 1, 1, dp_mark_draw, brect);
+  CHECK(brect[2] > 40 && brect[3] == 50, "cover_fb 6500ms reveals pad Back button");
+  free(cover_fb);
+}
+
 int main(void) {
   const dp_theme_palette *light = dp_theme_palette_for(DP_THEME_MODE_LIGHT);
   const dp_theme_palette *dark = dp_theme_palette_for(DP_THEME_MODE_DARK);
@@ -852,6 +1197,8 @@ int main(void) {
   test_catalog_inspect_viewbar_native();
   test_catalog_row_measures();
   test_catalog_game_page_details();
+  test_make_about_profile_ui(light, dark);
+  test_motion_fades_press_labels(light);
 
   printf("overlay native 1280x760 tests passed\n");
   return 0;

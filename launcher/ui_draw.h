@@ -10,6 +10,7 @@
 #ifndef DREAMPORTS_LAUNCHER_UI_DRAW_H
 #define DREAMPORTS_LAUNCHER_UI_DRAW_H
 
+#include "mark.h"
 #include "theme.h"
 
 #include <stddef.h>
@@ -340,6 +341,153 @@ void dp_ui_draw_star(uint32_t *fb, int fb_w, int fb_h, int x, int y, int w, int 
 
 /** Draws Start a Dreamport's plus (.st-plus, 16x16 grid with 2px arms inset by 2) fitted into `size` by `size`. */
 void dp_ui_draw_start_plus(uint32_t *fb, int fb_w, int fb_h, int x, int y, int size, uint32_t rgba);
+
+/* ---- Shared scroll edge fade buffer (.ins-text / .about-text / .card-achievements mask) ---- */
+
+typedef struct dp_ui_fade_buf {
+  uint32_t *pixels;
+  int cap;
+  int w;
+  int top_h;
+  int bot_h;
+} dp_ui_fade_buf;
+
+/** Frees heap memory owned by `buf`. */
+void dp_ui_fade_buf_free(dp_ui_fade_buf *buf);
+
+/**
+ * Saves the top `top_px` rows and bottom `bot_px` rows of the background inside
+ * `[x, x + w) x [y, y + h)` before scrolled content is drawn into `fb`.
+ */
+void dp_ui_fade_capture(
+  dp_ui_fade_buf *buf,
+  const uint32_t *fb,
+  int fb_w,
+  int fb_h,
+  int x,
+  int y,
+  int w,
+  int h,
+  int top_px,
+  int bot_px
+);
+
+/**
+ * Blends the top `top_px` and bottom `bot_px` rows of `[x, x + w) x [y, y + h)`
+ * toward the background captured in `buf`, matching CSS `mask-image: linear-gradient(...)`.
+ */
+void dp_ui_fade_apply(
+  const dp_ui_fade_buf *buf,
+  uint32_t *fb,
+  int fb_w,
+  int fb_h,
+  int x,
+  int y,
+  int w,
+  int h,
+  int top_px,
+  int bot_px
+);
+
+/* ---- Shared staggered screen open/close transition (openView() / closeView()) ---- */
+
+typedef struct dp_ui_view_anim {
+  int phase;          /* 0 settled, 1 opening, 2 closing, 3 closed */
+  uint32_t ms;
+  uint32_t open_ms;
+  dp_motion_pref motion;
+  uint32_t *underlay;
+  int underlay_w;
+  int underlay_h;
+  uint32_t *layer;
+  int layer_cap;
+} dp_ui_view_anim;
+
+/** Frees any underlay and layer scratch buffers owned by `a`. */
+void dp_ui_view_anim_free(dp_ui_view_anim *a);
+
+/** Starts an open transition from an optional `w x h` underlay snapshot. */
+void dp_ui_view_anim_begin_open(
+  dp_ui_view_anim *a,
+  const uint32_t *underlay,
+  int w,
+  int h,
+  dp_motion_pref motion
+);
+
+/** Starts a close transition returning to the underlay. */
+void dp_ui_view_anim_begin_close(dp_ui_view_anim *a, dp_motion_pref motion);
+
+/** Advances the transition clock by `dt_ms` milliseconds. */
+void dp_ui_view_anim_tick(dp_ui_view_anim *a, uint32_t dt_ms);
+
+/** Returns 1 while an open or close transition is active (including settled-closed). */
+int dp_ui_view_anim_active(const dp_ui_view_anim *a);
+
+/** Returns 1 once a close transition started by `dp_ui_view_anim_begin_close` has completed. */
+int dp_ui_view_anim_close_done(const dp_ui_view_anim *a);
+
+/**
+ * Prepares the target framebuffer for drawing a screen's foreground content.
+ * Returns `fb` when settled, a scratch layer buffer while animating, or NULL once closed.
+ */
+uint32_t *dp_ui_view_anim_begin_frame(dp_ui_view_anim *a, uint32_t *fb, int w, int h);
+
+/**
+ * Composites the foreground layer prepared by `dp_ui_view_anim_begin_frame` onto `fb`,
+ * fading bars (`[0, top_h)` and `[h - bot_h, h)`) in place and gliding the body vertically.
+ */
+void dp_ui_view_anim_end_frame(
+  dp_ui_view_anim *a,
+  uint32_t *fb,
+  int w,
+  int h,
+  int top_h,
+  int bot_h
+);
+
+/* ---- Delayed launch cover (.game-cover in Launcher.astro / global.css) ---- */
+
+/**
+ * Renders the night launch cover (`#050a24`) onto `fb` (`w x h`):
+ * - `elapsed_ms < 700`: night alone (fast launches stay clean).
+ * - `700 <= elapsed_ms < 1000`: 300 ms ease-out fade-in (instant under Calm) of
+ *   the 64 px La Plata dolphin mark and `"Opening <game_title>"` with a reserved
+ *   3-character dot slot cycling `""`, `"."`, `".."`, `"..."` every 300 ms (static
+ *   under Calm).
+ * - `elapsed_ms >= 6000`: reveals the `#8fd1ff` `.bo-back` button (`Esc ←` / `B ←`,
+ *   icon-only on touch) so a slow launch offers a clear way back.
+ * Writes the visible Back button hit box `{x, y, w, h}` into `out_back_rect`
+ * (or zeroes it when hidden).
+ */
+typedef void (*dp_ui_mark_draw_fn)(
+  uint32_t *dst,
+  int dst_w,
+  int dst_h,
+  int x,
+  int y,
+  int size,
+  dp_logo_pose pose,
+  dp_logo_colour colour,
+  dp_theme_mode mode,
+  int alone
+);
+
+void dp_ui_draw_opening_cover(
+  uint32_t *fb,
+  int w,
+  int h,
+  const char *game_title,
+  uint32_t elapsed_ms,
+  dp_logo_pose pose,
+  dp_logo_colour colour,
+  dp_motion_pref motion,
+  dp_ui_input_mode input_mode,
+  int back_hover,
+  int back_focused,
+  dp_ui_mark_draw_fn mark_fn,
+  int out_back_rect[4]
+);
 
 #ifdef __cplusplus
 }

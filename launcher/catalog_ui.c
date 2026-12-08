@@ -51,8 +51,8 @@ typedef struct catalog_layout {
   int corner_y, corner_h;
   int btn_back_x, btn_back_w, show_back;
   int btn_set_x, btn_set_w;
-  int btn_get_x, btn_get_w;
-  int btn_troph_x, btn_troph_w, show_troph;
+  int btn_about_x, btn_about_w;
+  int btn_prof_x, btn_prof_w;
   int btn_find_x, btn_find_w;
 
 } catalog_layout;
@@ -192,6 +192,15 @@ static int collect_systems(
       }
     }
   }
+  /* Make tab ends its systems row with Start a Dreamport (Launcher.astro:73) */
+  if (ui && ui->tab_idx == 1 && n < MAX_FILTER_CONSOLES) {
+    memset(&out[n], 0, sizeof out[n]);
+    snprintf(out[n].id, sizeof out[n].id, "_start");
+    snprintf(out[n].name, sizeof out[n].name, "Start a Dreamport");
+    out[n].count = 0;
+    out[n].first_game_idx = -1;
+    n++;
+  }
   return n;
 }
 
@@ -278,7 +287,11 @@ static void format_nameplate_text(
     int idx = ui->sys_sel;
     if (idx < 0 || idx >= sys_count) idx = 0;
     snprintf(l1, l1_sz, "%s", systems[idx].name);
-    snprintf(l2, l2_sz, "%d Dreamport%s", systems[idx].count, systems[idx].count == 1 ? "" : "s");
+    if (strcmp(systems[idx].id, "_start") == 0) {
+      snprintf(l2, l2_sz, "Guide on GitHub");
+    } else {
+      snprintf(l2, l2_sz, "%d Dreamport%s", systems[idx].count, systems[idx].count == 1 ? "" : "s");
+    }
     return;
   }
   if (vis_count <= 0 || !cat) {
@@ -523,8 +536,8 @@ static void compute_layout(
   lay->btn_set_x = lx;
   lay->btn_set_w = dp_ui_corner_width_for(DP_HINT_SETTINGS, ui->input_mode);
   lx += lay->btn_set_w + 10;
-  lay->btn_get_x = lx;
-  lay->btn_get_w = dp_ui_corner_width_for(DP_HINT_GET, ui->input_mode);
+  lay->btn_about_x = lx;
+  lay->btn_about_w = dp_ui_corner_width_for(DP_HINT_ABOUT, ui->input_mode);
 
   int rx = w - 18;
   if (!ui->search_active) {
@@ -532,11 +545,8 @@ static void compute_layout(
     lay->btn_find_x = rx - lay->btn_find_w;
     rx -= lay->btn_find_w + 10;
   }
-  lay->show_troph = (ui->pane == DP_CATALOG_VIEW_ROW && !at_sys && vis_count > 0);
-  if (lay->show_troph) {
-    lay->btn_troph_w = dp_ui_corner_width_for(DP_HINT_TROPHIES, ui->input_mode);
-    lay->btn_troph_x = rx - lay->btn_troph_w;
-  }
+  lay->btn_prof_w = dp_ui_corner_width_for(DP_HINT_PROFILE, ui->input_mode);
+  lay->btn_prof_x = rx - lay->btn_prof_w;
 }
 
 /* ---------- How things move: the site's lengths and curves, told by the clock ---------- */
@@ -648,6 +658,71 @@ static int bump_shift(const dp_catalog_ui *ui, const catalog_layout *lay) {
   return js_round(-(double)ui->bump_dir * (double)lay->card_w * 0.07 * there);
 }
 
+#define MOVE_SHAKE_MS 300u
+#define MOVE_NUDGE_MS 360u
+#define MOVE_EXTRA_MS 220u
+#define MK_OTHERS_OPEN_MS 520u
+#define MK_OTHERS_CLOSE_MS 320u
+#define MK_OTHERS_SETTLE_MS 1300u
+
+/* 300 ms horizontal card shake when activating an empty/unopenable slot (nope() in launcher.ts) */
+static int shake_shift(const dp_catalog_ui *ui, const catalog_layout *lay) {
+  if (!ui || ui->shake_ms == 0u || ui->motion == DP_MOTION_CALM) return 0;
+  double p = (double)(ui->shake_ms - 1u) / (double)MOVE_SHAKE_MS;
+  if (p >= 1.0) return 0;
+  double k = 0.0;
+  if (p < 1.0 / 3.0) {
+    k = -ease_bezier(0.42, 0.0, 0.58, 1.0, p * 3.0);
+  } else if (p < 2.0 / 3.0) {
+    k = -1.0 + 2.0 * ease_bezier(0.42, 0.0, 0.58, 1.0, (p - 1.0 / 3.0) * 3.0);
+  } else {
+    k = 1.0 - ease_bezier(0.42, 0.0, 0.58, 1.0, (p - 2.0 / 3.0) * 3.0);
+  }
+  return js_round(k * (double)lay->card_w * 0.03);
+}
+
+/* 360 ms horizontal checkbox nudge when clicking locked Play (.gate-nudge in global.css) */
+static int nudge_shift(const dp_catalog_ui *ui) {
+  if (!ui || ui->nudge_ms == 0u || ui->motion == DP_MOTION_CALM) return 0;
+  double p = (double)(ui->nudge_ms - 1u) / (double)MOVE_NUDGE_MS;
+  if (p >= 1.0) return 0;
+  double k = 0.0;
+  if (p < 0.25) {
+    k = -ease_css(p / 0.25);
+  } else if (p < 0.75) {
+    k = -1.0 + 2.0 * ease_css((p - 0.25) / 0.50);
+  } else {
+    k = 1.0 - ease_css((p - 0.75) / 0.25);
+  }
+  return js_round(k * 6.0);
+}
+
+static uint32_t col_with_alpha(uint32_t rgba, uint8_t a) {
+  if (a == 255u) return rgba;
+  uint32_t orig_a = (rgba >> 24) & 0xFFu;
+  uint32_t na = (orig_a * (uint32_t)a + 127u) / 255u;
+  return (na << 24) | (rgba & 0x00FFFFFFu);
+}
+
+static int mk_others_visible(const dp_catalog_ui *ui) {
+  return ui && (ui->ins_others_open || ui->mk_others_dir == -1);
+}
+
+static double mk_others_frac(const dp_catalog_ui *ui) {
+  if (!ui) return 0.0;
+  if (ui->mk_others_dir == 1) {
+    double p = (double)ui->mk_others_ms / (double)MK_OTHERS_OPEN_MS;
+    if (p > 1.0) p = 1.0;
+    return ease_glide(p);
+  }
+  if (ui->mk_others_dir == -1) {
+    double p = (double)ui->mk_others_ms / (double)MK_OTHERS_CLOSE_MS;
+    if (p > 1.0) p = 1.0;
+    return 1.0 - ease_glide(p);
+  }
+  return ui->ins_others_open ? 1.0 : 0.0;
+}
+
 /* what decides which row shows, taken from `ui` and put back into it */
 static void row_state_take(const dp_catalog_ui *ui, dp_catalog_row_state *s) {
   s->tab_idx = ui->tab_idx;
@@ -753,17 +828,25 @@ static void clamp_state(dp_catalog_ui *ui, const dp_catalog *cat) {
 
   /* a game's page: its focus on one of its stops, and its picked extra one it has */
   const dp_catalog_game *g = &cat->games[ui->selected];
-  int fact_links = 0;
-  for (uint32_t fi = 0u; fi < g->fact_count; fi++) {
-    if (g->facts[fi].label[0] && g->facts[fi].href[0]) fact_links++;
+  int max_detail = 0;
+  if (ui->ins_is_make) {
+    int can_play = (g->module_path[0] || g->ported > 0) ? 1 : 0;
+    int others = (g->version_count > 1u) ? (1 + (ui->ins_others_open ? (int)(g->version_count - 1u) : 0)) : 0;
+    max_detail = can_play + 3 + 1 + others - 1; /* play? + copy/talk/guide + gp0 + others? */
+    if (max_detail < 0) max_detail = 0;
+  } else {
+    int fact_links = 0;
+    for (uint32_t fi = 0u; fi < g->fact_count; fi++) {
+      if (g->facts[fi].label[0] && g->facts[fi].href[0]) fact_links++;
+    }
+    int prog_stops = (g->has_proof || g->kit[0] || g->source_count > 0u || g->preview_url[0])
+      ? (2 + (g->preview_url[0] ? 1 : 0) + (ui->ins_built_open ? 1 : 0))
+      : 0;
+    int lang_stops = (g->version_count > 1u) ? (int)(g->version_count > DP_PROOF_MAX_VERSIONS ? DP_PROOF_MAX_VERSIONS : g->version_count) : 0;
+    int cred_stops = g->lead[0] ? 1 : 0;
+    max_detail = 2 + (int)g->extra_count + (g->achievement_count > 0u ? 1 : 0) +
+                 fact_links + 3 + prog_stops + lang_stops + cred_stops - 1;
   }
-  int prog_stops = (g->has_proof || g->kit[0] || g->source_count > 0u || g->preview_url[0])
-    ? (2 + (g->preview_url[0] ? 1 : 0) + (ui->ins_built_open ? 1 : 0))
-    : 0;
-  int lang_stops = (g->version_count > 1u) ? (int)(g->version_count > DP_PROOF_MAX_VERSIONS ? DP_PROOF_MAX_VERSIONS : g->version_count) : 0;
-  int cred_stops = g->lead[0] ? 1 : 0;
-  int max_detail = 2 + (int)g->extra_count + (g->achievement_count > 0u ? 1 : 0) +
-                   fact_links + 3 + prog_stops + lang_stops + cred_stops - 1;
   if (ui->detail_item < 0) ui->detail_item = 0;
   if (ui->detail_item > max_detail) ui->detail_item = max_detail;
   if (ui->extra_sel < 0 || (uint32_t)ui->extra_sel >= g->extra_count) ui->extra_sel = 0;
@@ -1053,7 +1136,12 @@ static void draw_system_tile(
   int icon_sz = (sh * 78) / 100;
   int ix = sx + (sw - icon_sz) / 2;
   int iy = sy + (sh - icon_sz) / 2;
-  if (!dp_ui_draw_system_icon_opacity(fb, lay->w, lay->h, ix, iy, icon_sz, sys->id, pal, opacity)) {
+  if (strcmp(sys->id, "_start") == 0) {
+    int psz = (sh * 44) / 100;
+    if (psz < 24) psz = 24;
+    dp_ui_draw_start_plus(fb, lay->w, lay->h, sx + (sw - psz) / 2, sy + (sh - psz) / 2, psz,
+                          rgba_with_alpha(pal->blue, (uint8_t)opacity));
+  } else if (!dp_ui_draw_system_icon_opacity(fb, lay->w, lay->h, ix, iy, icon_sz, sys->id, pal, opacity)) {
     int tw = dp_font_measure(DP_FONT_LG_BOLD, sys->name);
     dp_font_draw(fb, lay->w, lay->h, sx + (sw - tw) / 2, sy + (sh - dp_font_line_height(DP_FONT_LG_BOLD)) / 2,
                  DP_FONT_LG_BOLD, rgba_with_alpha(pal->blue, (uint8_t)opacity), sys->name);
@@ -1205,10 +1293,10 @@ static void render_topbar(
   /* Right status: optional connected gamepad + [M/RS speaker] menu sounds toggle */
   dp_ui_status_box st = { lay->btn_sound_x, lay->btn_sound_y, lay->btn_sound_w, lay->btn_sound_h,
                           lay->sound_key, lay->pad_x, lay->pad_w };
-  dp_ui_draw_status_for(fb, lay->w, lay->h, &st, lay->top_h, ui->sound_on,
-                        point_in_box(ui->hover_x, ui->hover_y, lay->btn_sound_x, lay->btn_sound_y,
-                                     lay->btn_sound_w, lay->btn_sound_h),
-                        ui->input_mode, pal);
+  int st_hov = point_in_box(ui->hover_x, ui->hover_y, lay->btn_sound_x, lay->btn_sound_y,
+                            lay->btn_sound_w, lay->btn_sound_h);
+  if (st_hov && ui->mouse_down) st.y += 2;
+  dp_ui_draw_status_for(fb, lay->w, lay->h, &st, lay->top_h, ui->sound_on, st_hov, ui->input_mode, pal);
 }
 
 static void render_corners(
@@ -1222,32 +1310,37 @@ static void render_corners(
 
   if (lay->show_back) {
     int hov = point_in_box(ui->hover_x, ui->hover_y, lay->btn_back_x, cy, lay->btn_back_w, ch);
-    dp_ui_draw_corner_for(fb, lay->w, lay->h, lay->btn_back_x, cy, lay->btn_back_w, ch,
+    int dy = (hov && ui->mouse_down) ? 2 : 0;
+    dp_ui_draw_corner_for(fb, lay->w, lay->h, lay->btn_back_x, cy + dy, lay->btn_back_w, ch,
                           DP_HINT_BACK, ui->input_mode, DP_ICON_BACK, pal->ink, hov, pal->line, pal);
   }
 
   if (ui->pane == DP_CATALOG_VIEW_ROW) {
     {
       int hov = point_in_box(ui->hover_x, ui->hover_y, lay->btn_set_x, cy, lay->btn_set_w, ch);
-      dp_ui_draw_corner_for(fb, lay->w, lay->h, lay->btn_set_x, cy, lay->btn_set_w, ch,
+      int dy = (hov && ui->mouse_down) ? 2 : 0;
+      dp_ui_draw_corner_for(fb, lay->w, lay->h, lay->btn_set_x, cy + dy, lay->btn_set_w, ch,
                             DP_HINT_SETTINGS, ui->input_mode, DP_ICON_SETTINGS, pal->ink, hov, pal->line, pal);
     }
 
     {
-      int hov = point_in_box(ui->hover_x, ui->hover_y, lay->btn_get_x, cy, lay->btn_get_w, ch);
-      dp_ui_draw_corner_for(fb, lay->w, lay->h, lay->btn_get_x, cy, lay->btn_get_w, ch,
-                            DP_HINT_GET, ui->input_mode, DP_ICON_GET, pal->ink, hov, pal->line, pal);
+      int hov = point_in_box(ui->hover_x, ui->hover_y, lay->btn_about_x, cy, lay->btn_about_w, ch);
+      int dy = (hov && ui->mouse_down) ? 2 : 0;
+      dp_ui_draw_corner_for(fb, lay->w, lay->h, lay->btn_about_x, cy + dy, lay->btn_about_w, ch,
+                            DP_HINT_ABOUT, ui->input_mode, DP_ICON_INFO, pal->ink, hov, pal->line, pal);
     }
 
-    if (lay->show_troph) {
-      int hov = point_in_box(ui->hover_x, ui->hover_y, lay->btn_troph_x, cy, lay->btn_troph_w, ch);
-      dp_ui_draw_corner_for(fb, lay->w, lay->h, lay->btn_troph_x, cy, lay->btn_troph_w, ch,
-                            DP_HINT_TROPHIES, ui->input_mode, DP_ICON_TROPHY, pal->blue, hov, pal->line, pal);
+    {
+      int hov = point_in_box(ui->hover_x, ui->hover_y, lay->btn_prof_x, cy, lay->btn_prof_w, ch);
+      int dy = (hov && ui->mouse_down) ? 2 : 0;
+      dp_ui_draw_corner_for(fb, lay->w, lay->h, lay->btn_prof_x, cy + dy, lay->btn_prof_w, ch,
+                            DP_HINT_PROFILE, ui->input_mode, DP_ICON_PROFILE, pal->ink, hov, pal->line, pal);
     }
 
     if (!ui->search_active && lay->btn_find_w > 0) {
       int hov = point_in_box(ui->hover_x, ui->hover_y, lay->btn_find_x, cy, lay->btn_find_w, ch);
-      dp_ui_draw_corner_for(fb, lay->w, lay->h, lay->btn_find_x, cy, lay->btn_find_w, ch,
+      int dy = (hov && ui->mouse_down) ? 2 : 0;
+      dp_ui_draw_corner_for(fb, lay->w, lay->h, lay->btn_find_x, cy + dy, lay->btn_find_w, ch,
                             DP_HINT_SEARCH, ui->input_mode, DP_ICON_SEARCH, pal->ink, hov, pal->line, pal);
     }
   }
@@ -1272,16 +1365,24 @@ enum {
   STOP_SOURCE = 9,
   STOP_LANG = 10,
   STOP_LEAD = 11,
-  STOP_SWITCH = 12
+  STOP_SWITCH = 12,
+  STOP_MK_PLAY = 13,
+  STOP_MK_COPY = 14,
+  STOP_MK_TALK = 15,
+  STOP_MK_GUIDE = 16,
+  STOP_MK_OTHERS = 17,
+  STOP_MK_OTHER_GP = 18
 };
 
 #define INS_LINKS 3
 #define INS_MAX_FACTS (3 + (int)DP_ENTRY_MAX_FACTS)
-#define INS_MAX_STOPS (2 + (int)DP_CATALOG_MAX_EXTRAS + 1 + INS_MAX_FACTS + INS_LINKS + 6 + (int)DP_PROOF_MAX_VERSIONS)
+#define INS_MAX_STOPS (2 + (int)DP_CATALOG_MAX_EXTRAS + 1 + INS_MAX_FACTS + INS_LINKS + 10 + (int)DP_PROOF_MAX_VERSIONS)
 #define INS_MAX_TOKENS 48
 #define INS_MAX_LINES 16
 #define INS_WHEEL_STEP 48
 #define DP_SOURCE_URL "https://github.com/NahuelGenchi/dreamports"
+#define DP_MAKE_GUIDE_URL "https://github.com/NahuelGenchi/dreamports#make-a-dreamport"
+#define DP_CODE_URL "https://dreamports.net/code"
 
 /* what only the launcher has, as links at the end of The game, as the site's own links are */
 static const char *const INS_LINK_LABEL[INS_LINKS] = { "Change controls", "Assets", "Report a problem" };
@@ -1308,6 +1409,25 @@ static int ins_has_credits(const dp_catalog_game *g) {
 
 static int ins_stops(const dp_catalog_ui *ui, const dp_catalog_game *g, ins_stop out[INS_MAX_STOPS]) {
   int n = 0;
+  if (ui && ui->ins_is_make) {
+    if (g->module_path[0] || g->ported > 0) {
+      out[n].kind = STOP_MK_PLAY; out[n++].index = 0;
+    }
+    out[n].kind = STOP_MK_COPY; out[n++].index = 0;
+    out[n].kind = STOP_MK_TALK; out[n++].index = 0;
+    out[n].kind = STOP_MK_GUIDE; out[n++].index = 0;
+    out[n].kind = STOP_GP_TOGGLE; out[n++].index = 0;
+    if (g->version_count > 1u) {
+      out[n].kind = STOP_MK_OTHERS; out[n++].index = 0;
+      if (ui->ins_others_open) {
+        for (uint32_t i = 1u; i < g->version_count && i < DP_PROOF_MAX_VERSIONS; i++) {
+          out[n].kind = STOP_MK_OTHER_GP;
+          out[n++].index = (int)i;
+        }
+      }
+    }
+    return n;
+  }
   out[n].kind = STOP_OWN; out[n++].index = 0;
   out[n].kind = STOP_PLAY; out[n++].index = 0;
   for (uint32_t i = 0u; i < g->extra_count; i++) {
@@ -1594,9 +1714,71 @@ typedef struct ins_layout {
   /* Prose */
   int has_prose;
   double prose_y, prose_h;
+  /* Make page (MakeCard.astro) */
+  int is_make;
+  int mk_can_play;
+  double mk_help_y, mk_help_h;
+  double mk_intro_y;
+  double mk_copy_y, mk_copy_h;
+  double mk_talk_y, mk_talk_w, mk_guide_x, mk_guide_y, mk_guide_w;
+  double mk_lang0_y, mk_next0_y;
+  double mk_others_y, mk_others_h;
+  double mk_others_body_y, mk_others_clip_h;
+  double mk_olang_y[DP_PROOF_MAX_VERSIONS];
+  double mk_ocode_y[DP_PROOF_MAX_VERSIONS];
+  double mk_ogp_y[DP_PROOF_MAX_VERSIONS];
+  double mk_ogp_h[DP_PROOF_MAX_VERSIONS];
+  double mk_onext_y[DP_PROOF_MAX_VERSIONS];
   /* Back */
   int back_y;
 } ins_layout;
+
+/* 16x16 copy / copied-checkmark icon matching MakeCard.astro:80-83 (.mk-icon) */
+static void ins_draw_copy_icon(uint32_t *fb, int fw, int fh, int x, int y, int copied, uint32_t col) {
+  if (!copied) {
+    /* M5 1h10v10h-2V3H5z M1 5h10v10H1z (with 6x6 hollow center at 3,7) */
+    dp_ui_fill_rect(fb, fw, fh, x + 5, y + 1, 10, 2, col);
+    dp_ui_fill_rect(fb, fw, fh, x + 13, y + 3, 2, 8, col);
+    dp_ui_fill_rect(fb, fw, fh, x + 1, y + 5, 10, 2, col);
+    dp_ui_fill_rect(fb, fw, fh, x + 1, y + 13, 10, 2, col);
+    dp_ui_fill_rect(fb, fw, fh, x + 1, y + 7, 2, 6, col);
+    dp_ui_fill_rect(fb, fw, fh, x + 9, y + 7, 2, 6, col);
+  } else {
+    /* M2 7h2v2H2z M4 9h2v2H4z M6 11h2v2H6z M8 9h2v2H8z M10 7h2v2h-2z M12 5h2v2h-2z M14 3h2v2h-2z */
+    dp_ui_fill_rect(fb, fw, fh, x + 2, y + 7, 2, 2, col);
+    dp_ui_fill_rect(fb, fw, fh, x + 4, y + 9, 2, 2, col);
+    dp_ui_fill_rect(fb, fw, fh, x + 6, y + 11, 2, 2, col);
+    dp_ui_fill_rect(fb, fw, fh, x + 8, y + 9, 2, 2, col);
+    dp_ui_fill_rect(fb, fw, fh, x + 10, y + 7, 2, 2, col);
+    dp_ui_fill_rect(fb, fw, fh, x + 12, y + 5, 2, 2, col);
+    dp_ui_fill_rect(fb, fw, fh, x + 14, y + 3, 2, 2, col);
+  }
+}
+
+/* Matches partsSummary() in src/lib/dreamports.ts:241-248 */
+static void ins_format_parts_summary(const dp_proof_version *ver, const dp_catalog_game *g, char *out, size_t out_sz) {
+  if (!out || out_sz == 0u) return;
+  uint32_t total = ver ? ver->total_parts : (g ? g->total_parts : 0u);
+  uint32_t proven = ver ? ver->proven_parts : (g ? g->proven_parts : 0u);
+  if (total == 0u) {
+    snprintf(out, out_sz, "No parts listed yet.");
+    return;
+  }
+  const char *next = NULL;
+  if (ver && ver->parts) {
+    for (uint32_t i = 0u; i < ver->part_count; i++) {
+      if (!ver->parts[i].proven && ver->parts[i].name[0]) {
+        next = ver->parts[i].name;
+        break;
+      }
+    }
+  }
+  if (next) {
+    snprintf(out, out_sz, "%u of %u parts proven. Up next: %s.", (unsigned)proven, (unsigned)total, next);
+  } else {
+    snprintf(out, out_sz, "%u of %u parts proven.", (unsigned)proven, (unsigned)total);
+  }
+}
 
 /* Pixel disclosure triangle (6x10 right-pointing when closed, 10x6 down-pointing when open; global.css:3679) */
 static void ins_draw_triangle(uint32_t *fb, int fw, int fh, int x, int y, int open, uint32_t col) {
@@ -1636,6 +1818,52 @@ static void ins_draw_link(uint32_t *fb, int fw, int fh, int x, int draw_y, const
                   tw + (ext ? INS_EXT_ARROW_SPACE : 0), 1, col);
 }
 
+static void ins_draw_meter_ex(
+  uint32_t *fb,
+  int fw,
+  int fh,
+  double x,
+  double y,
+  double w,
+  const char *label,
+  int with_triangle,
+  int tri_open,
+  int percent_hundredths,
+  const dp_theme_palette *pal,
+  double bar_scale,
+  uint8_t alpha
+) {
+  if (alpha == 0u) return;
+  int ix = js_round(x);
+  int head_y = js_round(y);
+  int lbl_y = head_y + ins_line_top(DP_FONT_13_5, 20.0);
+  uint32_t c_lbl = col_with_alpha(with_triangle ? pal->blue : pal->ink, alpha);
+  uint32_t c_ink = col_with_alpha(pal->ink, alpha);
+  uint32_t c_line = col_with_alpha(pal->line, alpha);
+  uint32_t c_blue = col_with_alpha(pal->blue, alpha);
+  dp_font_draw(fb, fw, fh, ix, lbl_y, DP_FONT_13_5, c_lbl, label);
+  if (with_triangle) {
+    int lw = dp_font_measure(DP_FONT_13_5, label);
+    ins_draw_triangle(fb, fw, fh, ix + lw + 8, head_y + (tri_open ? 7 : 5), tri_open, c_blue);
+  }
+  char num[32];
+  dp_proof_format_percent(percent_hundredths, 0, num, sizeof num);
+  int nw = dp_font_measure(DP_FONT_16, num);
+  int head_base = ins_line_top(DP_FONT_13_5, 20.0) + dp_font_baseline(DP_FONT_13_5);
+  int num_base = ins_line_top(DP_FONT_16, 20.0) + dp_font_baseline(DP_FONT_16);
+  dp_font_draw(fb, fw, fh, js_round(x + w) - nw,
+               head_y + (head_base - num_base) + ins_line_top(DP_FONT_16, 20.0), DP_FONT_16, c_ink, num);
+  int bx0 = js_round(x), by0 = js_round(y + 26.0), bw0 = js_round(x + w) - bx0;
+  dp_ui_fill_rect(fb, fw, fh, bx0, by0, bw0, 10, c_line);
+  if (percent_hundredths > 0 && bar_scale > 0.001) {
+    double frac = ((double)percent_hundredths / 10000.0) * bar_scale;
+    if (frac > 1.0) frac = 1.0;
+    int fill = js_round(x + w * frac) - bx0;
+    if (fill < 1) fill = 1;
+    dp_ui_fill_rect(fb, fw, fh, bx0, by0, fill, 10, c_blue);
+  }
+}
+
 static void ins_draw_meter(
   uint32_t *fb,
   int fw,
@@ -1649,30 +1877,7 @@ static void ins_draw_meter(
   int percent_hundredths,
   const dp_theme_palette *pal
 ) {
-  int ix = js_round(x);
-  int head_y = js_round(y);
-  int lbl_y = head_y + ins_line_top(DP_FONT_13_5, 20.0);
-  dp_font_draw(fb, fw, fh, ix, lbl_y, DP_FONT_13_5, with_triangle ? pal->blue : pal->ink, label);
-  if (with_triangle) {
-    int lw = dp_font_measure(DP_FONT_13_5, label);
-    ins_draw_triangle(fb, fw, fh, ix + lw + 8, head_y + (tri_open ? 7 : 5), tri_open, pal->blue);
-  }
-  char num[32];
-  dp_proof_format_percent(percent_hundredths, 0, num, sizeof num);
-  int nw = dp_font_measure(DP_FONT_16, num);
-  int head_base = ins_line_top(DP_FONT_13_5, 20.0) + dp_font_baseline(DP_FONT_13_5);
-  int num_base = ins_line_top(DP_FONT_16, 20.0) + dp_font_baseline(DP_FONT_16);
-  dp_font_draw(fb, fw, fh, js_round(x + w) - nw,
-               head_y + (head_base - num_base) + ins_line_top(DP_FONT_16, 20.0), DP_FONT_16, pal->ink, num);
-  int bx0 = js_round(x), by0 = js_round(y + 26.0), bw0 = js_round(x + w) - bx0;
-  dp_ui_fill_rect(fb, fw, fh, bx0, by0, bw0, 10, pal->line);
-  if (percent_hundredths > 0) {
-    double frac = (double)percent_hundredths / 10000.0;
-    if (frac > 1.0) frac = 1.0;
-    int fill = js_round(x + w * frac) - bx0;
-    if (fill < 1) fill = 1;
-    dp_ui_fill_rect(fb, fw, fh, bx0, by0, fill, 10, pal->blue);
-  }
+  ins_draw_meter_ex(fb, fw, fh, x, y, w, label, with_triangle, tri_open, percent_hundredths, pal, 1.0, 255u);
 }
 
 /* Shared measure/draw/hit-test for expanded Gameplay proven parts + evidence links (Parts.astro) */
@@ -2052,7 +2257,10 @@ static void ins_compute(const dp_catalog_ui *ui, const dp_catalog_game *g, const
   L->tile_h = (hero - L->bz * 2.0) * 0.625 + L->bz * 2.0;
   L->tile_x = (L->mode == INS_SIDEWAYS) ? lx : lx + (left_w - hero) / 2.0;
 
-  /* the box to tick and Play, as wide as the picture (.gate-form) */
+  L->is_make = ui->ins_is_make ? 1 : 0;
+  L->mk_can_play = (L->is_make && (g->module_path[0] || g->ported > 0)) ? 1 : 0;
+
+  /* the box to tick and Play, as wide as the picture (.gate-form), or Play it as it is on a Make page */
   int sideways = (L->mode == INS_SIDEWAYS);
   L->check_font = sideways ? DP_FONT_13_5 : DP_FONT_15;
   L->check_line = sideways ? 18.0 : 24.0;
@@ -2071,17 +2279,19 @@ static void ins_compute(const dp_catalog_ui *ui, const dp_catalog_game *g, const
     L->check_h = words_h > 40.0 ? words_h : 40.0;
   }
   double form_gap = sideways ? 6.0 : 10.0;
-  double form_h = (L->check_h + 4.0) + form_gap + (L->btn_h + 4.0) + 8.0 + 20.0;
+  double form_h = L->is_make
+    ? (L->mk_can_play ? (L->btn_h + 4.0) : 0.0)
+    : ((L->check_h + 4.0) + form_gap + (L->btn_h + 4.0) + 8.0 + 20.0);
   double tile_top;
   double show_bottom = 0.0;
   if (L->mode == INS_WIDE) {
     double gap = ins_clamp(h * 0.034, 20.0, 32.0);
-    double stack = L->tile_h + gap + form_h;
+    double stack = L->tile_h + (form_h > 0.0 ? gap + form_h : 0.0);
     tile_top = L->view_y + (L->view_h - 12.0 - stack) / 2.0;
     L->tile_y = tile_top;
     L->check_y = tile_top + L->tile_h + gap + 2.0;
   } else if (L->mode == INS_SIDEWAYS) {
-    double stack = hero * 0.646 + 104.0;
+    double stack = hero * 0.646 + (L->is_make ? (L->mk_can_play ? 58.0 : 0.0) : 104.0);
     double roof = (h - stack) / 2.0;
     if (roof < 22.0) roof = 22.0;
     L->tile_y = roof;
@@ -2092,11 +2302,13 @@ static void ins_compute(const dp_catalog_ui *ui, const dp_catalog_game *g, const
   }
   L->btn_x = L->check_x;
   L->btn_w = form_w;
-  L->btn_y = L->check_y + L->check_h + 2.0 + form_gap + 2.0;
+  L->btn_y = L->is_make ? L->check_y : (L->check_y + L->check_h + 2.0 + form_gap + 2.0);
   L->note_x = L->check_x;
   L->note_w = form_w;
   L->note_y = L->btn_y + L->btn_h + 2.0 + 8.0;
-  show_bottom = L->note_y + 20.0;
+  show_bottom = L->is_make
+    ? (L->mk_can_play ? (L->btn_y + L->btn_h + 2.0) : (L->tile_y + L->tile_h))
+    : (L->note_y + 20.0);
 
   /* the words: 30 over them and 36 under on the right, faded at both ends; on a phone 24 over and 28 under */
   double pad_top, pad_bottom, pad_right;
@@ -2136,6 +2348,124 @@ static void ins_compute(const dp_catalog_ui *ui, const dp_catalog_game *g, const
   L->box_w = L->in_text_w - 4.0;
   L->in_x = L->box_x + 16.0;
   L->in_w = L->box_w - 32.0;
+
+  if (L->is_make) {
+    /* Make page (MakeCard.astro): Help make it box, then Progress box (primary language + Other languages) */
+    int st[INS_MAX_LINES], ln[INS_MAX_LINES];
+    double hpad = (L->mode == INS_PHONE) ? 16.0 : 20.0;
+    double hin_w = L->box_w - hpad * 2.0;
+    L->mk_help_y = y + 22.0;
+    double hy = L->mk_help_y + hpad + 26.0 + 14.0;
+    L->mk_intro_y = hy;
+    const char *intro = "Paste this into a coding agent, such as Claude Code or Codex. It sets everything up, makes a free piece of the game and sends it for you.";
+    int ilines = ins_wrap(DP_FONT_13_5, intro, hin_w, st, ln);
+    if (ilines < 1) ilines = 1;
+    /* Locate inline "coding agent" link (offset 18, len 12) matching MakeCard.astro:75 */
+    L->mk_guide_x = L->box_x + hpad;
+    L->mk_guide_y = L->mk_intro_y;
+    L->mk_guide_w = (double)dp_font_measure(DP_FONT_13_5, "coding agent");
+    for (int li = 0; li < ilines; li++) {
+      int ls = st[li], le = st[li] + ln[li];
+      if (18 >= ls && 18 < le) {
+        char pre[64];
+        int plen = 18 - ls;
+        if (plen >= (int)sizeof pre) plen = (int)sizeof pre - 1;
+        memcpy(pre, intro + ls, (size_t)plen);
+        pre[plen] = '\0';
+        int span_end = (30 <= le) ? 30 : le;
+        char seg[32];
+        int slen = span_end - 18;
+        if (slen >= (int)sizeof seg) slen = (int)sizeof seg - 1;
+        memcpy(seg, intro + 18, (size_t)slen);
+        seg[slen] = '\0';
+        L->mk_guide_x = L->box_x + hpad + (double)dp_font_measure(DP_FONT_13_5, pre);
+        L->mk_guide_y = L->mk_intro_y + 22.0 * (double)li;
+        L->mk_guide_w = (double)dp_font_measure(DP_FONT_13_5, seg);
+        break;
+      }
+    }
+    hy += 22.0 * (double)ilines + 14.0;
+    L->mk_copy_y = hy;
+    char prompt[320];
+    snprintf(prompt, sizeof prompt, "Set up %s and help me make %s.", DP_CODE_URL, g->title);
+    int plines = ins_wrap(DP_FONT_14, prompt, hin_w - 64.0, st, ln);
+    if (plines < 1) plines = 1;
+    double ch = 24.0 + 21.0 * (double)plines;
+    if (ch < 48.0) ch = 48.0;
+    L->mk_copy_h = ch;
+    hy += ch + 14.0;
+    L->mk_talk_y = hy;
+    L->mk_talk_w = (double)(dp_font_measure(DP_FONT_13_5, "Talk about it on GitHub") + INS_EXT_ARROW_SPACE);
+    hy += 22.0;
+    L->mk_help_h = hy + hpad - L->mk_help_y;
+    y = L->mk_help_y + L->mk_help_h;
+
+    L->has_progress = 1;
+    L->prog_y = y + 24.0;
+    double py = L->prog_y + 14.0 + 22.4;
+    const dp_proof_version *v0 = (g->version_count > 0u) ? &g->versions[0] : NULL;
+    L->mk_lang0_y = py + 14.0;
+    py = L->mk_lang0_y + 22.0;
+    L->prog_code_y = py + 12.0;
+    py = L->prog_code_y + 36.0;
+    L->prog_gp_y = py + 12.0;
+    L->prog_gp_sum_h = 36.0;
+    double gp0_extra = ui->ins_parts_open
+      ? ins_parts_content(g, v0, L->in_x, L->prog_gp_y + 36.0, L->in_w, NULL, 0, 0, NULL, -1, -1, NULL, 0u)
+      : 0.0;
+    L->prog_gp_h = 36.0 + gp0_extra;
+    py = L->prog_gp_y + L->prog_gp_h;
+    L->mk_next0_y = py + 12.0;
+    char sum0[256];
+    ins_format_parts_summary(v0, g, sum0, sizeof sum0);
+    int slines0 = ins_wrap(DP_FONT_13_5, sum0, L->in_w, st, ln);
+    if (slines0 < 1) slines0 = 1;
+    py = L->mk_next0_y + 20.0 * (double)slines0;
+
+    if (g->version_count > 1u) {
+      L->mk_others_y = py + 10.0;
+      py = L->mk_others_y + 32.0;
+      L->mk_others_body_y = py;
+      L->mk_others_clip_h = 0.0;
+      if (mk_others_visible(ui)) {
+        double body_start = py;
+        for (uint32_t vi = 1u; vi < g->version_count && vi < DP_PROOF_MAX_VERSIONS; vi++) {
+          const dp_proof_version *vv = &g->versions[vi];
+          py += (vi == 1u ? 4.0 : 18.0);
+          L->mk_olang_y[vi] = py + 8.0;
+          py = L->mk_olang_y[vi] + 22.0;
+          L->mk_ocode_y[vi] = py + 12.0;
+          py = L->mk_ocode_y[vi] + 36.0;
+          L->mk_ogp_y[vi] = py + 12.0;
+          int oopen = (ui->ins_other_parts_mask & (1u << vi)) != 0u;
+          double oextra = oopen
+            ? ins_parts_content(g, vv, L->in_x, L->mk_ogp_y[vi] + 36.0, L->in_w, NULL, 0, 0, NULL, -1, -1, NULL, 0u)
+            : 0.0;
+          L->mk_ogp_h[vi] = 36.0 + oextra;
+          py = L->mk_ogp_y[vi] + L->mk_ogp_h[vi];
+          L->mk_onext_y[vi] = py + 12.0;
+          char osum[256];
+          ins_format_parts_summary(vv, g, osum, sizeof osum);
+          int osl = ins_wrap(DP_FONT_13_5, osum, L->in_w, st, ln);
+          if (osl < 1) osl = 1;
+          py = L->mk_onext_y[vi] + 20.0 * (double)osl;
+        }
+        double full_h = py - body_start;
+        L->mk_others_clip_h = full_h * mk_others_frac(ui);
+        py = body_start + L->mk_others_clip_h;
+      }
+      L->mk_others_h = py - L->mk_others_y;
+    }
+    L->prog_h = py + 14.0 - L->prog_y;
+    y = L->prog_y + L->prog_h;
+
+    double end = y + pad_bottom;
+    double room_end = L->view_y + L->view_h;
+    int max_scroll = (int)ceil(end - room_end);
+    L->max_scroll = max_scroll > 0 ? max_scroll : 0;
+    L->scroll = ui->ins_scroll < 0 ? 0 : (ui->ins_scroll > L->max_scroll ? L->max_scroll : ui->ins_scroll);
+    return;
+  }
 
   /* Extras: their name, a row of squares, then under a line the words of the one picked (.extras) */
   if (g->extra_count > 0u) {
@@ -2376,7 +2706,7 @@ static void ins_compute(const dp_catalog_ui *ui, const dp_catalog_game *g, const
 
 /* how far a stop's part of the page has moved up: the words always, the picture's side only on a phone */
 static double ins_dy(const ins_layout *L, int kind) {
-  if (kind == STOP_OWN || kind == STOP_PLAY) return L->scroll_all ? -(double)L->scroll : 0.0;
+  if (kind == STOP_OWN || kind == STOP_PLAY || kind == STOP_MK_PLAY) return L->scroll_all ? -(double)L->scroll : 0.0;
   return -(double)L->scroll;
 }
 
@@ -2388,7 +2718,45 @@ static int ins_stop_box(const ins_layout *L, const dp_catalog_game *g, ins_stop 
       *x = L->check_x + 2.0; *y = L->check_y + (L->check_h - 14.0) / 2.0; *bw = 14.0; *bh = 14.0;
       return 1;
     case STOP_PLAY:
+    case STOP_MK_PLAY:
+      if (s.kind == STOP_MK_PLAY && !L->mk_can_play) return 0;
       *x = L->btn_x; *y = L->btn_y; *bw = L->btn_w; *bh = L->btn_h;
+      return 1;
+    case STOP_MK_COPY: {
+      double hpad = (L->mode == INS_PHONE) ? 16.0 : 20.0;
+      *x = L->box_x + hpad;
+      *y = L->mk_copy_y;
+      *bw = L->box_w - hpad * 2.0;
+      *bh = L->mk_copy_h;
+      return 1;
+    }
+    case STOP_MK_TALK: {
+      double hpad = (L->mode == INS_PHONE) ? 16.0 : 20.0;
+      *x = L->box_x + hpad;
+      *y = L->mk_talk_y + 3.0;
+      *bw = L->mk_talk_w;
+      *bh = 16.0;
+      return 1;
+    }
+    case STOP_MK_GUIDE:
+      *x = L->mk_guide_x;
+      *y = L->mk_guide_y + 3.0;
+      *bw = L->mk_guide_w;
+      *bh = 16.0;
+      return 1;
+    case STOP_MK_OTHERS:
+      if (g->version_count <= 1u) return 0;
+      *x = L->in_x;
+      *y = L->mk_others_y;
+      *bw = 18.0 + (double)dp_font_measure(DP_FONT_13_5, "Other languages");
+      *bh = 32.0;
+      return 1;
+    case STOP_MK_OTHER_GP:
+      if (s.index < 1 || (uint32_t)s.index >= g->version_count || (uint32_t)s.index >= DP_PROOF_MAX_VERSIONS) return 0;
+      *x = L->in_x;
+      *y = L->mk_ogp_y[s.index];
+      *bw = L->in_w;
+      *bh = 36.0;
       return 1;
     case STOP_EXTRA: {
       if (!L->has_extras || s.index < 0 || (uint32_t)s.index >= g->extra_count) return 0;
@@ -2530,6 +2898,173 @@ static void ins_draw_words(dp_catalog_ui *ui, const dp_catalog_game *g, const in
 
   ins_title_draw(cb, W, CH, &L->title, L->text_x, L->title_y + oy, pal);
 
+  if (L->is_make) {
+    /* Make page (MakeCard.astro): Help make it box, then Progress box */
+    double hpad = (L->mode == INS_PHONE) ? 16.0 : 20.0;
+    double hin_x = L->box_x + hpad;
+    double hin_w = L->box_w - hpad * 2.0;
+
+    ins_box_px(L->box_x, L->mk_help_y + oy, L->box_w, L->mk_help_h, &x0, &y0, &w0, &h0);
+    dp_ui_draw_notched_box(cb, W, CH, x0, y0, w0, h0, pal->paper, pal->line, 2);
+    dp_font_draw(cb, W, CH, js_round(hin_x), js_round(L->mk_help_y + hpad + oy) + ins_line_top(DP_FONT_16, 26.0),
+                 DP_FONT_16, pal->ink, "Help make it");
+    const char *intro = "Paste this into a coding agent, such as Claude Code or Codex. It sets everything up, makes a free piece of the game and sends it for you.";
+    {
+      int st[INS_MAX_LINES], ln[INS_MAX_LINES];
+      int ilines = ins_wrap(DP_FONT_13_5, intro, hin_w, st, ln);
+      for (int li = 0; li < ilines; li++) {
+        int ls = st[li], le = st[li] + ln[li];
+        int dy = js_round(L->mk_intro_y + 22.0 * (double)li + oy) + ins_line_top(DP_FONT_13_5, 22.0);
+        int base_y = dy + dp_font_baseline(DP_FONT_13_5) + 3;
+        int lx = js_round(hin_x);
+        int hl0 = (ls < 18) ? 18 : ls;
+        int hl1 = (le > 30) ? 30 : le;
+        if (hl0 < hl1) {
+          if (ls < hl0) {
+            ins_draw_n(cb, W, CH, lx, dy, DP_FONT_13_5, pal->dim, intro + ls, hl0 - ls);
+            char tmp[128];
+            int n0 = hl0 - ls;
+            if (n0 >= (int)sizeof tmp) n0 = (int)sizeof tmp - 1;
+            memcpy(tmp, intro + ls, (size_t)n0);
+            tmp[n0] = '\0';
+            lx += dp_font_measure(DP_FONT_13_5, tmp);
+          }
+          ins_draw_n(cb, W, CH, lx, dy, DP_FONT_13_5, pal->blue, intro + hl0, hl1 - hl0);
+          char tmp2[64];
+          int n1 = hl1 - hl0;
+          if (n1 >= (int)sizeof tmp2) n1 = (int)sizeof tmp2 - 1;
+          memcpy(tmp2, intro + hl0, (size_t)n1);
+          tmp2[n1] = '\0';
+          int lw = dp_font_measure(DP_FONT_13_5, tmp2);
+          dp_ui_fill_rect(cb, W, CH, lx, base_y, lw, 1, pal->blue);
+          lx += lw;
+          if (hl1 < le) {
+            ins_draw_n(cb, W, CH, lx, dy, DP_FONT_13_5, pal->dim, intro + hl1, le - hl1);
+          }
+        } else {
+          ins_draw_n(cb, W, CH, lx, dy, DP_FONT_13_5, pal->dim, intro + ls, ln[li]);
+        }
+      }
+    }
+
+    ins_box_px(hin_x, L->mk_copy_y + oy, hin_w, L->mk_copy_h, &x0, &y0, &w0, &h0);
+    int copy_hov = point_in_box(ui->hover_x, ui->hover_y - clip_y0, x0, y0, w0, h0);
+    int copy_dy = (copy_hov && ui->mouse_down) ? 2 : 0;
+    int copy_foc = (focus && ui->keyed && focus->kind == STOP_MK_COPY);
+    int copied = (ui->ins_copied_ms > 0u);
+    dp_ui_draw_notched_box(cb, W, CH, x0, y0 + copy_dy, w0, h0, pal->hollow,
+                           (copy_hov || copied) ? pal->sky : pal->line, 2);
+    char prompt[320];
+    snprintf(prompt, sizeof prompt, "Set up %s and help me make %s.", DP_CODE_URL, g->title);
+    ins_draw_wrapped(cb, W, CH, hin_x + 14.0, L->mk_copy_y + 12.0 + oy + (double)copy_dy, hin_w - 64.0, 21.0,
+                     DP_FONT_14, pal->ink, prompt);
+    if (copy_hov || copy_foc || copied || ui->input_mode == DP_UI_INPUT_TOUCH) {
+      ins_draw_copy_icon(cb, W, CH, x0 + w0 - 16 - 16, y0 + copy_dy + (h0 - 16) / 2, copied, pal->blue);
+    }
+
+    int ty = js_round(L->mk_talk_y + oy) + ins_line_top(DP_FONT_13_5, 22.0);
+    ins_draw_link(cb, W, CH, js_round(hin_x), ty, "Talk about it on GitHub", pal->blue, 1);
+
+    /* Progress box */
+    ins_box_px(L->box_x, L->prog_y + oy, L->box_w, L->prog_h, &x0, &y0, &w0, &h0);
+    dp_ui_draw_notched_box(cb, W, CH, x0, y0, w0, h0, pal->paper, pal->line, 2);
+    dp_font_draw(cb, W, CH, js_round(L->in_x), js_round(L->prog_y + 14.0 + oy) + ins_line_top(DP_FONT_16, 22.4),
+                 DP_FONT_16, pal->ink, "Progress");
+    const dp_proof_version *v0 = (g->version_count > 0u) ? &g->versions[0] : NULL;
+    const char *v0_name = (v0 && v0->label[0]) ? v0->label : "C";
+    dp_font_draw(cb, W, CH, js_round(L->in_x), js_round(L->mk_lang0_y + oy) + ins_line_top(DP_FONT_15, 22.0),
+                 DP_FONT_15, pal->blue, v0_name);
+    ins_draw_meter(cb, W, CH, L->in_x, L->prog_code_y + oy, L->in_w, "Code ported", 0, 0,
+                   v0 ? v0->ported : g->ported, pal);
+    ins_draw_meter(cb, W, CH, L->in_x, L->prog_gp_y + oy, L->in_w, "Gameplay proven", 1, ui->ins_parts_open,
+                   v0 ? v0->gameplay : g->gameplay, pal);
+    if (ui->ins_parts_open) {
+      (void)ins_parts_content(g, v0, L->in_x, L->prog_gp_y + 36.0 + oy, L->in_w, cb, W, CH, pal, -1, -1, NULL, 0u);
+    }
+    char sum0[256];
+    ins_format_parts_summary(v0, g, sum0, sizeof sum0);
+    ins_draw_wrapped(cb, W, CH, L->in_x, L->mk_next0_y + oy, L->in_w, 20.0, DP_FONT_13_5, pal->dim, sum0);
+
+    if (g->version_count > 1u) {
+      int oty = js_round(L->mk_others_y + oy);
+      ins_draw_triangle(cb, W, CH, js_round(L->in_x) + (ui->ins_others_open ? 0 : 2),
+                        oty + (ui->ins_others_open ? 13 : 11), ui->ins_others_open, pal->blue);
+      dp_font_draw(cb, W, CH, js_round(L->in_x) + 18, oty + ins_line_top(DP_FONT_13_5, 32.0),
+                   DP_FONT_13_5, pal->blue, "Other languages");
+      if (mk_others_visible(ui)) {
+        int o_clip_y0 = js_round(L->mk_others_body_y + oy);
+        int o_clip_y1 = js_round(L->mk_others_body_y + L->mk_others_clip_h + oy);
+        if (o_clip_y0 < 0) o_clip_y0 = 0;
+        if (o_clip_y1 > CH) o_clip_y1 = CH;
+        int o_ch = (ui->mk_others_dir != 0) ? (o_clip_y1 - o_clip_y0) : CH;
+        uint32_t *ocb = (ui->mk_others_dir != 0) ? (cb + (size_t)o_clip_y0 * (size_t)W) : cb;
+        double o_oy = (ui->mk_others_dir != 0) ? (oy - (double)o_clip_y0) : oy;
+        if (o_ch > 0) {
+          for (uint32_t vi = 1u; vi < g->version_count && vi < DP_PROOF_MAX_VERSIONS; vi++) {
+            const dp_proof_version *vv = &g->versions[vi];
+            double r_alpha = 1.0, r_dy = 0.0, b_scale = 1.0;
+            if (ui->mk_others_dir == 1) {
+              uint32_t ms = ui->mk_others_ms;
+              uint32_t row_idx = vi - 1u;
+              if (row_idx > 3u) row_idx = 3u;
+              uint32_t d_row = 60u + row_idx * 70u;
+              uint32_t d_bar = 180u + row_idx * 70u;
+              double p_op = (ms > d_row) ? ((double)(ms - d_row) / 380.0) : 0.0;
+              if (p_op > 1.0) p_op = 1.0;
+              r_alpha = ease_css(p_op);
+              double p_tr = (ms > d_row) ? ((double)(ms - d_row) / 520.0) : 0.0;
+              if (p_tr > 1.0) p_tr = 1.0;
+              r_dy = (1.0 - ease_glide(p_tr)) * 8.0;
+              double p_bar = (ms > d_bar) ? ((double)(ms - d_bar) / 760.0) : 0.0;
+              if (p_bar > 1.0) p_bar = 1.0;
+              b_scale = ease_glide(p_bar);
+            } else if (ui->mk_others_dir == -1) {
+              double p_out = (double)ui->mk_others_ms / 200.0;
+              if (p_out > 1.0) p_out = 1.0;
+              r_alpha = 1.0 - ease_css(p_out);
+              r_dy = ease_css(p_out) * 8.0;
+              double p_bar = (double)ui->mk_others_ms / 160.0;
+              if (p_bar > 1.0) p_bar = 1.0;
+              b_scale = 1.0 - ease_css(p_bar);
+            }
+            uint8_t ra = (uint8_t)(r_alpha * 255.0 + 0.5);
+            if (ra == 0u) continue;
+            if (vi > 1u) {
+              ins_box_px(L->in_x, L->mk_olang_y[vi] - 8.0 + o_oy + r_dy, L->in_w, 2.0, &x0, &y0, &w0, &h0);
+              dp_ui_fill_rect(ocb, W, o_ch, x0, y0, w0, 2, col_with_alpha(pal->line, ra));
+            }
+            const char *vn = vv->label[0] ? vv->label : vv->language;
+            dp_font_draw(ocb, W, o_ch, js_round(L->in_x),
+                         js_round(L->mk_olang_y[vi] + o_oy + r_dy) + ins_line_top(DP_FONT_15, 22.0),
+                         DP_FONT_15, col_with_alpha(pal->blue, ra), vn);
+            ins_draw_meter_ex(ocb, W, o_ch, L->in_x, L->mk_ocode_y[vi] + o_oy + r_dy, L->in_w,
+                              "Code ported", 0, 0, vv->ported, pal, b_scale, ra);
+            int oopen = (ui->ins_other_parts_mask & (1u << vi)) != 0u;
+            ins_draw_meter_ex(ocb, W, o_ch, L->in_x, L->mk_ogp_y[vi] + o_oy + r_dy, L->in_w,
+                              "Gameplay proven", 1, oopen, vv->gameplay, pal, b_scale, ra);
+            if (oopen) {
+              (void)ins_parts_content(g, vv, L->in_x, L->mk_ogp_y[vi] + 36.0 + o_oy + r_dy, L->in_w,
+                                      ocb, W, o_ch, pal, -1, -1, NULL, 0u);
+            }
+            char osum[256];
+            ins_format_parts_summary(vv, g, osum, sizeof osum);
+            ins_draw_wrapped(ocb, W, o_ch, L->in_x, L->mk_onext_y[vi] + o_oy + r_dy, L->in_w, 20.0,
+                             DP_FONT_13_5, col_with_alpha(pal->dim, ra), osum);
+          }
+        }
+      }
+    }
+
+    if (focus && ui->keyed && focus->kind != STOP_MK_PLAY) {
+      double fx, fy2, fw2, fh2;
+      if (ins_stop_box(L, g, *focus, &fx, &fy2, &fw2, &fh2)) {
+        ins_box_px(fx, fy2 + oy, fw2, fh2, &x0, &y0, &w0, &h0);
+        dp_ui_draw_outline(cb, W, CH, x0, y0, w0, h0, 4, 2, pal->blue);
+      }
+    }
+    return;
+  }
+
   if (L->has_extras) {
     ins_box_px(L->box_x, L->ex_y + oy, L->box_w, L->ex_h, &x0, &y0, &w0, &h0);
     dp_ui_draw_notched_box(cb, W, CH, x0, y0, w0, h0, pal->paper, pal->line, 2);
@@ -2544,36 +3079,47 @@ static void ins_draw_words(dp_catalog_ui *ui, const dp_catalog_game *g, const in
       ins_box_px(tx, ty + oy, tw, th, &x0, &y0, &w0, &h0);
       int picked = ((int)i == sel);
       int hov = point_in_box(ui->hover_x, ui->hover_y - clip_y0, x0, y0, w0, h0);
-      dp_ui_draw_notched_box(cb, W, CH, x0, y0, w0, h0, picked ? pal->sky : pal->hover, picked ? pal->sky : pal->line, 2);
+      int tdy = (hov && ui->mouse_down) ? 2 : 0;
+      dp_ui_draw_notched_box(cb, W, CH, x0, y0 + tdy, w0, h0, picked ? pal->sky : pal->hover, picked ? pal->sky : pal->line, 2);
       int icon = dp_ui_px_icon_find(g->extras[i].icon);
       uint32_t ink = picked ? DP_NAVY_INK : (hov ? pal->ink : pal->dim);
       if (icon >= 0) {
-          dp_ui_draw_px_icon(cb, W, CH, x0 + (w0 - 24) / 2, y0 + (h0 - 24) / 2, 24, icon, ink);
+          dp_ui_draw_px_icon(cb, W, CH, x0 + (w0 - 24) / 2, y0 + tdy + (h0 - 24) / 2, 24, icon, ink);
       } else {
         /* an extra with no icon of the site's shows its first letter */
         char one[2] = { g->extras[i].name[0] ? g->extras[i].name[0] : '?', '\0' };
         int lw = dp_font_measure(DP_FONT_15, one);
-        dp_font_draw(cb, W, CH, x0 + (w0 - lw) / 2, y0 + (h0 - 24) / 2 + ins_line_top(DP_FONT_15, 24), DP_FONT_15, ink, one);
+        dp_font_draw(cb, W, CH, x0 + (w0 - lw) / 2, y0 + tdy + (h0 - 24) / 2 + ins_line_top(DP_FONT_15, 24), DP_FONT_15, ink, one);
       }
     }
     ins_box_px(L->in_x, L->ex_line_y + oy, L->in_w, 2.0, &x0, &y0, &w0, &h0);
     dp_ui_fill_rect(cb, W, CH, x0, y0, w0, 2, pal->line);
 
     const dp_catalog_extra *ex = &g->extras[sel];
-    double py = L->ex_panel_y + oy;
+    double ex_dy = 0.0;
+    uint8_t ex_a = 255u;
+    if (ui->ex_anim_ms > 0u && ui->motion != DP_MOTION_CALM) {
+      double u = 1.0 - (double)ui->ex_anim_ms / (double)MOVE_EXTRA_MS;
+      if (u < 0.0) u = 0.0;
+      if (u > 1.0) u = 1.0;
+      double e = ease_bezier(0.2, 0.9, 0.3, 1.0, u);
+      ex_dy = (1.0 - e) * 6.0;
+      ex_a = (uint8_t)(e * 255.0 + 0.5);
+    }
+    double py = L->ex_panel_y + oy + ex_dy;
     double name_w = L->in_w - (ex->available ? INS_SWITCH_W + 12 : 0);
     int st[INS_MAX_LINES], ln[INS_MAX_LINES];
     int name_lines = ins_wrap(DP_FONT_15, ex->name, name_w, st, ln);
-    ins_draw_wrapped(cb, W, CH, L->in_x, py, name_w, 24.0, DP_FONT_15, pal->ink, ex->name);
+    ins_draw_wrapped(cb, W, CH, L->in_x, py, name_w, 24.0, DP_FONT_15, col_with_alpha(pal->ink, ex_a), ex->name);
     if (ex->available) {
       ins_stop sw = { STOP_SWITCH, 0 };
       double sx = 0.0, sy = 0.0, sww = 0.0, shh = 0.0;
       ins_stop_box(L, g, sw, &sx, &sy, &sww, &shh);
-      dp_ui_draw_switch(cb, W, CH, js_round(sx), js_round(sy + oy), ex->enabled, pal);
+      dp_ui_draw_switch(cb, W, CH, js_round(sx), js_round(sy + oy + ex_dy), ex->enabled, pal);
     }
     py += 24.0 * (name_lines > 0 ? name_lines : 1) + 4.0;
     int text_lines = ins_wrap(DP_FONT_14, ex->description, L->in_w, st, ln);
-    ins_draw_wrapped(cb, W, CH, L->in_x, py, L->in_w, 22.0, DP_FONT_14, pal->dim, ex->description);
+    ins_draw_wrapped(cb, W, CH, L->in_x, py, L->in_w, 22.0, DP_FONT_14, col_with_alpha(pal->dim, ex_a), ex->description);
     py += 22.0 * text_lines;
     const char *needs = ins_extra_needs(ex);
     if (needs[0]) {
@@ -2582,9 +3128,9 @@ static void ins_draw_words(dp_catalog_ui *ui, const dp_catalog_game *g, const in
       double cw = 16.0 + (double)dp_font_measure(DP_FONT_12_5, chip);
       if (cw > L->in_w) cw = L->in_w;
       ins_box_px(L->in_x, py + 10.0, cw, 24.0, &x0, &y0, &w0, &h0);
-      dp_ui_fill_rect(cb, W, CH, x0, y0, w0, h0, pal->chip);
+      dp_ui_fill_rect(cb, W, CH, x0, y0, w0, h0, col_with_alpha(pal->chip, ex_a));
       dp_font_draw_clipped(cb, W, CH, js_round(L->in_x + 8.0), js_round(py + 12.0) + ins_line_top(DP_FONT_12_5, 20.0),
-                           w0 - 16, DP_FONT_12_5, pal->on_chip, chip);
+                           w0 - 16, DP_FONT_12_5, col_with_alpha(pal->on_chip, ex_a), chip);
     }
   }
 
@@ -2826,9 +3372,32 @@ static void ins_draw_show(dp_catalog_ui *ui, const dp_catalog_game *g, const ins
   }
   if (!(parts & PAGE_GATE)) return;
 
+  if (L->is_make) {
+    if (L->mk_can_play) {
+      ins_box_px(L->btn_x, L->btn_y + oy, L->btn_w, L->btn_h, &x0, &y0, &w0, &h0);
+      int hov = point_in_box(ui->hover_x, ui->hover_y - clip_y0, x0, y0, w0, h0);
+      int bdy = (hov && ui->mouse_down) ? 2 : 0;
+      dp_ui_draw_notched_box(cb, W, CH, x0, y0 + bdy, w0, h0, hov ? pal->hover : pal->paper,
+                             hov ? pal->sky : pal->line, 2);
+      const char *go = "\xE2\x96\xB6"; /* ▶ */
+      double icon_w = (double)dp_font_measure(L->btn_font, go);
+      double label_w = (double)dp_font_measure(L->btn_font, "Play it as it is");
+      double cx = L->btn_x + (L->btn_w - (icon_w + L->btn_gap + label_w)) / 2.0;
+      double line_y = L->btn_y + (L->btn_h - L->btn_line) / 2.0 + oy + (double)bdy;
+      int text_y = js_round(line_y) + ins_line_top(L->btn_font, L->btn_line);
+      dp_font_draw(cb, W, CH, js_round(cx), text_y, L->btn_font, pal->ink, go);
+      dp_font_draw(cb, W, CH, js_round(cx + icon_w + L->btn_gap), text_y, L->btn_font, pal->ink, "Play it as it is");
+      if (focus && ui->keyed && focus->kind == STOP_MK_PLAY) {
+        dp_ui_draw_outline(cb, W, CH, x0, y0 + bdy, w0, h0, 4, 2, pal->blue);
+      }
+    }
+    return;
+  }
+
   /* the box to tick: ticked once the player's own copy is found, as only then can Play start */
   int ready = g->copies_ready;
-  double bx = L->check_x + 2.0;
+  int ndx = nudge_shift(ui);
+  double bx = L->check_x + 2.0 + (double)ndx;
   double by = L->check_y + (L->check_h - 14.0) / 2.0 + oy;
   ins_box_px(bx, by, 14.0, 14.0, &x0, &y0, &w0, &h0);
   /* ticked, it is blue inside a ring of paper 3 wide, in a blue frame (.check input:checked) */
@@ -2840,7 +3409,8 @@ static void ins_draw_show(dp_catalog_ui *ui, const dp_catalog_game *g, const ins
     double words_h = L->check_line * (lines > 0 ? lines : 1);
     double wy = L->check_y + (L->check_h - words_h) / 2.0 + oy;
     for (int i = 0; i < lines; i++) {
-      ins_draw_n(cb, W, CH, js_round(L->check_x + 30.0), js_round(wy + L->check_line * i) + ins_line_top(L->check_font, L->check_line),
+      ins_draw_n(cb, W, CH, js_round(L->check_x + 30.0 + (double)ndx),
+                 js_round(wy + L->check_line * i) + ins_line_top(L->check_font, L->check_line),
                  L->check_font, pal->ink, g->own_copy_confirm + st[i], ln[i]);
     }
   }
@@ -2848,20 +3418,21 @@ static void ins_draw_show(dp_catalog_ui *ui, const dp_catalog_game *g, const ins
   /* Play: locked with its padlock until the box is ticked */
   ins_box_px(L->btn_x, L->btn_y + oy, L->btn_w, L->btn_h, &x0, &y0, &w0, &h0);
   int hov = ready && point_in_box(ui->hover_x, ui->hover_y - clip_y0, x0, y0, w0, h0);
+  int pdy = (hov && ui->mouse_down) ? 2 : 0;
   uint32_t bg = !ready ? pal->hover : (hov ? pal->act : pal->sky);
   uint32_t frame = !ready ? pal->line : (hov ? pal->act : pal->sky);
   uint32_t ink = !ready ? pal->faint : (hov ? pal->on_act : DP_NAVY_INK);
-  dp_ui_draw_notched_box(cb, W, CH, x0, y0, w0, h0, bg, frame, 2);
+  dp_ui_draw_notched_box(cb, W, CH, x0, y0 + pdy, w0, h0, bg, frame, 2);
   const char *go = "\xE2\x96\xB6"; /* ▶ */
   double icon_w = ready ? (double)dp_font_measure(L->btn_font, go) : 16.0;
   double label_w = (double)dp_font_measure(L->btn_font, "Play");
   double cx = L->btn_x + (L->btn_w - (icon_w + L->btn_gap + label_w)) / 2.0;
-  double line_y = L->btn_y + (L->btn_h - L->btn_line) / 2.0 + oy;
+  double line_y = L->btn_y + (L->btn_h - L->btn_line) / 2.0 + oy + (double)pdy;
   int text_y = js_round(line_y) + ins_line_top(L->btn_font, L->btn_line);
   if (ready) {
     dp_font_draw(cb, W, CH, js_round(cx), text_y, L->btn_font, ink, go);
   } else {
-    dp_ui_draw_pixel_icon(cb, W, CH, js_round(cx), js_round(L->btn_y + (L->btn_h - 14.0) / 2.0 + oy),
+    dp_ui_draw_pixel_icon(cb, W, CH, js_round(cx), js_round(L->btn_y + (L->btn_h - 14.0) / 2.0 + oy + (double)pdy),
                           2, DP_ICON_LOCK, ink);
   }
   dp_font_draw(cb, W, CH, js_round(cx + icon_w + L->btn_gap), text_y, L->btn_font, ink, "Play");
@@ -3072,6 +3643,9 @@ void dp_catalog_ui_tick(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t dt_ms
     ui->wake_ms += dt_ms;
     if (ui->wake_ms >= 420u) ui->wake_ms = 0u;
   }
+  if (ui->ins_copied_ms > 0u) {
+    ui->ins_copied_ms = (dt_ms >= ui->ins_copied_ms) ? 0u : (ui->ins_copied_ms - dt_ms);
+  }
   if (ui->note[0] && ui->note_ms > 0u) {
     if (dt_ms >= ui->note_ms) {
       ui->note[0] = '\0';
@@ -3109,6 +3683,7 @@ void dp_catalog_ui_tick(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t dt_ms
       ui->page_item = ui->detail_item;
       ui->page_extra = ui->extra_sel;
       ui->page_scroll = ui->ins_scroll;
+      ui->page_is_make = ui->ins_is_make;
     }
     float want = open ? 0.0f : 1.0f;
     if (calm) {
@@ -3130,6 +3705,24 @@ void dp_catalog_ui_tick(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t dt_ms
 
   if (ui->grab_ms > 0u && (ui->grab_ms += dt_ms) > MOVE_GRAB_MS) ui->grab_ms = 0u;
   if (ui->bump_ms > 0u && (ui->bump_ms += dt_ms) > MOVE_BUMP_MS) ui->bump_ms = 0u;
+  if (ui->shake_ms > 0u && (ui->shake_ms += dt_ms) > MOVE_SHAKE_MS) ui->shake_ms = 0u;
+  if (ui->nudge_ms > 0u && (ui->nudge_ms += dt_ms) > MOVE_NUDGE_MS) ui->nudge_ms = 0u;
+  if (ui->ex_anim_ms > 0u) {
+    ui->ex_anim_ms = (dt_ms >= ui->ex_anim_ms) ? 0u : (ui->ex_anim_ms - dt_ms);
+  }
+  if (ui->mk_others_dir == 1) {
+    ui->mk_others_ms += dt_ms;
+    if (ui->mk_others_ms >= MK_OTHERS_SETTLE_MS) {
+      ui->mk_others_dir = 0;
+      ui->mk_others_ms = 0u;
+    }
+  } else if (ui->mk_others_dir == -1) {
+    ui->mk_others_ms += dt_ms;
+    if (ui->mk_others_ms >= MK_OTHERS_CLOSE_MS) {
+      ui->mk_others_dir = 0;
+      ui->mk_others_ms = 0u;
+    }
+  }
   if (ui->np_ms > 0u && (ui->np_ms += dt_ms) > MOVE_PLATE_MS) ui->np_ms = 0u;
   if (ui->glow_ms < MOVE_GLOW_WAIT_MS + MOVE_GLOW_MS) ui->glow_ms += dt_ms;
   if (ui->glow_old >= 0 && (ui->glow_old_ms += dt_ms) >= MOVE_GLOW_MS) ui->glow_old = -1;
@@ -3335,7 +3928,7 @@ static void render_scene(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t *fb,
       }
     }
   } else if (vis_count == 0) {
-    int cx = lay.center_x;
+    int cx = lay.center_x + shake_shift(ui, &lay);
     int cy = lay.row_y - lay.rise - lay.card_h / 2;
     dp_ui_blend_rect(fb, W, H, cx, cy, lay.card_w, lay.card_h, pal->hollow);
     dp_ui_draw_dashed_rect(fb, W, H, cx, cy, lay.card_w, lay.card_h, 2, 6, pal->line);
@@ -3383,7 +3976,7 @@ static void render_scene(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t *fb,
         const dp_catalog_game *g = &cat->games[vis[vi]];
         slot_box box;
         slot_place(&lay, vi, ui->cam_x, &box);
-        box.x += bump_shift(ui, &lay) + row_dx;
+        box.x += bump_shift(ui, &lay) + row_dx + (is_foc ? shake_shift(ui, &lay) : 0);
         if (box.x + box.w < -32 || box.x > W + 32) continue;
         int op = (is_foc ? 255 : edge_opacity(box.x + box.w / 2, W, 140)) * row_opacity / 255;
         if (op <= 0) continue;
@@ -3394,7 +3987,9 @@ static void render_scene(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t *fb,
           ui->card_rect_y = box.y;
           ui->card_rect_w = box.w;
           ui->card_rect_h = box.h;
-          draw_corner_cursor(fb, W, H, &lay, pal, ui->motion, ui->anim_ms, ui->grab_ms);
+          catalog_layout clay = lay;
+          clay.center_x += shake_shift(ui, &lay);
+          draw_corner_cursor(fb, W, H, &clay, pal, ui->motion, ui->anim_ms, ui->grab_ms);
         }
       }
     }
@@ -3499,7 +4094,7 @@ static void render_scene(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t *fb,
 /* a game's page as it last stood, put in `ui` to draw it while it comes or goes, and what `ui` had */
 typedef struct page_state {
   int pane;
-  int selected, detail_item, extra_sel, ins_scroll;
+  int selected, detail_item, extra_sel, ins_scroll, ins_is_make;
 } page_state;
 
 static void page_state_put(dp_catalog_ui *ui, page_state *was) {
@@ -3508,11 +4103,13 @@ static void page_state_put(dp_catalog_ui *ui, page_state *was) {
   was->detail_item = ui->detail_item;
   was->extra_sel = ui->extra_sel;
   was->ins_scroll = ui->ins_scroll;
+  was->ins_is_make = ui->ins_is_make;
   ui->pane = DP_CATALOG_VIEW_INSPECT;
   ui->selected = ui->page_game;
   ui->detail_item = ui->page_item;
   ui->extra_sel = ui->page_extra;
   ui->ins_scroll = ui->page_scroll;
+  ui->ins_is_make = ui->page_is_make;
 }
 
 static void page_state_back(dp_catalog_ui *ui, const page_state *was) {
@@ -3521,6 +4118,7 @@ static void page_state_back(dp_catalog_ui *ui, const page_state *was) {
   ui->detail_item = was->detail_item;
   ui->extra_sel = was->extra_sel;
   ui->ins_scroll = was->ins_scroll;
+  ui->ins_is_make = was->ins_is_make;
 }
 
 /* Some of the page's parts over what `fb` shows, `dx` and `dy` from their place and `opacity` strong, of 255.
@@ -3775,12 +4373,23 @@ static int ins_hit_detail_link(
   int doc_y = my + L->scroll;
   out_url[0] = '\0';
   if (ui->ins_parts_open) {
-    if (ins_parts_content(g, ins_active_version(ui, g), L->in_x, L->prog_gp_y + 36.0, L->in_w,
+    const dp_proof_version *v = L->is_make ? (g->version_count > 0u ? &g->versions[0] : NULL) : ins_active_version(ui, g);
+    if (ins_parts_content(g, v, L->in_x, L->prog_gp_y + 36.0, L->in_w,
                           NULL, 0, 0, NULL, mx, doc_y, out_url, out_url_sz) < 0.0 && out_url[0]) {
       return 1;
     }
   }
-  if (ui->ins_built_open) {
+  if (L->is_make && ui->ins_others_open) {
+    for (uint32_t vi = 1u; vi < g->version_count && vi < DP_PROOF_MAX_VERSIONS; vi++) {
+      if ((ui->ins_other_parts_mask & (1u << vi)) != 0u) {
+        if (ins_parts_content(g, &g->versions[vi], L->in_x, L->mk_ogp_y[vi] + 36.0, L->in_w,
+                              NULL, 0, 0, NULL, mx, doc_y, out_url, out_url_sz) < 0.0 && out_url[0]) {
+          return 1;
+        }
+      }
+    }
+  }
+  if (!L->is_make && ui->ins_built_open) {
     if (ins_built_content(g, L->in_x, L->prog_built_y + 20.0, L->in_w, NULL, 0, 0, NULL,
                           mx, doc_y, NULL, NULL, out_url, out_url_sz) < 0.0 && out_url[0]) {
       return 1;
@@ -3804,7 +4413,7 @@ static int ins_hit_switch(const ins_layout *L, const dp_catalog_ui *ui, const dp
 
 /* moves the page the least it takes to show the whole stop, as scrollIntoView({ block: 'nearest' }) does */
 static void ins_show_stop(dp_catalog_ui *ui, const ins_layout *L, const dp_catalog_game *g, ins_stop s) {
-  if (!L->scroll_all && (s.kind == STOP_OWN || s.kind == STOP_PLAY)) return;
+  if (!L->scroll_all && (s.kind == STOP_OWN || s.kind == STOP_PLAY || s.kind == STOP_MK_PLAY)) return;
   double x, y, bw, bh, top, bottom;
   if (!ins_stop_box(L, g, s, &x, &y, &bw, &bh)) return;
   ins_room(L, s.kind, &top, &bottom);
@@ -3824,9 +4433,16 @@ static int ins_press(dp_catalog_ui *ui, const ins_layout *L, dp_catalog_game *g,
       ui->last_sound = DP_UI_SND_SELECT;
       return DP_CATALOG_ACT_COPIES;
     case STOP_PLAY:
+      if (!g->copies_ready) {
+        ui->last_sound = DP_UI_SND_EMPTY;
+        if (ui->motion != DP_MOTION_CALM) ui->nudge_ms = 1u;
+        dp_catalog_ui_set_note(ui, "Tick the box above first.", 0);
+        return DP_CATALOG_ACT_NONE;
+      }
       ui->last_sound = DP_UI_SND_SELECT;
-      return g->copies_ready ? DP_CATALOG_ACT_PLAY : DP_CATALOG_ACT_SETUP_TO_PLAY;
+      return DP_CATALOG_ACT_PLAY;
     case STOP_EXTRA:
+      if (ui->extra_sel != s.index && ui->motion != DP_MOTION_CALM) ui->ex_anim_ms = MOVE_EXTRA_MS;
       ui->extra_sel = s.index;
       toggle_extra_action(ui, g, s.index, profile);
       return DP_CATALOG_ACT_NONE;
@@ -3876,21 +4492,66 @@ static int ins_press(dp_catalog_ui *ui, const ins_layout *L, dp_catalog_game *g,
         return DP_CATALOG_ACT_OPEN_URL;
       }
       return DP_CATALOG_ACT_NONE;
+    case STOP_MK_PLAY:
+      ui->ins_is_make = 0;
+      ui->detail_item = 0;
+      ui->ins_scroll = 0;
+      ui->ins_parts_open = 0;
+      ui->ins_built_open = 0;
+      ui->ins_lang_idx = 0;
+      ui->last_sound = DP_UI_SND_OPEN;
+      return DP_CATALOG_ACT_NONE;
+    case STOP_MK_COPY:
+      snprintf(ui->copy_text, sizeof ui->copy_text, "Set up %s and help me make %s.", DP_CODE_URL, g->title);
+      ui->ins_copied_ms = 1800u;
+      ui->last_sound = DP_UI_SND_ON;
+      return DP_CATALOG_ACT_COPY_TEXT;
+    case STOP_MK_TALK:
+      if (g->issue > 0) snprintf(ui->open_url, sizeof ui->open_url, "%s/issues/%d", DP_SOURCE_URL, g->issue);
+      else snprintf(ui->open_url, sizeof ui->open_url, "%s/issues", DP_SOURCE_URL);
+      ui->last_sound = DP_UI_SND_OPEN;
+      return DP_CATALOG_ACT_OPEN_URL;
+    case STOP_MK_GUIDE:
+      snprintf(ui->open_url, sizeof ui->open_url, "%s", DP_MAKE_GUIDE_URL);
+      ui->last_sound = DP_UI_SND_OPEN;
+      return DP_CATALOG_ACT_OPEN_URL;
+    case STOP_MK_OTHERS:
+      ui->ins_others_open = !ui->ins_others_open;
+      if (ui->motion == DP_MOTION_CALM) {
+        ui->mk_others_dir = 0;
+        ui->mk_others_ms = 0u;
+      } else {
+        ui->mk_others_dir = ui->ins_others_open ? 1 : -1;
+        ui->mk_others_ms = 1u;
+      }
+      ui->last_sound = DP_UI_SND_TICK;
+      return DP_CATALOG_ACT_NONE;
+    case STOP_MK_OTHER_GP:
+      if (s.index >= 1 && (uint32_t)s.index < DP_PROOF_MAX_VERSIONS) {
+        ui->ins_other_parts_mask ^= (1u << (unsigned)s.index);
+        ui->last_sound = DP_UI_SND_TICK;
+      }
+      return DP_CATALOG_ACT_NONE;
     default:
       return DP_CATALOG_ACT_NONE;
   }
 }
 
-/* a game's page opens at its top, on the box to tick */
+/* a game's page opens at its top, on the box to tick (or on the Make page from the Make tab) */
 static void open_inspect(dp_catalog_ui *ui) {
   ui->pane = DP_CATALOG_VIEW_INSPECT;
+  ui->ins_is_make = (ui->tab_idx == 1) ? 1 : 0;
   ui->detail_item = 0;
   ui->extra_sel = 0;
   ui->ins_scroll = 0;
   ui->ins_parts_open = 0;
   ui->ins_built_open = 0;
+  ui->ins_others_open = 0;
+  ui->ins_other_parts_mask = 0u;
+  ui->ins_copied_ms = 0u;
   ui->ins_lang_idx = 0;
   ui->open_url[0] = '\0';
+  ui->copy_text[0] = '\0';
   ui->last_sound = DP_UI_SND_SELECT;
 }
 
@@ -3999,6 +4660,16 @@ int dp_catalog_ui_step_input(
     if (vis_count > 0 && out_game_index) *out_game_index = ui->selected;
     return DP_CATALOG_ACT_SETTINGS;
   }
+  if (ui_keys & DP_UI_ABOUT) {
+    ui->last_sound = DP_UI_SND_OPEN;
+    if (vis_count > 0 && out_game_index) *out_game_index = ui->selected;
+    return DP_CATALOG_ACT_ABOUT;
+  }
+  if (ui_keys & DP_UI_PROFILE) {
+    ui->last_sound = DP_UI_SND_OPEN;
+    if (vis_count > 0 && out_game_index) *out_game_index = ui->selected;
+    return DP_CATALOG_ACT_PROFILE;
+  }
   if (ui_keys & DP_UI_GET_GAMES) {
     ui->last_sound = DP_UI_SND_SELECT;
     return DP_CATALOG_ACT_GET_GAMES;
@@ -4078,15 +4749,15 @@ int dp_catalog_ui_step_input(
         ui->last_sound = DP_UI_SND_SELECT;
         return DP_CATALOG_ACT_SETTINGS;
       }
-      if (point_in_box(mouse_x, mouse_y, lay.btn_get_x, lay.corner_y, lay.btn_get_w, lay.corner_h)) {
-        ui->last_sound = DP_UI_SND_SELECT;
-        return DP_CATALOG_ACT_GET_GAMES;
+      if (point_in_box(mouse_x, mouse_y, lay.btn_about_x, lay.corner_y, lay.btn_about_w, lay.corner_h)) {
+        if (vis_count > 0 && out_game_index) *out_game_index = ui->selected;
+        ui->last_sound = DP_UI_SND_OPEN;
+        return DP_CATALOG_ACT_ABOUT;
       }
-      if (lay.show_troph && vis_count > 0 &&
-          point_in_box(mouse_x, mouse_y, lay.btn_troph_x, lay.corner_y, lay.btn_troph_w, lay.corner_h)) {
-        if (out_game_index) *out_game_index = ui->selected;
-        ui->last_sound = DP_UI_SND_SELECT;
-        return DP_CATALOG_ACT_ACHIEVEMENTS;
+      if (point_in_box(mouse_x, mouse_y, lay.btn_prof_x, lay.corner_y, lay.btn_prof_w, lay.corner_h)) {
+        if (vis_count > 0 && out_game_index) *out_game_index = ui->selected;
+        ui->last_sound = DP_UI_SND_OPEN;
+        return DP_CATALOG_ACT_PROFILE;
       }
       if (!ui->search_active && lay.btn_find_w > 0 &&
           point_in_box(mouse_x, mouse_y, lay.btn_find_x, lay.corner_y, lay.btn_find_w, lay.corner_h)) {
@@ -4119,7 +4790,7 @@ int dp_catalog_ui_step_input(
     if (ui_keys & DP_UI_HOME) {
       if (ui->sys_sel != 0) {
         ui->sys_sel = 0;
-        ui->selected = systems[0].first_game_idx;
+        if (systems[0].first_game_idx >= 0) ui->selected = systems[0].first_game_idx;
         ui->last_sound = DP_UI_SND_MOVE;
       }
       return DP_CATALOG_ACT_NONE;
@@ -4127,7 +4798,7 @@ int dp_catalog_ui_step_input(
     if (ui_keys & DP_UI_END) {
       if (ui->sys_sel != sys_count - 1) {
         ui->sys_sel = sys_count - 1;
-        ui->selected = systems[ui->sys_sel].first_game_idx;
+        if (systems[ui->sys_sel].first_game_idx >= 0) ui->selected = systems[ui->sys_sel].first_game_idx;
         ui->last_sound = DP_UI_SND_MOVE;
       }
       return DP_CATALOG_ACT_NONE;
@@ -4140,11 +4811,16 @@ int dp_catalog_ui_step_input(
         return DP_CATALOG_ACT_NONE;
       }
       ui->sys_sel += dir;
-      ui->selected = systems[ui->sys_sel].first_game_idx;
+      if (systems[ui->sys_sel].first_game_idx >= 0) ui->selected = systems[ui->sys_sel].first_game_idx;
       ui->last_sound = DP_UI_SND_MOVE;
       return DP_CATALOG_ACT_NONE;
     }
     if (ui_keys & DP_UI_ACTIVATE) {
+      if (strcmp(systems[ui->sys_sel].id, "_start") == 0) {
+        snprintf(ui->open_url, sizeof ui->open_url, "%s", DP_MAKE_GUIDE_URL);
+        ui->last_sound = DP_UI_SND_OPEN;
+        return DP_CATALOG_ACT_OPEN_URL;
+      }
       ui->in_system_view = 1;
       snprintf(ui->filter_console, sizeof ui->filter_console, "%.23s", systems[ui->sys_sel].id);
       ui->selected = systems[ui->sys_sel].first_game_idx;
@@ -4156,6 +4832,11 @@ int dp_catalog_ui_step_input(
     }
     if (mouse_clicked) {
       if (point_in_box(mouse_x, mouse_y, lay.np_x, lay.np_y, lay.np_w, lay.np_h)) {
+        if (strcmp(systems[ui->sys_sel].id, "_start") == 0) {
+          snprintf(ui->open_url, sizeof ui->open_url, "%s", DP_MAKE_GUIDE_URL);
+          ui->last_sound = DP_UI_SND_OPEN;
+          return DP_CATALOG_ACT_OPEN_URL;
+        }
         ui->in_system_view = 1;
         snprintf(ui->filter_console, sizeof ui->filter_console, "%.23s", systems[ui->sys_sel].id);
         ui->selected = systems[ui->sys_sel].first_game_idx;
@@ -4170,6 +4851,11 @@ int dp_catalog_ui_step_input(
         slot_place(&lay, si, ui->cam_x, &box);
         if (point_in_box(mouse_x, mouse_y, box.x, box.y, box.w, box.h)) {
           if (si == ui->sys_sel) {
+            if (strcmp(systems[si].id, "_start") == 0) {
+              snprintf(ui->open_url, sizeof ui->open_url, "%s", DP_MAKE_GUIDE_URL);
+              ui->last_sound = DP_UI_SND_OPEN;
+              return DP_CATALOG_ACT_OPEN_URL;
+            }
             ui->in_system_view = 1;
             snprintf(ui->filter_console, sizeof ui->filter_console, "%.23s", systems[si].id);
             ui->selected = systems[si].first_game_idx;
@@ -4179,7 +4865,7 @@ int dp_catalog_ui_step_input(
             ui->last_sound = DP_UI_SND_SELECT;
           } else {
             ui->sys_sel = si;
-            ui->selected = systems[si].first_game_idx;
+            if (systems[si].first_game_idx >= 0) ui->selected = systems[si].first_game_idx;
             ui->last_sound = DP_UI_SND_MOVE;
           }
           return DP_CATALOG_ACT_NONE;
@@ -4206,6 +4892,7 @@ int dp_catalog_ui_step_input(
     }
     if (ui_keys & DP_UI_ACTIVATE) {
       ui->last_sound = DP_UI_SND_EMPTY;
+      if (ui->motion != DP_MOTION_CALM) ui->shake_ms = 1u;
       return DP_CATALOG_ACT_NONE;
     }
     if (ui_keys & DP_UI_BACK) return DP_CATALOG_ACT_QUIT;
@@ -4339,6 +5026,7 @@ int dp_catalog_ui_step_input(
     if (hit >= 0) {
       ui->detail_item = hit;
       if (stops[hit].kind == STOP_EXTRA) {
+        if (ui->extra_sel != stops[hit].index && ui->motion != DP_MOTION_CALM) ui->ex_anim_ms = MOVE_EXTRA_MS;
         ui->extra_sel = stops[hit].index;
         ui->last_sound = DP_UI_SND_TICK;
         return DP_CATALOG_ACT_NONE;
@@ -4363,6 +5051,7 @@ int dp_catalog_ui_step_input(
       if (stops[i].kind == STOP_EXTRA && stops[i].index == want_ex) {
         if (ui->detail_item != i || ui->extra_sel != want_ex) {
           ui->detail_item = i;
+          if (ui->extra_sel != want_ex && ui->motion != DP_MOTION_CALM) ui->ex_anim_ms = MOVE_EXTRA_MS;
           ui->extra_sel = want_ex;
           ins_show_stop(ui, &L, g, stops[i]);
           ui->last_sound = DP_UI_SND_TICK;
@@ -4382,6 +5071,7 @@ int dp_catalog_ui_step_input(
     if (next != ui->detail_item) {
       ui->detail_item = next;
       if (stops[next].kind == STOP_EXTRA) {
+        if (ui->extra_sel != stops[next].index && ui->motion != DP_MOTION_CALM) ui->ex_anim_ms = MOVE_EXTRA_MS;
         ui->extra_sel = stops[next].index;
         ui->last_sound = DP_UI_SND_TICK;
       } else {
@@ -4446,7 +5136,7 @@ int dp_catalog_ui_scroll_wheel(dp_catalog_ui *ui, const dp_catalog *cat, int whe
       return 1;
     }
     ui->sys_sel += delta;
-    ui->selected = systems[ui->sys_sel].first_game_idx;
+    if (systems[ui->sys_sel].first_game_idx >= 0) ui->selected = systems[ui->sys_sel].first_game_idx;
     ui->last_sound = DP_UI_SND_MOVE;
     return 1;
   }
@@ -4485,6 +5175,7 @@ int dp_catalog_ui_drag(
   ui->last_sound = -1;
   ui->hover_x = mouse_x;
   ui->hover_y = mouse_y;
+  ui->mouse_down = mouse_down ? 1 : 0;
   if (!cat || ui->pane != DP_CATALOG_VIEW_ROW || ui->search_active) {
     ui->drag_active = 0;
     ui->drag_moved = 0;
@@ -4555,7 +5246,7 @@ int dp_catalog_ui_drag(
     if (nearest != cur_sel) {
       if (at_sys) {
         ui->sys_sel = nearest;
-        ui->selected = systems[nearest].first_game_idx;
+        if (systems[nearest].first_game_idx >= 0) ui->selected = systems[nearest].first_game_idx;
       } else {
         ui->selected = vis[nearest];
         ui->detail_item = 0;
@@ -4585,7 +5276,7 @@ int dp_catalog_ui_drag(
       if (goal != cur_sel) {
         if (at_sys) {
           ui->sys_sel = goal;
-          ui->selected = systems[goal].first_game_idx;
+          if (systems[goal].first_game_idx >= 0) ui->selected = systems[goal].first_game_idx;
         } else {
           ui->selected = vis[goal];
           ui->detail_item = 0;
