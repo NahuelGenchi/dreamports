@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { LOCAL } from '../lib/paths.mjs';
-import { QUIET, above, chainOf, processes, sessions, whose } from '../lib/taking.mjs';
+import { QUIET, above, chainOf, processes, sessions, stillHere, whose } from '../lib/taking.mjs';
 import { whatToTake } from '../lib/take.mjs';
 
 const REPOSITORY = 'someone/dreamports';
@@ -97,27 +97,68 @@ test('a second session in the same folder is told the folder is in use, and take
   }
 });
 
-test('a note stops counting when its session ends, goes quiet for an hour, or its task is in review', () => {
+test('a note stops counting when its task is in review, or an hour after the last of its session ran', () => {
   const { root, dir, one, two } = folders();
   try {
     const all = computer();
     assert.equal(seen(all, 22, dir, one).take(REPOSITORY, 7), true);
-    // ended: what's left of its chain is the app, which is above every session
+    // ended: what's left of its chain is the app, which is above every session. It may as well have carried on
+    // under new processes, which looks the same (#2440), so for the hour only its own folder gets the task
     const ended = later(all, [22, 21, 20], []);
-    assert.deepEqual([...seen(ended, 32, dir, two).busy(REPOSITORY)], []);
+    assert.deepEqual([...seen(ended, 32, dir, two).busy(REPOSITORY)], [7]);
+    assert.equal(seen(ended, 32, dir, two).take(REPOSITORY, 7), false);
     assert.equal(seen(ended, 32, dir, one).here(), null);
-    assert.equal(seen(ended, 32, dir, two).take(REPOSITORY, 7), true);
+    assert.deepEqual([...seen(ended, 32, dir, two, { now: Date.now() + QUIET + 1000 }).busy(REPOSITORY)], []);
 
     // in review or closed
-    assert.deepEqual([...seen(all, 22, dir, one, { over: (repository, number) => repository === REPOSITORY && number === 7 }).busy(REPOSITORY)], []);
+    assert.deepEqual([...seen(all, 32, dir, two).busy(REPOSITORY)], [7]);
+    assert.deepEqual([...seen(all, 32, dir, two, { over: (repository, number) => repository === REPOSITORY && number === 7 }).busy(REPOSITORY)], []);
 
-    // quiet
-    const other = seen(all, 22, dir, one);
-    assert.deepEqual([...other.busy(REPOSITORY)], [7]);
-    assert.deepEqual([...seen(all, 22, dir, one, { now: Date.now() + QUIET + 1000 }).busy(REPOSITORY)], []);
+    // quiet for an hour, as during a long build: it counts while a process of its own runs, where the two sessions'
+    // processes meet, so that what runs is known not to be something above them both
+    const quiet = { now: Date.now() + QUIET + 1000 };
+    assert.deepEqual([...seen(all, 32, dir, two, quiet).busy(REPOSITORY)], [7]);
+    assert.equal(seen(all, 32, dir, one, quiet).here(), 7);
+    assert.deepEqual([...sessions({ dir, folder: two, all, mine: [{ pid: 31, started: 4500 }], ...quiet }).busy(REPOSITORY)], []);
     const old = new Date(Date.now() - QUIET - 1000);
     for (const name of readdirSync(dir)) utimesSync(join(dir, name), old, old);
-    assert.deepEqual([...other.busy(REPOSITORY)], []);
+    assert.deepEqual([...seen(all, 32, dir, two).busy(REPOSITORY)], [7]);
+    assert.deepEqual([...seen(ended, 32, dir, two).busy(REPOSITORY)], []);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a session whose processes all restarted keeps its task, and counts as running again once a tool runs in its folder (#2440)', () => {
+  const { root, dir, one, two } = folders();
+  try {
+    assert.equal(seen(computer(), 22, dir, one).take(REPOSITORY, 7), true);
+    // the computer restarted and both sessions carried on: every process is new, some with an old one's number
+    const restarted = new Map([
+      [1, { parent: 0, started: 50000 }], [10, { parent: 1, started: 51000 }],
+      [60, { parent: 10, started: 52000 }], [61, { parent: 60, started: 53000 }], [62, { parent: 61, started: 54000 }],
+      [70, { parent: 10, started: 52500 }], [71, { parent: 70, started: 53500 }], [72, { parent: 71, started: 54500 }],
+    ]);
+    // a session in another folder asks, as find --take does: the task is its person's by its claim, and isn't handed out
+    const task = (number, name, by = []) => ({ number, title: `Task: ${name} in C`, state: 'open', assignees: by.map(login => ({ login })) });
+    const theirs = task(7, 'The logos', ['sam']), free = task(8, 'Title screen');
+    const second = seen(restarted, 72, dir, two);
+    const found = whatToTake({ pieces: [theirs, free], free: [free], waiting: [], reviewing: new Map(), login: 'sam', language: 'c', has: () => true, missing: () => 0, busy: second.busy(REPOSITORY) });
+    assert.deepEqual([found.do, found.piece], ['take', free]);
+    assert.equal(second.take(REPOSITORY, 7), false);
+    assert.equal(second.take(REPOSITORY, 8), true);
+
+    // the first session, in its own folder, gets its task back, and any tool it runs there says which processes it has now
+    assert.equal(seen(restarted, 62, dir, one).here(), null);
+    assert.equal(seen(restarted, 72, dir, one).here(), null, 'until then nobody can tell whose the folder is');
+    stillHere({ dir, folder: one, all: restarted, mine: chainOf(restarted, 62) });
+    assert.equal(seen(restarted, 72, dir, one).here(), 7);
+    assert.equal(seen(restarted, 62, dir, one).here(), null);
+    // a tool of another session run in its folder doesn't make the note that session's
+    stillHere({ dir, folder: one, all: restarted, mine: chainOf(restarted, 72) });
+    assert.equal(seen(restarted, 72, dir, one).here(), 7);
+    // and it's busy for the other folder for as long as it runs, however quiet
+    assert.deepEqual([...seen(restarted, 72, dir, two, { now: Date.now() + QUIET + 1000 }).busy(REPOSITORY)], [7]);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

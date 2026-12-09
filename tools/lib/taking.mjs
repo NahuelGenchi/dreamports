@@ -4,13 +4,20 @@
 //
 // So `find --take` leaves a note for the folder it runs in, in git's own folder, which every worktree of a clone
 // shares and no commit takes: the task it handed out, and the processes above it, of which the first still running
-// is the session's. A note counts while that process runs, while the tools have run in its folder within the hour
-// (tools/dp.mjs marks each run), and until its task is in review or closed. Where the processes can't be listed, or
-// none above a session outlives its commands, no note counts and the tools answer as they did before.
+// is the session's. A note counts until its task is in review or closed: while a process of its own runs, however
+// long, and for an hour after a tool last ran in its folder (tools/dp.mjs marks each run). In that hour, a note with
+// nothing of its own running is one of two things nobody can tell apart, a session that ended or one that carried on
+// under new processes, as after the computer restarts (#2440): its task stays with its folder, where the next tool
+// run writes the session's processes into it again, and no other folder is handed it. Where the processes can't be
+// listed, no note counts and the tools answer as they did before.
+//
+// A note is one of three things that keep two sessions apart. `find --take` also looks at git itself, where a task's
+// branch is checked out (lib/branches.mjs), and prove, ready and update take a folder's version one at a time
+// (lib/lock.mjs).
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { LOCAL, REPO } from './paths.mjs';
 
@@ -65,14 +72,23 @@ export function above(all, pid = process.pid, named = Number(process.env.CLAUDE_
 }
 
 /**
- * Whose a note is: 'mine' when the first process of its chain still running is above this one too, 'other' when it
- * isn't, and 'gone' when the note no longer counts.
+ * Whose a note is, as the session in `folder` sees it: 'mine' when it's this session's or free for it to make its
+ * own, 'other' when another session has its task, and 'gone' when the note no longer counts.
  */
-export function whose(note, { all, mine, now = Date.now(), over = () => false }) {
-  if (now - note.at > QUIET || over(note.repository, note.number)) return 'gone';
-  const running = (note.chain ?? []).find(above => all.get(above.pid)?.started === above.started);
-  if (!running) return 'gone';
-  return mine.some(above => above.pid === running.pid && above.started === running.started) ? 'mine' : 'other';
+export function whose(note, { all, mine, folder, now = Date.now(), over = () => false }) {
+  if (!all.size || over(note.repository, note.number)) return 'gone';
+  const above = process => mine.some(own => own.pid === process.pid && own.started === process.started);
+  const running = (note.chain ?? []).filter(process => all.get(process.pid)?.started === process.started);
+  const quiet = now - note.at > QUIET;
+  // a process of its own still runs: its session's, or a command's of it
+  if (running.length && !above(running[0])) {
+    // past the hour too, as during a long build, where the two sessions' processes meet higher up: there, what runs
+    // is known not to be something above them both, such as the app, which a chain cut short can't say
+    return !quiet || running.some(above) ? 'other' : 'gone';
+  }
+  if (quiet) return 'gone';
+  // nothing of its own runs: it ended, or carried on under new processes, and only its own folder gets its task
+  return folder !== undefined && note.folder !== undefined && sameFolder(note.folder) === sameFolder(folder) ? 'mine' : 'other';
 }
 
 // where the notes are kept: git's own folder, which a clone's worktrees share
@@ -115,8 +131,8 @@ const writeNew = (file, value) => {
  * for a task, or answers false when another session got there first.
  */
 export function sessions({ dir = notesFolder(), folder = REPO, all = processes(), mine = above(all), now, over } = {}) {
-  const how = { all, mine, now, over };
-  const notes = () => (existsSync(dir) ? readdirSync(dir) : []).filter(name => name.startsWith('folder-')).map(name => read(join(dir, name))).filter(Boolean);
+  const how = { all, mine, folder, now, over };
+  const notes = () => (existsSync(dir) ? readdirSync(dir) : []).filter(name => /^folder-[0-9a-f]+\.json$/.test(name)).map(name => read(join(dir, name))).filter(Boolean);
   const others = () => notes().filter(note => whose(note, how) === 'other');
   const own = folderFile(dir, folder);
   const inFolder = () => {
@@ -148,12 +164,51 @@ export function sessions({ dir = notesFolder(), folder = REPO, all = processes()
   };
 }
 
-/** Marks that the tools ran in this folder now, which keeps its session's note counting. */
-export function stillHere() {
+/**
+ * Marks that the tools ran in this folder now, which keeps its session's note counting, and writes the processes
+ * above this one into it, so a session that carried on under new ones counts as running again (#2440). A note whose
+ * own session still runs keeps its processes, whoever runs a tool in its folder. Returns the processes it listed, or
+ * null when it had none to list.
+ */
+export function stillHere({ dir, folder = REPO, all, mine } = {}) {
   try {
-    const file = folderFile(notesFolder(), REPO);
-    if (existsSync(file)) utimesSync(file, new Date(), new Date());
+    const file = folderFile(dir ?? notesFolder(), folder), note = read(file);
+    if (!note) return null;
+    all ??= processes();
+    mine ??= above(all);
+    // asked as at the note's own time: how quiet it has been isn't what decides whose it is
+    if (!mine.length || whose(note, { all, mine, folder, now: note.at }) === 'other') utimesSync(file, new Date(), new Date());
+    else {
+      // whole or not at all, as another session may be reading it
+      writeFileSync(`${file}.${process.pid}`, JSON.stringify({ folder: note.folder, repository: note.repository, number: note.number, chain: mine }));
+      renameSync(`${file}.${process.pid}`, file);
+    }
+    return all;
   } catch {
     // nothing to mark
+    return null;
+  }
+}
+
+/**
+ * Asks for a task until one can be handed to this folder's session, as `find --take` does. `ask()` is
+ * lib/take.mjs's answer with `busy` left out, `nearby` this folder's sessions(), and `branchOf(number)` where a
+ * task's branch is (lib/branches.mjs). A task whose branch is checked out in another folder is never handed out,
+ * with or without a note: whoever has that folder has it.
+ *
+ * Returns { found, at, elsewhere, inUse }: the answer and where its task's branch is, Map(task → where) of the
+ * tasks passed over for being made in another folder, and the task another session makes in this very folder, when
+ * nothing can be taken here.
+ */
+export function handOut({ ask, nearby, repository, busy, branchOf, elsewhere = new Map() }) {
+  for (;;) {
+    const found = ask();
+    if (!found.piece) return { found, at: null, elsewhere, inUse: null };
+    const at = branchOf(found.piece.number);
+    if (at.elsewhere.length) elsewhere.set(found.piece.number, at);
+    // of two sessions handed a task at once, one leaves its note first, and the other goes on to the next
+    else if (nearby.take(repository, found.piece.number)) return { found, at, elsewhere, inUse: null };
+    else if (nearby.here() !== null) return { found: null, at: null, elsewhere, inUse: nearby.here() };
+    busy.add(found.piece.number);
   }
 }
