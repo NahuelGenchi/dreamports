@@ -683,6 +683,10 @@ function join(a, b) {
   return unknown('the paths to here disagree');
 }
 
+// A value the map can't name, after an instruction made another of it: a new one, so the instruction is the one that
+// wrote its register last, and a load before it is no longer what the register holds (#2445).
+const changed = v => unknown(`${v.unknown}, then changed`);
+
 function offset(v, by) {
   // Adding 0 is how the compiler moves one low register to another.
   if (!(by | 0)) return v;
@@ -690,7 +694,7 @@ function offset(v, by) {
   if ('symbol' in v) return symbol(v.symbol, v.add + by);
   if (isWhole(v)) return param(v.param, v.add + by);
   if ('sp' in v) return frame(v.sp + by);
-  return isKnown(v) ? unknown(`${describe(v)} with a number added`) : v;
+  return isKnown(v) ? unknown(`${describe(v)} with a number added`) : changed(v);
 }
 
 // The low `bits` bits of `v`, extended with zeros or the sign, where the stack map can still say what that is.
@@ -710,16 +714,17 @@ function narrow(v, bits, signed) {
 }
 
 function sum(a, b) {
-  if (!isKnown(a)) return a;
-  if (!isKnown(b)) return b;
+  // Adding 0 is still the same value.
+  if (!isKnown(a)) return 'const' in b && !(b.const | 0) ? a : changed(a);
+  if (!isKnown(b)) return 'const' in a && !(a.const | 0) ? b : changed(b);
   if ('const' in b) return offset(a, b.const | 0);
   if ('const' in a) return offset(b, a.const | 0);
   return unknown(`${describe(a)} added to ${describe(b)}`);
 }
 
 function difference(a, b) {
-  if (!isKnown(a)) return a;
-  if (!isKnown(b)) return b;
+  if (!isKnown(a)) return 'const' in b && !(b.const | 0) ? a : changed(a);
+  if (!isKnown(b)) return changed(b);
   if ('const' in b) return offset(a, -(b.const | 0));
   if ('symbol' in a && 'symbol' in b && a.symbol === b.symbol) return constant(a.add - b.add);
   if ('sp' in a && 'sp' in b) return constant(a.sp - b.sp);
@@ -901,7 +906,7 @@ function transfer(ctx, i, state, record) {
     }
     case 'neg': case 'mvn': {
       const v = read(args.at(-1));
-      set(args[0], 'const' in v ? constant(op === 'neg' ? -v.const : ~v.const) : isKnown(v) ? unknown(`${op} of ${describe(v)}`) : v);
+      set(args[0], 'const' in v ? constant(op === 'neg' ? -v.const : ~v.const) : isKnown(v) ? unknown(`${op} of ${describe(v)}`) : changed(v));
       break;
     }
     case 'lsl': case 'lsr': case 'asr': case 'ror': {

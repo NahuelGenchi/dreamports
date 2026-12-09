@@ -77,6 +77,20 @@ test('a register one load wrote last says that load and what it read through, an
   assert.deepEqual(fn.calls[1].loads, {}, 'either load may have written it');
 });
 
+test('a register a load wrote, with something added to it since, no longer says that load', () => {
+  const body = change => one('f', [
+    '\tpush\t{r4, lr}', '\tldr\tr4, [r0, #0x4]', ...change, '\tbl\tg',
+    '\tpop\t{r4}', '\tpop\t{r0}', '\tbx\tr0', '\t.align\t2, 0', '.L9:', '\t.word\t0x3000031',
+  ].join('\n'));
+  assert.equal(stackMap(body([])).functions.f.calls[0].loads.r4.offset, 4, 'the load itself');
+  assert.equal(stackMap(body(['\tadd\tr4, r4, #0'])).functions.f.calls[0].loads.r4.offset, 4, 'adding 0 keeps it');
+  for (const change of [['\tldr\tr1, .L9', '\tadd\tr4, r4, r1'], ['\tadd\tr4, r4, #0x8'], ['\tsub\tr4, r4, #0x1'], ['\tldr\tr1, .L9', '\tsub\tr4, r1, r4'], ['\tneg\tr4, r4'], ['\tmvn\tr4, r4']]) {
+    const call = stackMap(body(change)).functions.f.calls[0];
+    assert.deepEqual(call.loads, {}, change.join(' '));
+    assert.ok(call.regs.r4.unknown, change.join(' '));
+  }
+});
+
 test('a routine in assembly from a table: its pushes and stores from where it started, its calls and what pairs them', () => {
   const table = [
     '\t.syntax unified',
