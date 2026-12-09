@@ -15,12 +15,21 @@ void Task_802F56C(void);
 void Task_802F644(void);
 void Task_802F804(void);
 void Task_802F9F8(void);
+void sub_802FB2C(void);
+void Task_802FC14(void);
+void Task_802FE88(void);
 void Task_8030120(void);
 void Task_803020C(void);
+void Task_8030364(void);
+void Task_8030414(void);
 void Task_PipeInitialDelay(void);
 void Task_PipeExtend(void);
 void TaskDestructor_EggBall(struct Task *t);
 void TaskDestructor_EggBall_44(struct Task *t);
 void TaskDestructor_8030754(struct Task *t);
+void sub_8030778(s16 worldX, s16 worldY);
+void sub_8030814(void);
+void sub_8030850(void);
+void sub_8030870(s16 worldX, s16 worldY);
 
 #endif

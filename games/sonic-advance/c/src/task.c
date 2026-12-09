@@ -250,19 +250,25 @@ void *IwramMalloc(u16 size) {
   while (1) {
     if ((s16)words <= cur->size) {
       if ((s16)words == cur->size) {
+        // each store starts a run of its own, as a frame can end between any two of them
         TIME(cur == &gIwramHeap ? 0x08001780 : 0x0800179A, 0x080017A8, 0x080017C3, IW);
+        TIME(0x080017C2, 0x080017C2, 0x080017C5);
         cur->size = -words;
-        TIME(0x080017C2, 0x080017C8, 0x080017E3, IW);
+        TIME(0x080017C4, 0x080017C8, 0x080017E3, IW);
         TIME(0x080017E2, 0x080017E6, BACK);
         return cur->space;
       }
       if ((s16)(words + 4) <= cur->size) {
         rest = (struct IwramNode *)((u8 *)cur + words);
+        TIME(cur == &gIwramHeap ? 0x08001780 : 0x0800179A, 0x080017B6, 0x080017B9, IW, IW);
         rest->next = cur->next;
+        TIME(0x080017B8, 0x080017BC, 0x080017BF, IW, IW);
         rest->size = cur->size - words;
+        TIME(0x080017BE, 0x080017BE, 0x080017C1, IW);
         cur->next = (u32)rest;
+        TIME(0x080017C0, 0x080017C2, 0x080017C5, IW);
         cur->size = -words;
-        TIME(cur == &gIwramHeap ? 0x08001780 : 0x0800179A, 0x080017C8, 0x080017E3, IW, IW, IW, IW, IW, IW, IW);
+        TIME(0x080017C4, 0x080017C8, 0x080017E3, IW);
         TIME(0x080017E2, 0x080017E6, BACK);
         return cur->space;
       }
