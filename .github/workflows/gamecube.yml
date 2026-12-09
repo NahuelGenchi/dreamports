@@ -34,6 +34,8 @@ on:
       - 'tools/test/made-up-gamecube-rel.mjs'
       - 'tools/test/made-up-gamecube.mjs'
       - 'tools/test/real-gamecube.mjs'
+      - '!kit/gamecube/**/*.md'
+      - '!kit/gamecube/**/LICENSE'
   push:
     branches: [main]
     paths:
@@ -105,6 +107,8 @@ on:
       - '!kit/c/host*'
       - '!kit/c/minicoro.h'
       - '!kit/c/native.c'
+      - '!kit/gamecube/**/*.md'
+      - '!kit/gamecube/**/LICENSE'
   schedule:
     - cron: '11 7 * * 1'
   workflow_dispatch:

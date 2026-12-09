@@ -29,6 +29,8 @@ on:
       - 'tools/test/nes-twin/**'
       - 'tools/test/part-tasks/nes.mjs'
       - 'tools/test/part-tasks/nes/**'
+      - '!kit/nes/**/*.md'
+      - '!kit/nes/**/LICENSE'
   push:
     branches: [main]
     paths:
@@ -98,6 +100,8 @@ on:
       - '!kit/c/host*'
       - '!kit/c/minicoro.h'
       - '!kit/c/native.c'
+      - '!kit/nes/**/*.md'
+      - '!kit/nes/**/LICENSE'
   schedule:
     - cron: '17 7 * * 1'
   workflow_dispatch:

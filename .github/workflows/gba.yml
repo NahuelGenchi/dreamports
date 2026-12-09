@@ -31,6 +31,8 @@ on:
       - 'tools/test/gba-same.mjs'
       - 'tools/test/part-tasks/gba.mjs'
       - 'tools/test/part-tasks/gba/**'
+      - '!kit/gba/**/*.md'
+      - '!kit/gba/**/LICENSE'
   push:
     branches: [main]
     paths:
@@ -154,6 +156,8 @@ on:
       - 'tools/twin.mjs'
       - '!kit/c/**/*.md'
       - '!kit/c/**/LICENSE'
+      - '!kit/gba/**/*.md'
+      - '!kit/gba/**/LICENSE'
       - '!launcher/**/*.md'
       - '!launcher/**/LICENSE'
   schedule:

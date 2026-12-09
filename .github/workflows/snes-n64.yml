@@ -54,6 +54,10 @@ on:
       - 'tools/test/snes-kit/**'
       - 'tools/test/snes-twin.mjs'
       - 'tools/test/snes-twin/**'
+      - '!kit/n64/**/*.md'
+      - '!kit/n64/**/LICENSE'
+      - '!kit/snes/**/*.md'
+      - '!kit/snes/**/LICENSE'
   push:
     branches: [main]
     paths:
@@ -132,6 +136,10 @@ on:
       - '!kit/c/host*'
       - '!kit/c/minicoro.h'
       - '!kit/c/native.c'
+      - '!kit/n64/**/*.md'
+      - '!kit/n64/**/LICENSE'
+      - '!kit/snes/**/*.md'
+      - '!kit/snes/**/LICENSE'
   schedule:
     - cron: '17 7 * * 1'
   workflow_dispatch:
