@@ -58,10 +58,33 @@ typedef struct dp_download_list {
 
 /* How many sources one search tries, and the built-in ones tried when the player has given none. */
 #define DP_DOWNLOADS_MAX_SOURCES 8
+#define DP_DOWNLOADS_DEFAULT_RADICLE_SEEDS \
+  "https://iris.radicle.xyz\n" \
+  "https://seed.radicle.garden"
 #define DP_DOWNLOADS_DEFAULT_SOURCES \
   "https://github.com/NahuelGenchi/dreamports/releases/latest/download\n" \
   "https://codeberg.org/dreamports/dreamports/releases/latest/download\n" \
+  "rad:z4RM3Dzp3YbfKwRXg2Y98cVrXn13P\n" \
   "https://dreamports.net/releases"
+
+/**
+ * Resolves a Radicle repository + optional ref + optional subpath against a `radicle-httpd` v1 seed
+ * (`https://...` or loopback `http://...`) to a `<seed>/raw/<rid>/<sha-or-head>[/<subpath>]` release base URL.
+ * When `ref_opt` is NULL/empty, looks for the `releases` branch and falls back to repository HEAD.
+ * Returns 1 on success, or 0 with `err` populated.
+ */
+int dp_downloads_resolve_radicle_base(
+  const char *seed_origin,
+  const char *rid,
+  const char *ref_opt,
+  const char *subpath_opt,
+  char *out_base_url,
+  size_t out_base_url_size,
+  char *out_commit_sha,
+  size_t out_commit_sha_size,
+  char *err,
+  size_t err_size
+);
 
 /** Validates `game_id` (`^[a-z0-9][a-z0-9-]{0,63}$`). */
 int dp_downloads_valid_game_id(const char *s);

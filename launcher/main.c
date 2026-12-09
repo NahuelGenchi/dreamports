@@ -5484,7 +5484,7 @@ static int dp_launcher_main(int argc, char **argv) {
     } else if (strcmp(argv[i], "--source") == 0 && i + 1 < argc) {
       char norm[DP_PROFILE_SOURCE_MAX];
       if (!dp_profile_normalize_source(argv[++i], norm, sizeof norm)) {
-        fprintf(stderr, "invalid --source (use https://..., http://127.0.0.1/localhost, a folder's full path, or default)\n");
+        fprintf(stderr, "invalid --source (use https://..., http://127.0.0.1/localhost, rad:<rid>, rad://<seed>/<rid>, a folder's full path, or default)\n");
         rc = 2;
         goto done;
       }
