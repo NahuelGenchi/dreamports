@@ -47,7 +47,8 @@ const AT = { location: 0x02, name: 0x03, byteSize: 0x0b, bitSize: 0x0d, lowPc: 0
  *   file }], with { entry: true } for a path on which nothing has); args are r0 to r3; sp is the sp at the call from
  *   the frame base. loads has, for each of r4 to r11 the arithmetic can't follow whose last writer on every path is
  *   one load from a register's address with a number added, or a copy of a register that load wrote, as agbcc keeps
- *   what it loads in r8 to r11 (#2241), that load: { bytes, signed, offset, line, file, base },
+ *   what it loads in r8 to r11 (#2241), that load: { bytes, signed, offset, line, file, base }, with `plus` where a
+ *   number was added to what it loaded since (#2445),
  *   base the register it read through as it was then, { reg, value, writers, loaded? }, loaded where one load of a
  *   word from a name's own address, { symbol, add }, wrote it last on every path, as a pointer kept in memory is read
  *   (#2218).
@@ -683,6 +684,10 @@ function join(a, b) {
   return unknown('the paths to here disagree');
 }
 
+// A value the map can't name, after an instruction made another of it: a new one, so the instruction is the one that
+// wrote its register last, and a load before it is no longer what the register holds (#2445).
+const changed = v => unknown(`${v.unknown}, then changed`);
+
 function offset(v, by) {
   // Adding 0 is how the compiler moves one low register to another.
   if (!(by | 0)) return v;
@@ -690,7 +695,7 @@ function offset(v, by) {
   if ('symbol' in v) return symbol(v.symbol, v.add + by);
   if (isWhole(v)) return param(v.param, v.add + by);
   if ('sp' in v) return frame(v.sp + by);
-  return isKnown(v) ? unknown(`${describe(v)} with a number added`) : v;
+  return isKnown(v) ? unknown(`${describe(v)} with a number added`) : changed(v);
 }
 
 // The low `bits` bits of `v`, extended with zeros or the sign, where the stack map can still say what that is.
@@ -710,16 +715,17 @@ function narrow(v, bits, signed) {
 }
 
 function sum(a, b) {
-  if (!isKnown(a)) return a;
-  if (!isKnown(b)) return b;
+  // Adding 0 is still the same value.
+  if (!isKnown(a)) return 'const' in b && !(b.const | 0) ? a : changed(a);
+  if (!isKnown(b)) return 'const' in a && !(a.const | 0) ? b : changed(b);
   if ('const' in b) return offset(a, b.const | 0);
   if ('const' in a) return offset(b, a.const | 0);
   return unknown(`${describe(a)} added to ${describe(b)}`);
 }
 
 function difference(a, b) {
-  if (!isKnown(a)) return a;
-  if (!isKnown(b)) return b;
+  if (!isKnown(a)) return 'const' in b && !(b.const | 0) ? a : changed(a);
+  if (!isKnown(b)) return changed(b);
   if ('const' in b) return offset(a, -(b.const | 0));
   if ('symbol' in a && 'symbol' in b && a.symbol === b.symbol) return constant(a.add - b.add);
   if ('sp' in a && 'sp' in b) return constant(a.sp - b.sp);
@@ -896,12 +902,22 @@ function transfer(ctx, i, state, record) {
     case 'add': case 'sub': {
       const [d, x, y] = args.length === 2 ? [args[0], args[0], args[1]] : args;
       const a = reg(x) === PC ? unknown('an address in the code') : read(x);
-      if (set(d, op === 'add' ? sum(a, read(y)) : difference(a, read(y))) === PC) return indirect();
+      const b = read(y);
+      let v = op === 'add' ? sum(a, b) : difference(a, b);
+      // A number added to a value the map can't name, or taken from it: still what the one instruction that wrote the
+      // register last left there, and that number more, so a load it came from can be read again at a call (#2445).
+      const [held, number, n] = a.unknown && 'const' in b ? [a, op === 'add' ? b.const | 0 : -(b.const | 0), reg(x)]
+        : op === 'add' && b.unknown && 'const' in a ? [b, a.const | 0, reg(y)] : [null, 0, undefined];
+      if (held && number && n !== undefined && n !== PC) {
+        const from = held.added ?? (state.d[n].length === 1 && state.d[n][0] >= 0 ? { from: state.d[n][0], by: 0 } : null);
+        if (from) v = { unknown: v.unknown, added: { from: from.from, by: (from.by + number) | 0 } };
+      }
+      if (set(d, v) === PC) return indirect();
       break;
     }
     case 'neg': case 'mvn': {
       const v = read(args.at(-1));
-      set(args[0], 'const' in v ? constant(op === 'neg' ? -v.const : ~v.const) : isKnown(v) ? unknown(`${op} of ${describe(v)}`) : v);
+      set(args[0], 'const' in v ? constant(op === 'neg' ? -v.const : ~v.const) : isKnown(v) ? unknown(`${op} of ${describe(v)}`) : changed(v));
       break;
     }
     case 'lsl': case 'lsr': case 'asr': case 'ror': {
@@ -1195,7 +1211,8 @@ function mapFunction(fn, made, words, info, rowAt, keeps = new Map()) {
         if (same(event.r[n], caller(nameOf(n)))) continue;
         regs[nameOf(n)] = exported(event.r[n], base, params);
         writers[nameOf(n)] = event.d[n].map(k => (k < 0 ? { entry: true } : lineOf(k)));
-        const load = event.d[n].length === 1 && event.d[n][0] >= 0 && (!isKnown(event.r[n]) || 'read' in event.r[n]) && !('caller' in event.r[n]) ? loadOf(sourceOf(event.d[n][0])) : null;
+        const load = event.d[n].length === 1 && event.d[n][0] >= 0 && (!isKnown(event.r[n]) || 'read' in event.r[n]) && !('caller' in event.r[n]) ? loadOf(sourceOf(event.r[n].added?.from ?? event.d[n][0])) : null;
+        if (load && event.r[n].added) load.plus = event.r[n].added.by;
         if (load) loads[nameOf(n)] = load;
       }
       for (let n = 0; n < 4; n++) args[nameOf(n)] = exported(event.r[n], base, params);

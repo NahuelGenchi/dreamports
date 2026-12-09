@@ -621,7 +621,9 @@ export function withStack({ file, text, tree, map, matched, addressOf, starts = 
           continue;
         }
         // or, loaded from memory, a field the C reads in the statement that load is in (#2218)
-        const read = local.length !== 1 && !known && v.caller === undefined ? fieldOf(site.loads?.[reg]) : null;
+        const field = local.length !== 1 && !known && v.caller === undefined ? fieldOf(site.loads?.[reg]) : null;
+        // with the number added to it since, where one was (#2445)
+        const read = field && site.loads[reg].plus ? `((uint32_t)(${field}) + 0x${(site.loads[reg].plus >>> 0).toString(16).toUpperCase()}u)` : field;
         const c = local.length === 1
           ? (local[0].pointer ? pointer(`((uint32_t)(uintptr_t)(${local[0].name}))`) : `((uint32_t)(${local[0].name}))`)
           : read ?? value(v, `${fn.name} line ${line}, ${reg} at its call of ${called}`, pointers, shadowed);
