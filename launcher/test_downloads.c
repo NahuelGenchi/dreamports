@@ -197,6 +197,30 @@ static int test_validation_and_redirects(void) {
   CHECK(dp_downloads_valid_filename("Bad.so") == 0, "reject uppercase filename");
   CHECK(dp_downloads_valid_filename("") == 0, "reject empty filename");
 
+  CHECK(dp_downloads_valid_version("0.1.0") == 1, "valid semver");
+  CHECK(dp_downloads_valid_version("1.2.3-rc1") == 1, "valid semver prerelease");
+  CHECK(dp_downloads_valid_version("2.0.0+build5") == 1, "valid semver build metadata");
+  CHECK(dp_downloads_valid_version("") == 0, "reject empty version");
+  CHECK(dp_downloads_valid_version("0.1") == 0, "reject two-part version");
+  CHECK(dp_downloads_valid_version("v0.1.0") == 0, "reject leading v in version");
+  CHECK(dp_downloads_valid_version("0.1.0-") == 0, "reject trailing dash in version");
+
+  CHECK(dp_downloads_compare_versions("0.2.0", "0.1.0") > 0, "0.2.0 > 0.1.0");
+  CHECK(dp_downloads_compare_versions("0.1.10", "0.1.2") > 0, "0.1.10 > 0.1.2");
+  CHECK(dp_downloads_compare_versions("1.0.0", "1.0.0-rc1") > 0, "release > prerelease");
+  CHECK(dp_downloads_compare_versions("1.0.0-rc2", "1.0.0-rc1") > 0, "rc2 > rc1");
+  CHECK(dp_downloads_compare_versions("0.1.0", "0.1.0+abc") == 0, "build metadata ignored in comparison");
+  CHECK(dp_downloads_compare_versions("0.0.9", "0.1.0") < 0, "0.0.9 < 0.1.0");
+
+  CHECK(dp_downloads_valid_launcher_filename("dreamports-launcher") == 1, "valid linux launcher filename");
+  CHECK(dp_downloads_valid_launcher_filename("Dreamports-linux-x64.AppImage") == 1, "valid AppImage filename");
+  CHECK(dp_downloads_valid_launcher_filename("dreamports-launcher.exe") == 1, "valid windows exe filename");
+  CHECK(dp_downloads_valid_launcher_filename("") == 0, "reject empty launcher filename");
+  CHECK(dp_downloads_valid_launcher_filename("../evil") == 0, "reject .. in launcher filename");
+  CHECK(dp_downloads_valid_launcher_filename("a/b") == 0, "reject slash in launcher filename");
+  CHECK(dp_downloads_valid_launcher_filename("bad.so") == 0, "reject .so launcher filename");
+  CHECK(dp_downloads_valid_launcher_filename("BAD.DLL") == 0, "reject .DLL launcher filename");
+
   char orig[256];
   char path[512];
   char err[256];
@@ -248,7 +272,9 @@ static int test_signed_artifacts(
   const char *mod_path,
   const char *manifest_path,
   const char *manifest_sig_path,
-  const char *work_dir
+  const char *work_dir,
+  const char *launcher_path_opt,
+  const char *launcher_ver_opt
 ) {
   dp_verify_policy pol;
   dp_verify_policy_default(&pol);
@@ -314,6 +340,46 @@ static int test_signed_artifacts(
   man[0] ^= 0x02u;
   CHECK(dp_verify_manifest_bytes(man, man_len, msig, msig_len, &pol, err, sizeof err) == 0, "reject tampered manifest");
 
+  if (launcher_path_opt && launcher_ver_opt) {
+    CHECK(dp_verify_launcher_file(launcher_path_opt, NULL, launcher_ver_opt, NULL, &pol, err, sizeof err) == 1,
+          "verify signed launcher binary");
+    CHECK(dp_verify_launcher_file(launcher_path_opt, NULL, "9.9.9", NULL, &pol, err, sizeof err) == 0,
+          "reject launcher binary with wrong version");
+    CHECK(dp_verify_launcher_file(launcher_path_opt, NULL, launcher_ver_opt, NULL, &wrong_target, err, sizeof err) == 0,
+          "reject launcher binary with wrong target triple");
+    CHECK(dp_verify_launcher_file(launcher_path_opt, NULL, launcher_ver_opt, NULL, &wrong_pol, err, sizeof err) == 0,
+          "reject launcher binary with wrong pubkey");
+    CHECK(dp_verify_launcher_file(launcher_path_opt, NULL, launcher_ver_opt, "other-bin", &pol, err, sizeof err) == 0,
+          "reject launcher binary with mismatched filename");
+    CHECK(dp_verify_launcher_file(mod_path, NULL, launcher_ver_opt, NULL, &pol, err, sizeof err) == 0,
+          "reject cross-domain module signature checked as launcher");
+    CHECK(dp_verify_module_file(launcher_path_opt, NULL, &pol, err, sizeof err) == 0,
+          "reject cross-domain launcher signature checked as module");
+
+    uint8_t *l_bytes = NULL;
+    size_t l_len = 0u;
+    CHECK(read_all(launcher_path_opt, &l_bytes, &l_len) && l_len > 4u, "read signed launcher");
+    const char *ls1 = strrchr(launcher_path_opt, '/');
+#ifdef _WIN32
+    const char *ls2 = strrchr(launcher_path_opt, '\\');
+    if (ls2 && (!ls1 || ls2 > ls1)) ls1 = ls2;
+#endif
+    const char *lbase = ls1 ? ls1 + 1 : launcher_path_opt;
+    char lsig_path[512];
+    snprintf(lsig_path, sizeof lsig_path, "%s.sig", launcher_path_opt);
+    char ltampered[512];
+    snprintf(ltampered, sizeof ltampered, "%s/%s.tampered", work_dir, lbase);
+    l_bytes[l_len / 2u] ^= 0x01u;
+    FILE *ltf = fopen(ltampered, "wb");
+    CHECK(ltf != NULL, "create tampered launcher");
+    CHECK(fwrite(l_bytes, 1u, l_len, ltf) == l_len, "write tampered launcher");
+    fclose(ltf);
+    CHECK(dp_verify_launcher_file(ltampered, lsig_path, launcher_ver_opt, lbase, &pol, err, sizeof err) == 0,
+          "reject 1-byte tampered launcher binary");
+    remove(ltampered);
+    free(l_bytes);
+  }
+
   free(mod_bytes);
   free(man);
   free(msig);
@@ -369,6 +435,27 @@ static int test_downloads_ui_render(void) {
   uint32_t load_sum = 0u;
   for (int i = 0; i < 640 * 400; i++) load_sum ^= ui->pixels[i] * (uint32_t)(i + 1);
   CHECK(idle_sum != load_sum, "loading state renders distinct message while fetching");
+
+  dp_downloads_ui_set_loading(ui, 0);
+  list->launcher.present = 1;
+  snprintf(list->launcher.version, sizeof list->launcher.version, "0.2.0");
+  snprintf(list->launcher.target, sizeof list->launcher.target, "linux-x64");
+  snprintf(list->launcher.filename, sizeof list->launcher.filename, "dreamports-launcher");
+  list->launcher.size_bytes = 2048u * 1024u;
+  list->launcher.state = DP_DL_STATE_UPDATE;
+  dp_downloads_ui_render(ui, list, "linux-x64", &frame_dark);
+  uint32_t l_sum = 0u;
+  for (int i = 0; i < 640 * 400; i++) l_sum ^= ui->pixels[i] * (uint32_t)(i + 1);
+  CHECK(l_sum != idle_sum, "launcher-only manifest renders launcher update row");
+
+  list->count = 1u;
+  ui->selected = 0;
+  CHECK(dp_downloads_ui_step_input(ui, list, DP_UI_ACTIVATE, 0, 0, 0, &idx) == DP_DOWNLOADS_ACT_UPDATE_LAUNCHER,
+        "row 0 triggers launcher update");
+  CHECK(dp_downloads_ui_step_input(ui, list, DP_UI_DOWN, 0, 0, 0, &idx) == DP_DOWNLOADS_ACT_NONE,
+        "Down moves from launcher row to first game");
+  CHECK(dp_downloads_ui_step_input(ui, list, DP_UI_ACTIVATE, 0, 0, 0, &idx) == DP_DOWNLOADS_ACT_INSTALL && idx == 0,
+        "row 1 installs game index 0 when launcher row is present");
 
   free(ui);
   free(list);
@@ -443,7 +530,9 @@ int main(int argc, char **argv) {
   if (test_validation_and_redirects() != 0) return 1;
   if (test_downloads_ui_render() != 0) return 1;
   if (argc >= 6) {
-    if (test_signed_artifacts(argv[1], argv[2], argv[3], argv[4], argv[5]) != 0) return 1;
+    const char *lpath = argc >= 8 ? argv[6] : NULL;
+    const char *lver = argc >= 8 ? argv[7] : NULL;
+    if (test_signed_artifacts(argv[1], argv[2], argv[3], argv[4], argv[5], lpath, lver) != 0) return 1;
   }
   printf("downloads tests passed\n");
   return 0;

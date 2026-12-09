@@ -29,7 +29,8 @@ typedef enum dp_downloads_action {
   DP_DOWNLOADS_ACT_INSTALL = 2,
   DP_DOWNLOADS_ACT_REFRESH = 3,
   DP_DOWNLOADS_ACT_THEME = 4,
-  DP_DOWNLOADS_ACT_SOUND = 5
+  DP_DOWNLOADS_ACT_SOUND = 5,
+  DP_DOWNLOADS_ACT_UPDATE_LAUNCHER = 6
 } dp_downloads_action;
 
 typedef struct dp_downloads_ui {

@@ -3,9 +3,9 @@
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, copyFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { readReport, unpackSave } from '../../kit/gba/report.js';
@@ -2956,8 +2956,32 @@ DP_MODULE_API int dp_module_describe(uint32_t host, uint32_t *mod, const dp_modu
     // 3. Spin up local loopback release server with 302 redirect (/releases/latest/download/* -> /cdn/assets/*)
     let port = 0;
     let serveTamperedMod = false;
+    let serveTamperedLauncher = false;
     const modBytesValid = readFileSync(assetModPath);
     const modSigValid = readFileSync(`${assetModPath}.sig`);
+    const exeSuffix = process.platform === 'win32' ? '.exe' : '';
+    const buildVerStub = (file, ver) => {
+      const src = join(work, `${basename(file)}.c`);
+      writeFileSync(src, `
+#include <stdio.h>
+int main(void) {
+  printf("dreamports-launcher ${ver} (${targetTriple})\\n");
+  return 0;
+}
+`);
+      runCompile(['-std=c11', '-O2', '-Wall', '-Wextra', '-o', file, src]);
+    };
+    const launcherNextName = `dreamports-launcher${exeSuffix}`;
+    const launcherNextPath = join(releaseAssetsDir, launcherNextName);
+    buildVerStub(launcherNextPath, '0.2.0');
+    assert.equal(spawnSync(process.execPath, [
+      signTool, '--launcher', launcherNextPath, '--target', targetTriple, '--version', '0.2.0', '--key', privKeyPath,
+    ], { encoding: 'utf8' }).status, 0);
+    const unitLauncherPath = join(releaseSub, launcherNextName);
+    writeFileSync(unitLauncherPath, readFileSync(launcherNextPath));
+    writeFileSync(`${unitLauncherPath}.sig`, readFileSync(`${launcherNextPath}.sig`));
+    let activeLauncherBytes = readFileSync(launcherNextPath);
+    let activeLauncherSig = readFileSync(`${launcherNextPath}.sig`);
     let activeManifestBytes = Buffer.alloc(0);
     let activeManifestSig = Buffer.alloc(0);
 
@@ -3043,6 +3067,19 @@ DP_MODULE_API int dp_module_describe(uint32_t host, uint32_t *mod, const dp_modu
           res.end(modSigValid);
           return;
         }
+        if (p === `${rawBase}/${launcherNextName}`) {
+          const body = serveTamperedLauncher
+            ? (() => { const b = Buffer.from(activeLauncherBytes); b[Math.floor(b.length / 2)] ^= 0x55; return b; })()
+            : activeLauncherBytes;
+          res.writeHead(200, { 'Content-Type': 'application/octet-stream' });
+          res.end(body);
+          return;
+        }
+        if (p === `${rawBase}/${launcherNextName}.sig`) {
+          res.writeHead(200, { 'Content-Type': 'text/plain' });
+          res.end(activeLauncherSig);
+          return;
+        }
       }
       if (p === `/raw/${RID_FORGED}/${SHA_REL}/modules-manifest.json`) {
         res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -3098,6 +3135,29 @@ DP_MODULE_API int dp_module_describe(uint32_t host, uint32_t *mod, const dp_modu
         res.end(modSigValid);
         return;
       }
+      if (p === `/releases/latest/download/${launcherNextName}`) {
+        res.writeHead(302, { Location: `/cdn/assets/${launcherNextName}` });
+        res.end();
+        return;
+      }
+      if (p === `/releases/latest/download/${launcherNextName}.sig`) {
+        res.writeHead(302, { Location: `/cdn/assets/${launcherNextName}.sig` });
+        res.end();
+        return;
+      }
+      if (p === `/cdn/assets/${launcherNextName}`) {
+        const body = serveTamperedLauncher
+          ? (() => { const b = Buffer.from(activeLauncherBytes); b[Math.floor(b.length / 2)] ^= 0x55; return b; })()
+          : activeLauncherBytes;
+        res.writeHead(200, { 'Content-Type': 'application/octet-stream' });
+        res.end(body);
+        return;
+      }
+      if (p === `/cdn/assets/${launcherNextName}.sig`) {
+        res.writeHead(200, { 'Content-Type': 'text/plain' });
+        res.end(activeLauncherSig);
+        return;
+      }
       res.writeHead(404);
       res.end('not found');
     };
@@ -3113,19 +3173,22 @@ DP_MODULE_API int dp_module_describe(uint32_t host, uint32_t *mod, const dp_modu
     const baseDownloadUrl = `http://127.0.0.1:${port}/releases/latest/download`;
     const signManRes = spawnSync(process.execPath, [
       signTool, '--manifest', releaseAssetsDir, '--base-url', baseDownloadUrl,
-      '--target', targetTriple, '--key', privKeyPath,
+      '--target', targetTriple, '--include-launcher', `${targetTriple}:0.2.0:${launcherNextName}`,
+      '--key', privKeyPath,
     ], { encoding: 'utf8' });
     assert.equal(signManRes.status, 0, signManRes.stderr || signManRes.stdout);
     activeManifestBytes = readFileSync(join(releaseAssetsDir, 'modules-manifest.json'));
     activeManifestSig = readFileSync(join(releaseAssetsDir, 'modules-manifest.json.sig'));
 
-    // Run C unit + crypto + vector + signature tests
+    // Run C unit + crypto + vector + signature tests (modules + launchers + cross-domain rejection)
     const unitRes = spawnSync(testDownloads, [
       pubKeyHex,
       unitModPath,
       join(releaseAssetsDir, 'modules-manifest.json'),
       join(releaseAssetsDir, 'modules-manifest.json.sig'),
       work,
+      unitLauncherPath,
+      '0.2.0',
     ], { encoding: 'utf8' });
     assert.equal(unitRes.status, 0, unitRes.stderr || unitRes.stdout);
     assert.ok(unitRes.stdout.includes('downloads tests passed'), unitRes.stdout);
@@ -3457,6 +3520,148 @@ __attribute__((constructor)) static void on_load(void) {
     assert.equal(badRad1.status, 2, 'malformed rad: RID refused');
     const badRad2 = await install(profRad, `rad://iris.radicle.xyz/${RID_REL}/../escape`);
     assert.equal(badRad2.status, 2, 'Radicle subpath traversal refused');
+
+    // 9. Signed launcher self-update (#2346 piece 7): HTTPS, folder, Radicle, Get Dreamports UI, tamper, anti-downgrade.
+    const launcherBytesOrig = readFileSync(launcher);
+    const sdl = sdl3Flags();
+    const copyLauncherInstall = (name) => {
+      const dir = join(work, name);
+      mkdirSync(dir, { recursive: true });
+      const bin = join(dir, launcherNextName);
+      copyFileSync(launcher, bin);
+      if (process.platform !== 'win32') chmodSync(bin, 0o755);
+      if (process.platform === 'win32' && sdl?.dllPath && existsSync(sdl.dllPath)) {
+        copyFileSync(sdl.dllPath, join(dir, 'SDL3.dll'));
+      }
+      return { dir, bin };
+    };
+    const verCheck = await runAsync(launcher, ['--version']);
+    assert.equal(verCheck.status, 0, verCheck.stderr);
+    assert.match(verCheck.stdout, /^dreamports-launcher 0\.1\.0 \(/);
+
+    // 9a. HTTPS/loopback 302 redirect self-update replaces binary cleanly with zero leftover staging files.
+    const instHttp = copyLauncherInstall('self-http');
+    const upHttp = await runAsync(instHttp.bin, [
+      '--headless', '--profile', profRad, '--source', baseDownloadUrl,
+      '--trust-pubkey', pubKeyHex, '--update-launcher',
+    ]);
+    assert.equal(upHttp.status, 0, upHttp.stderr || upHttp.stdout);
+    assert.equal(existsSync(join(instHttp.dir, '.dreamports-update.tmp')), false, 'no staging binary left after update');
+    assert.equal(existsSync(join(instHttp.dir, '.dreamports-update.tmp.sig')), false, 'no staging sig left after update');
+    const postHttpVer = await runAsync(instHttp.bin, ['--version']);
+    assert.equal(postHttpVer.status, 0, postHttpVer.stderr);
+    assert.match(postHttpVer.stdout, /^dreamports-launcher 0\.2\.0 \(/);
+
+    // 9b. Tampered launcher binary (both bad sig/sha and re-signed manifest with tampered sha) is rejected cleanly.
+    const instTamper = copyLauncherInstall('self-tamper');
+    serveTamperedLauncher = true;
+    const upTamper1 = await runAsync(instTamper.bin, [
+      '--headless', '--profile', profRad, '--source', baseDownloadUrl,
+      '--trust-pubkey', pubKeyHex, '--update-launcher',
+    ]);
+    assert.notEqual(upTamper1.status, 0, 'tampered launcher download must fail');
+    assert.equal(readFileSync(instTamper.bin).equals(launcherBytesOrig), true, 'failed update must not alter executable');
+    assert.equal(existsSync(join(instTamper.dir, '.dreamports-update.tmp')), false);
+    assert.equal(existsSync(join(instTamper.dir, '.dreamports-update.tmp.sig')), false);
+
+    // Forge manifest JSON with tampered binary SHA-256 + valid manifest sig while keeping original launcher .sig
+    const lNextBytes = readFileSync(launcherNextPath);
+    const lTampered = Buffer.from(lNextBytes);
+    lTampered[Math.floor(lTampered.length / 2)] ^= 0x55;
+    const realManObj = JSON.parse(readFileSync(join(releaseAssetsDir, 'modules-manifest.json'), 'utf8'));
+    realManObj.launchers[0].sha256 = createHash('sha256').update(lTampered).digest('hex');
+    const fakeManLBytes = Buffer.from(`${JSON.stringify(realManObj, null, 2)}\n`, 'utf8');
+    const fakeManLPayload = Buffer.concat([
+      Buffer.from('dreamports-manifest-v1\0', 'utf8'),
+      createHash('sha512').update(fakeManLBytes).digest(),
+    ]);
+    activeManifestBytes = fakeManLBytes;
+    activeManifestSig = Buffer.from(`${nodeCryptoSign(null, fakeManLPayload, createPrivateKey(readFileSync(privKeyPath, 'utf8'))).toString('hex')}\n`, 'utf8');
+    const upTamper2 = await runAsync(instTamper.bin, [
+      '--headless', '--profile', profRad, '--source', baseDownloadUrl,
+      '--trust-pubkey', pubKeyHex, '--update-launcher',
+    ]);
+    assert.notEqual(upTamper2.status, 0, 'launcher Ed25519 must block even when manifest sha256 matches tampered bytes');
+    assert.equal(readFileSync(instTamper.bin).equals(launcherBytesOrig), true);
+    serveTamperedLauncher = false;
+
+    // 9c. Anti-downgrade refuses signed older release (0.0.9 < 0.1.0), and same-version (0.1.0) stays untouched.
+    const oldDir = join(work, 'release-old');
+    mkdirSync(oldDir, { recursive: true });
+    const oldBinPath = join(oldDir, launcherNextName);
+    buildVerStub(oldBinPath, '0.0.9');
+    assert.equal(spawnSync(process.execPath, [
+      signTool, '--launcher', oldBinPath, '--target', targetTriple, '--version', '0.0.9', '--key', privKeyPath,
+    ], { encoding: 'utf8' }).status, 0);
+    assert.equal(spawnSync(process.execPath, [
+      signTool, '--manifest', oldDir, '--base-url', baseDownloadUrl,
+      '--target', targetTriple, '--include-launcher', `${targetTriple}:0.0.9:${launcherNextName}`,
+      '--key', privKeyPath,
+    ], { encoding: 'utf8' }).status, 0);
+    const upDowngrade = await runAsync(instTamper.bin, [
+      '--headless', '--profile', profRad, '--source', oldDir,
+      '--trust-pubkey', pubKeyHex, '--update-launcher',
+    ]);
+    assert.notEqual(upDowngrade.status, 0, 'older signed release must be refused');
+    assert.equal(readFileSync(instTamper.bin).equals(launcherBytesOrig), true);
+
+    const sameDir = join(work, 'release-same');
+    mkdirSync(sameDir, { recursive: true });
+    const sameBinPath = join(sameDir, launcherNextName);
+    buildVerStub(sameBinPath, '0.1.0');
+    assert.equal(spawnSync(process.execPath, [
+      signTool, '--launcher', sameBinPath, '--target', targetTriple, '--version', '0.1.0', '--key', privKeyPath,
+    ], { encoding: 'utf8' }).status, 0);
+    assert.equal(spawnSync(process.execPath, [
+      signTool, '--manifest', sameDir, '--base-url', baseDownloadUrl,
+      '--target', targetTriple, '--include-launcher', `${targetTriple}:0.1.0:${launcherNextName}`,
+      '--key', privKeyPath,
+    ], { encoding: 'utf8' }).status, 0);
+    const upSame = await runAsync(instTamper.bin, [
+      '--headless', '--profile', profRad, '--source', sameDir,
+      '--trust-pubkey', pubKeyHex, '--update-launcher',
+    ]);
+    assert.equal(upSame.status, 0, upSame.stderr || upSame.stdout);
+    assert.equal(readFileSync(instTamper.bin).equals(launcherBytesOrig), true, 'same version leaves binary untouched');
+
+    // Restore valid 0.2.0 manifest for folder, Radicle, forged-failover, and Get Dreamports UI checks.
+    activeManifestBytes = readFileSync(join(releaseAssetsDir, 'modules-manifest.json'));
+    activeManifestSig = readFileSync(join(releaseAssetsDir, 'modules-manifest.json.sig'));
+
+    // 9d. Plain local folder source updates cleanly with zero network requests.
+    const instFolder = copyLauncherInstall('self-folder');
+    serverHits.length = 0;
+    const upFolder = await runAsync(instFolder.bin, [
+      '--headless', '--profile', profRad, '--source', releaseAssetsDir,
+      '--trust-pubkey', pubKeyHex, '--update-launcher',
+    ]);
+    assert.equal(upFolder.status, 0, upFolder.stderr || upFolder.stdout);
+    assert.deepEqual(serverHits, [], 'folder launcher update leaves web alone');
+    const postFolderVer = await runAsync(instFolder.bin, ['--version']);
+    assert.match(postFolderVer.stdout, /^dreamports-launcher 0\.2\.0 \(/);
+
+    // 9e. Radicle seed + forged failover updates cleanly.
+    const instRad = copyLauncherInstall('self-rad');
+    serverHits.length = 0;
+    const upRad = await runAsync(instRad.bin, [
+      '--headless', '--profile', profRad, '--source', radForged, '--source', radSource,
+      '--trust-pubkey', pubKeyHex, '--update-launcher',
+    ]);
+    assert.equal(upRad.status, 0, upRad.stderr || upRad.stdout);
+    assert.ok(upRad.stderr.includes(`Passed over ${radForged}`), upRad.stderr);
+    assert.ok(serverHits.includes(`/raw/${RID_REL}/${SHA_REL}/${launcherNextName}`));
+    const postRadVer = await runAsync(instRad.bin, ['--version']);
+    assert.match(postRadVer.stdout, /^dreamports-launcher 0\.2\.0 \(/);
+
+    // 9f. Interactive/headless Get Dreamports UI activates row 0 (`DP_DOWNLOADS_ACT_UPDATE_LAUNCHER`).
+    const instUi = copyLauncherInstall('self-ui');
+    const uiUpRes = await runAsync(instUi.bin, [
+      '--headless', '--get-games', '--profile', profRad, '--source', baseDownloadUrl,
+      '--trust-pubkey', pubKeyHex, '--ui-keys', 'AB',
+    ]);
+    assert.equal(uiUpRes.status, 0, uiUpRes.stderr || uiUpRes.stdout);
+    const postUiVer = await runAsync(instUi.bin, ['--version']);
+    assert.match(postUiVer.stdout, /^dreamports-launcher 0\.2\.0 \(/);
   } finally {
     if (server) server.close();
     rmSync(work, { recursive: true, force: true });
