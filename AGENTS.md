@@ -14,7 +14,7 @@ Never describe something as working or complete unless a recorded check establis
 | :--- | :--- |
 | `README.md`, `CONTRIBUTING.md` | The repository's front page, for non-technical readers, and how to contribute |
 | `docs/` | One record per decision or process (`docs/TRACKING.md`), plus each game's and console's progress maps in `docs/progress/` |
-| `.claude/skills/`, `.agents/skills/`, `.gemini/commands/` | The `/dreamport` command for each agent, written by `npm run dp -- commands` from `tools/commands/`: never edit them by hand |
+| `.claude/skills/`, `.agents/skills/`, `.gemini/commands/`, `.opencode/commands/` | The `/dreamport` command for each agent, written by `npm run dp -- commands` from `tools/commands/`: never edit them by hand |
 | `.github/` | Issue forms, PR template, workflows, the moderation bot, first entries, the live site's guard |
 | `games/` | The games made here, one folder each, with `entry.md`, served at `/play/<game>/` (`games/README.md`) |
 | `kit/` | What the games on one console share, one folder per console, served at `/kit/<console>/` |

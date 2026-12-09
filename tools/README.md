@@ -1032,8 +1032,9 @@ The README's [Make a Dreamport](../README.md#make-a-dreamport) teaches one comma
 - `.claude/skills/<name>/SKILL.md` for Claude Code, set to run only when typed (`disable-model-invocation`).
 - `.agents/skills/<name>/SKILL.md` for Codex, with `agents/openai.yaml` turning off its implicit use. Cursor, Gemini CLI, Antigravity CLI and DeepSeek Harness read this folder too.
 - `.gemini/commands/<name>.toml` for Gemini CLI's own commands.
+- `.opencode/commands/<name>.md` for OpenCode's own commands, with `$ARGUMENTS` for what was typed after it.
 
-Every copy starts the same way: it tells the agent to do nothing unless the person typed the command, or pasted one of its sentences, for the agents that might load it by themselves, where what was typed after it is, and how to talk to the person. The file can't hold `{{`, `!{`, `@{` or `'''`, which Gemini CLI would read as its own. `npm run check` runs `npm run dp -- commands --check`, which fails when a copy differs from its file, and removing a command's file and running the tool removes its copies.
+Every copy starts the same way: it tells the agent to do nothing unless the person typed the command, or pasted one of its sentences, for the agents that might load it by themselves, where what was typed after it is, and how to talk to the person. The file can't hold `{{`, `!{`, `@{` or `'''`, which Gemini CLI would read as its own, or a `!` backtick shell block or a `$` before a number, which OpenCode would. `npm run check` runs `npm run dp -- commands --check`, which fails when a copy differs from its file, and removing a command's file and running the tool removes its copies.
 
 ## A game's proof folder
 

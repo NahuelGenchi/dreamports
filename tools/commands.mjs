@@ -1,6 +1,6 @@
 // npm run dp -- commands [--check]: writes the /dreamport command, written once in tools/commands/<name>.md, in
 // the form each coding agent reads: .claude/skills/ for Claude Code, .agents/skills/ for Codex (which Cursor, Antigravity
-// CLI and DeepSeek Harness read too) and .gemini/commands/ for Gemini CLI. Every copy runs only when the person types it, or
+// CLI and DeepSeek Harness read too), .gemini/commands/ for Gemini CLI and .opencode/commands/ for OpenCode. Every copy runs only when the person types it, or
 // pastes one of the sentences its source lists, and starts by saying so, for the agents that might load it by
 // themselves. With --check it changes nothing and fails when a copy differs from its source, which `npm run check` uses.
 
@@ -59,8 +59,9 @@ function readCommands() {
     if (!Array.isArray(pasted) || !pasted.every(s => typeof s === 'string' && /^\S[^`]*\.$/.test(s))) {
       throw new Error(`${where}'s pasted has to be a list of sentences, each ending with a full stop.`);
     }
-    // Gemini CLI reads {{…}}, !{…} and @{…} in a prompt as its own, and its prompt is a ''' string
-    if (/\{\{|[!@]\{|'''/.test([body, ...pasted].join('\n'))) throw new Error(`${where} can't hold {{, !{, @{ or ''', which Gemini CLI would read as its own.`);
+    // Gemini CLI reads {{…}}, !{…} and @{…} in a prompt as its own, and its prompt is a ''' string; OpenCode runs !`…` shell
+    // blocks itself, outside its permission flow, and fills $1, $2 and $ARGUMENTS, so neither may stand in a body it copies
+    if (/\{\{|[!@]\{|'''|!`|\$\d/.test([body, ...pasted].join('\n'))) throw new Error(`${where} can't hold {{, !{, @{, ''', a ! backtick block or a $ before a number, which Gemini CLI or OpenCode would read as its own.`);
     if (/\u2014/.test(text)) throw new Error(`${where} has an em dash: the repository's writing doesn't use them.`);
     // every command starts from what people already found (docs/NOTES.md)
     if (!body.includes('npm run dp -- notes')) throw new Error(`${where} has to look at the notes, with npm run dp -- notes, before it starts on anything: docs/NOTES.md says why.`);
@@ -116,6 +117,12 @@ function copiesOf({ name, description, argument, pasted, body }) {
         + `description = ${JSON.stringify(description)}\n`
         + `prompt = '''\n${opening(name, `\`/${name}\``, after('{{args}}'), pasted).replace(/^<!--.*-->\n\n/, '')}${body}\n'''\n`,
     },
+    {
+      // OpenCode reads a Markdown command's body as its prompt and fills $ARGUMENTS with what was typed after it
+      path: `.opencode/commands/${name}.md`,
+      text: frontmatter({ description })
+        + opening(name, `\`/${name}\``, after('$ARGUMENTS'), pasted) + body + '\n',
+    },
   ];
 }
 
@@ -126,6 +133,7 @@ function existing() {
     for (const name of listed(join(REPO, top)).filter(n => NAME.test(n))) found.push(...filesIn(join(REPO, top, name)));
   }
   found.push(...listed(join(REPO, '.gemini', 'commands')).filter(f => NAME.test(f.replace(/\.toml$/, ''))).map(f => join(REPO, '.gemini', 'commands', f)));
+  found.push(...listed(join(REPO, '.opencode', 'commands')).filter(f => NAME.test(f.replace(/\.md$/, ''))).map(f => join(REPO, '.opencode', 'commands', f)));
   return found.map(path => relative(REPO, path).split('\\').join('/'));
 }
 
