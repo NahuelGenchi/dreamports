@@ -15,7 +15,12 @@
 extern "C" {
 #endif
 
+#ifndef DP_LAUNCHER_VERSION
+#define DP_LAUNCHER_VERSION "0.1.0"
+#endif
+
 #define DP_VERIFY_MAX_MODULE_BYTES (64u * 1024u * 1024u)
+#define DP_VERIFY_MAX_LAUNCHER_BYTES DP_VERIFY_MAX_MODULE_BYTES
 #define DP_VERIFY_MAX_SIG_FILE_BYTES 512u
 
 /* Trusted built-in Ed25519 public key for official Dreamports releases. */
@@ -59,6 +64,22 @@ int dp_verify_parse_sig_bytes(const void *data, size_t len, uint8_t out_sig[64])
 int dp_verify_module_file(
   const char *module_path,
   const char *sig_path_opt,
+  const dp_verify_policy *policy,
+  char *err,
+  size_t err_size
+);
+
+/**
+ * Verifies a signed launcher binary BEFORE replacing the running executable.
+ * Uses `sig_path_opt` if non-NULL, or `<bin_path>.sig` otherwise.
+ * Computes `"dreamports-launcher-v1\0" || target || "\0" || version || "\0" || filename || "\0" || sha512(bin)`
+ * and checks Ed25519 against `policy->pubkey`. Returns 1 when valid.
+ */
+int dp_verify_launcher_file(
+  const char *bin_path,
+  const char *sig_path_opt,
+  const char *version,
+  const char *expected_filename,
   const dp_verify_policy *policy,
   char *err,
   size_t err_size

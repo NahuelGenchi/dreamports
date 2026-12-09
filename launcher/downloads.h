@@ -47,9 +47,26 @@ typedef struct dp_download_item {
   dp_dl_state state;
 } dp_download_item;
 
+typedef struct dp_launcher_release {
+  int present;
+  char version[32];
+  char target[32];
+  char filename[128];
+  /* where the file and its signature are, at the source that served the list */
+  char url[512];
+  char sig_url[512];
+  /* where the signed list itself says they are, tried when a web source does not have them */
+  char alt_url[512];
+  char alt_sig_url[512];
+  uint64_t size_bytes;
+  char sha256[65];
+  dp_dl_state state;
+} dp_launcher_release;
+
 typedef struct dp_download_list {
   dp_download_item items[DP_DOWNLOADS_MAX];
   uint32_t count;
+  dp_launcher_release launcher;
   /* the source that served the list: a web address or a folder */
   char source_url[512];
   /* a source passed over on the way, and why; empty when none was */
@@ -92,6 +109,18 @@ int dp_downloads_valid_game_id(const char *s);
 /** Validates `filename` (`^[a-z0-9][a-z0-9-]{0,63}\.(so|dylib|dll)$`, zero traversal). */
 int dp_downloads_valid_filename(const char *s);
 
+/** Validates a semantic version string such as `0.1.0` or `0.2.0-rc1` (1..31 chars). */
+int dp_downloads_valid_version(const char *s);
+
+/** Compares two validated version strings like `0.1.0` and `0.2.0`. Returns -1, 0, or 1. */
+int dp_downloads_compare_versions(const char *a, const char *b);
+
+/** Validates a launcher binary/package filename (`[A-Za-z0-9._-]`, no path traversal, no shared lib suffix). */
+int dp_downloads_valid_launcher_filename(const char *s);
+
+/** Resolves the running launcher executable path (`APPIMAGE` on Linux if set, OS self-path, or `argv0`). */
+int dp_downloads_current_exe_path(const char *argv0, char *out_path, size_t out_size);
+
 /**
  * Reads `modules-manifest.json` + `.sig` without any account/cookies/tokens from the first source that has
  * a list signed by the release key, verifies the Ed25519 signature BEFORE parsing JSON, validates every entry,
@@ -133,6 +162,34 @@ int dp_downloads_install_game(
   char *err,
   size_t err_size
 );
+
+/**
+ * Classifies `list->launcher.state` as `DP_DL_STATE_UPDATE` (`version > current_version`)
+ * or `DP_DL_STATE_INSTALLED` (`version <= current_version`). No downgrade is ever offered.
+ */
+void dp_downloads_compare_launcher(
+  dp_download_list *list,
+  const char *current_version,
+  const char *current_exe_path
+);
+
+/**
+ * Downloads `<rel->url>` + `<rel->sig_url>` (with web fallback to `alt_url`/`alt_sig_url`),
+ * rejects any version older than `current_version`, checks exact byte length, SHA-256, and
+ * `dreamports-launcher-v1` Ed25519 signature into staging beside `target_exe_path`, and
+ * atomically replaces `target_exe_path` (preserving `.old` backup on Windows until next run).
+ */
+int dp_downloads_update_launcher(
+  const dp_launcher_release *rel,
+  const char *target_exe_path,
+  const char *current_version,
+  const dp_verify_policy *policy,
+  char *err,
+  size_t err_size
+);
+
+/** Best-effort removal of `<exe_path>.old` left behind by a prior Windows self-update. */
+void dp_downloads_cleanup_old_launcher(const char *exe_path);
 
 #ifdef __cplusplus
 }

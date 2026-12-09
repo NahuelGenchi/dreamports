@@ -6,6 +6,14 @@
  * SPDX-License-Identifier: MIT
  */
 
+#if defined(__APPLE__)
+#define _DARWIN_C_SOURCE 1
+#elif !defined(_WIN32)
+#define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700
+#define _FILE_OFFSET_BITS 64
+#endif
+
 #include "downloads.h"
 #include "ed25519.h"
 #include "module.h"
@@ -14,6 +22,7 @@
 
 #include <ctype.h>
 #include <errno.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -27,6 +36,9 @@
 #include <windows.h>
 #else
 #include <unistd.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
 #endif
 
 static void set_err(char *buf, size_t sz, const char *msg) {
@@ -76,6 +88,115 @@ int dp_downloads_valid_filename(const char *s) {
     char c = s[i];
     if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-')) return 0;
   }
+  return 1;
+}
+
+static int parse_ver_parts(const char *s, uint32_t out_nums[3], const char **out_pre, size_t *out_pre_len) {
+  if (!s || !s[0]) return 0;
+  size_t len = strlen(s);
+  if (len == 0u || len > 31u) return 0;
+  const char *p = s;
+  for (int k = 0; k < 3; k++) {
+    if (!isdigit((unsigned char)*p)) return 0;
+    uint32_t v = 0u;
+    while (isdigit((unsigned char)*p)) {
+      uint32_t d = (uint32_t)(*p - '0');
+      if (v > (UINT32_MAX - d) / 10u) return 0;
+      v = v * 10u + d;
+      p++;
+    }
+    out_nums[k] = v;
+    if (k < 2) {
+      if (*p != '.') return 0;
+      p++;
+    }
+  }
+  const char *pre = NULL;
+  size_t pre_len = 0u;
+  if (*p == '-') {
+    p++;
+    if (!*p || *p == '+') return 0;
+    pre = p;
+    while (*p && *p != '+') {
+      char c = *p;
+      if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '.' || c == '-')) {
+        return 0;
+      }
+      p++;
+    }
+    pre_len = (size_t)(p - pre);
+  }
+  if (*p == '+') {
+    p++;
+    if (!*p) return 0;
+    while (*p) {
+      char c = *p;
+      if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '.' || c == '-')) {
+        return 0;
+      }
+      p++;
+    }
+  }
+  if (*p != '\0') return 0;
+  if (out_pre) *out_pre = pre;
+  if (out_pre_len) *out_pre_len = pre_len;
+  return 1;
+}
+
+int dp_downloads_valid_version(const char *s) {
+  uint32_t nums[3];
+  return parse_ver_parts(s, nums, NULL, NULL);
+}
+
+int dp_downloads_compare_versions(const char *a, const char *b) {
+  uint32_t na[3], nb[3];
+  const char *pa = NULL, *pb = NULL;
+  size_t la = 0u, lb = 0u;
+  int va = parse_ver_parts(a, na, &pa, &la);
+  int vb = parse_ver_parts(b, nb, &pb, &lb);
+  if (!va && !vb) return 0;
+  if (!va) return -1;
+  if (!vb) return 1;
+  for (int k = 0; k < 3; k++) {
+    if (na[k] < nb[k]) return -1;
+    if (na[k] > nb[k]) return 1;
+  }
+  if (!pa && !pb) return 0;
+  if (!pa) return 1;
+  if (!pb) return -1;
+  size_t n = la < lb ? la : lb;
+  int c = memcmp(pa, pb, n);
+  if (c != 0) return c < 0 ? -1 : 1;
+  if (la < lb) return -1;
+  if (la > lb) return 1;
+  return 0;
+}
+
+static int eq_nocase_suffix(const char *s, const char *suf) {
+  size_t sl = strlen(s), xl = strlen(suf);
+  if (sl < xl) return 0;
+  const char *p = s + (sl - xl);
+  for (size_t i = 0u; i < xl; i++) {
+    if (tolower((unsigned char)p[i]) != tolower((unsigned char)suf[i])) return 0;
+  }
+  return 1;
+}
+
+int dp_downloads_valid_launcher_filename(const char *s) {
+  if (!s || !s[0]) return 0;
+  size_t len = strlen(s);
+  if (len == 0u || len > 127u) return 0;
+  if (!((s[0] >= 'a' && s[0] <= 'z') || (s[0] >= 'A' && s[0] <= 'Z') || (s[0] >= '0' && s[0] <= '9'))) {
+    return 0;
+  }
+  if (strstr(s, "..") != NULL) return 0;
+  for (size_t i = 1u; i < len; i++) {
+    char c = s[i];
+    int ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+             (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-';
+    if (!ok) return 0;
+  }
+  if (eq_nocase_suffix(s, ".so") || eq_nocase_suffix(s, ".dylib") || eq_nocase_suffix(s, ".dll")) return 0;
   return 1;
 }
 
@@ -374,6 +495,80 @@ static int parse_module_object(
   return 1;
 }
 
+static int parse_launcher_object(
+  const char **pp,
+  const char *end,
+  const char *base_hint,
+  dp_launcher_release *out,
+  char *err,
+  size_t err_size
+) {
+  memset(out, 0, sizeof *out);
+  const char *p = skip_ws(*pp, end);
+  if (p >= end || *p != '{') return 0;
+  p++;
+  p = skip_ws(p, end);
+  int first = 1;
+  while (p < end && *p != '}') {
+    if (!first) {
+      if (*p != ',') return 0;
+      p = skip_ws(p + 1, end);
+    }
+    first = 0;
+    char key[64];
+    if (!parse_json_string(&p, end, key, sizeof key)) return 0;
+    p = skip_ws(p, end);
+    if (p >= end || *p != ':') return 0;
+    p = skip_ws(p + 1, end);
+
+    if (strcmp(key, "version") == 0) {
+      if (!parse_json_string(&p, end, out->version, sizeof out->version)) return 0;
+    } else if (strcmp(key, "target") == 0) {
+      if (!parse_json_string(&p, end, out->target, sizeof out->target)) return 0;
+    } else if (strcmp(key, "filename") == 0) {
+      if (!parse_json_string(&p, end, out->filename, sizeof out->filename)) return 0;
+    } else if (strcmp(key, "url") == 0) {
+      if (!parse_json_string(&p, end, out->url, sizeof out->url)) return 0;
+    } else if (strcmp(key, "sig_url") == 0) {
+      if (!parse_json_string(&p, end, out->sig_url, sizeof out->sig_url)) return 0;
+    } else if (strcmp(key, "size_bytes") == 0) {
+      if (!parse_json_u64(&p, end, &out->size_bytes)) return 0;
+    } else if (strcmp(key, "sha256") == 0) {
+      char raw_hex[80];
+      if (!parse_json_string(&p, end, raw_hex, sizeof raw_hex)) return 0;
+      if (!valid_sha256_hex(raw_hex, out->sha256)) {
+        set_err(err, err_size, "Release manifest contains invalid launcher sha256.");
+        return 0;
+      }
+    } else {
+      if (!skip_json_value(&p, end)) return 0;
+    }
+    p = skip_ws(p, end);
+  }
+  if (p >= end || *p != '}') return 0;
+  *pp = p + 1;
+
+  if (!dp_downloads_valid_version(out->version) ||
+      !dp_downloads_valid_launcher_filename(out->filename) ||
+      out->size_bytes == 0u || out->size_bytes > DP_VERIFY_MAX_LAUNCHER_BYTES ||
+      !out->sha256[0]) {
+    set_err(err, err_size, "Release manifest rejected: unsafe launcher entry fields.");
+    return 0;
+  }
+
+  char orig[256];
+  char *path_buf = (char *)malloc(1024u);
+  if (!path_buf) return 0;
+  int urls_ok = split_url_checked(out->url, base_hint, orig, sizeof orig, path_buf, 1024u) &&
+                split_url_checked(out->sig_url, base_hint, orig, sizeof orig, path_buf, 1024u);
+  free(path_buf);
+  if (!urls_ok) {
+    set_err(err, err_size, "Release manifest rejected: unsafe launcher download URL.");
+    return 0;
+  }
+  return 1;
+}
+
 static int parse_manifest_json(
   const char *json,
   size_t len,
@@ -395,39 +590,46 @@ static int parse_manifest_json(
   int saw_modules = 0;
   int first = 1;
   dp_download_item *tmp_item = (dp_download_item *)malloc(sizeof *tmp_item);
-  if (!tmp_item) return 0;
+  dp_launcher_release *tmp_launcher = (dp_launcher_release *)malloc(sizeof *tmp_launcher);
+  if (!tmp_item || !tmp_launcher) {
+    free(tmp_item);
+    free(tmp_launcher);
+    return 0;
+  }
 
   while (p < end && *p != '}') {
     if (!first) {
-      if (*p != ',') { free(tmp_item); return 0; }
+      if (*p != ',') { free(tmp_item); free(tmp_launcher); return 0; }
       p = skip_ws(p + 1, end);
     }
     first = 0;
     char key[64];
     if (!parse_json_string(&p, end, key, sizeof key)) {
       free(tmp_item);
+      free(tmp_launcher);
       set_err(err, err_size, "Malformed release manifest key.");
       return 0;
     }
     p = skip_ws(p, end);
-    if (p >= end || *p != ':') { free(tmp_item); return 0; }
+    if (p >= end || *p != ':') { free(tmp_item); free(tmp_launcher); return 0; }
     p = skip_ws(p + 1, end);
 
     if (strcmp(key, "version") == 0) {
-      if (!parse_json_u64(&p, end, &version)) { free(tmp_item); return 0; }
+      if (!parse_json_u64(&p, end, &version)) { free(tmp_item); free(tmp_launcher); return 0; }
     } else if (strcmp(key, "modules") == 0) {
       saw_modules = 1;
-      if (p >= end || *p != '[') { free(tmp_item); return 0; }
+      if (p >= end || *p != '[') { free(tmp_item); free(tmp_launcher); return 0; }
       p = skip_ws(p + 1, end);
       int af = 1;
       while (p < end && *p != ']') {
         if (!af) {
-          if (*p != ',') { free(tmp_item); return 0; }
+          if (*p != ',') { free(tmp_item); free(tmp_launcher); return 0; }
           p = skip_ws(p + 1, end);
         }
         af = 0;
         if (!parse_module_object(&p, end, base_hint, tmp_item, err, err_size)) {
           free(tmp_item);
+          free(tmp_launcher);
           return 0;
         }
         if (strcmp(tmp_item->target, target_triple) == 0 &&
@@ -437,14 +639,41 @@ static int parse_manifest_json(
         }
         p = skip_ws(p, end);
       }
-      if (p >= end || *p != ']') { free(tmp_item); return 0; }
+      if (p >= end || *p != ']') { free(tmp_item); free(tmp_launcher); return 0; }
+      p++;
+    } else if (strcmp(key, "launchers") == 0) {
+      if (p >= end || *p != '[') { free(tmp_item); free(tmp_launcher); return 0; }
+      p = skip_ws(p + 1, end);
+      int af = 1;
+      while (p < end && *p != ']') {
+        if (!af) {
+          if (*p != ',') { free(tmp_item); free(tmp_launcher); return 0; }
+          p = skip_ws(p + 1, end);
+        }
+        af = 0;
+        if (!parse_launcher_object(&p, end, base_hint, tmp_launcher, err, err_size)) {
+          free(tmp_item);
+          free(tmp_launcher);
+          return 0;
+        }
+        if (strcmp(tmp_launcher->target, target_triple) == 0) {
+          if (!out->launcher.present ||
+              dp_downloads_compare_versions(tmp_launcher->version, out->launcher.version) > 0) {
+            out->launcher = *tmp_launcher;
+            out->launcher.present = 1;
+          }
+        }
+        p = skip_ws(p, end);
+      }
+      if (p >= end || *p != ']') { free(tmp_item); free(tmp_launcher); return 0; }
       p++;
     } else {
-      if (!skip_json_value(&p, end)) { free(tmp_item); return 0; }
+      if (!skip_json_value(&p, end)) { free(tmp_item); free(tmp_launcher); return 0; }
     }
     p = skip_ws(p, end);
   }
   free(tmp_item);
+  free(tmp_launcher);
   if (p >= end || *p != '}' || version != 1u || !saw_modules) {
     set_err(err, err_size, "Unsupported or malformed release manifest version.");
     return 0;
@@ -913,6 +1142,28 @@ int dp_downloads_resolve_radicle_base(
   return 1;
 }
 
+static void rewrite_release_urls(
+  const char *base_url,
+  const char *filename,
+  char *url,
+  size_t url_sz,
+  char *sig_url,
+  size_t sig_sz,
+  char *alt_url,
+  size_t alt_sz,
+  char *alt_sig_url,
+  size_t alt_sig_sz
+) {
+  snprintf(alt_url, alt_sz, "%s", url);
+  snprintf(alt_sig_url, alt_sig_sz, "%s", sig_url);
+  int n1 = snprintf(url, url_sz, "%s/%s", base_url, filename);
+  int n2 = snprintf(sig_url, sig_sz, "%s/%s.sig", base_url, filename);
+  if (n1 <= 0 || n2 <= 0 || (size_t)n1 >= url_sz || (size_t)n2 >= sig_sz) {
+    snprintf(url, url_sz, "%s", alt_url);
+    snprintf(sig_url, sig_sz, "%s", alt_sig_url);
+  }
+}
+
 static int try_fetch_from_base(
   const char *base_url,
   const dp_verify_policy *pol,
@@ -996,15 +1247,17 @@ static int try_fetch_from_base(
    */
   for (uint32_t i = 0u; i < out->count; i++) {
     dp_download_item *it = &out->items[i];
-    snprintf(it->alt_url, sizeof it->alt_url, "%s", it->url);
-    snprintf(it->alt_sig_url, sizeof it->alt_sig_url, "%s", it->sig_url);
-    int n1 = snprintf(it->url, sizeof it->url, "%s/%s", base_url, it->filename);
-    int n2 = snprintf(it->sig_url, sizeof it->sig_url, "%s/%s.sig", base_url, it->filename);
-    if (n1 <= 0 || n2 <= 0 || (size_t)n1 >= sizeof it->url || (size_t)n2 >= sizeof it->sig_url) {
-      /* a source too long to name its files: keep to the list's own addresses */
-      snprintf(it->url, sizeof it->url, "%s", it->alt_url);
-      snprintf(it->sig_url, sizeof it->sig_url, "%s", it->alt_sig_url);
-    }
+    rewrite_release_urls(
+      base_url, it->filename, it->url, sizeof it->url, it->sig_url, sizeof it->sig_url,
+      it->alt_url, sizeof it->alt_url, it->alt_sig_url, sizeof it->alt_sig_url
+    );
+  }
+  if (out->launcher.present) {
+    dp_launcher_release *lr = &out->launcher;
+    rewrite_release_urls(
+      base_url, lr->filename, lr->url, sizeof lr->url, lr->sig_url, sizeof lr->sig_url,
+      lr->alt_url, sizeof lr->alt_url, lr->alt_sig_url, sizeof lr->alt_sig_url
+    );
   }
   return 1;
 }
@@ -1064,6 +1317,7 @@ static int try_fetch_from_radicle(
     int sig_fail = 0;
     int seed_missing = 0;
     out->count = 0u;
+    memset(&out->launcher, 0, sizeof out->launcher);
     if (try_fetch_from_base(raw_base, pol, out, &sig_fail, &seed_missing, err, err_size)) {
       return 1;
     }
@@ -1133,6 +1387,7 @@ int dp_downloads_fetch_manifest(
     int sig_fail = 0;
     int cand_missing = 0;
     out->count = 0u;
+    memset(&out->launcher, 0, sizeof out->launcher);
     int ok = dp_profile_source_is_radicle(cands[i])
       ? try_fetch_from_radicle(cands[i], pol, out, &sig_fail, &cand_missing, err, err_size)
       : try_fetch_from_base(cands[i], pol, out, &sig_fail, &cand_missing, err, err_size);
@@ -1218,37 +1473,86 @@ static int write_exact_file(const char *path, const void *data, size_t len) {
   return ok;
 }
 
-/* A game's file from one place, kept only when its size and SHA-256 are the signed list's. */
-static int fetch_module_checked(
-  const dp_download_item *item,
+/* A release file from one place, kept only when its size and SHA-256 match the signed list. */
+static int fetch_asset_checked(
+  const char *label,
+  const char *filename,
+  uint64_t expected_size,
+  const char *expected_sha256,
+  size_t max_bytes,
   const char *location,
   dp_http_res *res,
   char *err,
   size_t err_size
 ) {
-  if (!fetch_location(location, "application/octet-stream", DP_VERIFY_MAX_MODULE_BYTES, res, err, err_size)) {
+  if (!fetch_location(location, "application/octet-stream", max_bytes, res, err, err_size)) {
     return 0;
   }
   if (res->status_code != 200) {
     if (err && err_size > 0u) {
       if (dp_profile_source_is_web(location)) {
-        snprintf(err, err_size, "Server returned HTTP %d downloading %s.", res->status_code, item->filename);
+        snprintf(err, err_size, "Server returned HTTP %d downloading %s.", res->status_code, filename);
       } else {
-        snprintf(err, err_size, "That folder has no %s in it.", item->filename);
+        snprintf(err, err_size, "That folder has no %s in it.", filename);
       }
     }
     return 0;
   }
-  if ((uint64_t)res->body_len != item->size_bytes) {
-    set_err(err, err_size, "Downloaded module byte size did not match signed manifest.");
+  if ((uint64_t)res->body_len != expected_size) {
+    if (err && err_size > 0u) {
+      snprintf(err, err_size, "Downloaded %s byte size did not match signed manifest.", label);
+    }
     return 0;
   }
   uint8_t digest[32];
   char hex[65];
   dp_net_sha256(res->body, res->body_len, digest);
   dp_ed25519_bytes_to_hex(digest, sizeof digest, hex);
-  if (strcmp(hex, item->sha256) != 0) {
-    set_err(err, err_size, "Downloaded module SHA-256 did not match signed manifest.");
+  if (strcmp(hex, expected_sha256) != 0) {
+    if (err && err_size > 0u) {
+      snprintf(err, err_size, "Downloaded %s SHA-256 did not match signed manifest.", label);
+    }
+    return 0;
+  }
+  return 1;
+}
+
+static int fetch_verified_asset_and_sig(
+  const char *label,
+  const char *filename,
+  uint64_t expected_size,
+  const char *expected_sha256,
+  size_t max_bytes,
+  const char *url,
+  const char *sig_url,
+  const char *alt_url,
+  const char *alt_sig_url,
+  dp_http_res *bin_res,
+  dp_http_res *sig_res,
+  char *err,
+  size_t err_size
+) {
+  const char *sig_from = sig_url;
+  int got = fetch_asset_checked(label, filename, expected_size, expected_sha256, max_bytes, url, bin_res, err, err_size);
+  if (!got && alt_url && alt_url[0] && dp_profile_source_is_web(url) && strcmp(alt_url, url) != 0) {
+    dp_http_res_free(bin_res);
+    memset(bin_res, 0, sizeof *bin_res);
+    got = fetch_asset_checked(label, filename, expected_size, expected_sha256, max_bytes, alt_url, bin_res, err, err_size);
+    if (got && alt_sig_url && alt_sig_url[0]) sig_from = alt_sig_url;
+  }
+  if (!got) return 0;
+
+  if (!fetch_location(sig_from, "text/plain", DP_VERIFY_MAX_SIG_FILE_BYTES, sig_res, err, err_size)) {
+    return 0;
+  }
+  if (sig_res->status_code != 200) {
+    if (err && err_size > 0u) {
+      if (dp_profile_source_is_web(sig_from)) {
+        snprintf(err, err_size, "Server returned HTTP %d downloading %s.sig.", sig_res->status_code, filename);
+      } else {
+        snprintf(err, err_size, "That folder has no %s.sig in it.", filename);
+      }
+    }
     return 0;
   }
   return 1;
@@ -1311,31 +1615,10 @@ int dp_downloads_install_game(
   memset(&sig_res, 0, sizeof sig_res);
   int ok = 0;
 
-  /*
-   * The file from the source that served the list, and from the address inside the list when that source is
-   * a web address that does not have it as the list describes it. A folder is never left for the web.
-   */
-  const char *sig_from = item->sig_url;
-  int got = fetch_module_checked(item, item->url, &bin_res, err, err_size);
-  if (!got && item->alt_url[0] && dp_profile_source_is_web(item->url) && strcmp(item->alt_url, item->url) != 0) {
-    dp_http_res_free(&bin_res);
-    memset(&bin_res, 0, sizeof bin_res);
-    got = fetch_module_checked(item, item->alt_url, &bin_res, err, err_size);
-    if (got && item->alt_sig_url[0]) sig_from = item->alt_sig_url;
-  }
-  if (!got) goto cleanup;
-
-  if (!fetch_location(sig_from, "text/plain", DP_VERIFY_MAX_SIG_FILE_BYTES, &sig_res, err, err_size)) {
-    goto cleanup;
-  }
-  if (sig_res.status_code != 200) {
-    if (err && err_size > 0u) {
-      if (dp_profile_source_is_web(sig_from)) {
-        snprintf(err, err_size, "Server returned HTTP %d downloading %s.sig.", sig_res.status_code, item->filename);
-      } else {
-        snprintf(err, err_size, "That folder has no %s.sig in it.", item->filename);
-      }
-    }
+  if (!fetch_verified_asset_and_sig(
+        "module", item->filename, item->size_bytes, item->sha256, DP_VERIFY_MAX_MODULE_BYTES,
+        item->url, item->sig_url, item->alt_url, item->alt_sig_url,
+        &bin_res, &sig_res, err, err_size)) {
     goto cleanup;
   }
 
@@ -1388,4 +1671,233 @@ cleanup:
   free(staging_dir); free(st_bin); free(st_sig); free(st_ent);
   free(dst_bin); free(dst_sig); free(dst_ent);
   return ok;
+}
+
+int dp_downloads_current_exe_path(const char *argv0, char *out_path, size_t out_size) {
+  if (!out_path || out_size == 0u) return 0;
+  out_path[0] = '\0';
+#ifdef _WIN32
+  DWORD n = GetModuleFileNameA(NULL, out_path, (DWORD)out_size);
+  if (n > 0u && n < (DWORD)out_size) return 1;
+  out_path[0] = '\0';
+  if (argv0 && argv0[0] && _fullpath(out_path, argv0, out_size)) return 1;
+  return 0;
+#else
+#ifdef __linux__
+  const char *appimage = getenv("APPIMAGE");
+  if (appimage && appimage[0]) {
+    struct stat st;
+    if (stat(appimage, &st) == 0 && S_ISREG(st.st_mode)) {
+      int w = snprintf(out_path, out_size, "%s", appimage);
+      if (w > 0 && (size_t)w < out_size) return 1;
+    }
+  }
+  char *linkbuf = (char *)malloc(4096u);
+  if (linkbuf) {
+    ssize_t len = readlink("/proc/self/exe", linkbuf, 4095u);
+    if (len > 0 && (size_t)len < out_size) {
+      linkbuf[len] = '\0';
+      memcpy(out_path, linkbuf, (size_t)len + 1u);
+      free(linkbuf);
+      return 1;
+    }
+    free(linkbuf);
+  }
+#elif defined(__APPLE__)
+  char *macbuf = (char *)malloc(4096u);
+  if (macbuf) {
+    uint32_t msz = 4096u;
+    if (_NSGetExecutablePath(macbuf, &msz) == 0) {
+      char *resolved = realpath(macbuf, NULL);
+      if (resolved) {
+        int w = snprintf(out_path, out_size, "%s", resolved);
+        free(resolved);
+        free(macbuf);
+        if (w > 0 && (size_t)w < out_size) return 1;
+      } else {
+        int w = snprintf(out_path, out_size, "%s", macbuf);
+        free(macbuf);
+        if (w > 0 && (size_t)w < out_size) return 1;
+      }
+    } else {
+      free(macbuf);
+    }
+  }
+#endif
+  if (argv0 && argv0[0]) {
+    char *resolved = realpath(argv0, NULL);
+    if (resolved) {
+      int w = snprintf(out_path, out_size, "%s", resolved);
+      free(resolved);
+      if (w > 0 && (size_t)w < out_size) return 1;
+    }
+    int w = snprintf(out_path, out_size, "%s", argv0);
+    if (w > 0 && (size_t)w < out_size) return 1;
+  }
+  return 0;
+#endif
+}
+
+void dp_downloads_compare_launcher(
+  dp_download_list *list,
+  const char *current_version,
+  const char *current_exe_path
+) {
+  (void)current_exe_path;
+  if (!list || !list->launcher.present) return;
+  const char *cur = (current_version && current_version[0]) ? current_version : DP_LAUNCHER_VERSION;
+  int cmp = dp_downloads_compare_versions(list->launcher.version, cur);
+  list->launcher.state = (cmp > 0) ? DP_DL_STATE_UPDATE : DP_DL_STATE_INSTALLED;
+}
+
+int dp_downloads_update_launcher(
+  const dp_launcher_release *rel,
+  const char *target_exe_path,
+  const char *current_version,
+  const dp_verify_policy *policy,
+  char *err,
+  size_t err_size
+) {
+  if (!rel || !rel->present || !target_exe_path || !target_exe_path[0]) {
+    set_err(err, err_size, "Launcher update target or executable path missing.");
+    return 0;
+  }
+  if (!dp_downloads_valid_version(rel->version) || !dp_downloads_valid_launcher_filename(rel->filename)) {
+    set_err(err, err_size, "Refused launcher update with invalid version or filename.");
+    return 0;
+  }
+  if (rel->size_bytes == 0u || rel->size_bytes > DP_VERIFY_MAX_LAUNCHER_BYTES) {
+    set_err(err, err_size, "Refused launcher update with invalid size limit.");
+    return 0;
+  }
+  const char *cur = (current_version && current_version[0]) ? current_version : DP_LAUNCHER_VERSION;
+  if (dp_downloads_valid_version(cur) && dp_downloads_compare_versions(rel->version, cur) < 0) {
+    if (err && err_size > 0u) {
+      snprintf(err, err_size, "Refused launcher downgrade from %s to %s.", cur, rel->version);
+    }
+    return 0;
+  }
+
+  char *exe_dir = (char *)malloc(2048u);
+  char *st_bin = (char *)malloc(2048u);
+  char *st_sig = (char *)malloc(2048u);
+  char *old_bin = (char *)malloc(2048u);
+  if (!exe_dir || !st_bin || !st_sig || !old_bin) {
+    free(exe_dir); free(st_bin); free(st_sig); free(old_bin);
+    set_err(err, err_size, "Out of memory preparing launcher update.");
+    return 0;
+  }
+
+  const char *s1 = strrchr(target_exe_path, '/');
+  const char *s2 = strrchr(target_exe_path, '\\');
+  const char *sep = (!s1 || (s2 && s2 > s1)) ? s2 : s1;
+  if (sep) {
+    size_t dlen = (size_t)(sep - target_exe_path);
+    if (dlen == 0u) snprintf(exe_dir, 2048u, "/");
+    else if (dlen >= 2048u) {
+      free(exe_dir); free(st_bin); free(st_sig); free(old_bin);
+      set_err(err, err_size, "Launcher path too long.");
+      return 0;
+    } else {
+      memcpy(exe_dir, target_exe_path, dlen);
+      exe_dir[dlen] = '\0';
+    }
+  } else {
+    snprintf(exe_dir, 2048u, ".");
+  }
+
+  if (snprintf(st_bin, 2048u, "%s/.dreamports-update.tmp", exe_dir) >= 2048 ||
+      snprintf(st_sig, 2048u, "%s/.dreamports-update.tmp.sig", exe_dir) >= 2048 ||
+      snprintf(old_bin, 2048u, "%s.old", target_exe_path) >= 2048) {
+    free(exe_dir); free(st_bin); free(st_sig); free(old_bin);
+    set_err(err, err_size, "Launcher update path too long.");
+    return 0;
+  }
+  remove(st_bin);
+  remove(st_sig);
+
+  dp_http_res bin_res, sig_res;
+  memset(&bin_res, 0, sizeof bin_res);
+  memset(&sig_res, 0, sizeof sig_res);
+  int ok = 0;
+
+  if (!fetch_verified_asset_and_sig(
+        "launcher", rel->filename, rel->size_bytes, rel->sha256, DP_VERIFY_MAX_LAUNCHER_BYTES,
+        rel->url, rel->sig_url, rel->alt_url, rel->alt_sig_url,
+        &bin_res, &sig_res, err, err_size)) {
+    goto cleanup;
+  }
+
+  errno = 0;
+  if (!write_exact_file(st_bin, bin_res.body, bin_res.body_len)) {
+    int e = errno;
+    set_err(err, err_size,
+            (e == EACCES || e == EROFS)
+              ? "This launcher install folder is read-only. Update through your package manager or install to a user folder."
+              : "Failed writing downloaded launcher update to staging file.");
+    goto cleanup;
+  }
+  if (!write_exact_file(st_sig, sig_res.body, sig_res.body_len)) {
+    set_err(err, err_size, "Failed writing launcher signature to staging file.");
+    goto cleanup;
+  }
+
+  if (!dp_verify_launcher_file(st_bin, st_sig, rel->version, rel->filename, policy, err, err_size)) {
+    goto cleanup;
+  }
+  remove(st_sig);
+
+#ifdef _WIN32
+  int had_existing = (GetFileAttributesA(target_exe_path) != INVALID_FILE_ATTRIBUTES) ? 1 : 0;
+  if (had_existing && !MoveFileExA(target_exe_path, old_bin, MOVEFILE_REPLACE_EXISTING)) {
+    DWORD gle = GetLastError();
+    set_err(err, err_size,
+            (gle == ERROR_ACCESS_DENIED || gle == ERROR_WRITE_PROTECT)
+              ? "This launcher install folder is read-only. Update through your package manager or install to a user folder."
+              : "Could not move current launcher binary aside before updating.");
+    goto cleanup;
+  }
+  if (!MoveFileExA(st_bin, target_exe_path, MOVEFILE_REPLACE_EXISTING)) {
+    if (had_existing) (void)MoveFileExA(old_bin, target_exe_path, MOVEFILE_REPLACE_EXISTING);
+    set_err(err, err_size, "Failed replacing launcher binary.");
+    goto cleanup;
+  }
+#else
+  struct stat st_cur;
+  mode_t mode = 0755;
+  if (stat(target_exe_path, &st_cur) == 0) mode = st_cur.st_mode & 0777;
+  mode |= S_IXUSR | S_IXGRP | S_IXOTH;
+  if (chmod(st_bin, mode) != 0) {
+    set_err(err, err_size, "Failed marking launcher update executable.");
+    goto cleanup;
+  }
+  errno = 0;
+  if (rename(st_bin, target_exe_path) != 0) {
+    int e = errno;
+    set_err(err, err_size,
+            (e == EACCES || e == EROFS)
+              ? "This launcher install folder is read-only. Update through your package manager or install to a user folder."
+              : "Failed replacing launcher binary.");
+    goto cleanup;
+  }
+#endif
+  ok = 1;
+
+cleanup:
+  if (!ok) remove(st_bin);
+  remove(st_sig);
+  dp_http_res_free(&bin_res);
+  dp_http_res_free(&sig_res);
+  free(exe_dir); free(st_bin); free(st_sig); free(old_bin);
+  return ok;
+}
+
+void dp_downloads_cleanup_old_launcher(const char *exe_path) {
+  if (!exe_path || !exe_path[0]) return;
+  size_t len = strlen(exe_path) + 8u;
+  char *old_path = (char *)malloc(len);
+  if (!old_path) return;
+  snprintf(old_path, len, "%s.old", exe_path);
+  (void)remove(old_path);
+  free(old_path);
 }

@@ -61,6 +61,31 @@ export function manifestSigningPayload(manifestBytes) {
   ]);
 }
 
+function assertValidLauncherVersion(version) {
+  if (typeof version !== 'string' || version.length === 0 || version.length > 31 ||
+      !/^[0-9]+\.[0-9]+\.[0-9]+(?:[-+.][0-9A-Za-z.-]+)*$/.test(version)) {
+    throw new Error(`Invalid launcher version "${version}". Expected semantic version like 0.1.0 (max 31 chars).`);
+  }
+}
+
+export function launcherSigningPayload(binBytes, targetTriple, version, filename) {
+  if (!VALID_TARGETS.has(targetTriple)) {
+    throw new Error(`Invalid target triple "${targetTriple}". Expected one of: ${[...VALID_TARGETS].join(', ')}`);
+  }
+  assertValidLauncherVersion(version);
+  if (!filename || typeof filename !== 'string' || filename.includes('/') || filename.includes('\\')) {
+    throw new Error(`Invalid launcher filename "${filename}".`);
+  }
+  const digest = createHash('sha512').update(binBytes).digest();
+  return Buffer.concat([
+    Buffer.from('dreamports-launcher-v1\0', 'utf8'),
+    Buffer.from(`${targetTriple}\0`, 'utf8'),
+    Buffer.from(`${version}\0`, 'utf8'),
+    Buffer.from(`${filename}\0`, 'utf8'),
+    digest,
+  ]);
+}
+
 export function keygenOffline(outDir) {
   const safeDir = assertSafeKeyPath(outDir);
   mkdirSync(safeDir, { recursive: true });
@@ -101,6 +126,23 @@ export function signModuleFile(modulePath, targetTriple, keyPath) {
   return { modulePath: absMod, sigPath, sigHex: sig.toString('hex'), payload };
 }
 
+export function signLauncherFile(binPath, targetTriple, version, keyPath) {
+  const absBin = resolve(binPath);
+  const bytes = readFileSync(absBin);
+  const fname = basename(absBin);
+  const key = loadPrivateKey(keyPath);
+  const payload = launcherSigningPayload(bytes, targetTriple, version, fname);
+  const sig = cryptoSign(null, payload, key);
+  const sigPath = `${absBin}.sig`;
+  writeFileSync(sigPath, `${sig.toString('hex')}\n`);
+  return { binPath: absBin, sigPath, sigHex: sig.toString('hex'), payload };
+}
+
+function readSigBuffer(sigPath) {
+  const sigHex = readFileSync(sigPath, 'utf8').trim();
+  return /^[0-9a-fA-F]{128}$/.test(sigHex) ? Buffer.from(sigHex, 'hex') : readFileSync(sigPath);
+}
+
 function parseEntryFrontmatter(entryPath) {
   if (!existsSync(entryPath)) return {};
   const text = readFileSync(entryPath, 'utf8').replace(/^\uFEFF/, '');
@@ -120,7 +162,15 @@ function parseEntryFrontmatter(entryPath) {
   return meta;
 }
 
-export function signManifestDir({ modulesDir, baseUrl, keyPath, entriesDir = null, target = null, outDir = null }) {
+export function signManifestDir({
+  modulesDir,
+  baseUrl,
+  keyPath,
+  entriesDir = null,
+  target = null,
+  outDir = null,
+  launchers = [],
+}) {
   const key = loadPrivateKey(keyPath);
   const pubKey = createPublicKey(key);
   const absDir = resolve(modulesDir);
@@ -140,8 +190,7 @@ export function signManifestDir({ modulesDir, baseUrl, keyPath, entriesDir = nul
     }
     const targetTriple = target || defaultTargetForExt(name);
     const modBytes = readFileSync(modPath);
-    const sigHex = readFileSync(sigPath, 'utf8').trim();
-    const sigBuf = /^[0-9a-fA-F]{128}$/.test(sigHex) ? Buffer.from(sigHex, 'hex') : readFileSync(sigPath);
+    const sigBuf = readSigBuffer(sigPath);
     const modPayload = moduleSigningPayload(modBytes, targetTriple, name);
     if (!cryptoVerify(null, modPayload, pubKey, sigBuf)) {
       throw new Error(`Signature check failed for ${name} under target "${targetTriple}" with key ${keyPath}.`);
@@ -174,10 +223,44 @@ export function signManifestDir({ modulesDir, baseUrl, keyPath, entriesDir = nul
     });
   }
 
+  const launcherEntries = [];
+  for (const item of launchers) {
+    const t = item.target || target;
+    if (!t || !VALID_TARGETS.has(t)) {
+      throw new Error(`Invalid launcher target triple "${t}".`);
+    }
+    assertValidLauncherVersion(item.version);
+    const binPath = resolve(absDir, item.file);
+    if (!existsSync(binPath) || !statSync(binPath).isFile()) {
+      throw new Error(`Launcher binary not found: ${binPath}`);
+    }
+    const sigPath = `${binPath}.sig`;
+    if (!existsSync(sigPath)) {
+      throw new Error(`Launcher ${basename(binPath)} has no .sig file (${sigPath}). Sign launchers before generating the manifest.`);
+    }
+    const name = basename(binPath);
+    const binBytes = readFileSync(binPath);
+    const sigBuf = readSigBuffer(sigPath);
+    const payload = launcherSigningPayload(binBytes, t, item.version, name);
+    if (!cryptoVerify(null, payload, pubKey, sigBuf)) {
+      throw new Error(`Signature check failed for launcher ${name} (${item.version}, ${t}) with key ${keyPath}.`);
+    }
+    launcherEntries.push({
+      version: item.version,
+      target: t,
+      filename: name,
+      url: `${baseClean}/${name}`,
+      sig_url: `${baseClean}/${name}.sig`,
+      size_bytes: binBytes.length,
+      sha256: createHash('sha256').update(binBytes).digest('hex'),
+    });
+  }
+
   const manifestObj = {
     version: 1,
     generated_at: new Date().toISOString(),
     modules: entries,
+    ...(launcherEntries.length > 0 ? { launchers: launcherEntries } : {}),
   };
   const manifestText = `${JSON.stringify(manifestObj, null, 2)}\n`;
   const manifestPath = join(absOut, 'modules-manifest.json');
@@ -185,7 +268,7 @@ export function signManifestDir({ modulesDir, baseUrl, keyPath, entriesDir = nul
   writeFileSync(manifestPath, manifestText);
   const sig = cryptoSign(null, manifestSigningPayload(Buffer.from(manifestText, 'utf8')), key);
   writeFileSync(manifestSigPath, `${sig.toString('hex')}\n`);
-  return { manifestPath, manifestSigPath, entries };
+  return { manifestPath, manifestSigPath, entries, launchers: launcherEntries };
 }
 
 function usage() {
@@ -193,7 +276,8 @@ function usage() {
     'Usage:',
     '  node launcher/sign.mjs --keygen <dir-outside-repo>',
     '  node launcher/sign.mjs --module <file> --target <triple> --key <keyfile>',
-    '  node launcher/sign.mjs --manifest <dir> --base-url <url> --key <keyfile> [--entries-dir <dir>] [--target <triple>] [--out <dir>]',
+    '  node launcher/sign.mjs --launcher <file> --target <triple> --version <ver> --key <keyfile>',
+    '  node launcher/sign.mjs --manifest <dir> --base-url <url> --key <keyfile> [--entries-dir <dir>] [--target <triple>] [--out <dir>] [--include-launcher <target>:<version>:<file>]...',
   ].join('\n'));
 }
 
@@ -203,9 +287,17 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import
     const idx = args.indexOf(flag);
     return idx >= 0 && idx + 1 < args.length ? args[idx + 1] : null;
   };
+  const getAll = (flag) => {
+    const out = [];
+    for (let i = 0; i + 1 < args.length; i++) {
+      if (args[i] === flag) out.push(args[i + 1]);
+    }
+    return out;
+  };
   try {
     const keygenDir = get('--keygen');
     const modPath = get('--module');
+    const launcherPath = get('--launcher');
     const manifestDir = get('--manifest');
     if (keygenDir) {
       const res = keygenOffline(keygenDir);
@@ -221,6 +313,16 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import
       }
       const res = signModuleFile(modPath, target, key);
       console.log(`Signed ${res.modulePath} -> ${res.sigPath}`);
+    } else if (launcherPath) {
+      const target = get('--target');
+      const version = get('--version');
+      const key = get('--key');
+      if (!target || !version || !key) {
+        usage();
+        process.exit(2);
+      }
+      const res = signLauncherFile(launcherPath, target, version, key);
+      console.log(`Signed ${res.binPath} (${version}, ${target}) -> ${res.sigPath}`);
     } else if (manifestDir) {
       const baseUrl = get('--base-url');
       const key = get('--key');
@@ -228,15 +330,26 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import
         usage();
         process.exit(2);
       }
+      const defaultTarget = get('--target');
+      const defaultVer = get('--version');
+      const launchers = getAll('--include-launcher').map((spec) => {
+        const m = /^([a-z0-9]+-[a-z0-9]+):([^:]+):(.+)$/.exec(spec);
+        if (m) return { target: m[1], version: m[2], file: m[3] };
+        if (!defaultTarget || !defaultVer) {
+          throw new Error(`--include-launcher "${spec}" requires <target>:<version>:<file> or --target and --version.`);
+        }
+        return { target: defaultTarget, version: defaultVer, file: spec };
+      });
       const res = signManifestDir({
         modulesDir: manifestDir,
         baseUrl,
         keyPath: key,
         entriesDir: get('--entries-dir'),
-        target: get('--target'),
+        target: defaultTarget,
         outDir: get('--out'),
+        launchers,
       });
-      console.log(`Wrote signed manifest (${res.entries.length} modules): ${res.manifestPath}`);
+      console.log(`Wrote signed manifest (${res.entries.length} modules, ${res.launchers.length} launchers): ${res.manifestPath}`);
     } else {
       usage();
       process.exit(2);

@@ -190,9 +190,14 @@ static int hash_regular_file_sha512(const char *path, uint8_t out[64], char *err
   return 1;
 }
 
-int dp_verify_module_file(
-  const char *module_path,
+static int verify_signed_binary_file(
+  const char *kind,
+  const char *dom,
+  size_t dom_size,
+  const char *file_path,
   const char *sig_path_opt,
+  const char *version_opt,
+  const char *expected_filename_opt,
   const dp_verify_policy *policy,
   char *err,
   size_t err_size
@@ -204,21 +209,32 @@ int dp_verify_module_file(
   } else {
     dp_verify_policy_default(&eff);
   }
-  if (!module_path || !module_path[0]) {
-    set_err(err, err_size, "Module path is required.");
+  if (!file_path || !file_path[0]) {
+    if (err && err_size > 0u) snprintf(err, err_size, "%s path is required.", kind);
     return 0;
   }
 
-  const char *base = path_basename(module_path);
+  size_t vlen = 0u;
+  if (version_opt) {
+    vlen = strlen(version_opt);
+    if (vlen == 0u || vlen > 31u) {
+      set_err(err, err_size, "Invalid launcher version string.");
+      return 0;
+    }
+  }
+
+  const char *base = (expected_filename_opt && expected_filename_opt[0])
+    ? expected_filename_opt
+    : path_basename(file_path);
   if (!base[0] || strlen(base) > 255u) {
-    set_err(err, err_size, "Invalid module filename.");
+    if (err && err_size > 0u) snprintf(err, err_size, "Invalid %s filename.", kind);
     return 0;
   }
 
   char derived_sig[4096];
   const char *sig_path = sig_path_opt;
   if (!sig_path || !sig_path[0]) {
-    if (snprintf(derived_sig, sizeof derived_sig, "%s.sig", module_path) >= (int)sizeof derived_sig) {
+    if (snprintf(derived_sig, sizeof derived_sig, "%s.sig", file_path) >= (int)sizeof derived_sig) {
       set_err(err, err_size, "Signature path too long.");
       return 0;
     }
@@ -230,8 +246,9 @@ int dp_verify_module_file(
   if (!read_small_file(sig_path, raw_sig, sizeof raw_sig, &raw_sig_len)) {
     if (err && err_size > 0u) {
       snprintf(err, err_size,
-               "Refused unsigned module %s (missing signature %s; run with --allow-unsigned only for local builds)",
-               base, sig_path);
+               version_opt ? "Refused unsigned %s %s (missing signature %s)"
+                           : "Refused unsigned %s %s (missing signature %s; run with --allow-unsigned only for local builds)",
+               kind, base, sig_path);
     }
     return 0;
   }
@@ -245,23 +262,26 @@ int dp_verify_module_file(
   }
 
   uint8_t digest[64];
-  if (!hash_regular_file_sha512(module_path, digest, err, err_size)) return 0;
+  if (!hash_regular_file_sha512(file_path, digest, err, err_size)) return 0;
 
-  static const char DOM[] = "dreamports-module-v1"; /* includes NUL (21 bytes) */
   size_t tlen = strlen(eff.target_triple);
   size_t blen = strlen(base);
-  size_t msg_len = sizeof(DOM) + tlen + 1u + blen + 1u + 64u;
+  size_t msg_len = dom_size + tlen + 1u + (version_opt ? (vlen + 1u) : 0u) + blen + 1u + 64u;
   uint8_t *msg = (uint8_t *)malloc(msg_len);
   if (!msg) {
-    set_err(err, err_size, "Out of memory verifying module signature.");
+    set_err(err, err_size, "Out of memory verifying signature.");
     return 0;
   }
 
   size_t pos = 0u;
-  memcpy(msg + pos, DOM, sizeof(DOM));
-  pos += sizeof(DOM);
+  memcpy(msg + pos, dom, dom_size);
+  pos += dom_size;
   memcpy(msg + pos, eff.target_triple, tlen + 1u);
   pos += tlen + 1u;
+  if (version_opt) {
+    memcpy(msg + pos, version_opt, vlen + 1u);
+    pos += vlen + 1u;
+  }
   memcpy(msg + pos, base, blen + 1u);
   pos += blen + 1u;
   memcpy(msg + pos, digest, 64u);
@@ -271,12 +291,42 @@ int dp_verify_module_file(
   if (!ok) {
     if (err && err_size > 0u) {
       snprintf(err, err_size,
-               "Refused module %s: Ed25519 signature check failed (tampered file, wrong target, or untrusted key)",
-               base);
+               version_opt
+                 ? "Refused %s %s: Ed25519 signature check failed (tampered file, wrong target, wrong version, or untrusted key)"
+                 : "Refused %s %s: Ed25519 signature check failed (tampered file, wrong target, or untrusted key)",
+               kind, base);
     }
     return 0;
   }
   return 1;
+}
+
+int dp_verify_module_file(
+  const char *module_path,
+  const char *sig_path_opt,
+  const dp_verify_policy *policy,
+  char *err,
+  size_t err_size
+) {
+  static const char DOM[] = "dreamports-module-v1"; /* includes NUL (21 bytes) */
+  return verify_signed_binary_file(
+    "module", DOM, sizeof DOM, module_path, sig_path_opt, NULL, NULL, policy, err, err_size
+  );
+}
+
+int dp_verify_launcher_file(
+  const char *bin_path,
+  const char *sig_path_opt,
+  const char *version,
+  const char *expected_filename,
+  const dp_verify_policy *policy,
+  char *err,
+  size_t err_size
+) {
+  static const char DOM[] = "dreamports-launcher-v1"; /* includes NUL (23 bytes) */
+  return verify_signed_binary_file(
+    "launcher", DOM, sizeof DOM, bin_path, sig_path_opt, version, expected_filename, policy, err, err_size
+  );
 }
 
 int dp_verify_manifest_bytes(
