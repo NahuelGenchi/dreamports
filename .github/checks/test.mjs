@@ -16,10 +16,13 @@ const repo = repository(ROOT);
 const all = targets(repo);
 const scripts = JSON.parse(repo.text('package.json')).scripts;
 
-// what a change to these files starts in Check, as "part: script script", and the commands alone
-const started = (...files) => partsFor(files, repo, all).parts.map(({ part, run }) => `${part}: ${run.split('\n').map(scriptOf).join(' ')}`);
-const commands = (...files) => partsFor(files, repo, all).parts.flatMap(({ run }) => run.split('\n'));
-const partsOf = (...files) => partsFor(files, repo, all).parts.map(({ part }) => part);
+// what a change to these files starts, in Check on its pull request and in After merge once it's on main, in Check's
+// order of parts, as "part: script script", and the commands alone (#2447)
+const order = part => PARTS.findIndex(each => each.part === part);
+const reach = files => [...partsFor(files, repo, all).parts, ...partsFor(files, repo, all, { afterMerge: true }).parts].sort((a, b) => order(a.part) - order(b.part));
+const started = (...files) => reach(files).map(({ part, run }) => `${part}: ${run.split('\n').map(scriptOf).join(' ')}`);
+const commands = (...files) => reach(files).flatMap(({ run }) => run.split('\n'));
+const partsOf = (...files) => reach(files).map(({ part }) => part);
 
 // a made-up repository: its files and their text
 const made = files => ({ files: Object.keys(files), text: file => files[file] ?? null });
@@ -123,13 +126,14 @@ test('the site\'s own files start its build and no emulator', () => {
 });
 
 test('what decides the tests, and a file nothing knows, start everything', () => {
-  for (const file of ['package.json', 'package-lock.json', '.github/workflows/check.yml', '.github/checks/checks.mjs', '.github/stack/stack.mjs', '.node-version', 'a-new-file-at-the-top', 'tools/test/a-new-program.c', 'tools/a-new-folder/data.bin']) {
-    const { parts } = partsFor([file], repo, all);
+  for (const file of ['package.json', 'package-lock.json', '.github/workflows/check.yml', '.github/workflows/after-merge.yml', '.github/checks/checks.mjs', '.github/stack/stack.mjs', '.node-version', 'a-new-file-at-the-top', 'tools/test/a-new-program.c', 'tools/a-new-folder/data.bin']) {
+    const parts = reach([file]);
     assert.deepEqual(parts.map(({ part }) => part), PARTS.map(({ part }) => part), file);
     assert.deepEqual(parts.map(({ run }) => run), PARTS.map(part => part.commands.map(({ run }) => run).join('\n')), file);
   }
-  // and so does a pull request whose files nobody knows
-  assert.equal(partsFor(null, repo, all).parts.length, PARTS.length);
+  // and so does a pull request whose files nobody knows, but the parts After merge runs (#2447)
+  assert.equal(partsFor(null, repo, all).parts.length, PARTS.filter(part => !part.afterMerge).length);
+  assert.equal(partsFor(null, repo, all, { afterMerge: true }).parts.length, PARTS.filter(part => part.afterMerge).length);
   // a workflow starts on its own file, and not on another's
   assert.deepEqual(pulled('.github/workflows/nes.yml'), ['nes.yml']);
   assert.deepEqual(merged('.github/workflows/nes.yml'), ['nes.yml']);
@@ -218,11 +222,47 @@ test('a folder stands for its files beside its docs, so a new file changes no wo
 
 test('the light part is in every answer, so Check always has a job to wait for', () => {
   for (const changed of [[], ['docs/STATUS.md'], ['kit/c/kit.c'], null]) assert.deepEqual(partsFor(changed, repo, all).parts[0], { part: 'light', run: 'npm run check' });
-  assert.deepEqual(partsFor(['kit/gba/c/clock.c'], repo, all).parts.find(({ part }) => part === 'part tasks'), { part: 'part tasks', minutes: 45, run: 'npm run test:part-tasks -- gba' });
+  assert.deepEqual(reach(['kit/gba/c/clock.c']).find(({ part }) => part === 'part tasks'), { part: 'part tasks', minutes: 45, run: 'npm run test:part-tasks -- gba' });
   // the consoles part's commands one after another take near 15 minutes since the kits' programs for a computer (#2246)
-  assert.equal(partsFor(['kit/gba/c/clock.c'], repo, all).parts.find(({ part }) => part === 'consoles').minutes, 25);
+  assert.equal(reach(['kit/gba/c/clock.c']).find(({ part }) => part === 'consoles').minutes, 25);
   // test:ps1-kit and test:ps1-parts together exceed 15 minutes under runner variance (#2326)
-  assert.equal(partsFor(['tools/lib/c.mjs'], repo, all).parts.find(({ part }) => part === 'ps1 kit').minutes, 25);
+  assert.equal(reach(['tools/lib/c.mjs']).find(({ part }) => part === 'ps1 kit').minutes, 25);
+});
+
+test('a pull request waits for no slow part, and After merge runs only those (#2447)', () => {
+  const slow = PARTS.filter(part => part.afterMerge).map(({ part }) => part);
+  // the four that took 10 to 31 minutes on #2444, when every other part took 8 or less
+  assert.deepEqual(slow, ['consoles', 'snes kit', 'ps1 kit', 'part tasks']);
+  for (const changed of [[], ['docs/STATUS.md'], ['kit/gba/c/clock.c'], ['kit/c/kit.c'], ['.github/checks/checks.mjs'], null]) {
+    const pull = partsFor(changed, repo, all).parts.map(({ part }) => part);
+    const later = partsFor(changed, repo, all, { afterMerge: true }).parts.map(({ part }) => part);
+    assert.deepEqual(pull.filter(part => slow.includes(part)), [], String(changed));
+    assert.deepEqual(later.filter(part => !slow.includes(part)), [], String(changed));
+    // and when nobody knows what changed, every part runs in one or the other
+    if (changed === null) assert.deepEqual([...pull, ...later].sort(), PARTS.map(({ part }) => part).sort());
+  }
+  // a change to the Game Boy Advance's kit runs part tasks after the merge, and the light part never there
+  assert.deepEqual(partsFor(['kit/gba/c/clock.c'], repo, all, { afterMerge: true }).parts.map(({ part }) => part), ['consoles', 'part tasks']);
+  assert.deepEqual(partsFor(null, repo, all, { afterMerge: true }).parts.map(({ part }) => part), slow);
+  // docs reach none of them, so a push of docs starts no test after the merge
+  assert.deepEqual(partsFor(['docs/STATUS.md', 'kit/gba/README.md', 'games/sonic-advance/README.md'], repo, all, { afterMerge: true }).parts, []);
+});
+
+test('After merge runs Check\'s own test steps, on main, every week and by hand', () => {
+  const check = parse(repo.text('.github/workflows/check.yml')).jobs.tests;
+  const after = parse(repo.text('.github/workflows/after-merge.yml'));
+  assert.deepEqual(after.on.push, { branches: ['main'] });
+  assert.ok(after.on.schedule?.length && 'workflow_dispatch' in after.on);
+  assert.deepEqual(Object.keys(after.on).sort(), ['push', 'schedule', 'workflow_dispatch']);
+  const { parts, tests } = after.jobs;
+  assert.deepEqual(parts.steps.slice(1).map(step => step.run), ['node .github/checks/checks.mjs --after-merge']);
+  assert.equal(parts.steps[1].id, 'parts');
+  assert.equal(parts.outputs.parts, '${{ steps.parts.outputs.parts }}');
+  assert.equal(tests.needs, 'parts');
+  assert.equal(tests.if, 'needs.parts.outputs.parts != \'[]\'');
+  // the same steps, runner, time and matrix as Check's, so the two can't drift apart
+  for (const key of ['runs-on', 'timeout-minutes', 'strategy', 'steps']) assert.deepEqual(tests[key], check[key], key);
+  assert.equal(after.concurrency['cancel-in-progress'], false);
 });
 
 test('nothing a test\'s script reaches escapes that test', () => {
