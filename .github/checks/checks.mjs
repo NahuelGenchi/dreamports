@@ -127,8 +127,9 @@ export const PARTS = [
   // typed, with a program of the project's own on the Game Boy Advance and a stand-in for GitHub: prove's list
   // of each part held to what the program is known to run, and ready --task failing until each function has
   // its proof and the part's frames are the same. In a job of its own, as ready checks and builds the site three
-  // times, near 20 minutes on a busy computer
-  { part: 'part tasks', minutes: 30, commands: [{ run: 'npm run test:part-tasks -- gba', of: ['gba'] }] },
+  // times, near 20 minutes on a busy computer. 45 minutes, as by December it took 21 to 30 and was cut off at 30 on
+  // three runs in a row (#2443)
+  { part: 'part tasks', minutes: 45, commands: [{ run: 'npm run test:part-tasks -- gba', of: ['gba'] }] },
   // the same on the NES, with its program's Dreamport on the NES kit and its functions proven by the function check,
   // as far as the NES's tools reach (#1958), in a part of its own beside the Game Boy Advance's
   { part: 'part tasks nes', minutes: 25, commands: [{ run: 'npm run test:part-tasks -- nes', of: ['nes'] }] },
