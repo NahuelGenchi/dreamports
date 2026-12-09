@@ -13,7 +13,7 @@
     { "name": "Secret Base Zone act 1", "recording": "secret-base-act-1", "frames": [2130, 11894], "reaches": "act-end" },
     { "name": "Secret Base Zone act 2", "recording": "sonic-secret-base-act-2", "frames": [2123, 10490], "reaches": "act-end", "needs": ["Secret Base Zone act 1"] },
     { "name": "Casino Paradise Zone act 1", "recording": "sonic-casino-paradise", "frames": [2145, 6559], "reaches": "act-end" },
-    { "name": "Casino Paradise Zone act 2", "recording": "sonic-casino-paradise-act-2", "frames": [5138, 12812], "reaches": "act-end", "needs": ["Casino Paradise Zone act 1"] },
+    { "name": "Casino Paradise Zone act 2", "recording": "sonic-casino-paradise-act-2", "frames": [5137, 12811], "reaches": "act-end", "needs": ["Casino Paradise Zone act 1"] },
     { "name": "Ice Mountain Zone act 1", "recording": "sonic-ice-mountain", "frames": [2029, 9009], "reaches": "act-end" },
     { "name": "Ice Mountain Zone act 2", "recording": "sonic-ice-mountain-act-2", "frames": [2053, 16415], "reaches": "act-end", "needs": ["Ice Mountain Zone act 1"] },
     { "name": "Angel Island Zone act 1", "recording": "sonic-angel-island", "frames": [2077, 9389], "reaches": "act-end" },
