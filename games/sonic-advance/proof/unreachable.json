@@ -69,6 +69,11 @@
       "The branch at 08077E28 goes by the flags the instruction at 08077E26 sets from what, on every way into it the function's code allows, worked out across the function from 08077DBC and what it keeps on its own stack, can only send it one way, so it's never not taken."
     ],
     [
+      "080854F6",
+      "not taken",
+      "The branch at 080854F6 goes by the flags the instruction at 080854F4 sets from numbers in the code alone, in the run of instructions from 080854F0, which no instruction of the cartridge branches or calls into and no word of the cartridge points into, so it's never not taken."
+    ],
+    [
       "08087A42",
       "not taken",
       "The branch at 08087A42 goes by the flags the instruction at 08087A40 sets from what, on every way into it the function's code allows, worked out across the function from 08087640 and what it keeps on its own stack, can only send it one way, so it's never not taken."
