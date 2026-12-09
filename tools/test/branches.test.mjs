@@ -110,12 +110,13 @@ test('a branch no folder has checked out is said with the commits no remote has,
 
 test('prove, ready and update take a version one session at a time, a tool one of them starts is let through, and an ended one gives way', () => {
   const dir = join(root, 'locks');
-  const all = processes(), by = pid => ({ dir, all, pid, mine: chainOf(all, pid) });
-  // the first session's ready
+  let listed = 0;
+  const all = processes(), by = (pid, now = 6000) => ({ dir, pid, now, booted: 0, alive: other => all.has(other), list: () => (listed++, all) });
+  // the first session's ready, with nobody's processes listed for it
   const ready = lock('ready', 'sonic-battle/c', by(21));
-  assert.equal(ready.held, null);
+  assert.deepEqual([ready.held, listed], [null, 0]);
   // another session's prove on the same version is refused, and on another version isn't
-  assert.deepEqual(lock('prove', 'sonic-battle/c', by(32)).held, { pid: 21, started: 4000, tool: 'ready', version: 'sonic-battle/c' });
+  assert.deepEqual(lock('prove', 'sonic-battle/c', by(32)).held, { pid: 21, at: 6000, tool: 'ready', version: 'sonic-battle/c' });
   assert.equal(lock('prove', 'sonic-battle', by(32)).held, null);
   // the prove that ready starts is let through, and giving it back leaves ready's in place
   const nested = lock('prove', 'sonic-battle/c', by(22));
@@ -126,13 +127,17 @@ test('prove, ready and update take a version one session at a time, a tool one o
   ready.release();
   const next = lock('update', 'sonic-battle/c', by(31));
   assert.equal(next.held, null);
-  // its process ended without giving it back, or its number went to a younger process: it's taken over
+  // its process ended without giving it back: it's taken over, with nothing listed
   all.delete(31);
-  assert.equal(lock('prove', 'sonic-battle/c', by(22)).held, null);
+  listed = 0;
+  assert.deepEqual([lock('prove', 'sonic-battle/c', by(22)).held, listed], [null, 0]);
+  // its number went to a younger process, or it took the version before the computer last started
   all.set(22, { parent: 21, started: 99999 });
   assert.equal(lock('ready', 'sonic-battle/c', by(32)).held, null);
-  // where this process can't be told, nothing is locked
-  assert.equal(lock('prove', 'sonic-battle/c', { dir, all: new Map(), pid: 5, mine: [] }).held, null);
+  assert.equal(lock('prove', 'sonic-battle/c', { ...by(31, 7000), booted: 6500 }).held, null);
+  // where the processes can't be listed, nothing is locked
+  all.set(31, { parent: 30, started: 4500 });
+  assert.equal(lock('prove', 'sonic-battle/c', { ...by(22), list: () => new Map() }).held, null);
 });
 
 test('the version a command names is its first word that is no option, nor an option\'s own', () => {

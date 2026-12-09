@@ -3,12 +3,12 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { LOCAL } from '../lib/paths.mjs';
-import { QUIET, above, chainOf, processes, sessions, stillHere, whose } from '../lib/taking.mjs';
+import { LISTED, QUIET, above, chainOf, processes, sessions, stillHere, whose } from '../lib/taking.mjs';
 import { whatToTake } from '../lib/take.mjs';
 
 const REPOSITORY = 'someone/dreamports';
@@ -157,6 +157,19 @@ test('a session whose processes all restarted keeps its task, and counts as runn
     // a tool of another session run in its folder doesn't make the note that session's
     stillHere({ dir, folder: one, all: restarted, mine: chainOf(restarted, 72) });
     assert.equal(seen(restarted, 72, dir, one).here(), 7);
+    // with every tool run its time is marked, and its processes are listed again only once they were written before
+    // the computer last started, or ten minutes ago, as listing them is slow on Windows
+    const listedAt = () => JSON.parse(readFileSync(join(dir, readdirSync(dir).find(name => name.startsWith('folder-') && readFileSync(join(dir, name), 'utf8').includes('"number":7'))), 'utf8')).listed;
+    const written = listedAt();
+    stillHere({ dir, folder: one, now: written + 1000, booted: 0 });
+    assert.equal(listedAt(), written);
+    stillHere({ dir, folder: one, now: written + LISTED + 1000, booted: 0 });
+    assert.notEqual(listedAt(), written, 'listed again, by this test\'s own processes');
+    stillHere({ dir, folder: one, all: restarted, mine: chainOf(restarted, 62) });
+    const again = listedAt();
+    stillHere({ dir, folder: one, now: again + 1000, booted: again + 500 });
+    assert.notEqual(listedAt(), again);
+    stillHere({ dir, folder: one, all: restarted, mine: chainOf(restarted, 62) });
     // and it's busy for the other folder for as long as it runs, however quiet
     assert.deepEqual([...seen(restarted, 72, dir, two, { now: Date.now() + QUIET + 1000 }).busy(REPOSITORY)], [7]);
   } finally {

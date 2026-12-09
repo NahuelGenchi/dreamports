@@ -18,11 +18,15 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { uptime } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { LOCAL, REPO } from './paths.mjs';
 
 /** How long a note counts with no tool run in its folder, in milliseconds. */
 export const QUIET = 60 * 60 * 1000;
+
+/** How long a note's processes are taken as they were written, before a tool run lists them again, in milliseconds. */
+export const LISTED = 10 * 60 * 1000;
 
 /** Every process on this computer: a Map from its number to { parent, started }, empty when they can't be listed. */
 export function processes() {
@@ -155,7 +159,7 @@ export function sessions({ dir = notesFolder(), folder = REPO, all = processes()
       // then the folder, which holds one session at a time
       if (inFolder()) return false;
       rmSync(own, { force: true });
-      if (!writeNew(own, { folder, repository, number, chain: mine })) return false;
+      if (!writeNew(own, { folder, repository, number, chain: mine, listed: Date.now() })) return false;
       // task files nobody's note names any more
       const named = new Set(notes().map(note => taskFile(dir, note.repository, note.number)));
       for (const name of readdirSync(dir)) if (name.startsWith('task-') && !named.has(join(dir, name))) rmSync(join(dir, name), { force: true });
@@ -167,26 +171,26 @@ export function sessions({ dir = notesFolder(), folder = REPO, all = processes()
 /**
  * Marks that the tools ran in this folder now, which keeps its session's note counting, and writes the processes
  * above this one into it, so a session that carried on under new ones counts as running again (#2440). A note whose
- * own session still runs keeps its processes, whoever runs a tool in its folder. Returns the processes it listed, or
- * null when it had none to list.
+ * own session still runs keeps its processes, whoever runs a tool in its folder. Listing every process takes a second
+ * or more on Windows, and this runs with every tool, so they're listed only when the note's were written before the
+ * computer last started, or more than ten minutes ago: until then only the note's time is marked.
  */
-export function stillHere({ dir, folder = REPO, all, mine } = {}) {
+export function stillHere({ dir, folder = REPO, all, mine, now = Date.now(), booted = now - uptime() * 1000 } = {}) {
   try {
     const file = folderFile(dir ?? notesFolder(), folder), note = read(file);
-    if (!note) return null;
+    if (!note) return;
+    if (!all && note.listed > booted && now - note.listed < LISTED) return utimesSync(file, new Date(), new Date());
     all ??= processes();
     mine ??= above(all);
     // asked as at the note's own time: how quiet it has been isn't what decides whose it is
     if (!mine.length || whose(note, { all, mine, folder, now: note.at }) === 'other') utimesSync(file, new Date(), new Date());
     else {
       // whole or not at all, as another session may be reading it
-      writeFileSync(`${file}.${process.pid}`, JSON.stringify({ folder: note.folder, repository: note.repository, number: note.number, chain: mine }));
+      writeFileSync(`${file}.${process.pid}`, JSON.stringify({ folder: note.folder, repository: note.repository, number: note.number, chain: mine, listed: now }));
       renameSync(`${file}.${process.pid}`, file);
     }
-    return all;
   } catch {
     // nothing to mark
-    return null;
   }
 }
 
