@@ -918,10 +918,12 @@ static int try_fetch_from_base(
   const dp_verify_policy *pol,
   dp_download_list *out,
   int *out_sig_failed,
+  int *out_missing,
   char *err,
   size_t err_size
 ) {
   if (out_sig_failed) *out_sig_failed = 0;
+  if (out_missing) *out_missing = 0;
   char *man_url = (char *)malloc(512u);
   char *sig_url = (char *)malloc(512u);
   if (!man_url || !sig_url) {
@@ -945,6 +947,7 @@ static int try_fetch_from_base(
     int code = man_res.status_code;
     dp_http_res_free(&man_res);
     free(man_url); free(sig_url);
+    if (out_missing && (!web || code == 404 || code == 410 || code == 500)) *out_missing = 1;
     if (err && err_size > 0u) {
       if (web) snprintf(err, err_size, "Release server returned HTTP %d for manifest.", code);
       else snprintf(err, err_size, "That folder has no modules-manifest.json in it.");
@@ -1011,10 +1014,12 @@ static int try_fetch_from_radicle(
   const dp_verify_policy *pol,
   dp_download_list *out,
   int *out_sig_failed,
+  int *out_missing,
   char *err,
   size_t err_size
 ) {
   if (out_sig_failed) *out_sig_failed = 0;
+  if (out_missing) *out_missing = 0;
   char seed_origin[256], rid[80], ref_opt[80], subpath[256];
   if (!dp_profile_parse_radicle_source(rad_source, seed_origin, sizeof seed_origin,
                                        rid, sizeof rid, ref_opt, sizeof ref_opt,
@@ -1040,6 +1045,8 @@ static int try_fetch_from_radicle(
     }
   }
 
+  int any_missing = 0;
+  int any_transport_fail = 0;
   for (int i = 0; i < n_seeds; i++) {
     char raw_base[512];
     if (!dp_downloads_resolve_radicle_base(seeds[i], rid,
@@ -1047,15 +1054,24 @@ static int try_fetch_from_radicle(
                                            subpath[0] ? subpath : NULL,
                                            raw_base, sizeof raw_base, NULL, 0u,
                                            err, err_size)) {
+      if (err && (strstr(err, "HTTP 404") || strstr(err, "HTTP 500") || strstr(err, "no ref named"))) {
+        any_missing = 1;
+      } else {
+        any_transport_fail = 1;
+      }
       continue;
     }
     int sig_fail = 0;
+    int seed_missing = 0;
     out->count = 0u;
-    if (try_fetch_from_base(raw_base, pol, out, &sig_fail, err, err_size)) {
+    if (try_fetch_from_base(raw_base, pol, out, &sig_fail, &seed_missing, err, err_size)) {
       return 1;
     }
     if (sig_fail && out_sig_failed) *out_sig_failed = 1;
+    if (seed_missing) any_missing = 1;
+    else if (!sig_fail) any_transport_fail = 1;
   }
+  if (out_missing && any_missing && !any_transport_fail) *out_missing = 1;
   return 0;
 }
 
@@ -1071,8 +1087,8 @@ int dp_downloads_fetch_manifest(
   const dp_verify_policy *pol = policy ? policy : dp_verify_global_policy();
 
   /* The sources to try, in order: the player's, or the built-in ones when there are none. */
-  const char *spec = (sources_opt && sources_opt[0] && strcmp(sources_opt, DP_PROFILE_DEFAULT_RELEASES) != 0)
-    ? sources_opt : DP_DOWNLOADS_DEFAULT_SOURCES;
+  int using_defaults = !(sources_opt && sources_opt[0] && strcmp(sources_opt, DP_PROFILE_DEFAULT_RELEASES) != 0);
+  const char *spec = using_defaults ? DP_DOWNLOADS_DEFAULT_SOURCES : sources_opt;
   char (*cands)[DP_PROFILE_SOURCE_MAX] = calloc((size_t)DP_DOWNLOADS_MAX_SOURCES, sizeof *cands);
   if (!cands) {
     set_err(err, err_size, "Out of memory listing the sources.");
@@ -1111,18 +1127,24 @@ int dp_downloads_fetch_manifest(
   sig_err[0] = '\0';
   warning[0] = '\0';
   int found = 0;
+  int any_missing = 0;
+  int any_transport_fail = 0;
   for (int i = 0; i < n_cands && !found; i++) {
     int sig_fail = 0;
+    int cand_missing = 0;
     out->count = 0u;
     int ok = dp_profile_source_is_radicle(cands[i])
-      ? try_fetch_from_radicle(cands[i], pol, out, &sig_fail, err, err_size)
-      : try_fetch_from_base(cands[i], pol, out, &sig_fail, err, err_size);
+      ? try_fetch_from_radicle(cands[i], pol, out, &sig_fail, &cand_missing, err, err_size)
+      : try_fetch_from_base(cands[i], pol, out, &sig_fail, &cand_missing, err, err_size);
     if (ok) {
       found = 1;
     } else if (sig_fail && !warning[0]) {
       snprintf(sig_err, sizeof sig_err, "%s", (err && err[0]) ? err : "Its list is not signed by the release key.");
       snprintf(warning, sizeof warning, "Passed over %.150s: its list of games is not signed by the release key.",
                cands[i]);
+    } else if (!sig_fail) {
+      if (cand_missing) any_missing = 1;
+      else any_transport_fail = 1;
     }
   }
   free(cands);
@@ -1131,7 +1153,11 @@ int dp_downloads_fetch_manifest(
     return 1;
   }
   out->count = 0u;
-  if (sig_err[0]) set_err(err, err_size, sig_err);
+  if (sig_err[0]) {
+    set_err(err, err_size, sig_err);
+  } else if (using_defaults && any_missing && !any_transport_fail) {
+    set_err(err, err_size, "No signed Dreamports are published online yet.");
+  }
   return 0;
 }
 

@@ -4,24 +4,25 @@
 // optimizer as a table in the module's data, which the build gave the original's addresses, and the game stopped with
 // "table index is out of bounds" as it started.
 
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { buildWasm, twinsHeader } from '../lib/c.mjs';
+import { wasm2c } from '../lib/wasm2c.mjs';
 import { LOCAL } from '../lib/paths.mjs';
 
 const work = join(LOCAL, 'tmp', 'twin-table-test');
 const hex8 = address => address.toString(16).toUpperCase().padStart(8, '0');
 
-// twelve made-up twins, each giving back its own number, at `address(i)`, and a function that calls through an
+// twelve made-up twins (or `count`), each giving back its own number, at `address(i)`, and a function that calls through an
 // address kept as a value, as a game calls a task's function; `sizeOf` gives how long each one's code is in the code
 // map, for a copy of it the game runs elsewhere, and `named` the addresses the game's names give some of them
-async function built(name, address, sizeOf = () => null, named = new Map()) {
+async function built(name, address, sizeOf = () => null, named = new Map(), count = 12) {
   const folder = join(work, name);
   rmSync(folder, { recursive: true, force: true });
   mkdirSync(folder, { recursive: true });
-  const twins = Array.from({ length: 12 }, (_, i) => ({ name: `Twin${i}`, address: address(i), own: false }));
+  const twins = Array.from({ length: count }, (_, i) => ({ name: `Twin${i}`, address: address(i), own: false }));
   writeFileSync(join(folder, 'twins.h'), twinsHeader(twins, named, sizeOf));
   writeFileSync(join(folder, 'game.c'), [
     '#include "twins.h"',
@@ -37,7 +38,7 @@ async function built(name, address, sizeOf = () => null, named = new Map()) {
   // and an address with no twin stops it naming the address, as the page does (kit/c/game.js, #2244)
   const page = { env: { kit_no_twin: at => { throw new Error(`The game called 0x${hex8(at >>> 0)}, which has no code in it yet.`); } } };
   const { instance } = await WebAssembly.instantiate(readFileSync(out), page);
-  return { call: instance.exports.call, memory: instance.exports.memory, twins };
+  return { call: instance.exports.call, memory: instance.exports.memory, twins, folder, out };
 }
 
 test('a call through an address of the original reaches its twin, with the twins evenly apart', async () => {
@@ -69,8 +70,19 @@ test('a call through an address with no twin stops the game naming the address',
   assert.throws(() => call(0x08000F01), /^Error: The game called 0x08000F01, which has no code in it yet\.$/);
 });
 
+after(() => rmSync(work, { recursive: true, force: true }));
+
 test('and with the twins wherever they are', async () => {
   const { call, twins } = await built('uneven', i => 0x08000100 + i * i * 0x34 + (i % 3) * 0x10);
   assert.deepEqual(twins.map(twin => call(twin.address | 1)), twins.map((_, i) => i + 100));
-  rmSync(work, { recursive: true, force: true });
+});
+
+test('a large twin table translates through wasm2c without overflowing the stack', async () => {
+  const { call, twins, folder, out } = await built('large', i => 0x08000100 + i * 0x40, () => null, new Map(), 1000);
+  assert.equal(call(twins[0].address | 1), 100);
+  assert.equal(call(twins[500].address | 1), 600);
+  assert.equal(call(twins[999].address | 1), 1099);
+  const cOut = join(folder, 'game.c');
+  await wasm2c(out, cOut);
+  assert.ok(existsSync(cOut));
 });
