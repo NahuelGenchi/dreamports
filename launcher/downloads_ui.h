@@ -44,6 +44,7 @@ typedef struct dp_downloads_ui {
   int max_scroll;
   int focus_back;
   int focus_refresh;
+  int loading;
   int keyed;
   int hover_x;
   int hover_y;
@@ -90,6 +91,9 @@ void dp_downloads_ui_set_bar(
 
 /** Sets the footer status or error message shown on screen. */
 void dp_downloads_ui_set_note(dp_downloads_ui *ui, const char *note, int is_error);
+
+/** Sets whether the release manifest is currently being fetched in the background. */
+void dp_downloads_ui_set_loading(dp_downloads_ui *ui, int loading);
 
 /** Sets whether the primary mouse button is currently held down (for 2px :active press feel). */
 void dp_downloads_ui_set_mouse_down(dp_downloads_ui *ui, int mouse_down);

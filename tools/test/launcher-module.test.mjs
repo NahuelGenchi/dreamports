@@ -10,6 +10,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { readReport, unpackSave } from '../../kit/gba/report.js';
 import { LOOK_HEIGHT, LOOK_PIXEL_SLACK, LOOK_WIDTH, SCREENS, checkLook, compare } from '../../launcher/look.mjs';
+import { gameFolderFor } from '../../launcher/build.mjs';
 import { LAUNCHER_DIR, buildLauncher, buildModule, buildWasm, cKit, gameModuleMeta, launcherNetLibs, moduleMetaHeader, sdl3Flags, sharedLibExt } from '../lib/c.mjs';
 import { LOCAL, REPO } from '../lib/paths.mjs';
 import { readAnyCopy } from '../lib/read-copy.mjs';
@@ -66,6 +67,8 @@ test('gameModuleMeta extracts required/optional copies and extras cleanly withou
   const widescreen = meta.extras.find(e => e.id === 'widescreen');
   assert.equal(widescreen?.needsCopy, null);
   assert.equal(JSON.stringify(meta).includes('github.com'), false);
+  assert.equal(gameFolderFor('sonic-advance'), join(REPO, 'games', 'sonic-advance', 'c'));
+  assert.equal(gameFolderFor('no-such-game'), null);
 
   const header = moduleMetaHeader(meta);
   assert.ok(header.includes('#define DP_META_IS_GBA 1'));

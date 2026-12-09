@@ -133,6 +133,12 @@ if (process.argv[1] && resolve(process.argv[1]) === SELF) {
     args: ['wasm2c', `/in/${basename(module)}`, '-o', `/out/${basename(out)}`, '--module-name=game'],
     preopens: { '/in': dirname(module), '/out': dirname(out) },
   });
+  // Wrap each WASI import in a plain JS function so V8 uses a normal JS exit frame instead of Node's C++ fast-API
+  // path, where AdjustAmountOfExternalAllocatedMemory during large writes triggers GC and segfaults V8 (#2235).
+  const imports = Object.fromEntries(Object.entries(run.getImportObject()).map(([ns, fns]) => [
+    ns,
+    Object.fromEntries(Object.entries(fns).map(([k, fn]) => [k, typeof fn === 'function' ? (...a) => fn(...a) : fn])),
+  ]));
   const program = new WebAssembly.Module(readFileSync(join(FOLDER, 'wasm2c.wasm')));
-  process.exitCode = run.start(new WebAssembly.Instance(program, run.getImportObject()));
+  process.exitCode = run.start(new WebAssembly.Instance(program, imports));
 }

@@ -39,6 +39,15 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <process.h>
+#else
+#include <pthread.h>
+#endif
 
 #define MAX_OPTIONALS 32
 #define MAX_EXTRAS 64
@@ -3764,6 +3773,124 @@ static void downloads_ready_note(const dp_download_list *list, const dp_verify_p
   }
 }
 
+typedef struct dl_fetch_job {
+#ifdef _WIN32
+  CRITICAL_SECTION mu;
+#else
+  pthread_mutex_t mu;
+#endif
+  char sources[DP_PROFILE_MAX_SOURCES * DP_PROFILE_SOURCE_MAX];
+  char modules_dir[4096];
+  char target_triple[64];
+  dp_verify_policy pol;
+  dp_download_list list;
+  char err[512];
+  int is_refresh;
+  int ok;
+  int done;
+  int canceled;
+} dl_fetch_job;
+
+static void dl_job_destroy(dl_fetch_job *job) {
+  if (!job) return;
+#ifdef _WIN32
+  DeleteCriticalSection(&job->mu);
+#else
+  pthread_mutex_destroy(&job->mu);
+#endif
+  free(job);
+}
+
+static void dl_job_lock(dl_fetch_job *job) {
+#ifdef _WIN32
+  EnterCriticalSection(&job->mu);
+#else
+  pthread_mutex_lock(&job->mu);
+#endif
+}
+
+static void dl_job_unlock(dl_fetch_job *job) {
+#ifdef _WIN32
+  LeaveCriticalSection(&job->mu);
+#else
+  pthread_mutex_unlock(&job->mu);
+#endif
+}
+
+static void dl_fetch_run(dl_fetch_job *job) {
+  int ok = dp_downloads_fetch_manifest(
+    job->sources[0] ? job->sources : NULL, &job->pol, &job->list, job->err, sizeof job->err
+  );
+  if (ok) dp_downloads_compare_installed(&job->list, job->modules_dir);
+  dl_job_lock(job);
+  job->ok = ok;
+  job->done = 1;
+  int free_here = job->canceled;
+  dl_job_unlock(job);
+  if (free_here) dl_job_destroy(job);
+}
+
+#ifdef _WIN32
+static unsigned __stdcall dl_fetch_thread(void *arg) {
+  dl_fetch_run((dl_fetch_job *)arg);
+  return 0u;
+}
+#else
+static void *dl_fetch_thread(void *arg) {
+  dl_fetch_run((dl_fetch_job *)arg);
+  return NULL;
+}
+#endif
+
+static dl_fetch_job *dl_fetch_start(
+  const char *sources,
+  const char *modules_dir,
+  const dp_verify_policy *pol,
+  int is_refresh
+) {
+  dl_fetch_job *job = (dl_fetch_job *)calloc(1u, sizeof *job);
+  if (!job) return NULL;
+#ifdef _WIN32
+  InitializeCriticalSection(&job->mu);
+#else
+  if (pthread_mutex_init(&job->mu, NULL) != 0) {
+    free(job);
+    return NULL;
+  }
+#endif
+  if (sources && sources[0]) snprintf(job->sources, sizeof job->sources, "%s", sources);
+  if (modules_dir && modules_dir[0]) snprintf(job->modules_dir, sizeof job->modules_dir, "%s", modules_dir);
+  if (pol) {
+    job->pol = *pol;
+    if (pol->target_triple && pol->target_triple[0]) {
+      snprintf(job->target_triple, sizeof job->target_triple, "%s", pol->target_triple);
+      job->pol.target_triple = job->target_triple;
+    } else {
+      job->pol.target_triple = NULL;
+    }
+  } else {
+    dp_verify_policy_default(&job->pol);
+  }
+  job->is_refresh = is_refresh ? 1 : 0;
+
+#ifdef _WIN32
+  uintptr_t h = _beginthreadex(NULL, 0u, dl_fetch_thread, job, 0u, NULL);
+  if (h == 0u) {
+    dl_job_destroy(job);
+    return NULL;
+  }
+  CloseHandle((HANDLE)h);
+#else
+  pthread_t thr;
+  if (pthread_create(&thr, NULL, dl_fetch_thread, job) != 0) {
+    dl_job_destroy(job);
+    return NULL;
+  }
+  pthread_detach(thr);
+#endif
+  return job;
+}
+
 static int run_downloads_screen(
   dp_host *host,
   const char *releases_url,
@@ -3805,13 +3932,20 @@ static int run_downloads_screen(
   }
 
   const dp_verify_policy *pol = dp_verify_global_policy();
-  if (dp_downloads_fetch_manifest(releases_url, pol, list, err, sizeof err)) {
-    dp_downloads_compare_installed(list, modules_dir);
-    char note[256];
-    downloads_ready_note(list, pol, 0, note, sizeof note);
-    dp_downloads_ui_set_note(ui, note, list->warning[0] ? 1 : 0);
+  int async_fetch = (!opts->headless && !opts->ui_keys_script && !opts_script_active(opts)) ? 1 : 0;
+  dl_fetch_job *fetch_job = async_fetch ? dl_fetch_start(releases_url, modules_dir, pol, 0) : NULL;
+  if (fetch_job) {
+    dp_downloads_ui_set_loading(ui, 1);
+    dp_downloads_ui_set_note(ui, "Checking release sources...", 0);
   } else {
-    dp_downloads_ui_set_note(ui, err[0] ? err : "Could not reach release mirror.", 1);
+    if (dp_downloads_fetch_manifest(releases_url, pol, list, err, sizeof err)) {
+      dp_downloads_compare_installed(list, modules_dir);
+      char note[256];
+      downloads_ready_note(list, pol, 0, note, sizeof note);
+      dp_downloads_ui_set_note(ui, note, list->warning[0] ? 1 : 0);
+    } else {
+      dp_downloads_ui_set_note(ui, err[0] ? err : "Could not reach release mirror.", 1);
+    }
   }
 
   size_t script_len = opts->ui_keys_script ? strlen(opts->ui_keys_script) : 0u;
@@ -3820,6 +3954,28 @@ static int run_downloads_screen(
   int result = 0;
 
   for (;;) {
+    if (fetch_job) {
+      dl_job_lock(fetch_job);
+      int done = fetch_job->done;
+      dl_job_unlock(fetch_job);
+      if (done) {
+        *list = fetch_job->list;
+        dp_downloads_ui_set_loading(ui, 0);
+        if (fetch_job->ok) {
+          char note[256];
+          downloads_ready_note(list, pol, fetch_job->is_refresh, note, sizeof note);
+          dp_downloads_ui_set_note(ui, note, list->warning[0] ? 1 : 0);
+        } else {
+          dp_downloads_ui_set_note(ui, fetch_job->err[0] ? fetch_job->err
+                                                         : (fetch_job->is_refresh ? "Refresh failed."
+                                                                                  : "Could not reach release mirror."),
+                                   1);
+        }
+        dl_job_destroy(fetch_job);
+        fetch_job = NULL;
+      }
+    }
+
     if (ui_script_before_poll(host)) {
       result = 0;
       break;
@@ -3869,16 +4025,23 @@ static int run_downloads_screen(
       toggle_ui_menu_sounds(host, opts);
       dp_downloads_ui_set_note(ui, s_menu_sounds ? "Menu sounds: On" : "Menu sounds: Off", 0);
     } else if (act == DP_DOWNLOADS_ACT_REFRESH) {
-      play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_TICK);
-      if (dp_downloads_fetch_manifest(releases_url, pol, list, err, sizeof err)) {
-        dp_downloads_compare_installed(list, modules_dir);
-        char note[256];
-        downloads_ready_note(list, pol, 1, note, sizeof note);
-        dp_downloads_ui_set_note(ui, note, list->warning[0] ? 1 : 0);
-      } else {
-        dp_downloads_ui_set_note(ui, err[0] ? err : "Refresh failed.", 1);
+      if (!fetch_job) {
+        play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_TICK);
+        fetch_job = async_fetch ? dl_fetch_start(releases_url, modules_dir, pol, 1) : NULL;
+        if (fetch_job) {
+          list->count = 0u;
+          dp_downloads_ui_set_loading(ui, 1);
+          dp_downloads_ui_set_note(ui, "Refreshing release sources...", 0);
+        } else if (dp_downloads_fetch_manifest(releases_url, pol, list, err, sizeof err)) {
+          dp_downloads_compare_installed(list, modules_dir);
+          char note[256];
+          downloads_ready_note(list, pol, 1, note, sizeof note);
+          dp_downloads_ui_set_note(ui, note, list->warning[0] ? 1 : 0);
+        } else {
+          dp_downloads_ui_set_note(ui, err[0] ? err : "Refresh failed.", 1);
+        }
       }
-    } else if (act == DP_DOWNLOADS_ACT_INSTALL && idx >= 0 && (uint32_t)idx < list->count) {
+    } else if (act == DP_DOWNLOADS_ACT_INSTALL && !fetch_job && idx >= 0 && (uint32_t)idx < list->count) {
       if (dp_downloads_install_game(&list->items[idx], modules_dir, pol, err, sizeof err)) {
         dp_downloads_compare_installed(list, modules_dir);
         if (out_installed_any) *out_installed_any = 1;
@@ -3915,6 +4078,13 @@ static int run_downloads_screen(
     if (!opts_script_active(opts)) dp_host_pace_ui_frame(host, &last_frame_ns, &dt_ms);
   }
 
+  if (fetch_job) {
+    dl_job_lock(fetch_job);
+    int free_here = fetch_job->done;
+    if (!free_here) fetch_job->canceled = 1;
+    dl_job_unlock(fetch_job);
+    if (free_here) dl_job_destroy(fetch_job);
+  }
   free(list);
   dp_downloads_ui_free(ui);
   free(ui);
@@ -4555,6 +4725,11 @@ static int run_profile_screen(
       resolve_primary_modules_dir(opts, profile, use_profile, mod_target_dir, sizeof mod_target_dir);
       const char *rurl = sources_spec(opts, profile, use_profile);
       int closed = 0, inst = 0;
+      dp_frame uframe;
+      if (!opts->ui_keys_script && !opts->headless) {
+        dp_profile_ui_render(ui, &view, pview, &uframe);
+        s_next_underlay = &uframe;
+      }
       int dres = run_downloads_screen(
         host, rurl, mod_target_dir, theme, opts, io_script_pos, dump_dl_file, &inst, &closed
       );

@@ -1131,7 +1131,7 @@ export function buildLauncher(out, { extraObjects = [], rpaths = null } = {}) {
     ...filteredSdlLibs,
     ...rpathFlags,
     '-lm',
-    ...(process.platform === 'linux' ? ['-ldl'] : []),
+    ...(process.platform === 'linux' ? ['-ldl', '-lpthread'] : process.platform === 'darwin' ? ['-lpthread'] : []),
     ...launcherNetLibs(),
   ];
   compile([
@@ -1286,6 +1286,26 @@ export function twinsHeader(twins, named = new Map(), sizeOf = () => null) {
     if (!own && address >= 0x08000000 && size && !code.some(each => each.name === name)) code.push({ name, address: address & ~1, size: Math.min(size, 512) });
   }
   const hex = value => `0x${(value >>> 0).toString(16).toUpperCase().padStart(8, '0')}u`;
+  const thumbOf = value => {
+    const u = value >>> 0;
+    return u >= 0x08000000 ? ((u | 1) >>> 0) : u;
+  };
+  const sorted = listed
+    .map(name => ({ name, key: thumbOf(addresses.get(name)) }))
+    .sort((a, b) => a.key - b.key);
+  const lookup = slice => {
+    if (slice.length === 0) return '((void)(thumb));';
+    if (slice.length <= 4 || slice[0].key === slice[slice.length - 1].key) {
+      return slice.map(({ name }) => `if ((thumb) == TWIN_THUMB(ADDRESS_${name})) return (void *)${name};`).join(' ');
+    }
+    let mid = slice.length >> 1;
+    while (mid < slice.length && slice[mid].key === slice[mid - 1].key) mid++;
+    if (mid === slice.length) {
+      mid = slice.length >> 1;
+      while (mid > 0 && slice[mid].key === slice[mid - 1].key) mid--;
+    }
+    return `if ((thumb) < ${hex(slice[mid].key)}) { ${lookup(slice.slice(0, mid))} } else { ${lookup(slice.slice(mid))} }`;
+  };
   return `// The game's twins, by their addresses in the original. The build writes this from the comment above each function of
 // the game's C, which names the function of the original it's the twin of, as the port map reads them
 // (tools/README.md, The same-memory build), so nothing of it is kept in the repository.
@@ -1300,6 +1320,9 @@ ${[...addresses].map(([name, address]) => `#define ADDRESS_${name} ${hex(address
 
 // every twin the table has
 #define TWINS(TWIN_OF) ${listed.map(name => `TWIN_OF(${name})`).join(' ')}
+
+// balanced binary lookup over the twins' sorted addresses so large tables stay shallow under optnone
+#define TWIN_LOOKUP(thumb) ${lookup(sorted)}
 
 // every twin of the cartridge's code, where the original has it and how long it is, to know a copy of it the game runs
 // from elsewhere, as one that can't run from the cartridge while it reads the flash
@@ -1346,14 +1369,13 @@ void *kit_no_twin(uint32_t address);
   TWIN_SAME_CODE \\
   TWIN_KEEPS_NUMBERS void *kit_twin(uint32_t address) { \\
     if (address < 0x10000u) return (void *)(uintptr_t)address; \\
-    switch (TWIN_THUMB(address)) { TWINS(TWIN_CASE) } \\
+    { uint32_t twin_thumb = TWIN_THUMB(address); TWIN_LOOKUP(twin_thumb) } \\
     if (address < 0x08000000u) { TWIN_CODE(TWIN_COPY) } \\
     if (address < 0x02000000u) return (void *)(uintptr_t)address; \\
     TWIN_NONE(address) \\
   }
 /** An address of the cartridge with its Thumb bit, as memory keeps a function's there. */
 #define TWIN_THUMB(address) ((address) >= 0x08000000u ? (address) | 1u : (address))
-#define TWIN_CASE(name) case TWIN_THUMB(ADDRESS_##name): return (void *)name;
 #define TWIN_COPY(name, from, size) if (kit_twin_copy_of(address & ~1u, from, size)) return (void *)name;
 
 #endif

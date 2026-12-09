@@ -359,6 +359,17 @@ static int test_downloads_ui_render(void) {
   CHECK(dp_downloads_ui_step_input(ui, list, DP_UI_REPORT, 0, 0, 0, &idx) == DP_DOWNLOADS_ACT_REFRESH, "R triggers refresh");
   CHECK(dp_downloads_ui_step_input(ui, list, DP_UI_BACK, 0, 0, 0, &idx) == DP_DOWNLOADS_ACT_BACK, "Back triggers exit");
 
+  list->count = 0u;
+  dp_downloads_ui_set_loading(ui, 0);
+  dp_downloads_ui_render(ui, list, "linux-x64", &frame_dark);
+  uint32_t idle_sum = 0u;
+  for (int i = 0; i < 640 * 400; i++) idle_sum ^= ui->pixels[i] * (uint32_t)(i + 1);
+  dp_downloads_ui_set_loading(ui, 1);
+  dp_downloads_ui_render(ui, list, "linux-x64", &frame_dark);
+  uint32_t load_sum = 0u;
+  for (int i = 0; i < 640 * 400; i++) load_sum ^= ui->pixels[i] * (uint32_t)(i + 1);
+  CHECK(idle_sum != load_sum, "loading state renders distinct message while fetching");
+
   free(ui);
   free(list);
   return 0;

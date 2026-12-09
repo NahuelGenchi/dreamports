@@ -228,6 +228,11 @@ void dp_downloads_ui_set_note(dp_downloads_ui *ui, const char *note, int is_erro
   ui->note_is_error = is_error ? 1 : 0;
 }
 
+void dp_downloads_ui_set_loading(dp_downloads_ui *ui, int loading) {
+  if (!ui) return;
+  ui->loading = loading ? 1 : 0;
+}
+
 void dp_downloads_ui_set_mouse_down(dp_downloads_ui *ui, int mouse_down) {
   if (!ui) return;
   ui->mouse_down = mouse_down ? 1 : 0;
@@ -394,11 +399,14 @@ void dp_downloads_ui_render(
 
     if (cnt == 0) {
       int ty = lay.list_y + lay.row_pad + oy;
+      const char *head = ui->loading ? "Checking release sources..." : "No verified release modules loaded.";
+      const char *sub = ui->loading
+        ? "Looking for signed Dreamports without an account."
+        : "Press R or Refresh to check releases again (no account needed).";
       dp_font_draw_clipped(band, W, BH, lay.list_x + 16, text_y(ty, LABEL_LINE, DP_FONT_15),
-                           lay.list_w - 32, DP_FONT_15, pal->ink, "No verified release modules loaded.");
+                           lay.list_w - 32, DP_FONT_15, pal->ink, head);
       dp_font_draw_clipped(band, W, BH, lay.list_x + 16, text_y(ty + LABEL_LINE + DESC_GAP, DESC_LINE, DP_FONT_13_5),
-                           lay.list_w - 32, DP_FONT_13_5, pal->dim,
-                           "Press R or Refresh to check releases again (no account needed).");
+                           lay.list_w - 32, DP_FONT_13_5, pal->dim, sub);
     } else {
       for (int idx = 0; idx < cnt; idx++) {
         const dp_download_item *it = &list->items[idx];
