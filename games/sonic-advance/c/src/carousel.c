@@ -177,6 +177,16 @@ void Task_CarouselIdle(void) {
 
   i = 0;
   do {
+#ifdef MATCHING
+    // Nothing at run time: given these, the console's compiler works out worldX's shifted copy once, before the
+    // loop, and tests i twice before it reads the first character, as the original does.
+    s32 j = i + worldX - worldX;
+    s32 k = i;
+    if (j == 0)
+      worldY = worldY;
+    if (k == 0)
+      worldY = worldY;
+#endif
     if (!(PLAYER_AT(i).moveState & MOVESTATE_DEAD)) {
       if (PLAYER_AT(i).character == CHARACTER_KNUCKLES) {
         if (((s8)PLAYER_AT(i).unk40 == 70) || ((s8)PLAYER_AT(i).unk40 == 71) || ((s8)PLAYER_AT(i).unk40 == 72)
