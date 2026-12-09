@@ -110,6 +110,7 @@ typedef struct dp_catalog_ui {
   int filter_idx;
   char filter_console[24];
   int search_active;
+  int search_in_results;
   char search_query[64];
   int early_dreamports;
   dp_motion_pref motion;
@@ -153,6 +154,9 @@ typedef struct dp_catalog_ui {
   int canvas_h;
   int managed_allocs;
   int tab_idx;          /* 0 = Dreamports, 1 = Make */
+  int tab_sys_sel[2];   /* saved systems selection per tab */
+  int tab_sel[2];       /* saved game selection per tab */
+  char tab_level[2][24];/* saved filter_console level per tab */
   float tab_anim_offset;
   int in_system_view;   /* 1 when drilled into a specific console */
   int sys_sel;          /* selected console index on Systems row */
@@ -274,6 +278,26 @@ int dp_catalog_ui_step_input(
   int mouse_y,
   int mouse_clicked,
   int *out_game_index
+);
+
+/** Clamps `ui` selection and system level against `cat` after look/early settings change. */
+void dp_catalog_ui_reclamp(dp_catalog_ui *ui, const dp_catalog *cat);
+
+/**
+ * Describes the active catalog row for canonical parity tracing:
+ * `out_system` (active system ID or `""`), `out_sel_kind` (`"empty"|"system"|"game"|"start"`),
+ * `out_sel_id` (game ID, system ID, or `"start"`/`""`), and `out_slot_count`.
+ */
+void dp_catalog_ui_describe_row(
+  const dp_catalog_ui *ui,
+  const dp_catalog *cat,
+  char *out_system,
+  size_t out_system_sz,
+  char *out_sel_kind,
+  size_t out_sel_kind_sz,
+  char *out_sel_id,
+  size_t out_sel_id_sz,
+  int *out_slot_count
 );
 
 #ifdef __cplusplus

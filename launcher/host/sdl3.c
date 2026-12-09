@@ -90,6 +90,16 @@ struct dp_host {
   uint8_t prev_inj_keys[DP_KEY_COUNT];
   uint32_t inj_pad_mask;
   uint32_t prev_pad_mask;
+  uint32_t inj_ui_keys;
+  int inj_ui_key_set;
+  uint32_t inj_ui_pad_keys;
+  int inj_ui_pad_set;
+  int inj_pad_connected;
+  int inj_text_backspace;
+  char inj_text_input[16];
+  int inj_mouse_clicked;
+  int inj_mouse_x;
+  int inj_mouse_y;
 
   dp_audio audio_ring;
   int audio_ready;
@@ -1054,6 +1064,84 @@ void dp_host_inject_pad(dp_host *host, dp_pad_code pad, int down) {
   else host->inj_pad_mask &= ~bit;
 }
 
+void dp_host_inject_ui_key_name(dp_host *host, const char *key_name) {
+  if (!host || !key_name || !key_name[0]) return;
+  uint32_t k = 0u;
+  if (strcmp(key_name, "ArrowUp") == 0) k = ui_key_from_scancode(SDL_SCANCODE_UP);
+  else if (strcmp(key_name, "ArrowDown") == 0) k = ui_key_from_scancode(SDL_SCANCODE_DOWN);
+  else if (strcmp(key_name, "ArrowLeft") == 0) k = ui_key_from_scancode(SDL_SCANCODE_LEFT);
+  else if (strcmp(key_name, "ArrowRight") == 0) k = ui_key_from_scancode(SDL_SCANCODE_RIGHT);
+  else if (strcmp(key_name, "Enter") == 0) k = ui_key_from_scancode(SDL_SCANCODE_RETURN);
+  else if (strcmp(key_name, "Space") == 0 || strcmp(key_name, " ") == 0) k = ui_key_from_scancode(SDL_SCANCODE_SPACE);
+  else if (strcmp(key_name, "Escape") == 0) k = ui_key_from_scancode(SDL_SCANCODE_ESCAPE);
+  else if (strcmp(key_name, "Home") == 0) k = ui_key_from_scancode(SDL_SCANCODE_HOME);
+  else if (strcmp(key_name, "End") == 0) k = ui_key_from_scancode(SDL_SCANCODE_END);
+  else if (strcmp(key_name, "Tab") == 0) k = ui_key_from_scancode(SDL_SCANCODE_TAB);
+  else if (strcmp(key_name, "Backspace") == 0) {
+    host->inj_text_backspace = 1;
+    k = ui_key_from_scancode(SDL_SCANCODE_BACKSPACE);
+  } else if (strcmp(key_name, "PageUp") == 0) k = ui_key_from_scancode(SDL_SCANCODE_PAGEUP);
+  else if (strcmp(key_name, "PageDown") == 0) k = ui_key_from_scancode(SDL_SCANCODE_PAGEDOWN);
+  else if (strcmp(key_name, "r") == 0 || strcmp(key_name, "R") == 0) k = ui_key_from_scancode(SDL_SCANCODE_R);
+  else if (strcmp(key_name, "l") == 0 || strcmp(key_name, "L") == 0) k = ui_key_from_scancode(SDL_SCANCODE_L);
+  else if (strcmp(key_name, "q") == 0 || strcmp(key_name, "Q") == 0) k = ui_key_from_scancode(SDL_SCANCODE_Q);
+  else if (strcmp(key_name, "e") == 0 || strcmp(key_name, "E") == 0) k = ui_key_from_scancode(SDL_SCANCODE_E);
+  else if (strcmp(key_name, "[") == 0) k = ui_key_from_scancode(SDL_SCANCODE_LEFTBRACKET);
+  else if (strcmp(key_name, "]") == 0) k = ui_key_from_scancode(SDL_SCANCODE_RIGHTBRACKET);
+  else if (strcmp(key_name, "s") == 0 || strcmp(key_name, "S") == 0) k = ui_key_from_scancode(SDL_SCANCODE_S);
+  else if (strcmp(key_name, "a") == 0 || strcmp(key_name, "A") == 0) k = ui_key_from_scancode(SDL_SCANCODE_A);
+  else if (strcmp(key_name, "p") == 0 || strcmp(key_name, "P") == 0) k = ui_key_from_scancode(SDL_SCANCODE_P);
+  else if (strcmp(key_name, "m") == 0 || strcmp(key_name, "M") == 0) k = DP_UI_SOUND;
+  else if (strcmp(key_name, "/") == 0) k = ui_key_from_scancode(SDL_SCANCODE_SLASH);
+  host->inj_ui_keys |= k;
+  host->inj_ui_key_set = 1;
+}
+
+void dp_host_inject_ui_pad(dp_host *host, dp_pad_code pad) {
+  if (!host || pad <= DP_PAD_NONE || pad >= DP_PAD_COUNT) return;
+  uint32_t k = 0u;
+  switch (pad) {
+    case DP_PAD_A: k = DP_UI_ACTIVATE; break;
+    case DP_PAD_B: k = DP_UI_BACK; break;
+    case DP_PAD_X: k = DP_UI_PROFILE | DP_UI_SECONDARY; break;
+    case DP_PAD_Y: k = DP_UI_ABOUT; break;
+    case DP_PAD_LB: k = DP_UI_TAB_PREV | DP_UI_PREV_PART; break;
+    case DP_PAD_RB: k = DP_UI_TAB_NEXT | DP_UI_NEXT_PART; break;
+    case DP_PAD_BACK: k = DP_UI_SEARCH; break;
+    case DP_PAD_START: k = DP_UI_SETTINGS; break;
+    case DP_PAD_RS: k = DP_UI_SOUND; break;
+    case DP_PAD_DPAD_UP: k = DP_UI_UP; break;
+    case DP_PAD_DPAD_DOWN: k = DP_UI_DOWN; break;
+    case DP_PAD_DPAD_LEFT: k = DP_UI_LEFT; break;
+    case DP_PAD_DPAD_RIGHT: k = DP_UI_RIGHT; break;
+    default: break;
+  }
+  host->inj_ui_pad_keys |= k;
+  host->inj_ui_pad_set = 1;
+  host->inj_pad_connected = 1;
+}
+
+void dp_host_inject_mouse_click(dp_host *host, int x, int y) {
+  if (!host) return;
+  host->inj_mouse_clicked = 1;
+  host->inj_mouse_x = x;
+  host->inj_mouse_y = y;
+  host->last_mouse_wx = (float)x;
+  host->last_mouse_wy = (float)y;
+  host->mouse_has_pos = 1;
+  host->input_mode = DP_UI_INPUT_KEYS;
+}
+
+void dp_host_inject_text(dp_host *host, const char *utf8) {
+  if (!host || !utf8 || !utf8[0]) return;
+  size_t cur = strlen(host->inj_text_input);
+  for (const char *p = utf8; *p && cur + 1u < sizeof host->inj_text_input; p++) {
+    unsigned char ch = (unsigned char)*p;
+    if (ch >= 32u && ch <= 126u) host->inj_text_input[cur++] = (char)ch;
+  }
+  host->inj_text_input[cur] = '\0';
+}
+
 void dp_host_poll(dp_host *host, dp_host_events *out) {
   if (!out) return;
   memset(out, 0, sizeof *out);
@@ -1224,6 +1312,19 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
     }
     host->prev_inj_keys[k] = host->inj_keys[k];
   }
+  if (host->inj_ui_key_set) {
+    host->input_mode = DP_UI_INPUT_KEYS;
+    event_edges |= host->inj_ui_keys;
+    if (host->inj_text_backspace) out->text_backspace = 1;
+    host->inj_ui_keys = 0u;
+    host->inj_ui_key_set = 0;
+    host->inj_text_backspace = 0;
+  }
+  if (host->inj_text_input[0]) {
+    host->input_mode = DP_UI_INPUT_KEYS;
+    snprintf(out->text_input, sizeof out->text_input, "%s", host->inj_text_input);
+    host->inj_text_input[0] = '\0';
+  }
 
   uint32_t cur_pad_mask = host->inj_pad_mask | sample_sdl_pad_mask(host->gamepad, lx, ly, rx, ry, lt, rt);
   uint32_t pad_edges = cur_pad_mask & ~host->prev_pad_mask;
@@ -1240,6 +1341,12 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
   uint32_t pad_dir_step = dp_pad_repeat_step(pad_dir, (uint64_t)SDL_GetTicks(),
                                              &host->pad_rep_dir, &host->pad_rep_next_ms);
   uint32_t pad_ui_edges = (pad_ui & ~host->prev_pad_ui_keys) | pad_dir_step;
+  if (host->inj_ui_pad_set) {
+    pad_ui_edges |= host->inj_ui_pad_keys;
+    host->inj_ui_pad_keys = 0u;
+    host->inj_ui_pad_set = 0;
+    host->input_mode = DP_UI_INPUT_PAD;
+  }
   if (pad_edges != 0u || pad_ui_edges != 0u) host->input_mode = DP_UI_INPUT_PAD;
   host->prev_pad_ui_keys = pad_ui;
   host->prev_ui_keys = pad_ui | pad_dir;
@@ -1346,6 +1453,14 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
       }
     }
     host->prev_mouse_down = down;
+  }
+
+  if (host->inj_mouse_clicked) {
+    host->input_mode = DP_UI_INPUT_KEYS;
+    out->mouse_x = host->inj_mouse_x;
+    out->mouse_y = host->inj_mouse_y;
+    out->mouse_clicked = 1;
+    host->inj_mouse_clicked = 0;
   }
 
   out->drag_hover = host->drag_hover;
@@ -1706,7 +1821,7 @@ dp_system_theme dp_host_system_theme(const dp_host *host) {
 }
 
 int dp_host_gamepad_connected(const dp_host *host) {
-  return (host && host->gamepad != NULL) ? 1 : 0;
+  return (host && (host->gamepad != NULL || host->inj_pad_connected)) ? 1 : 0;
 }
 
 dp_ui_input_mode dp_host_input_mode(const dp_host *host) {

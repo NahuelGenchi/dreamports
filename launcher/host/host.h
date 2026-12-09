@@ -254,7 +254,7 @@ void dp_host_set_touch_opacity(dp_host *host, int opacity_pct);
 /** Copies the current computed touch overlay layout into `out`. Returns 1 when valid. */
 int dp_host_touch_layout(const dp_host *host, dp_touch_layout *out);
 
-/** Injects a normalized synthetic touch pointer event (`0.0f..1.0f` window coordinates) for `--headless` testing. */
+/** Injects a synthetic touch pointer event (`0.0f..1.0f` window coordinates) for `--headless` testing. */
 void dp_host_inject_touch(
   dp_host *host,
   int64_t finger_id,
@@ -262,6 +262,18 @@ void dp_host_inject_touch(
   float norm_x,
   float norm_y
 );
+
+/** Queues a one-frame menu key press named as a DOM key (`"Enter"`, `"ArrowRight"`, `"r"`, ...) for scripted testing. */
+void dp_host_inject_ui_key_name(dp_host *host, const char *key_name);
+
+/** Queues a one-frame menu controller button press (`DP_PAD_*`) for scripted testing. */
+void dp_host_inject_ui_pad(dp_host *host, dp_pad_code pad);
+
+/** Queues a one-frame primary mouse click at viewport coordinates `(x, y)` for scripted testing. */
+void dp_host_inject_mouse_click(dp_host *host, int x, int y);
+
+/** Queues UTF-8 text characters for search or text fields on the next poll frame. */
+void dp_host_inject_text(dp_host *host, const char *utf8);
 
 /** Returns the platform default profile directory (`<app-files>/profile` on Android, NULL elsewhere). */
 const char *dp_host_default_profile_dir(void);

@@ -1523,7 +1523,7 @@ int dp_settings_ui_step_input(
     show_focus(ui, &lay);
     return DP_SETTINGS_ACT_NONE;
   }
-  if (ui_keys & DP_UI_DOWN) {
+  if (ui_keys & DP_UI_DOWN || ui_keys & DP_UI_NEXT_PANE) {
     ui->focus = (ui->focus + 1) % SETTINGS_FOCUS_COUNT;
     if (!settings_forget_visible(ui) && ui->focus == ROW_FORGET) {
       ui->focus = (ui->focus + 1) % SETTINGS_FOCUS_COUNT;

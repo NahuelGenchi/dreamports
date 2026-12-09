@@ -560,17 +560,23 @@ static void test_real_media_and_catalog_ui(const char *share_png, const char *cl
     dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_NEXT_PANE, -1, -1, 0, &gidx);
   }
   dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_SEARCH, -1, -1, 0, &gidx);
-  CHECK(ui->search_active == 1, "search active after /");
+  CHECK(ui->search_active == 1 && ui->search_in_results == 0, "search active after /");
   dp_catalog_ui_handle_text(ui, cat, "zel", 0);
   CHECK(ui->selected == 1, "live search selected Zelda Preview");
   dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, &gidx);
-  CHECK(ui->search_active == 0 && ui->pane == DP_CATALOG_VIEW_INSPECT, "Enter in search focuses result and opens Inspect");
+  CHECK(ui->search_active == 1 && ui->search_in_results == 1 && ui->pane == DP_CATALOG_VIEW_ROW,
+        "first Enter in search moves focus to results");
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, &gidx);
+  CHECK(ui->search_active == 1 && ui->pane == DP_CATALOG_VIEW_INSPECT,
+        "second Enter in search results opens Inspect");
 
-  /* Return to row view and clear search to test wheel scrolling, click-drag, and cached card render speed */
+  /* Escape on Inspect returns to search results; Escape closes search into system; Escape returns to Systems row */
   dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_BACK, -1, -1, 0, &gidx);
-  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_SEARCH, -1, -1, 0, &gidx);
-  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_SEARCH, -1, -1, 0, &gidx);
-  CHECK(ui->pane == DP_CATALOG_VIEW_ROW && !ui->search_active, "back to row view");
+  CHECK(ui->pane == DP_CATALOG_VIEW_ROW && ui->search_active == 1, "Escape on Inspect returns to search results");
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_BACK, -1, -1, 0, &gidx);
+  CHECK(!ui->search_active && ui->in_system_view == 1, "Escape on search closes search and enters system");
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_BACK, -1, -1, 0, &gidx);
+  CHECK(ui->pane == DP_CATALOG_VIEW_ROW && !ui->search_active && !ui->in_system_view, "back to systems row view");
 
   dp_catalog_ui_set_look(ui, DP_MOTION_FULL, 1, DP_LOGO_POSE_LEAP, DP_LOGO_COLOUR_DEEP);
   ui->sys_sel = 0;
