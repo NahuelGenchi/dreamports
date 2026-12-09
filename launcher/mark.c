@@ -7,13 +7,14 @@
 
 #include "mark.h"
 #include "mark_poses_data.h"
+#include "tokens.h"
 
 #include <ctype.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
-#define RGBA(r, g, b) (0xFF000000u | ((uint32_t)(b) << 16) | ((uint32_t)(g) << 8) | (uint32_t)(r))
+#define RGBA(r, g, b) DP_TOK_RGBA8888((r), (g), (b), 255u)
 
 static int ci_eq_str(const char *a, const char *b) {
   if (!a || !b) return 0;
@@ -116,31 +117,31 @@ typedef struct mark_palette {
 static void get_mark_palette(dp_logo_colour colour, dp_theme_mode mode, mark_palette *out) {
   if (colour == DP_LOGO_COLOUR_SOFT) {
     *out = (mark_palette){
-      RGBA(0x9F, 0xE6, 0xF2), RGBA(0x5A, 0xA5, 0xEC), RGBA(0x42, 0x63, 0xCF),
-      RGBA(0xFF, 0xFF, 0xFF), RGBA(0xC4, 0xE0, 0xF7),
-      RGBA(0x3C, 0x55, 0xC4), RGBA(0x1F, 0x2C, 0x80),
-      RGBA(0xFF, 0xF1, 0xB8), RGBA(0xFF, 0xD2, 0x4D), RGBA(0xF2, 0xAE, 0x2E)
+      DP_TOK_RGBA(DP_TOK_MK_SOFT_B1), DP_TOK_RGBA(DP_TOK_MK_SOFT_B2), DP_TOK_RGBA(DP_TOK_MK_SOFT_B3),
+      DP_TOK_RGBA(DP_TOK_MK_DEEP_L_W1), DP_TOK_RGBA(DP_TOK_MK_SOFT_W2),
+      DP_TOK_RGBA(DP_TOK_MK_SOFT_LINE), DP_TOK_RGBA(DP_TOK_MK_SOFT_EYE),
+      DP_TOK_RGBA(DP_TOK_MK_SOFT_S1), DP_TOK_RGBA(DP_TOK_MK_SOFT_S2), DP_TOK_RGBA(DP_TOK_MK_SOFT_S3)
     };
   } else if (colour == DP_LOGO_COLOUR_LAGOON) {
     *out = (mark_palette){
-      RGBA(0xA8, 0xF5, 0xE4), RGBA(0x22, 0xBF, 0xD0), RGBA(0x1A, 0x5F, 0xC0),
-      RGBA(0xFF, 0xFF, 0xFF), RGBA(0xC9, 0xF3, 0xEE),
-      RGBA(0x0E, 0x6F, 0x92), RGBA(0x0B, 0x3A, 0x5C),
-      RGBA(0xFF, 0xF1, 0xB8), RGBA(0xFF, 0xD2, 0x4D), RGBA(0xF2, 0xAE, 0x2E)
+      DP_TOK_RGBA(DP_TOK_MK_LAGOON_B1), DP_TOK_RGBA(DP_TOK_MK_LAGOON_B2), DP_TOK_RGBA(DP_TOK_MK_LAGOON_B3),
+      DP_TOK_RGBA(DP_TOK_MK_DEEP_L_W1), DP_TOK_RGBA(DP_TOK_MK_LAGOON_W2),
+      DP_TOK_RGBA(DP_TOK_MK_LAGOON_LINE), DP_TOK_RGBA(DP_TOK_MK_LAGOON_EYE),
+      DP_TOK_RGBA(DP_TOK_MK_LAGOON_S1), DP_TOK_RGBA(DP_TOK_MK_LAGOON_S2), DP_TOK_RGBA(DP_TOK_MK_LAGOON_S3)
     };
   } else if (mode == DP_THEME_MODE_DARK) {
     *out = (mark_palette){
-      RGBA(0xB5, 0xE2, 0xFF), RGBA(0x4F, 0x8D, 0xF0), RGBA(0x1A, 0x4F, 0xB0),
-      RGBA(0xFF, 0xFF, 0xFF), RGBA(0xB9, 0xDC, 0xFF),
-      RGBA(0x12, 0x3A, 0x8C), RGBA(0x06, 0x1A, 0x44),
-      RGBA(0xFF, 0xFF, 0xFF), RGBA(0xBF, 0xE6, 0xFF), RGBA(0x8F, 0xD1, 0xFF)
+      DP_TOK_RGBA(DP_TOK_MK_DEEP_D_B1), DP_TOK_RGBA(DP_TOK_MK_DEEP_D_B2), DP_TOK_RGBA(DP_TOK_MK_DEEP_D_B3),
+      DP_TOK_RGBA(DP_TOK_MK_DEEP_L_W1), DP_TOK_RGBA(DP_TOK_MK_DEEP_L_W2),
+      DP_TOK_RGBA(DP_TOK_MK_DEEP_D_LINE), DP_TOK_RGBA(DP_TOK_MK_DEEP_L_EYE),
+      DP_TOK_RGBA(DP_TOK_MK_DEEP_D_S1), DP_TOK_RGBA(DP_TOK_MK_DEEP_D_S2), DP_TOK_RGBA(DP_TOK_MK_DEEP_D_S3)
     };
   } else {
     *out = (mark_palette){
-      RGBA(0x7C, 0xCB, 0xFF), RGBA(0x1F, 0x5F, 0xD0), RGBA(0x0A, 0x2A, 0x66),
-      RGBA(0xFF, 0xFF, 0xFF), RGBA(0xB9, 0xDC, 0xFF),
-      RGBA(0x0A, 0x2A, 0x66), RGBA(0x06, 0x1A, 0x44),
-      RGBA(0xD9, 0xF0, 0xFF), RGBA(0x8F, 0xD1, 0xFF), RGBA(0x4F, 0x9D, 0xF0)
+      DP_TOK_RGBA(DP_TOK_MK_DEEP_L_B1), DP_TOK_RGBA(DP_TOK_MK_DEEP_L_B2), DP_TOK_RGBA(DP_TOK_MK_DEEP_L_B3),
+      DP_TOK_RGBA(DP_TOK_MK_DEEP_L_W1), DP_TOK_RGBA(DP_TOK_MK_DEEP_L_W2),
+      DP_TOK_RGBA(DP_TOK_MK_DEEP_L_LINE), DP_TOK_RGBA(DP_TOK_MK_DEEP_L_EYE),
+      DP_TOK_RGBA(DP_TOK_MK_DEEP_L_S1), DP_TOK_RGBA(DP_TOK_MK_DEEP_L_S2), DP_TOK_RGBA(DP_TOK_MK_DEEP_L_S3)
     };
   }
 }
@@ -497,19 +498,22 @@ static int fx_pixel_shade(int c, int r, int cols, int rows, int covering, int re
 }
 
 /* Dive's lengths: the picture holds, then glides; back, it glides, then fades off the menu's own */
-#define DIVE_LIFT_MS 90.0
-#define DIVE_GLIDE_MS 500.0
-#define DIVE_LAND_MS 180.0
+#define DIVE_LIFT_MS ((double)DP_TOK_MS_FX_DIVE_LIFT)
+#define DIVE_GLIDE_MS ((double)DP_TOK_MS_FX_DIVE_GLIDE)
+#define DIVE_LAND_MS ((double)DP_TOK_MS_FX_DIVE_LAND)
 
 uint32_t dp_transition_ms(dp_transition_kind kind, dp_fx_phase phase) {
   switch (kind) {
-    case DP_TRANSITION_PIXELS: return 460u;
+    case DP_TRANSITION_PIXELS: return DP_TOK_MS_FX_PIXELS;
     case DP_TRANSITION_POWER:
-      return phase == DP_FX_COVER ? 190u : (phase == DP_FX_REVEAL ? 520u : (phase == DP_FX_HIDE ? 420u : 260u));
+      return phase == DP_FX_COVER ? DP_TOK_MS_FX_POWER_COVER
+        : (phase == DP_FX_REVEAL ? DP_TOK_MS_FX_POWER_REVEAL
+          : (phase == DP_FX_HIDE ? DP_TOK_MS_FX_POWER_HIDE : DP_TOK_MS_FX_POWER_UNCOVER));
     case DP_TRANSITION_DIVE:
-      return phase == DP_FX_COVER ? (uint32_t)(DIVE_LIFT_MS + DIVE_GLIDE_MS)
-        : (phase == DP_FX_REVEAL ? 180u : (phase == DP_FX_HIDE ? 140u : (uint32_t)(DIVE_GLIDE_MS + DIVE_LAND_MS)));
-    default: return 180u;
+      return phase == DP_FX_COVER ? (uint32_t)(DP_TOK_MS_FX_DIVE_LIFT + DP_TOK_MS_FX_DIVE_GLIDE)
+        : (phase == DP_FX_REVEAL ? DP_TOK_MS_FX_DIVE_REVEAL
+          : (phase == DP_FX_HIDE ? DP_TOK_MS_FX_DIVE_HIDE : (uint32_t)(DP_TOK_MS_FX_DIVE_GLIDE + DP_TOK_MS_FX_DIVE_LAND)));
+    default: return DP_TOK_MS_FX_FADE;
   }
 }
 
@@ -539,9 +543,9 @@ void dp_transition_render(
   if (t < 0.0f) t = 0.0f;
   if (t > 1.0f) t = 1.0f;
 
-  static const uint32_t NIGHT = RGBA(0x05, 0x0A, 0x24);
-  static const uint32_t BLUE = RGBA(0x1F, 0x5F, 0xD0);
-  static const uint32_t SKY = RGBA(0x8F, 0xD1, 0xFF);
+  static const uint32_t NIGHT = DP_TOK_RGBA(DP_TOK_NIGHT);
+  static const uint32_t BLUE = DP_TOK_RGBA(DP_TOK_FX_BLUE);
+  static const uint32_t SKY = DP_TOK_RGBA(DP_TOK_FX_SKY);
 
   int covering = (phase == DP_FX_COVER || phase == DP_FX_HIDE);
   int reverse_corner = (phase == DP_FX_HIDE || phase == DP_FX_UNCOVER);
@@ -570,8 +574,10 @@ void dp_transition_render(
   if (kind == DP_TRANSITION_PIXELS) {
     /* big squares from one corner, sky, then blue, then night, and off again the same way (pixels()): 30 across,
        14 in a narrow window, each taking 0.24 of the move to turn and straying up to 0.14 from the sweep */
-    static const uint32_t SHADES[3] = { RGBA(0x8F, 0xD1, 0xFF), RGBA(0x1F, 0x5F, 0xD0), RGBA(0x05, 0x0A, 0x24) };
-    const int cols = width < 560 ? 14 : 30;
+    static const uint32_t SHADES[3] = {
+      DP_TOK_RGBA(DP_TOK_FX_SKY), DP_TOK_RGBA(DP_TOK_FX_BLUE), DP_TOK_RGBA(DP_TOK_NIGHT)
+    };
+    const int cols = width < DP_TOK_BP_NARROW_W ? 14 : 30;
     const double cell = (double)width / (double)cols;
     const int rows = (int)ceil((double)height / cell);
     (void)SKY;
@@ -711,7 +717,7 @@ void dp_transition_layer(
   if (t > 1.0f) t = 1.0f;
   int hiding = (phase == DP_FX_HIDE);
   size_t tot = (size_t)width * (size_t)height;
-  const uint32_t night_rgb = RGBA_A(0x05, 0x0A, 0x24, 0);
+  const uint32_t night_rgb = DP_TOK_RGBA8888(DP_TOK_NIGHT_R, DP_TOK_NIGHT_G, DP_TOK_NIGHT_B, 0u);
   int has_picture = picture && picture->pixels && picture->width > 0 && picture->height > 0;
   if (kind == DP_TRANSITION_DIVE && !has_picture) kind = DP_TRANSITION_FADE;
 
@@ -724,8 +730,10 @@ void dp_transition_layer(
 
   if (kind == DP_TRANSITION_PIXELS) {
     /* off the game from the near corner, and back over it from the far one (pixels()'s reveal and hide) */
-    static const uint32_t SHADES[3] = { RGBA_A(0x8F, 0xD1, 0xFF, 255), RGBA_A(0x1F, 0x5F, 0xD0, 255), RGBA_A(0x05, 0x0A, 0x24, 255) };
-    const int cols = width < 560 ? 14 : 30;
+    static const uint32_t SHADES[3] = {
+      DP_TOK_RGBA(DP_TOK_FX_SKY), DP_TOK_RGBA(DP_TOK_FX_BLUE), DP_TOK_RGBA(DP_TOK_NIGHT)
+    };
+    const int cols = width < DP_TOK_BP_NARROW_W ? 14 : 30;
     const double cell = (double)width / (double)cols;
     const int rows = (int)ceil((double)height / cell);
     for (int y = 0; y < height; y++) {
@@ -1000,10 +1008,10 @@ int dp_ui_sound_synth(
 
 /* --- Settings Dolphin Shape Morph & Colour Flow (src/scripts/mark-morph.ts) ----------------- */
 
-#define DP_MM_MOVE_MS 760u
-#define DP_MM_FADE_OUT_MS 150u
-#define DP_MM_FADE_IN_MS 140u
-#define DP_MM_COLOUR_MS 500u
+#define DP_MM_MOVE_MS DP_TOK_MS_MARK_MORPH
+#define DP_MM_FADE_OUT_MS DP_TOK_MS_MARK_CALM_OUT
+#define DP_MM_FADE_IN_MS DP_TOK_MS_MARK_CALM_IN
+#define DP_MM_COLOUR_MS DP_TOK_MS_MARK_COLOUR_FLOW
 #define DP_MM_PI 3.14159265358979323846
 
 typedef struct mm_look {

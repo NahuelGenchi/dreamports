@@ -13,6 +13,7 @@
 
 #include "settings_ui.h"
 #include "font.h"
+#include "tokens.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -59,7 +60,7 @@ enum { KIND_SWITCH, KIND_SEG, KIND_STEP, KIND_BTN, KIND_BTN_ALT, KIND_LOGO };
 #define SEG_PAD 12      /* .seg label: 12px each side */
 #define BTN_H 42        /* .card-profile .set-row .btn: at least 42 high */
 #define BTN_PAD 22      /* .btn: 22px each side */
-#define MARK_SZ 96      /* .set-mark */
+#define MARK_SZ DP_TOK_SETTINGS_MARK_PX /* .set-mark */
 #define PICK_W 228      /* .set-picks .seg: min(228px, 100%) */
 #define NOTE_LINE 20    /* .card-note and .card-links: 13.5px/20px */
 #define WHEEL_STEP 48
@@ -177,21 +178,21 @@ static void compute_layout(const dp_settings_ui *ui, settings_layout *lay) {
   lay->w = w;
   lay->h = h;
   /* the menu's bars, as the main screen has them (catalog_ui.c) */
-  int narrow = w < 560;
-  lay->top_h = narrow ? 50 : 56;
-  lay->bot_h = narrow ? 60 : 68;
+  int narrow = w < DP_TOK_BP_NARROW_W;
+  lay->top_h = narrow ? DP_TOK_TOP_BAR_NARROW_H : DP_TOK_TOP_BAR_H;
+  lay->bot_h = narrow ? DP_TOK_BOT_BAR_NARROW_H : DP_TOK_BOT_BAR_H;
   lay->band_y = lay->top_h;
   lay->band_h = h - lay->top_h - lay->bot_h;
   if (lay->band_h < 40) lay->band_h = 40;
 
   /* .view.card-settings .card-body: at most 760 wide, 24px each side, 30 over and 16 under (24 on a narrow one) */
-  int phone = w <= 640;
-  int col_w = w < 760 ? w : 760;
-  int pad = phone ? 16 : 24;
+  int phone = w <= DP_TOK_BP_PHONE_W;
+  int col_w = w < DP_TOK_COL_MAX_W ? w : DP_TOK_COL_MAX_W;
+  int pad = phone ? 16 : DP_TOK_COL_PAD_X;
   lay->x0 = (w - col_w) / 2 + pad;
   lay->cw = col_w - 2 * pad;
   lay->title_y = phone ? 22 : 30;
-  int pad_bottom = (w >= 700) ? 16 : 24;
+  int pad_bottom = (w >= 700) ? 16 : DP_TOK_COL_PAD_X;
 
   /* .set-list: 22px under the title, 2px in from each side */
   lay->list_x = lay->x0 + 2;
@@ -231,9 +232,9 @@ static void compute_layout(const dp_settings_ui *ui, settings_layout *lay) {
   if (lay->max_scroll < 0) lay->max_scroll = 0;
 
   /* Back, in the bottom bar, as on the main screen */
-  lay->corner_h = 38;
+  lay->corner_h = DP_TOK_CORNER_H;
   lay->corner_y = h - lay->bot_h + (lay->bot_h - lay->corner_h) / 2;
-  lay->back_x = 18;
+  lay->back_x = DP_TOK_COL_PAD_NARROW_X;
   dp_ui_input_mode imode = ui ? ui->input_mode : DP_UI_INPUT_KEYS;
   lay->back_w = dp_ui_corner_width_for(DP_HINT_BACK, imode);
   dp_ui_status_layout_for(w, lay->top_h, ui ? ui->last_pad : 0, imode, &lay->status);
@@ -247,17 +248,17 @@ static void compute_layout(const dp_settings_ui *ui, settings_layout *lay) {
   lay->cancel_y = lay->flow_y + lay->flow_h - lay->cancel_h - 18;
 }
 
-#define VIEW_OPEN_DUR_MS 480u
-#define VIEW_OPEN_STEP_MS 60u
+#define VIEW_OPEN_DUR_MS DP_TOK_MS_VIEW_PART_IN
+#define VIEW_OPEN_STEP_MS DP_TOK_MS_VIEW_PART_WAIT
 #define VIEW_OPEN_TOTAL_MS 720u
-#define VIEW_OPEN_CALM_MS 160u
-#define VIEW_CLOSE_DUR_MS 160u
+#define VIEW_OPEN_CALM_MS DP_TOK_MS_VIEW_CALM_IN
+#define VIEW_CLOSE_DUR_MS DP_TOK_MS_VIEW_PART_OUT
 #define VIEW_CLOSE_TOTAL_MS 200u
 #define VIEW_CLOSE_ROW_BACK_MS 110u
-#define VIEW_CLOSE_CALM_MS 120u
-#define VIEW_CLOSE_CALM_BACK_MS 60u
-#define VIEW_UNDERLAY_OUT_MS 300u
-#define SWITCH_ANIM_MS 120u
+#define VIEW_CLOSE_CALM_MS DP_TOK_MS_VIEW_CALM_OUT
+#define VIEW_CLOSE_CALM_BACK_MS DP_TOK_MS_VIEW_CALM_ROW
+#define VIEW_UNDERLAY_OUT_MS DP_TOK_MS_VIEW_MENU_FADE_CARD
+#define SWITCH_ANIM_MS DP_TOK_MS_SWITCH_KNOB
 
 static double ease_bezier(double x1, double y1, double x2, double y2, double x) {
   if (x <= 0.0) return 0.0;

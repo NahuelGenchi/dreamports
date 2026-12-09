@@ -1,0 +1,168 @@
+/* Generated from launcher/tokens.h by launcher/tools/gen-tokens.mjs. Do not edit by hand. */
+
+:root {
+  --page: #ffffff;
+  --page-glow: radial-gradient(900px 560px at 50% 0%, #ddefff, rgba(221, 239, 255, 0) 80%);
+  --paper: #ffffff;
+  --hover: #eef7ff;
+  --line: #cde3f8;
+  --sky: #8fd1ff;
+  --blue: #1a4fb0;
+  --ink: #0a1738;
+  --dim: rgba(10, 23, 56, 0.68);
+  --faint: rgba(10, 23, 56, 0.46);
+  --chip: #cde3f8;
+  --on-chip: #0a1738;
+  --tint: rgba(10, 23, 56, 0.1);
+  --act: #1a4fb0;
+  --on-act: #ffffff;
+  --hollow: #eef7ff;
+  --glow-o: 0.62;
+  --mk-b1: #7ccbff;
+  --mk-b2: #1f5fd0;
+  --mk-b3: #0a2a66;
+  --mk-w1: #ffffff;
+  --mk-w2: #b9dcff;
+  --mk-line: #0a2a66;
+  --mk-eye: #061a44;
+  --mk-s1: #d9f0ff;
+  --mk-s2: #8fd1ff;
+  --mk-s3: #4f9df0;
+  --discord: #5865f2;
+
+  --night: #050a24;
+  --cover-sky: #8fd1ff;
+  --cover-sky-hover: #bfe6ff;
+  --cover-on-sky: #0a1738;
+
+  --col-max: 760px;
+  --door-col: 452px;
+  --btn-h: 48px;
+  --bo-back-h: 46px;
+  --cover-mark: 64px;
+
+  --font: 'Monocraft', ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+  --glide: cubic-bezier(0.22, 1, 0.36, 1);
+  --ms-row: 420ms;
+  --ms-tab: 400ms;
+  --ms-swap-in: 450ms;
+  --ms-others-open: 520ms;
+  --ms-others-close: 320ms;
+  --ms-others-bar: 760ms;
+  --ms-others-bar-wait: 180ms;
+  --ms-others-row-stagger: 70ms;
+  --ms-view-in: 480ms;
+  --ms-cover-wait: 700ms;
+  --ms-cover-fade: 300ms;
+  --ms-cover-dots: 1200ms;
+
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --page: #050a24;
+    --page-glow: radial-gradient(1200px 600px at 50% -10%, #1a3cb8 0%, rgba(26, 60, 184, 0) 60%);
+    --paper: #0b1240;
+    --hover: #121b4f;
+    --line: #263a66;
+    --blue: #7aa7ff;
+    --ink: #eef4ff;
+    --dim: #a9b8e6;
+    --faint: rgba(169, 184, 230, 0.6);
+    --chip: #1f2d63;
+    --on-chip: #eef4ff;
+    --tint: rgba(238, 244, 255, 0.12);
+    --act: #bfe6ff;
+    --on-act: #0a1738;
+    --hollow: rgba(127, 180, 255, 0.05);
+    --glow-o: 0.34;
+    --mk-b1: #b5e2ff;
+    --mk-b2: #4f8df0;
+    --mk-b3: #1a4fb0;
+    --mk-line: #123a8c;
+    --mk-s1: #ffffff;
+    --mk-s2: #bfe6ff;
+    --mk-s3: #8fd1ff;
+    --discord: #8c95ff;
+
+    color-scheme: dark;
+  }
+}
+
+:root[data-theme='dark'] {
+  --page: #050a24;
+  --page-glow: radial-gradient(1200px 600px at 50% -10%, #1a3cb8 0%, rgba(26, 60, 184, 0) 60%);
+  --paper: #0b1240;
+  --hover: #121b4f;
+  --line: #263a66;
+  --blue: #7aa7ff;
+  --ink: #eef4ff;
+  --dim: #a9b8e6;
+  --faint: rgba(169, 184, 230, 0.6);
+  --chip: #1f2d63;
+  --on-chip: #eef4ff;
+  --tint: rgba(238, 244, 255, 0.12);
+  --act: #bfe6ff;
+  --on-act: #0a1738;
+  --hollow: rgba(127, 180, 255, 0.05);
+  --glow-o: 0.34;
+  --mk-b1: #b5e2ff;
+  --mk-b2: #4f8df0;
+  --mk-b3: #1a4fb0;
+  --mk-line: #123a8c;
+  --mk-s1: #ffffff;
+  --mk-s2: #bfe6ff;
+  --mk-s3: #8fd1ff;
+  --discord: #8c95ff;
+
+  color-scheme: dark;
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --dim: rgba(10, 23, 56, 0.84);
+    --faint: rgba(10, 23, 56, 0.64);
+    --line: #9cc4ea;
+  }
+
+  :root[data-theme='dark'] {
+    --dim: #d4ddf6;
+    --faint: #a9b8e6;
+    --line: #4a64a0;
+  }
+}
+
+:root[data-logo-colour='soft'] {
+  --mk-b1: #9fe6f2;
+  --mk-b2: #5aa5ec;
+  --mk-b3: #4263cf;
+  --mk-w2: #c4e0f7;
+  --mk-line: #3c55c4;
+  --mk-eye: #1f2c80;
+  --mk-s1: #fff1b8;
+  --mk-s2: #ffd24d;
+  --mk-s3: #f2ae2e;
+}
+
+:root[data-logo-colour='lagoon'] {
+  --mk-b1: #a8f5e4;
+  --mk-b2: #22bfd0;
+  --mk-b3: #1a5fc0;
+  --mk-w2: #c9f3ee;
+  --mk-line: #0e6f92;
+  --mk-eye: #0b3a5c;
+  --mk-s1: #fff1b8;
+  --mk-s2: #ffd24d;
+  --mk-s3: #f2ae2e;
+}
+
+:root:not([data-logo-colour]) .game-cover {
+  --mk-b1: #b5e2ff;
+  --mk-b2: #4f8df0;
+  --mk-b3: #1a4fb0;
+  --mk-line: #123a8c;
+  --mk-s1: #ffffff;
+  --mk-s2: #bfe6ff;
+  --mk-s3: #8fd1ff;
+}

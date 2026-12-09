@@ -1,9 +1,10 @@
 // Draws the icons of each logo a player can pick (#1161), when the site is built: the Home Screen's and the app's as
 // PNG tiles, the browser tab's as an SVG, and the manifest that names them. The drawings are the page's own (mark.ts,
-// mark-poses.ts) and so are the colours and the lines' rules, read from global.css, so nothing is kept twice and an
-// icon can't drift from the logo on the page. Only pages under src/pages/ use this: no browser loads it.
+// mark-poses.ts) and so are the colours and the lines' rules, read from tokens.css and global.css, so nothing is kept
+// twice and an icon can't drift from the logo on the page. Only pages under src/pages/ use this: no browser loads it.
 import sharp from 'sharp';
 import css from '../styles/global.css?raw';
+import tokensCss from '../styles/tokens.css?raw';
 import openingMark from '../../kit/gba/ui/opening-mark.js?raw';
 import { COLOURS, DOLPHIN, MARK, POSES, type Art, type ColourName, type PoseName } from './mark';
 import { ICONS_AT, LOGO_PARAM, OPENING_MARKS, iconsOf } from './mark-links';
@@ -17,11 +18,11 @@ export const PICKS = POSES.flatMap((pose) =>
   }),
 );
 
-/** The `--mk-` values the style sheet's first rule with this selector sets. */
+/** The `--mk-` values the tokens sheet's first rule with this selector sets. */
 function values(selector: string): Record<string, string> {
-  const at = css.indexOf(`${selector} {`);
-  if (at < 0) throw new Error(`global.css has no "${selector}" rule for the logo's icons to read`);
-  const rule = css.slice(at, css.indexOf('}', at));
+  const at = tokensCss.indexOf(`${selector} {`);
+  if (at < 0) throw new Error(`tokens.css has no "${selector}" rule for the logo's icons to read`);
+  const rule = tokensCss.slice(at, tokensCss.indexOf('}', at));
   return Object.fromEntries([...rule.matchAll(/--(mk-[a-z0-9]+):\s*([^;]+);/g)].map((found) => [found[1], found[2].trim()]));
 }
 
@@ -46,7 +47,7 @@ const RULES = ['b1', 'b2', 'b3', 'w1', 'w2', 's1', 's2', 's3', 'eye', 'lid', 'li
 /** The mark's rules with a colour's values written in, as a picture on its own has no page to read them from. */
 function rules(colours: Record<string, string>) {
   return RULES.replace(/var\(--(mk-[a-z0-9]+)\)/g, (_, name: string) => {
-    if (!colours[name]) throw new Error(`global.css sets no --${name} for the logo's icons to read`);
+    if (!colours[name]) throw new Error(`tokens.css sets no --${name} for the logo's icons to read`);
     return colours[name];
   });
 }

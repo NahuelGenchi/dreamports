@@ -8,6 +8,7 @@
 
 #include "about_ui.h"
 #include "font.h"
+#include "tokens.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -18,13 +19,13 @@
 #define ABOUT_MAX_LINKS 96
 #define ABOUT_MAX_LINES 32
 
-#define VIEW_MENU_FADE_MS 300u
-#define VIEW_PART_WAIT_MS 60u
-#define VIEW_PART_IN_MS 480u
+#define VIEW_MENU_FADE_MS DP_TOK_MS_VIEW_MENU_FADE_CARD
+#define VIEW_PART_WAIT_MS DP_TOK_MS_VIEW_PART_WAIT
+#define VIEW_PART_IN_MS DP_TOK_MS_VIEW_PART_IN
 #define VIEW_OPEN_ALL_MS (VIEW_PART_WAIT_MS * 3u + VIEW_PART_IN_MS)
-#define VIEW_PART_OUT_MS 160u
-#define VIEW_CALM_IN_MS 160u
-#define VIEW_CALM_OUT_MS 120u
+#define VIEW_PART_OUT_MS DP_TOK_MS_VIEW_PART_OUT
+#define VIEW_CALM_IN_MS DP_TOK_MS_VIEW_CALM_IN
+#define VIEW_CALM_OUT_MS DP_TOK_MS_VIEW_CALM_OUT
 
 typedef enum about_block_kind {
   BLK_HEADING = 0,
@@ -426,16 +427,16 @@ static uint32_t *about_fb(dp_about_ui *ui, int w, int h) {
 static void about_compute(const dp_about_ui *ui, about_layout *L) {
   memset(L, 0, sizeof *L);
   about_dims(ui, &L->w, &L->h);
-  int small = L->w < 560;
-  L->narrow = (L->w <= 640);
-  L->top_h = small ? 50 : 56;
-  L->bot_h = small ? 60 : 68;
+  int small = L->w < DP_TOK_BP_NARROW_W;
+  L->narrow = (L->w <= DP_TOK_BP_PHONE_W);
+  L->top_h = small ? DP_TOK_TOP_BAR_NARROW_H : DP_TOK_TOP_BAR_H;
+  L->bot_h = small ? DP_TOK_BOT_BAR_NARROW_H : DP_TOK_BOT_BAR_H;
   L->band_y = L->top_h;
   L->band_h = L->h - L->top_h - L->bot_h;
   if (L->band_h < 80) L->band_h = 80;
 
   int max_col = L->w < 1120 ? L->w : 1120;
-  int pad_x = L->narrow ? 18 : 24;
+  int pad_x = L->narrow ? DP_TOK_COL_PAD_NARROW_X : DP_TOK_COL_PAD_X;
   L->col_x = (L->w - max_col) / 2 + pad_x;
   L->col_w = max_col - pad_x * 2;
   if (L->col_w < 200) L->col_w = 200;
@@ -503,12 +504,12 @@ static void about_compute(const dp_about_ui *ui, about_layout *L) {
       cy += n * 24;
     }
   }
-  L->content_h = cy + 36;
+  L->content_h = cy + DP_TOK_FADE_PROSE_BOT_PX;
   L->max_scroll = L->content_h > L->band_h ? (L->content_h - L->band_h) : 0;
 
-  L->corner_h = 38;
+  L->corner_h = DP_TOK_CORNER_H;
   L->corner_y = L->h - L->bot_h + (L->bot_h - L->corner_h) / 2;
-  L->back_x = 18;
+  L->back_x = DP_TOK_COL_PAD_NARROW_X;
   L->back_w = dp_ui_corner_width_for(DP_HINT_BACK, ui->input_mode);
   dp_ui_status_layout_for(L->w, L->top_h, ui->pad_connected, ui->input_mode, &L->status);
 }
@@ -789,9 +790,11 @@ void dp_about_ui_render(dp_about_ui *ui, dp_frame *out_frame) {
   int animating = (ui->view_phase == 1 || ui->view_phase == 2 || ui->view_phase == 3);
   if (!animating) {
     about_draw_nav(ui, &L, pal, fb);
-    dp_ui_fade_capture(&ui->fade_buf, fb, L.w, L.h, L.prose_x, L.band_y, L.prose_w, L.band_h, 26, 36);
+    dp_ui_fade_capture(&ui->fade_buf, fb, L.w, L.h, L.prose_x, L.band_y, L.prose_w, L.band_h,
+                       DP_TOK_FADE_PROSE_TOP_PX, DP_TOK_FADE_PROSE_BOT_PX);
     about_draw_prose(ui, &L, pal, fb);
-    dp_ui_fade_apply(&ui->fade_buf, fb, L.w, L.h, L.prose_x, L.band_y, L.prose_w, L.band_h, 26, 36);
+    dp_ui_fade_apply(&ui->fade_buf, fb, L.w, L.h, L.prose_x, L.band_y, L.prose_w, L.band_h,
+                     DP_TOK_FADE_PROSE_TOP_PX, DP_TOK_FADE_PROSE_BOT_PX);
     about_draw_bars(ui, &L, pal, fb, 1);
   } else {
     int calm = (ui->anim_motion == DP_MOTION_CALM);
@@ -842,9 +845,11 @@ void dp_about_ui_render(dp_about_ui *ui, dp_frame *out_frame) {
       uint8_t a = (uint8_t)(t * 255.0 + 0.5);
       memcpy(ui->layer_pixels, fb, (size_t)need * sizeof(uint32_t));
       about_draw_nav(ui, &L, pal, ui->layer_pixels);
-      dp_ui_fade_capture(&ui->fade_buf, ui->layer_pixels, L.w, L.h, L.prose_x, L.band_y, L.prose_w, L.band_h, 26, 36);
+      dp_ui_fade_capture(&ui->fade_buf, ui->layer_pixels, L.w, L.h, L.prose_x, L.band_y, L.prose_w, L.band_h,
+                         DP_TOK_FADE_PROSE_TOP_PX, DP_TOK_FADE_PROSE_BOT_PX);
       about_draw_prose(ui, &L, pal, ui->layer_pixels);
-      dp_ui_fade_apply(&ui->fade_buf, ui->layer_pixels, L.w, L.h, L.prose_x, L.band_y, L.prose_w, L.band_h, 26, 36);
+      dp_ui_fade_apply(&ui->fade_buf, ui->layer_pixels, L.w, L.h, L.prose_x, L.band_y, L.prose_w, L.band_h,
+                       DP_TOK_FADE_PROSE_TOP_PX, DP_TOK_FADE_PROSE_BOT_PX);
       about_draw_bars(ui, &L, pal, ui->layer_pixels, 1);
       for (int y = 0; y < L.h; y++) {
         int sy = y - dy;
