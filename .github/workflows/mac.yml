@@ -100,6 +100,7 @@ on:
       - 'tools/lib/draw-lists.mjs'
       - 'tools/lib/dreamport.mjs'
       - 'tools/lib/explore.h'
+      - 'tools/lib/lock.mjs'
       - 'tools/lib/memory.mjs'
       - 'tools/lib/new-game.mjs'
       - 'tools/lib/no-windows.mjs'

@@ -36,20 +36,22 @@ export function pieceNamed(pieces, named, language) {
  * with the piece they `named`, if any. `has(language)` says whether the game has a version in it, and
  * `missing(language)` how many of its parts have no task there yet, which `tasks` would open. `busy` has the numbers
  * of the tasks other sessions on this computer are making now (lib/taking.mjs): those are neither theirs to carry on
- * with nor free, whatever their claims say, as a second session is the same person to GitHub (#1863).
+ * with nor free, whatever their claims say, as a second session is the same person to GitHub (#1863). `said` has
+ * those of them whoever asks has a sentence of their own for, such as the folder a task is made in (#2440).
  *
  * Returns { do, piece?, language?, notes }: 'carry-on' with a piece that's theirs already, 'take' a free one,
  * 'start-version' when the game has none in `language`, 'open-tasks' when its parts there have no tasks yet, or
  * 'stop' when nothing can be taken. `notes` are sentences on anything that didn't go as asked.
  */
-export function whatToTake({ pieces, free: freeOf, waiting, reviewing, login, language, languageNamed = false, named = null, has, missing, busy = new Set() }) {
+export function whatToTake({ pieces, free: freeOf, waiting, reviewing, login, language, languageNamed = false, named = null, has, missing, busy = new Set(), said = new Set() }) {
   const open = pieces.filter(piece => piece.state === 'open');
   const free = freeOf.filter(piece => !busy.has(piece.number));
   const called = piece => `#${piece.number} ${pieceName(piece)}`;
-  // theirs, unless a pull request that isn't a draft has it in review, as that one is finished
+  // theirs, unless a pull request that isn't a draft has it in review, as that one is finished. One with a draft is
+  // still being made, and by whom on this computer is `busy`'s to say (#2440)
   const theirs = piece => Boolean(login) && (piece.assignees ?? []).some(person => person.login?.toLowerCase() === login.toLowerCase()) && !reviewing.has(piece.number) && !busy.has(piece.number);
   const notes = [];
-  const made = open.filter(piece => busy.has(piece.number));
+  const made = open.filter(piece => busy.has(piece.number) && !said.has(piece.number));
   if (made.length) notes.push(`${made.map(called).join(', ')} ${made.length === 1 ? 'is' : 'are'} being made by another session on this computer, so ${made.length === 1 ? 'it isn\'t' : 'they aren\'t'} what comes next.`);
 
   // the piece they named comes first: theirs to carry on with, free to take, or waiting on something free

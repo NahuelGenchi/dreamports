@@ -59,6 +59,7 @@ on:
       - 'tools/lib/dreamport.mjs'
       - 'tools/lib/explore.h'
       - 'tools/lib/jobs.mjs'
+      - 'tools/lib/lock.mjs'
       - 'tools/lib/new-game.mjs'
       - 'tools/lib/no-windows.mjs'
       - 'tools/lib/paths.mjs'
