@@ -368,7 +368,11 @@ void Task_RidingCarousel(void) {
           PLAYER_AT(i).moveState |= MOVESTATE_FLIP_WITH_MOVE_DIR;
           PLAYER_AT(i).moveState |= MOVESTATE_IN_AIR;
           PLAYER_AT(i).unk40 = CHARSTATE_CURLED;
-          STAND_UP(&PLAYER_AT(i));
+          // a block of its own, as the original's is: the compiler keeps nothing it worked out inside it for the
+          // speed below
+          do {
+            STAND_UP(&PLAYER_AT(i));
+          } while (0);
           PLAYER_AT(i).speedAirY = 0;
 
           PLAYER_AT(i).x = worldX << 8;
