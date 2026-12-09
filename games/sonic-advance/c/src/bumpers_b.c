@@ -314,11 +314,7 @@ bool32 BumperCheckCollAndPosC2(struct TriangleBumper *bumper, struct Sprite *s, 
  *  the bumper's sound, kept safe for half a second in a game of several players. It says whether anyone was thrown. */
 bool32 BumperCheckCollAndPosC3(struct TriangleBumper *bumper, struct Sprite *s, s32 worldX, s32 worldY) {
   s32 i;
-#ifdef MATCHING
-  register bool32 result asm("r9") = FALSE;
-#else
   bool32 result = FALSE;
-#endif
   bool32 otherHeld = FALSE;
 
   i = 0;
@@ -329,21 +325,24 @@ bool32 BumperCheckCollAndPosC3(struct TriangleBumper *bumper, struct Sprite *s, 
     if (Coll_Player_Entity_Intersection(s, worldX, worldY, &PLAYER_AT(i))) {
       if (gGameMode == GAME_MODE_MULTI_PLAYER || gGameMode == GAME_MODE_TEAM_PLAY) {
 #ifdef MATCHING
-        // the same loop as below, with its jump back written out: the console's compiler keeps the table of players
-        // in one register only when it isn't told this is a loop (as in itembox.c)
+        // the same loop as below, written as a do-while that leaves by a goto: the console's compiler keeps the table
+        // of players in one register only with the table taken once before the loop, and moves a loop's exit test to
+        // its top when the exit is a break
         u8 j = 0;
         if (gMultiplayerPlayerTasks[0] != NULL) {
           struct Task **tasks = gMultiplayerPlayerTasks;
-        next:
-          if (j != SIO_ID) {
-            struct MultiplayerPlayerState *mpp = TASK_DATA(tasks[j]);
-            if (mpp->unk5C & 0x4) {
-              otherHeld = TRUE;
+          do {
+            if (j != SIO_ID) {
+              struct MultiplayerPlayerState *mpp = TASK_DATA(tasks[j]);
+              if (mpp->unk5C & 0x4) {
+                otherHeld = TRUE;
+              }
             }
-          }
-          j++;
-          if (j < 4 && tasks[j] != NULL) goto next;
+            j++;
+            if (j >= 4) goto scanned;
+          } while (tasks[j] != NULL);
         }
+      scanned:;
 #else
         u8 j;
         for (j = 0; j < 4 && gMultiplayerPlayerTasks[j] != NULL; j++) {
@@ -372,7 +371,11 @@ bool32 BumperCheckCollAndPosC3(struct TriangleBumper *bumper, struct Sprite *s, 
 
               PLAYER_AT(i).speedAirX = -BIG_SPEED;
               PLAYER_AT(i).speedAirY = +BIG_SPEED;
-              goto thrownLast;
+
+              m4aSongNumStart(SE_BUMPER_B);
+
+              bumper->shakeFrames = 0;
+              result = TRUE;
             }
           } else {
             // upside down, facing right: its face looks down and right
@@ -387,7 +390,11 @@ bool32 BumperCheckCollAndPosC3(struct TriangleBumper *bumper, struct Sprite *s, 
 
               PLAYER_AT(i).speedAirX = +BIG_SPEED;
               PLAYER_AT(i).speedAirY = +BIG_SPEED;
-              goto thrown;
+
+              m4aSongNumStart(SE_BUMPER_B);
+
+              bumper->shakeFrames = 0;
+              result = TRUE;
             }
           }
         } else {
@@ -405,7 +412,6 @@ bool32 BumperCheckCollAndPosC3(struct TriangleBumper *bumper, struct Sprite *s, 
               PLAYER_AT(i).speedAirX = -BIG_SPEED;
               PLAYER_AT(i).speedAirY = -BIG_SPEED;
 
-            thrown:
               m4aSongNumStart(SE_BUMPER_B);
 
               bumper->shakeFrames = 0;
@@ -425,7 +431,6 @@ bool32 BumperCheckCollAndPosC3(struct TriangleBumper *bumper, struct Sprite *s, 
               PLAYER_AT(i).speedAirX = +BIG_SPEED;
               PLAYER_AT(i).speedAirY = -BIG_SPEED;
 
-            thrownLast:
               m4aSongNumStart(SE_BUMPER_B);
 
               bumper->shakeFrames = 0;
