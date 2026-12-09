@@ -47,6 +47,14 @@ static int point_in_box(int x, int y, int bx, int by, int bw, int bh) {
   return x >= bx && x < bx + bw && y >= by && y < by + bh;
 }
 
+static int dl_has_launcher(const dp_download_list *list) {
+  return (list && list->launcher.present) ? 1 : 0;
+}
+
+static int dl_row_count(const dp_download_list *list) {
+  return (list ? (int)list->count : 0) + dl_has_launcher(list);
+}
+
 static int text_y(int line_y, int line_h, dp_font_style style) {
   return line_y + dp_font_line_top(style, line_h);
 }
@@ -110,7 +118,7 @@ static void compute_layout(const dp_downloads_ui *ui, const dp_download_list *li
   lay->row_pad = compact ? 8 : ((w >= 700 && h <= 820) ? 10 : 12);
   lay->row_h = lay->row_pad * 2 + LABEL_LINE + DESC_GAP + DESC_LINE;
 
-  int cnt = list ? (int)list->count : 0;
+  int cnt = dl_row_count(list);
   lay->list_h = (cnt > 0) ? (cnt * lay->row_h + (cnt - 1) * 2) : (lay->row_pad * 2 + LABEL_LINE + DESC_GAP + DESC_LINE);
   lay->note_y = lay->list_y + lay->list_h + 14;
 
@@ -128,7 +136,7 @@ static void compute_layout(const dp_downloads_ui *ui, const dp_download_list *li
 }
 
 static void clamp_state(dp_downloads_ui *ui, const dp_download_list *list, const dl_layout *lay) {
-  int cnt = list ? (int)list->count : 0;
+  int cnt = dl_row_count(list);
   ui->max_scroll = lay->max_scroll;
   if (cnt <= 0) {
     ui->selected = 0;
@@ -228,6 +236,11 @@ void dp_downloads_ui_set_note(dp_downloads_ui *ui, const char *note, int is_erro
   ui->note_is_error = is_error ? 1 : 0;
 }
 
+void dp_downloads_ui_set_loading(dp_downloads_ui *ui, int loading) {
+  if (!ui) return;
+  ui->loading = loading ? 1 : 0;
+}
+
 void dp_downloads_ui_set_mouse_down(dp_downloads_ui *ui, int mouse_down) {
   if (!ui) return;
   ui->mouse_down = mouse_down ? 1 : 0;
@@ -292,7 +305,8 @@ dp_downloads_action dp_downloads_ui_step_input(
                     point_in_box(mouse_x, mouse_y, lay.back_x, lay.corner_y, lay.back_w, lay.corner_h));
   ui->focus_refresh = (in_band && point_in_box(mouse_x, py, lay.ref_x, lay.ref_y, lay.ref_w, lay.ref_h));
 
-  int cnt = list ? (int)list->count : 0;
+  int has_launcher = dl_has_launcher(list);
+  int cnt = dl_row_count(list);
   if (mouse_clicked && mouse_x >= 0 && mouse_y >= 0) {
     if (point_in_box(mouse_x, mouse_y, lay.status.x, lay.status.y, lay.status.w, lay.status.h)) {
       return DP_DOWNLOADS_ACT_SOUND;
@@ -304,11 +318,12 @@ dp_downloads_action dp_downloads_ui_step_input(
       return DP_DOWNLOADS_ACT_REFRESH;
     }
     if (in_band) {
-      for (int idx = 0; idx < cnt; idx++) {
-        int ry = lay.list_y + idx * (lay.row_h + 2);
+      for (int row = 0; row < cnt; row++) {
+        int ry = lay.list_y + row * (lay.row_h + 2);
         if (point_in_box(mouse_x, py, lay.list_x, ry, lay.list_w, lay.row_h)) {
-          ui->selected = idx;
-          if (out_index) *out_index = idx;
+          ui->selected = row;
+          if (has_launcher && row == 0) return DP_DOWNLOADS_ACT_UPDATE_LAUNCHER;
+          if (out_index) *out_index = row - has_launcher;
           return DP_DOWNLOADS_ACT_INSTALL;
         }
       }
@@ -330,10 +345,34 @@ dp_downloads_action dp_downloads_ui_step_input(
     ui->selected = cnt - 1;
     show_selected(ui, &lay);
   } else if (ui_keys & (DP_UI_ACTIVATE | DP_UI_PLAY)) {
-    if (out_index) *out_index = ui->selected;
+    if (has_launcher && ui->selected == 0) return DP_DOWNLOADS_ACT_UPDATE_LAUNCHER;
+    if (out_index) *out_index = ui->selected - has_launcher;
     return DP_DOWNLOADS_ACT_INSTALL;
   }
   return DP_DOWNLOADS_ACT_NONE;
+}
+
+static void dl_chip_style(
+  dp_dl_state state,
+  int is_launcher,
+  const dp_theme_palette *pal,
+  const char **out_label,
+  uint32_t *out_bg,
+  uint32_t *out_fg
+) {
+  if (state == DP_DL_STATE_INSTALLED) {
+    *out_label = is_launcher ? "Up to date" : "Installed";
+    *out_bg = pal->ok;
+    *out_fg = pal->on_act;
+  } else if (state == DP_DL_STATE_UPDATE) {
+    *out_label = "Update";
+    *out_bg = pal->warn;
+    *out_fg = 0xFF38170Au;
+  } else {
+    *out_label = "Get";
+    *out_bg = pal->sky;
+    *out_fg = 0xFF38170Au;
+  }
 }
 
 void dp_downloads_ui_render(
@@ -388,25 +427,28 @@ void dp_downloads_ui_render(
     dp_font_draw(band, W, BH, lay.ref_x + (lay.ref_w - rlw) / 2,
                  text_y(lay.ref_y + oy + ref_dy, lay.ref_h, DP_FONT_13_5), DP_FONT_13_5, pal->ink, rlbl);
 
-    int cnt = list ? (int)list->count : 0;
+    int has_launcher = dl_has_launcher(list);
+    int cnt = dl_row_count(list);
     dp_ui_draw_notched_box(band, W, BH, lay.list_x, lay.list_y + oy, lay.list_w, lay.list_h,
                            pal->paper, pal->line, 2);
 
     if (cnt == 0) {
       int ty = lay.list_y + lay.row_pad + oy;
+      const char *head = ui->loading ? "Checking release sources..." : "No verified release modules loaded.";
+      const char *sub = ui->loading
+        ? "Looking for signed Dreamports without an account."
+        : "Press R or Refresh to check releases again (no account needed).";
       dp_font_draw_clipped(band, W, BH, lay.list_x + 16, text_y(ty, LABEL_LINE, DP_FONT_15),
-                           lay.list_w - 32, DP_FONT_15, pal->ink, "No verified release modules loaded.");
+                           lay.list_w - 32, DP_FONT_15, pal->ink, head);
       dp_font_draw_clipped(band, W, BH, lay.list_x + 16, text_y(ty + LABEL_LINE + DESC_GAP, DESC_LINE, DP_FONT_13_5),
-                           lay.list_w - 32, DP_FONT_13_5, pal->dim,
-                           "Press R or Refresh to check releases again (no account needed).");
+                           lay.list_w - 32, DP_FONT_13_5, pal->dim, sub);
     } else {
-      for (int idx = 0; idx < cnt; idx++) {
-        const dp_download_item *it = &list->items[idx];
-        int ry = lay.list_y + idx * (lay.row_h + 2);
-        if (idx > 0) dp_ui_fill_rect(band, W, BH, lay.list_x, ry - 2 + oy, lay.list_w, 2, pal->line);
+      for (int row = 0; row < cnt; row++) {
+        int ry = lay.list_y + row * (lay.row_h + 2);
+        if (row > 0) dp_ui_fill_rect(band, W, BH, lay.list_x, ry - 2 + oy, lay.list_w, 2, pal->line);
         if (ry + lay.row_h + oy < 0 || ry + oy >= BH) continue;
 
-        int foc = (idx == ui->selected);
+        int foc = (row == ui->selected);
         int hov = point_in_box(hx, hy, lay.list_x, ry, lay.list_w, lay.row_h);
         if (hov) {
           dp_ui_fill_rect(band, W, BH, lay.list_x, ry + oy, lay.list_w, lay.row_h, pal->hover);
@@ -415,36 +457,45 @@ void dp_downloads_ui_render(
           dp_ui_draw_outline(band, W, BH, lay.list_x + 2, ry + oy + 2, lay.list_w - 4, lay.row_h - 4, 0, 2, pal->blue);
         }
 
+        const char *row_title = NULL;
+        char sub[192];
         const char *chip_lbl = "Get";
         uint32_t chip_bg = pal->sky;
         uint32_t chip_fg = 0xFF38170Au;
-        if (it->state == DP_DL_STATE_INSTALLED) {
-          chip_lbl = "Installed";
-          chip_bg = pal->ok;
-          chip_fg = pal->on_act;
-        } else if (it->state == DP_DL_STATE_UPDATE) {
-          chip_lbl = "Update";
-          chip_bg = pal->warn;
-          chip_fg = 0xFF38170Au;
+        if (has_launcher && row == 0) {
+          const dp_launcher_release *lr = &list->launcher;
+          unsigned kb = (unsigned)((lr->size_bytes + 1023u) / 1024u);
+          row_title = "Dreamports Launcher";
+          if (lr->state == DP_DL_STATE_UPDATE) {
+            snprintf(sub, sizeof sub, "Version %s (current %s)  \xC2\xB7  %u KiB  \xC2\xB7  Ed25519 verified",
+                     lr->version, DP_LAUNCHER_VERSION, kb);
+          } else {
+            snprintf(sub, sizeof sub, "Version %s  \xC2\xB7  %u KiB  \xC2\xB7  Ed25519 verified",
+                     lr->version, kb);
+          }
+          dl_chip_style(lr->state, 1, pal, &chip_lbl, &chip_bg, &chip_fg);
+        } else {
+          const dp_download_item *it = &list->items[row - has_launcher];
+          unsigned kb = (unsigned)((it->size_bytes + 1023u) / 1024u);
+          row_title = it->title[0] ? it->title : it->game_id;
+          snprintf(sub, sizeof sub, "%s  \xC2\xB7  %u KiB  \xC2\xB7  Ed25519 verified",
+                   it->platform[0] ? it->platform : it->game_id, kb);
+          dl_chip_style(it->state, 0, pal, &chip_lbl, &chip_bg, &chip_fg);
         }
-        int cw = 104;
+
+        int clw = dp_font_measure(DP_FONT_13_5, chip_lbl);
+        int cw = (clw + 24 > 104) ? (clw + 24) : 104;
         int ch = 32;
         int cx = lay.list_x + lay.list_w - 16 - cw;
         int cy = ry + (lay.row_h - ch) / 2 + oy + ((hov && ui->mouse_down) ? 2 : 0);
         int max_tw = cx - (lay.list_x + 28);
         int ty = ry + lay.row_pad + oy;
         dp_font_draw_clipped(band, W, BH, lay.list_x + 16, text_y(ty, LABEL_LINE, DP_FONT_15),
-                             max_tw, DP_FONT_15, pal->ink, it->title[0] ? it->title : it->game_id);
-
-        char sub[192];
-        unsigned kb = (unsigned)((it->size_bytes + 1023u) / 1024u);
-        snprintf(sub, sizeof sub, "%s  \xC2\xB7  %u KiB  \xC2\xB7  Ed25519 verified",
-                 it->platform[0] ? it->platform : it->game_id, kb);
+                             max_tw, DP_FONT_15, pal->ink, row_title);
         dp_font_draw_clipped(band, W, BH, lay.list_x + 16, text_y(ty + LABEL_LINE + DESC_GAP, DESC_LINE, DP_FONT_13_5),
                              max_tw, DP_FONT_13_5, pal->dim, sub);
 
         dp_ui_draw_notched_box(band, W, BH, cx, cy, cw, ch, chip_bg, chip_bg, 2);
-        int clw = dp_font_measure(DP_FONT_13_5, chip_lbl);
         dp_font_draw(band, W, BH, cx + (cw - clw) / 2, text_y(cy, ch, DP_FONT_13_5),
                      DP_FONT_13_5, chip_fg, chip_lbl);
       }

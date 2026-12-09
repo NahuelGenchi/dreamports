@@ -1131,7 +1131,7 @@ export function buildLauncher(out, { extraObjects = [], rpaths = null } = {}) {
     ...filteredSdlLibs,
     ...rpathFlags,
     '-lm',
-    ...(process.platform === 'linux' ? ['-ldl'] : []),
+    ...(process.platform === 'linux' ? ['-ldl', '-lpthread'] : process.platform === 'darwin' ? ['-lpthread'] : []),
     ...launcherNetLibs(),
   ];
   compile([
@@ -1346,14 +1346,14 @@ void *kit_no_twin(uint32_t address);
   TWIN_SAME_CODE \\
   TWIN_KEEPS_NUMBERS void *kit_twin(uint32_t address) { \\
     if (address < 0x10000u) return (void *)(uintptr_t)address; \\
-    switch (TWIN_THUMB(address)) { TWINS(TWIN_CASE) } \\
+    { uint32_t twin_thumb = TWIN_THUMB(address); (void)twin_thumb; TWINS(TWIN_CASE) } \\
     if (address < 0x08000000u) { TWIN_CODE(TWIN_COPY) } \\
     if (address < 0x02000000u) return (void *)(uintptr_t)address; \\
     TWIN_NONE(address) \\
   }
 /** An address of the cartridge with its Thumb bit, as memory keeps a function's there. */
 #define TWIN_THUMB(address) ((address) >= 0x08000000u ? (address) | 1u : (address))
-#define TWIN_CASE(name) case TWIN_THUMB(ADDRESS_##name): return (void *)name;
+#define TWIN_CASE(name) if (twin_thumb == TWIN_THUMB(ADDRESS_##name)) return (void *)name;
 #define TWIN_COPY(name, from, size) if (kit_twin_copy_of(address & ~1u, from, size)) return (void *)name;
 
 #endif

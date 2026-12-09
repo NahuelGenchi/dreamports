@@ -18,7 +18,7 @@ Dreamports rebuilds games in modern programming languages, piece by piece, and p
 
 **No coding needed.** You bring the game, and your coding agent does the work.
 
-You need your own copy of the game as a file, a free GitHub, Codeberg, or Radicle account, and a coding agent on your computer, such as Claude Code, Codex, Cursor, Gemini CLI or Antigravity CLI.
+You need your own copy of the game as a file, a free GitHub, Codeberg, or Radicle account, and a coding agent on your computer, such as Claude Code, Codex, Cursor, Gemini CLI, Antigravity CLI or OpenCode.
 
 **1. Paste one sentence.** Open your agent in a new, empty folder and paste this, with your game's name in it:
 
