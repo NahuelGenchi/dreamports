@@ -11,7 +11,9 @@
 // node .github/checks/checks.mjs is the second step of Check's first job, Stack. It asks GitHub which files the pull
 // request changed and gives the parts to start, each with only the commands those files can reach, as the matrix of the
 // jobs that follow. The light part, npm run check, is always among them, so the last job, Check, which main requires,
-// reports on every pull request. If GitHub doesn't answer, or anything here fails, every part runs in full.
+// reports on every pull request. If GitHub doesn't answer, or anything here fails, every part runs in full. The parts
+// marked afterMerge are never among them: with --after-merge it gives those instead, for the files a push to main
+// changed, or every one of them on the week's run and a run by hand, as the matrix of After merge (#2447).
 //
 // node .github/checks/checks.mjs --write writes each console workflow's paths from the same answers, as GitHub decides
 // from them alone whether a workflow starts, and the tests (test.mjs, which npm run check runs) fail when a workflow's
@@ -31,7 +33,9 @@ import { CONSOLES } from '../../kit/consoles.js';
 export const IDS = Object.keys(CONSOLES).filter(id => id !== 'made-up');
 
 // Check's parts, side by side, each 15 minutes long unless it says, and the commands of each with the consoles they
-// are of: the ones whose kit, tools or games they try. `site` marks what the site's own files start.
+// are of: the ones whose kit, tools or games they try. `site` marks what the site's own files start. `afterMerge`
+// marks the slowest, from 10 to 31 minutes on #2444, which a pull request doesn't wait for: After merge runs them on
+// main for what each push reaches, every week in full, and by hand, as the consoles' workflows already run there (#2447)
 export const PARTS = [
   // what every pull request runs: the types, the tools' own checks and every test that needs no emulator
   { part: 'light', commands: [{ run: 'npm run check', always: true }] },
@@ -45,6 +49,7 @@ export const PARTS = [
   {
     part: 'consoles',
     minutes: 25,
+    afterMerge: true,
     commands: [
       { run: 'npm run test:c-kit', of: ['gba', 'gb', 'gbc', 'nes'] },
       { run: 'npm run test:consoles', of: [] },
@@ -65,7 +70,7 @@ export const PARTS = [
     ],
   },
   // the second half of the Super Nintendo kit's programs, beside the first (#1641)
-  { part: 'snes kit', commands: [{ run: 'npm run test:snes-kit -- --half 2', of: ['snes'] }] },
+  { part: 'snes kit', afterMerge: true, commands: [{ run: 'npm run test:snes-kit -- --half 2', of: ['snes'] }] },
   // the function check, with a small program of the project's own built into a made-up cartridge, which mGBA
   // runs; match and the NES's function check; the whole cartridge rebuilt and every byte of it accounted for,
   // with another program of the project's own laid out as a linker lays it; and test:same-memory, which builds a
@@ -109,7 +114,7 @@ export const PARTS = [
   // the PlayStation's kit in C, proven against PCSX ReARMed with programs of the project's own; it ran in the
   // consoles part until its second program took that part past its 15 minutes (#1558). 25 minutes, as test:ps1-kit
   // and test:ps1-parts together reached the 15-minute limit under runner variance (#2326)
-  { part: 'ps1 kit', minutes: 25, commands: [{ run: 'npm run test:ps1-kit', of: ['ps1'] }, { run: 'npm run test:ps1-parts', of: ['ps1'] }] },
+  { part: 'ps1 kit', minutes: 25, afterMerge: true, commands: [{ run: 'npm run test:ps1-kit', of: ['ps1'] }, { run: 'npm run test:ps1-parts', of: ['ps1'] }] },
   // a game made a function at a time, with the same program: match and twin keep each proof, and its tasks go by
   // them; a big game's tasks of functions, each under its stretch's issue, and no issue past what GitHub holds
   // under one; and a shared library of the project's own, proven in two made-up games at addresses of their own;
@@ -129,7 +134,7 @@ export const PARTS = [
   // its proof and the part's frames are the same. In a job of its own, as ready checks and builds the site three
   // times, near 20 minutes on a busy computer. 45 minutes, as by December it took 21 to 30 and was cut off at 30 on
   // three runs in a row (#2443)
-  { part: 'part tasks', minutes: 45, commands: [{ run: 'npm run test:part-tasks -- gba', of: ['gba'] }] },
+  { part: 'part tasks', minutes: 45, afterMerge: true, commands: [{ run: 'npm run test:part-tasks -- gba', of: ['gba'] }] },
   // the same on the NES, with its program's Dreamport on the NES kit and its functions proven by the function check,
   // as far as the NES's tools reach (#1958), in a part of its own beside the Game Boy Advance's
   { part: 'part tasks nes', minutes: 25, commands: [{ run: 'npm run test:part-tasks -- nes', of: ['nes'] }] },
@@ -238,7 +243,7 @@ export const SERVED = {
 };
 
 const INSTALLED = ['package.json', 'package-lock.json', '.node-version', '.npmrc'];
-const EVERYTHING = [...INSTALLED, '.github/workflows/check.yml', '.github/checks/', '.github/stack/'];
+const EVERYTHING = [...INSTALLED, '.github/workflows/check.yml', '.github/workflows/after-merge.yml', '.github/checks/', '.github/stack/'];
 // what only the light part reads: the docs, the commands for coding agents, and GitHub's own files
 const LIGHT = ['docs/', 'tools/commands/', '.claude/', '.agents/', '.gemini/', '.github/', '.gitignore', '.gitattributes', 'LICENSE'];
 // the site's own files, which its build reads
@@ -481,11 +486,13 @@ export function starts(file, target, repo) {
 
 /**
  * What a pull request that changed these files starts in Check: each part with the commands to run in it, and why.
+ * With afterMerge, the slow parts After merge runs on main instead, which a pull request leaves out (#2447).
  * @param {string[] | null} changed the files, or null when nobody knows them, which starts everything
  */
-export function partsFor(changed, repo, { commands } = targets(repo)) {
+export function partsFor(changed, repo, { commands } = targets(repo), { afterMerge = false } = {}) {
   const parts = [], why = [];
-  for (const { part, minutes } of PARTS) {
+  for (const { part, minutes, afterMerge: slow = false } of PARTS) {
+    if (slow !== afterMerge) continue;
     const runs = [];
     for (const command of commands.filter(each => each.part === part)) {
       const first = command.always ? 'every pull request' : changed === null ? 'the changed files aren\'t known' : changed.find(file => starts(file, command, repo));
@@ -603,6 +610,16 @@ async function changedFiles({ repository: name, token, number }) {
   return files.flatMap(file => [file.filename, file.previous_filename]).filter(Boolean);
 }
 
+// the files a push to main changed, from GitHub's comparison of the commits before and after it, or null when nobody
+// can say: the week's run, a run by hand, a new branch, or a push past the 300 files the comparison lists
+async function pushedFiles({ repository: name, token, before, after }) {
+  if (!before || !after || /^0+$/.test(before)) return null;
+  const { github } = await import('../stack/stack.mjs');
+  const files = (await github({ repository: name, token }).get(`/compare/${before}...${after}`))?.files;
+  if (!Array.isArray(files) || files.length >= 300) return null;
+  return files.flatMap(file => [file.filename, file.previous_filename]).filter(Boolean);
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [option, ...rest] = process.argv.slice(2);
   const repo = repository();
@@ -614,25 +631,32 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const all = targets(repo);
     const { parts } = partsFor(rest, repo, all);
     for (const { part, run } of parts) console.log(`Check (${part}): ${run.split('\n').map(each => each.replace('npm run ', '')).join(', ')}`);
+    const { parts: later } = partsFor(rest, repo, all, { afterMerge: true });
+    for (const { part, run } of later) console.log(`After merge (${part}): ${run.split('\n').map(each => each.replace('npm run ', '')).join(', ')}`);
     const others = workflowsFor(rest, repo, all);
     console.log(others.length ? `Workflows: ${others.join(', ')}` : 'No console workflow.');
     const merged = workflowsFor(rest, repo, all, { merged: true });
     console.log(merged.length ? `On main, once merged: ${merged.join(', ')}` : 'No console workflow on main.');
   } else {
+    // Check on a pull request, with no option, or After merge on main, with --after-merge (#2447)
+    const afterMerge = option === '--after-merge';
+    const [where, what] = afterMerge ? ['After merge', 'the push'] : ['Check', 'the pull request'];
     let said;
     try {
       const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
+      const from = { repository: process.env.GITHUB_REPOSITORY, token: process.env.GH_TOKEN };
       const number = event.pull_request?.number;
-      const changed = number ? await changedFiles({ repository: process.env.GITHUB_REPOSITORY, token: process.env.GH_TOKEN, number }) : null;
-      said = partsFor(changed, repo);
-      console.log(changed ? `The pull request changes ${changed.length} files.` : 'Nobody knows which files changed, so every part runs.');
+      const changed = afterMerge ? await pushedFiles({ ...from, before: event.before, after: event.after }) : number ? await changedFiles({ ...from, number }) : null;
+      said = partsFor(changed, repo, targets(repo), { afterMerge });
+      console.log(changed ? `${afterMerge ? 'The push' : 'The pull request'} changes ${changed.length} files.` : 'Nobody knows which files changed, so every part runs.');
     } catch (error) {
-      console.log(`::warning title=Checks::What the pull request changes couldn't be worked out, so every part runs. ${String(error.message).replace(/\s+/g, ' ').slice(0, 300)}`);
-      said = partsFor(null, repo, { commands: PARTS.flatMap(({ part, commands }) => commands.map(command => ({ ...command, part }))) });
+      console.log(`::warning title=Checks::What ${what} changes couldn't be worked out, so every part runs. ${String(error.message).replace(/\s+/g, ' ').slice(0, 300)}`);
+      said = partsFor(null, repo, { commands: PARTS.flatMap(({ part, commands }) => commands.map(command => ({ ...command, part }))) }, { afterMerge });
     }
-    const lines = said.why.map(({ part, run, first }) => `Check (${part}) runs ${run.replace('npm run ', '')}: ${first}`);
-    const left = PARTS.filter(({ part }) => !said.parts.some(each => each.part === part)).map(({ part }) => part);
-    if (left.length) lines.push(`Left out, as nothing the pull request changes reaches them: ${left.join(', ')}.`);
+    const lines = said.why.map(({ part, run, first }) => `${where} (${part}) runs ${run.replace('npm run ', '')}: ${first}`);
+    const left = PARTS.filter(each => Boolean(each.afterMerge) === afterMerge && !said.parts.some(({ part }) => part === each.part)).map(({ part }) => part);
+    if (left.length) lines.push(`Left out, as nothing ${what} changes reaches them: ${left.join(', ')}.`);
+    if (!afterMerge) lines.push(`Not waited for here, as After merge runs them on main: ${PARTS.filter(each => each.afterMerge).map(({ part }) => part).join(', ')}.`);
     console.log(lines.join('\n'));
     if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${lines.map(line => `- ${line}`).join('\n')}\n`);
     if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `parts=${JSON.stringify(said.parts)}\n`);
