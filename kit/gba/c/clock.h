@@ -153,6 +153,10 @@ void gba_clock_on_fifo(void (*latch)(int which, uint64_t when, int value));
 /** The line the display is on as the next instruction starts, which a game that waits for one reads, in the console's
  *  time. */
 uint16_t gba_clock_vcount(void);
+/** Whether the display is in a line's H-blank as the next instruction starts, which DISPSTAT's bit 1 says to a game
+ *  that reads it whole, in the console's time: from the H-blank's start to the next line's, as the emulator sets and
+ *  clears it. It runs nothing, as a read in the middle of a game's C, whose runs aren't all told yet, mustn't. */
+int gba_clock_hblank(void);
 
 /** libgcc's __divsi3 at `at`, which the console's compiler calls for a division, for `numerator` and `denominator`: its
  *  path, which the numbers decide, back to `back`. */

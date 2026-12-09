@@ -82,7 +82,8 @@ u16 console_read16(u32 at) {
   if (at == IO_DISPSTAT && console_blank_timed) {
     // in the V-blank's work, the blank lines are over when the console's time says: lines 160 to 226
     u16 line = gba_clock_vcount();
-    u16 status = (line >= 160 && line < 227 ? STAT_VBLANK : 0) | ((gba_io[IO_DISPSTAT >> 1] >> 8) == line ? STAT_VCOUNT : 0);
+    u16 status = (line >= 160 && line < 227 ? STAT_VBLANK : 0) | ((gba_io[IO_DISPSTAT >> 1] >> 8) == line ? STAT_VCOUNT : 0)
+      | (gba_clock_hblank() ? STAT_HBLANK : 0);
     if (!(status & STAT_VBLANK) && !console_handling) {
       console_blank_timed = 0;
       console_in_vblank = 0;
@@ -93,7 +94,10 @@ u16 console_read16(u32 at) {
     // in the V-blank as the frame's time says, or as the console was when the function check gives its registers in
     // console_io, which play never writes there, the display's being the kit's
     u16 status = (console_in_vblank || (console_io[IO_DISPSTAT >> 1] & STAT_VBLANK) ? STAT_VBLANK : 0)
-      | ((gba_io[IO_DISPSTAT >> 1] >> 8) == console_line ? STAT_VCOUNT : 0);
+      | ((gba_io[IO_DISPSTAT >> 1] >> 8) == console_line ? STAT_VCOUNT : 0)
+      // in a line's H-blank as the console's time says, where it's kept: a read of the whole register, as the save's
+      // keeps it, has the instructions before it told first
+      | (gba_clock_running() && gba_clock_hblank() ? STAT_HBLANK : 0);
     // the V-blank's end comes as soon as the game looks for it: the frame's drawing waits for the game's next step. An
     // interrupt's handler only changes the register, as the V-blank's own does at its start
     if (!console_handling) console_in_vblank = 0;
