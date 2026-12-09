@@ -73,6 +73,8 @@ on:
       - 'tools/test/ps2-twin.mjs'
       - 'tools/test/ps2-twin/**'
       - 'tools/test/real-ps2.mjs'
+      - '!kit/ps2/**/*.md'
+      - '!kit/ps2/**/LICENSE'
   push:
     branches: [main]
     paths:
@@ -189,6 +191,8 @@ on:
       - 'tools/untouched.mjs'
       - '!kit/c/**/*.md'
       - '!kit/c/**/LICENSE'
+      - '!kit/ps2/**/*.md'
+      - '!kit/ps2/**/LICENSE'
       - '!launcher/**/*.md'
       - '!launcher/**/LICENSE'
   schedule:

@@ -431,6 +431,11 @@ export function starts(file, target, repo) {
     if (target.site) return true;
     // reached by its imports, as the code it is, or by nothing; how a page reads a copy of a game is served to it too
     if (file === 'kit/consoles.js') return false;
+    // a kit's docs and license, its notes and its libraries' notices among them, build and run nothing: npm run check
+    // reads them (libraries, notes and kit --check), and the tools ask of a kit's README only whether it's there. A
+    // console's README started every test of the console, and the table of Dreamports' pull request, which writes the
+    // map of shared code into kit/gba/README.md, waited on the Game Boy Advance's longer than it waits (#2443)
+    if (docOf(file)) return false;
     if (file.startsWith('kit/copy/')) return read && isCode(file);
     const owners = consolesOwning(file);
     if (owners.length) return shares(owners);
@@ -438,7 +443,7 @@ export function starts(file, target, repo) {
     // console nothing here knows starts everything
     if (!file.startsWith('kit/c/')) return true;
     if (computerOnly(file)) return buildsForComputer(target, repo);
-    return read && !file.endsWith('.md') && !file.endsWith('/LICENSE');
+    return read;
   }
   if (file.startsWith('tools/')) {
     // the docs, and the tests npm run check runs by itself, which no other test imports

@@ -41,6 +41,8 @@ on:
       - 'tools/test/psp-vfpu.mjs'
       - 'tools/test/psp-vfpu/**'
       - 'tools/test/real-psp.mjs'
+      - '!kit/psp/**/*.md'
+      - '!kit/psp/**/LICENSE'
   push:
     branches: [main]
     paths:
@@ -123,6 +125,8 @@ on:
       - '!kit/c/host*'
       - '!kit/c/minicoro.h'
       - '!kit/c/native.c'
+      - '!kit/psp/**/*.md'
+      - '!kit/psp/**/LICENSE'
   schedule:
     - cron: '41 6 * * 1'
   workflow_dispatch:

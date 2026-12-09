@@ -102,7 +102,15 @@ test('what every kit in C is built on starts each test that builds a game in C, 
   assert.deepEqual(partsOf('kit/snes/c/ppu.c'), ['light', 'site', 'snes', 'snes kit']);
   assert.deepEqual(pulled('kit/snes/c/ppu.c'), ['snes-n64.yml']);
   assert.deepEqual(merged('kit/snes/c/ppu.c'), ['snes-n64.yml']);
-  assert.deepEqual(pulled('kit/gbc/README.md'), ['gb.yml']);
+  assert.deepEqual(pulled('kit/gbc/c/ppu.c'), ['gb.yml']);
+  // a kit's docs and license start only the light part and the site's build, as npm run check reads them and no test
+  // does: the table of Dreamports' pull request writes kit/gba/README.md, and waited on every Game Boy Advance test (#2443)
+  const docs = ['kit/gba/README.md', 'kit/gba/LICENSE', 'kit/gbc/c/README.md', 'kit/gba/notes/pressed-isnt-held.md', 'kit/gba/c/lib/m4a/NOTICE.md', 'kit/a-new-console/README.md'];
+  assert.deepEqual(started(...docs), ['light: check', 'site: build']);
+  assert.deepEqual(pulled(...docs), []);
+  assert.deepEqual(merged(...docs), []);
+  // the files the table's pull request writes
+  assert.deepEqual(partsOf('docs/STATUS.md', 'docs/progress/shared.gba.svg', 'docs/progress/sonic-advance-c.svg', 'games/sonic-advance/README.md', 'kit/gba/README.md'), ['light', 'site']);
   assert.deepEqual(partsOf('tools/libretro/snes9x.patch'), ['light', 'site', 'snes', 'snes kit']);
   assert.deepEqual(pulled('tools/libretro/pcsx.patch'), ['ps1.yml']);
   // a kit for a console the map doesn't know yet
@@ -135,7 +143,7 @@ test('a pull request starts a console\'s workflow for the console\'s own files, 
     assert.deepEqual(merged(file).sort(), file === 'tools/dp.mjs' ? EVERY.filter(name => name !== 'launcher.yml') : EVERY, file);
   }
   // a console's own files start its workflow in the pull request, as before
-  for (const [file, workflow] of [['kit/gba/c/video.c', 'gba.yml'], ['tools/gba/windows.mjs', 'gba.yml'], ['tools/test/nes-twin.mjs', 'nes.yml'], ['kit/gamecube/c/floats.c', 'gamecube.yml'], ['tools/libretro/ppsspp.patch', 'psp.yml'], ['tools/libretro/play.patch', 'mac.yml'], ['tools/libretro/melonds.patch', 'nds.yml'], ['kit/ps1/c/README.md', 'ps1.yml'], ['kit/gbc/c/gb.c', 'gb.yml']]) {
+  for (const [file, workflow] of [['kit/gba/c/video.c', 'gba.yml'], ['tools/gba/windows.mjs', 'gba.yml'], ['tools/test/nes-twin.mjs', 'nes.yml'], ['kit/gamecube/c/floats.c', 'gamecube.yml'], ['tools/libretro/ppsspp.patch', 'psp.yml'], ['tools/libretro/play.patch', 'mac.yml'], ['tools/libretro/melonds.patch', 'nds.yml'], ['kit/ps1/c/cd.c', 'ps1.yml'], ['kit/gbc/c/gb.c', 'gb.yml']]) {
     assert.ok(repo.files.includes(file), file);
     assert.deepEqual(pulled(file), [workflow], file);
     assert.ok(merged(file).includes(workflow), file);
@@ -185,22 +193,22 @@ test('a folder stands for its files beside its docs, so a new file changes no wo
     'tools/test/one.mjs': 'import \'../lib/c.mjs\';',
     'tools/lib/c.mjs': 'export function buildNative() {}',
     'kit/c/kit.c': '', 'kit/c/kit.h': '', 'kit/c/native.c': '', 'kit/c/README.md': '', 'kit/c/LICENSE': '',
-    'kit/gba/c/video.c': '', 'kit/gba/README.md': '',
+    'kit/gba/c/video.c': '', 'kit/gba/README.md': '', 'kit/nes/c/ppu.c': '',
   };
   const workflow = repository => targets(repository).workflows.find(each => each.workflow === 'gba.yml');
   const first = made(files);
   const paths = pathsOf(workflow(first), first);
   assert.ok(paths.includes('kit/c/**') && !paths.includes('kit/c/kit.c'), paths.join(' '));
   // the docs and the license are left out again, and what only a computer's build reads, as this test builds none
-  assert.deepEqual(paths.filter(path => path.startsWith('!')), ['!kit/c/**/*.md', '!kit/c/**/LICENSE', '!kit/c/native.c']);
+  assert.deepEqual(paths.filter(path => path.startsWith('!')), ['!kit/c/**/*.md', '!kit/c/**/LICENSE', '!kit/c/native.c', '!kit/gba/**/*.md']);
   assert.ok(paths.indexOf('kit/c/**') < paths.indexOf('!kit/c/**/*.md'), 'GitHub reads the last path a file matches');
-  for (const [file, covered] of [['kit/c/kit.c', true], ['kit/c/README.md', false], ['kit/c/LICENSE', false], ['kit/c/native.c', false], ['kit/c/deep/notes.md', false], ['kit/gba/README.md', true], ['docs/HISTORY.md', false]]) assert.equal(covers(paths, file), covered, file);
+  for (const [file, covered] of [['kit/c/kit.c', true], ['kit/c/README.md', false], ['kit/c/LICENSE', false], ['kit/c/native.c', false], ['kit/c/deep/notes.md', false], ['kit/gba/c/video.c', true], ['kit/gba/README.md', false], ['kit/nes/c/ppu.c', false], ['docs/HISTORY.md', false]]) assert.equal(covers(paths, file), covered, file);
   // a new header or C file is under the folder already, so the paths are the same
   const second = made({ ...files, 'kit/c/new.h': '', 'kit/c/new.c': '', 'kit/c/NOTES.md': '' });
   assert.deepEqual(pathsOf(workflow(second), second), paths);
   assert.ok(covers(paths, 'kit/c/new.h') && !covers(paths, 'kit/c/NOTES.md'));
   // a pull request's paths are the console's own alone
-  assert.deepEqual(pathsOf(workflow(first), first, ownOf), ['.github/workflows/gba.yml', 'kit/gba/**']);
+  assert.deepEqual(pathsOf(workflow(first), first, ownOf), ['.github/workflows/gba.yml', 'kit/gba/**', '!kit/gba/**/*.md']);
   // and here, where every workflow had each file of kit/c/ by name
   for (const each of all.workflows) {
     const main = pathsOf(each, repo);
@@ -314,7 +322,9 @@ test('every console workflow has the paths the map gives it', () => {
     assert.ok(on.schedule?.length && 'workflow_dispatch' in on, workflow.workflow);
     assert.ok(main.includes(file) && main.includes('package.json') && pull.includes(file));
     for (const shared of ['package.json', 'package-lock.json', 'kit/c/**', 'kit/consoles.js', 'tools/dp.mjs', 'tools/lib/c.mjs', 'tools/lib/paths.mjs']) assert.ok(!pull.includes(shared), `${workflow.workflow}: ${shared}`);
-    assert.ok(pull.every(path => (!path.startsWith('!') || workflow.owns?.some(own => path.startsWith(`!${own}`))) && !path.startsWith('kit/c/') && !path.startsWith('tools/lib/')), workflow.workflow);
+    // what a pull request leaves out again is only the docs of what the workflow owns: its launcher's, or a kit's (#2443)
+    const ownDocs = path => workflow.owns?.some(own => path.startsWith(`!${own}`)) || /^!kit\/[^/]+\/\*\*\/(?:\*\.md|LICENSE)$/.test(path);
+    assert.ok(pull.every(path => (!path.startsWith('!') || ownDocs(path)) && !path.startsWith('kit/c/') && !path.startsWith('tools/lib/')), workflow.workflow);
     assert.ok(pull.length < main.length, workflow.workflow);
     for (const paths of [main, pull]) {
       assert.ok(paths.every(path => !path.startsWith('games/') && !path.endsWith('.test.mjs')), workflow.workflow);
