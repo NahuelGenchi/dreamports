@@ -3,13 +3,14 @@
 // writes what a proof compares of them: each frame's draw list and how many things it held, each frame's sound, sample
 // by sample, and the program's own bytes in the console's memory every 30 frames, where it keeps what changes, with each
 // frame's picture. --compare reads two such files, Linux's and a Mac's or Windows' in the Mac workflow, and fails on
-// any draw list, sound or memory that isn't the same in both, and on any picture of a program proven by its pictures.
+// any draw list, sound or memory that isn't the same in both, on any picture of a program proven by its pictures, and
+// on a computer whose file isn't there, which it names.
 // The pictures of one proven by its draw list are drawn by each computer's own renderer, llvmpipe or Apple's, and are
 // only counted (docs/CONSOLES.md). A program added to PROGRAMS is compared too. It runs on Linux, macOS and Windows, where
 // the tools give the emulator a graphics context.
 
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { LOCAL } from '../lib/paths.mjs';
 import { consoleOf } from '../consoles.mjs';
@@ -68,7 +69,19 @@ async function write(file) {
   console.log(`Written: ${file}`);
 }
 
+// each computer's file, by the name .github/workflows/mac.yml gives it
+const COMPUTERS = { linux: 'Linux', mac: 'the Mac', windows: 'Windows' };
+const computerOf = file => COMPUTERS[/ps2-same-(\w+)\.json$/.exec(file)?.[1]] ?? file;
+
 function compare(firstFile, secondFile) {
+  // a computer's file is missing when its job ended before writing it, as when GitHub had no such computer free for it
+  // or its time ran out: the comparison fails, naming it
+  const missing = [firstFile, secondFile].filter(file => !existsSync(file));
+  if (missing.length) {
+    for (const file of missing) console.log(`  FAILED: a result from ${computerOf(file)}: there's no ${file}, as its job in this run ended before writing it, and that job's page says why`);
+    console.log(`\n${missing.length} failed.`);
+    process.exit(1);
+  }
   const [first, second] = [firstFile, secondFile].map(file => JSON.parse(readFileSync(file, 'utf8')));
   console.log(`The PlayStation 2's emulator on ${first.computer} and on ${second.computer}, ${first.frames} frames of each program`);
   const failures = [];

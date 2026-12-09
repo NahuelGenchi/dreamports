@@ -87,14 +87,22 @@ const tidy = () => {
 
 rmSync(work, { recursive: true, force: true });
 mkdirSync(bin, { recursive: true });
-const tracked = spawnSync('git', ['status', '--porcelain', '--', 'docs/STATUS.md', 'docs/progress', 'public/media', 'games'], { cwd: REPO, encoding: 'utf8' }).stdout;
+const untouched = () => spawnSync('git', ['status', '--porcelain', '--', 'docs/STATUS.md', 'docs/progress', 'public/media', 'games', 'kit/'], { cwd: REPO, encoding: 'utf8' }).stdout;
+const tracked = untouched();
 const copies = existsSync(COPIES) ? readFileSync(COPIES) : null, status = readFileSync(STATUS);
-// npm run dp -- readme writes every game's progress map, the test's own and its version's among them, from what this
-// computer has: each is put back as it was, and those it made go
+// npm run dp -- readme writes every game's progress map and README.md, the test's own and its version's among them,
+// and each kit's README.md, from what this computer has, which can be ahead of what main's last run of the readme
+// workflow wrote: each is put back as it was, and those it made go
 const maps = new Map(readdirSync(MAPS).map(name => [name, readFileSync(join(MAPS, name))]));
-const mapsBack = () => {
+const KIT = join(REPO, 'kit/'), GAMES = join(REPO, 'games');
+const readmes = new Map([
+  ...readdirSync(GAMES).filter(game => game !== NAME).map(game => join(GAMES, game, 'README.md')),
+  ...readdirSync(KIT).flatMap(kit => [join(KIT, kit, 'README.md'), join(KIT, kit, 'c', 'README.md')]),
+].filter(file => existsSync(file)).map(file => [file, readFileSync(file)]));
+const readmeBack = () => {
   for (const name of readdirSync(MAPS)) if (!maps.has(name)) rmSync(join(MAPS, name));
   for (const [name, bytes] of maps) writeFileSync(join(MAPS, name), bytes);
+  for (const [file, bytes] of readmes) if (!readFileSync(file).equals(bytes)) writeFileSync(file, bytes);
 };
 tidy();
 try {
@@ -195,11 +203,11 @@ try {
 } finally {
   tidy();
   writeFileSync(STATUS, status);
-  mapsBack();
+  readmeBack();
   if (copies) writeFileSync(COPIES, copies);
   else rmSync(COPIES, { force: true });
 }
-const changed = spawnSync('git', ['status', '--porcelain', '--', 'docs/STATUS.md', 'docs/progress', 'public/media', 'games'], { cwd: REPO, encoding: 'utf8' }).stdout;
+const changed = untouched();
 check(!existsSync(gameFolder(NAME)) && changed === tracked, `nothing is left behind${changed === tracked ? '' : `: ${changed}`}`);
 
 rmSync(work, { recursive: true, force: true });
