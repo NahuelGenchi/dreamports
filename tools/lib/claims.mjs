@@ -113,7 +113,12 @@ export function readClaims(repository = UPSTREAM, { forge = null, live = true, r
     return loaded;
   };
   const homes = new Map(), pieces = new Map(), commentsCache = new Map();
-  let reviewing = null;
+  let reviewing = null, drafts = null, pulls = null;
+  // the repository's open pull requests, drafts too, read once
+  const openPulls = () => {
+    pulls ??= activeForge ? activeForge.listProposals({ state: 'open' }) : (paginateGithub(`repos/${repository}/pulls?state=open`) ?? []);
+    return pulls;
+  };
   const commentsOf = issue => {
     if (!issue || issue.comments === 0) return [];
     const key = String(issue.id ?? issue.number);
@@ -186,16 +191,16 @@ export function readClaims(repository = UPSTREAM, { forge = null, live = true, r
      * (src/lib/pieces.mjs): a piece that needs one can start on top of its pull request. Read once.
      */
     reviewing: () => {
-      if (!reviewing) {
-        let pulls;
-        if (activeForge) {
-          pulls = activeForge.listProposals({ state: 'open' });
-        } else {
-          pulls = paginateGithub(`repos/${repository}/pulls?state=open`) ?? [];
-        }
-        reviewing = inReview(pulls, activeForge ? activeForge.repo : repository);
-      }
+      reviewing ??= inReview(openPulls(), activeForge ? activeForge.repo : repository);
       return reviewing;
+    },
+    /**
+     * The tasks with a draft pull request, Map(task → pull request): not in review, as a draft is still being made,
+     * but it says where a task's work is (#2440). From the same open pull requests, read once.
+     */
+    drafts: () => {
+      drafts ??= inReview(openPulls().filter(pull => pull.draft).map(pull => ({ ...pull, draft: false })), activeForge ? activeForge.repo : repository);
+      return drafts;
     },
     /** The game's name in its New Dreamport issue, such as Sonic Battle, or null. */
     nameOf: game => field(loadIssues().leads.get(game)?.body, 'Game')?.replace(/\s+Dreamport$/i, '') ?? null,

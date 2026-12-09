@@ -44,9 +44,13 @@ if (!TOOLS[tool]) {
 try {
   // on Windows, no program the tools start opens a window of its own (lib/no-windows.mjs)
   (await import('./lib/no-windows.mjs')).startWithNoWindows();
-  // a session's note of the task it makes in this folder counts while the tools run here (lib/taking.mjs). find reads
-  // the notes, so it doesn't mark one that may be another session's
-  if (!['find', 'help', 'newest'].includes(tool)) (await import('./lib/taking.mjs')).stillHere();
+  // a session's note of the task it makes in this folder counts while the tools run here (lib/taking.mjs), and
+  // prove, ready and update take a version one session at a time (lib/lock.mjs). find reads the notes, so it doesn't
+  // mark one that may be another session's
+  if (!['find', 'help', 'newest'].includes(tool)) {
+    const release = (await import('./lib/lock.mjs')).enter(tool, args);
+    process.on('exit', release);
+  }
   const { run } = await import(`./${tool}.mjs`);
   process.exitCode = (await run(args)) ?? 0;
 } catch (error) {

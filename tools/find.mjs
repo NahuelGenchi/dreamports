@@ -11,7 +11,9 @@
 // /dreamport's rules (lib/take.mjs): the piece --piece names when it can be taken, one that's theirs already, or the
 // first free one, in C unless the language is named, with what to run when nothing is free. It leaves a note of the
 // task for this folder's session (lib/taking.mjs), so another session on this computer, the same person to GitHub,
-// is handed the next one, and one started in the same folder is told the folder is in use.
+// is handed the next one, and one started in the same folder is told the folder is in use. A task whose branch is
+// checked out in another folder of this computer is never handed out, note or no note (lib/branches.mjs): it says
+// the folder, the branch and its pull request, a draft too, and hands out the next one.
 //
 // A version that keeps its proofs is made a function at a time (lib/proofs.mjs), and there find goes by each
 // function's proof, not by a part's recording: its tasks are groups of functions, one whose functions are all proven
@@ -20,7 +22,8 @@
 
 import { UPSTREAM, pagesOf, signedInAs } from './lib/github.mjs';
 import { whatToTake } from './lib/take.mjs';
-import { sessions } from './lib/taking.mjs';
+import { handOut, sessions } from './lib/taking.mjs';
+import { branchOf, elsewhereText } from './lib/branches.mjs';
 import { missingParts } from './tasks.mjs';
 import { readClaims, leadOf, teamBuildOf, gatheredIn } from './lib/claims.mjs';
 import { readOriginal, readPartsFile } from './lib/proof-files.mjs';
@@ -238,19 +241,24 @@ function taken(game, local, claims, team, { language, languageNamed, named }) {
   };
   if (inUse()) return 0;
   const busy = nearby.busy(claims.repository);
-  const ask = () => whatToTake({ pieces, free, waiting, reviewing, login, language, languageNamed, named, has, missing, busy });
-  let found = ask();
-  // of two sessions handed a task at once, one leaves its note first, and the other goes on to the next
-  while (found.piece && !nearby.take(claims.repository, found.piece.number)) {
-    if (inUse()) return 0;
-    busy.add(found.piece.number);
-    found = ask();
+  // the tasks made in another folder of this computer, by where git has their branches (lib/branches.mjs): a note
+  // can be lost, or stop counting while its session still works, and this holds without one (#2440)
+  const elsewhere = new Map();
+  const ask = () => whatToTake({ pieces, free, waiting, reviewing, login, language, languageNamed, named, has, missing, busy, said: new Set(elsewhere.keys()) });
+  const handed = handOut({ ask, nearby, repository: claims.repository, busy, branchOf, elsewhere });
+  if (handed.inUse !== null) return inUse() ? 0 : 1;
+  const { found, at } = handed;
+  for (const [number, where] of elsewhere) {
+    const piece = pieces.find(t => t.number === number), pull = reviewing.get(number) ?? claims.drafts().get(number);
+    console.log(`${piece ? name(piece) : `#${number}`} is being made in another folder of this computer, so it isn't what comes next: ${where.elsewhere.map(elsewhereText).join(', and ')}${pull ? `, with ${claims.drafts().has(number) ? 'draft ' : ''}pull request #${pull}` : ''}. That folder is its session's: nothing in it is to be changed or committed from here, and its branch isn't to be switched to.`);
   }
   const called = LANGUAGES[found.piece ? pieceOf(found.piece).language : found.language ?? language].name;
   for (const note of found.notes) console.log(note);
   if (found.do === 'carry-on') {
     console.log(`Carry on with ${name(found.piece)}, which is yours already.`);
     console.log(`  Its version: ${version(pieceOf(found.piece).language)}, in ${called}`);
+    const draft = claims.drafts().get(found.piece.number);
+    if (draft) console.log(`  It has draft pull request #${draft}.`);
   } else if (found.do === 'take') {
     console.log(`Take ${name(found.piece)}.`);
     console.log(`  Its version: ${version(pieceOf(found.piece).language)}, in ${called}`);
@@ -272,6 +280,10 @@ function taken(game, local, claims, team, { language, languageNamed, named }) {
     for (const t of held.slice(0, SHOWN * 4)) console.log(`  ${name(t)} is @${t.assignees.map(a => a.login).join(', @')}'s${reviewing.has(t.number) ? `, in review in #${reviewing.get(t.number)}` : ''}.`);
     for (const { piece, on } of waiting.slice(0, SHOWN * 4)) console.log(`  ${name(piece)} waits on ${on.map(need => (need.number ? `#${need.number} ${need.name}` : need.name)).join(' and ')}.`);
   }
+  // where its branch is on this computer, which is where its work goes on
+  if (at?.here) console.log(`  Its branch, ${at.here}, is checked out in this folder: it goes on here.`);
+  for (const { branch, count, head } of at?.unpushed ?? []) console.log(`  Its branch, ${branch}, has ${count} commit${count === 1 ? '' : 's'} no remote has yet, the last of them ${head}: it goes on from there, never from main again.`);
+  if (at && !at.here && !at.unpushed.length && at.remote.length) console.log(`  Its branch is ${at.remote.join(', ')}.`);
   // a task of functions: what it's made of, and how it's done
   const group = found.piece && madeOf(pieceOf(found.piece).language)?.groupOf(found.piece);
   if (group?.part) {

@@ -1,0 +1,172 @@
+name: After merge
+
+# The slowest parts of Check, which a pull request doesn't wait for (#2447): .github/checks/checks.mjs marks them
+# afterMerge, and on #2444 they took 10 to 31 minutes, while every other part took 8 or less. They run here on main, for
+# what each push reaches, every week in full, and by hand, as the consoles' own workflows run on Mac and Windows since
+# #2207. What breaks in one shows on main right after the merge, and GitHub tells whoever merged. The steps of its tests
+# are Check's own, which .github/checks/test.mjs holds the same.
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '29 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# every push to main is tried for what it reaches, so a newer one doesn't cancel an older one
+concurrency:
+  group: after-merge-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  # says which slow parts the push reaches, or all of them on the week's run and a run by hand
+  parts:
+    name: Parts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      parts: ${{ steps.parts.outputs.parts }}
+    steps:
+      # the whole repository, as the parts are worked out from what its scripts import
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The slow parts this push reaches
+        id: parts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/checks/checks.mjs --after-merge
+
+  tests:
+    name: After merge (${{ matrix.part }})
+    needs: parts
+    # a push that reaches none of the slow parts starts no test
+    if: needs.parts.outputs.parts != '[]'
+    runs-on: ubuntu-24.04
+    # 15 minutes a part, but one that says it needs more
+    timeout-minutes: ${{ matrix.minutes || 15 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # each part the pull request starts, with its commands (.github/checks/checks.mjs)
+        include: ${{ fromJSON(needs.parts.outputs.parts) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+          check-latest: true
+          cache: npm
+      - run: npm ci
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: matrix.part != 'light' && matrix.part != 'gamecube'
+        with:
+          path: .dreamports/binaryen/
+          key: binaryen-${{ hashFiles('tools/lib/binaryen.mjs') }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: matrix.part != 'light' && matrix.part != 'gamecube'
+        with:
+          path: .dreamports/wasm2c/
+          key: wasm2c-${{ hashFiles('tools/lib/wasm2c.mjs') }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: contains(matrix.run, 'npm run build') || contains(matrix.run, 'test:part-tasks') || contains(matrix.run, 'test:c-kit') || contains(matrix.run, 'test:snes-kit') || contains(matrix.run, 'test:n64-kit') || contains(matrix.run, 'test:ps1-kit') || contains(matrix.run, 'test:real-gb') || contains(matrix.run, 'test:same-memory')
+        with:
+          path: .dreamports/c/modules/
+          key: c-modules-${{ hashFiles('kit/c/**', 'kit/*/c/**', 'games/*/c/**', 'tools/lib/c.mjs', 'tools/lib/binaryen.mjs', 'package-lock.json') }}
+          restore-keys: c-modules-
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: matrix.part == 'consoles' || matrix.part == 'functions' || matrix.part == 'tasks' || matrix.part == 'part tasks'
+        with:
+          path: |
+            .dreamports/gba/original
+            .dreamports/gba/original.exe
+            .dreamports/gba/read
+            .dreamports/gba/read.exe
+            .dreamports/gba/linked
+            .dreamports/gba/linked.exe
+            .dreamports/gba/call
+            .dreamports/gba/call.exe
+            .dreamports/gba/clock-check
+            .dreamports/gba/clock-check.exe
+            .dreamports/gba/built.json
+            .dreamports/gba/built-call.json
+            .dreamports/gba/built-clock.json
+          key: gba-mgba-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/gba/build.mjs', 'tools/gba/original.c', 'tools/gba/read.c', 'tools/gba/linked.c', 'tools/gba/call.c', 'tools/gba/clock-check.c', 'tools/gba/on-windows.h', 'tools/gba/ran.h', 'tools/gba/used.h', 'tools/lib/explore.h', 'kit/gba/c/clock.c', 'kit/gba/c/clock.h', 'tools/gba/windows.mjs') }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: matrix.part == 'functions' || matrix.part == 'tasks'
+        with:
+          path: |
+            .dreamports/gba/agbcc
+            .dreamports/gba/agbcc.exe
+            .dreamports/gba/old_agbcc
+            .dreamports/gba/old_agbcc.exe
+            .dreamports/gba/agbcc.json
+          key: gba-agbcc-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/gba/agbcc.mjs', 'tools/gba/windows.mjs') }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: matrix.part == 'consoles' || matrix.part == 'part tasks nes'
+        with:
+          path: .dreamports/libretro/fceumm_libretro-*
+          key: fceumm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/consoles.mjs', 'tools/libretro/fceumm.patch', 'tools/libretro/build.mjs', 'tools/gba/windows.mjs') }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: matrix.part == 'game boy'
+        with:
+          path: .dreamports/libretro/gambatte_libretro-*
+          key: gambatte-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/consoles.mjs', 'tools/libretro/gambatte.patch', 'tools/libretro/build.mjs', 'tools/gba/windows.mjs') }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: matrix.part == 'snes' || matrix.part == 'snes kit'
+        with:
+          path: |
+            .dreamports/libretro/snes9x_libretro-*
+            .dreamports/twin/snes-caller/
+          key: snes9x-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/consoles.mjs', 'tools/libretro/snes9x.patch', 'tools/libretro/build.mjs', 'tools/snes/call.cpp', 'tools/snes/original.mjs', 'tools/gba/windows.mjs') }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: matrix.part == 'n64 kit' || matrix.part == 'consoles' || matrix.part == 'functions'
+        with:
+          path: |
+            .dreamports/libretro/parallel_n64_libretro-*
+            .dreamports/twin/n64-caller/
+          key: parallel-n64-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/consoles.mjs', 'tools/libretro/parallel-n64.patch', 'tools/libretro/build.mjs', 'tools/n64/call.c', 'tools/n64/original.mjs', 'tools/gba/windows.mjs') }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: matrix.part == 'tasks'
+        with:
+          path: .dreamports/ido/*/source/build/*/out/
+          key: n64-ido-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/n64/ido.mjs') }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: matrix.part == 'consoles' || matrix.part == 'ps1' || matrix.part == 'ps1 kit'
+        with:
+          path: |
+            .dreamports/libretro/pcsx_rearmed_libretro-*
+            .dreamports/twin/ps1-caller/
+          key: pcsx-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/consoles.mjs', 'tools/libretro/pcsx.patch', 'tools/libretro/build.mjs', 'tools/ps1/call.c', 'tools/ps1/original.mjs', 'tools/gba/windows.mjs') }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: matrix.part == 'ps1'
+        with:
+          path: .dreamports/ps1/gcc/*/cc1-*.wasm
+          key: ps1-gcc-${{ hashFiles('tools/ps1/gcc.mjs', 'tools/lib/binaryen.mjs') }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: matrix.part == 'ps2' || matrix.part == 'ps2 programs'
+        with:
+          path: .dreamports/ps2/ee-gcc/
+          key: ps2-ee-gcc-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/ps2/gcc.mjs') }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: matrix.part == 'ps2' || matrix.part == 'ps2 programs'
+        with:
+          path: .dreamports/ps2/sn-gcc/
+          key: ps2-sn-gcc-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/ps2/sn.mjs') }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: matrix.part == 'ps2' || matrix.part == 'ps2 programs'
+        with:
+          path: |
+            .dreamports/twin/ps2-caller/*/call
+            .dreamports/twin/ps2-caller/*/call.exe
+            .dreamports/twin/ps2-caller/*/call.source
+            .dreamports/twin/ps2-caller/*/call.exe.source
+          key: ps2-caller-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/consoles.mjs', 'tools/libretro/play.patch', 'tools/ps2/call.cpp', 'tools/ps2/original.mjs', 'tools/gba/windows.mjs') }}
+      # OpenGL's headers, which Parallel N64's source includes though nothing of them is linked
+      - if: contains(matrix.run, 'test:n64-kit')
+        run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends libgl-dev
+      - run: ${{ matrix.run }}

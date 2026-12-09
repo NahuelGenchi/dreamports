@@ -33,6 +33,8 @@ on:
       - 'tools/test/ps1-parts/**'
       - 'tools/test/ps1-twin.mjs'
       - 'tools/test/ps1-twin/**'
+      - '!kit/ps1/**/*.md'
+      - '!kit/ps1/**/LICENSE'
   push:
     branches: [main]
     paths:
@@ -110,6 +112,8 @@ on:
       - '!kit/c/host*'
       - '!kit/c/minicoro.h'
       - '!kit/c/native.c'
+      - '!kit/ps1/**/*.md'
+      - '!kit/ps1/**/LICENSE'
   schedule:
     - cron: '43 6 * * 1'
   workflow_dispatch:

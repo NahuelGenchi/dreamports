@@ -88,6 +88,6 @@ The tools start the game the way a player does, on the kit's start screen: they 
 
 <!-- dreamports-shared -->
 
-![Game Boy Advance: 99.73% of its known shared code proven, 7,406 of 7,426 bytes and 118 of 120 functions, in 4 libraries, taken by 1 game.](../../docs/progress/shared.gba.svg)
+![Game Boy Advance: 99.79% of its known shared code proven, 9,532 of 9,552 bytes and 130 of 132 functions, in 4 libraries, taken by 1 game.](../../docs/progress/shared.gba.svg)
 
 <!-- /dreamports-shared -->

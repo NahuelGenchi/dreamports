@@ -38,6 +38,8 @@ on:
       - 'tools/test/nds-twin.mjs'
       - 'tools/test/nds-twin/**'
       - 'tools/test/real-nds.mjs'
+      - '!kit/nds/**/*.md'
+      - '!kit/nds/**/LICENSE'
   push:
     branches: [main]
     paths:
@@ -114,6 +116,8 @@ on:
       - '!kit/c/host*'
       - '!kit/c/minicoro.h'
       - '!kit/c/native.c'
+      - '!kit/nds/**/*.md'
+      - '!kit/nds/**/LICENSE'
   schedule:
     - cron: '23 7 * * 1'
   workflow_dispatch:

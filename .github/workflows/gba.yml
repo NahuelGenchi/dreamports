@@ -31,6 +31,8 @@ on:
       - 'tools/test/gba-same.mjs'
       - 'tools/test/part-tasks/gba.mjs'
       - 'tools/test/part-tasks/gba/**'
+      - '!kit/gba/**/*.md'
+      - '!kit/gba/**/LICENSE'
   push:
     branches: [main]
     paths:
@@ -60,6 +62,7 @@ on:
       - 'tools/lib/dreamport.mjs'
       - 'tools/lib/explore.h'
       - 'tools/lib/libraries.mjs'
+      - 'tools/lib/lock.mjs'
       - 'tools/lib/new-game.mjs'
       - 'tools/lib/no-windows.mjs'
       - 'tools/lib/paths.mjs'
@@ -153,6 +156,8 @@ on:
       - 'tools/twin.mjs'
       - '!kit/c/**/*.md'
       - '!kit/c/**/LICENSE'
+      - '!kit/gba/**/*.md'
+      - '!kit/gba/**/LICENSE'
       - '!launcher/**/*.md'
       - '!launcher/**/LICENSE'
   schedule:
