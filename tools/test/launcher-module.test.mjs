@@ -2960,10 +2960,97 @@ DP_MODULE_API int dp_module_describe(uint32_t host, uint32_t *mod, const dp_modu
 
     // every request the release server gets, to prove a folder is read with the web left alone
     const serverHits = [];
+    const RID_REL = 'rad:z4RM3Dzp3YbfKwRXg2Y98cVrXn13P';
+    const RID_DED = 'rad:z4RM3Dzp3YbfKwRXg2Y98cVrXn13Q';
+    const RID_FORGED = 'rad:z4RM3Dzp3YbfKwRXg2Y98cVrXn13R';
+    const NID_DEL = 'z6Mkw2NuWigYpfybBQacYnNvtm9K7DeJau7tiy9FeCL1HmDk';
+    const SHA_REL = 'a'.repeat(40);
+    const SHA_HEAD = 'b'.repeat(40);
+    const SHA_TAG = 'c'.repeat(40);
     const serverHandler = (req, res) => {
       const reqUrl = new URL(req.url, `http://127.0.0.1:${port}`);
       const p = reqUrl.pathname;
       serverHits.push(p);
+      // Radicle radicle-httpd v1 API + raw blob routes
+      if (p === `/api/v1/repos/${RID_REL}`) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          payloads: { 'xyz.radicle.project': { meta: { head: SHA_HEAD } } },
+          delegates: [{ id: `did:key:${NID_DEL}`, alias: 'rayzza' }],
+          refs: { tags: {}, refs: { 'refs/heads/main': SHA_HEAD } },
+        }));
+        return;
+      }
+      if (p === `/api/v1/repos/${RID_REL}/remotes/${NID_DEL}`) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          id: NID_DEL,
+          heads: { main: SHA_HEAD, releases: SHA_REL, 'v1-releases': SHA_TAG },
+        }));
+        return;
+      }
+      if (p === `/api/v1/repos/${RID_DED}`) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          payloads: { 'xyz.radicle.project': { meta: { head: SHA_HEAD } } },
+          delegates: [`did:key:${NID_DEL}`],
+          refs: { tags: {}, refs: {} },
+        }));
+        return;
+      }
+      if (p === `/api/v1/repos/${RID_DED}/remotes/${NID_DEL}`) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ id: NID_DEL, heads: { main: SHA_HEAD } }));
+        return;
+      }
+      if (p === `/api/v1/repos/${RID_FORGED}`) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          payloads: { 'xyz.radicle.project': { meta: { head: SHA_HEAD } } },
+          delegates: [],
+          refs: { tags: { releases: SHA_REL }, refs: {} },
+        }));
+        return;
+      }
+      for (const rawBase of [
+        `/raw/${RID_REL}/${SHA_REL}`,
+        `/raw/${RID_DED}/${SHA_HEAD}`,
+        `/raw/${RID_REL}/${SHA_TAG}/dist`,
+      ]) {
+        if (p === `${rawBase}/modules-manifest.json`) {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(activeManifestBytes);
+          return;
+        }
+        if (p === `${rawBase}/modules-manifest.json.sig`) {
+          res.writeHead(200, { 'Content-Type': 'text/plain' });
+          res.end(activeManifestSig);
+          return;
+        }
+        if (p === `${rawBase}/${signedFilename}`) {
+          const body = serveTamperedMod
+            ? (() => { const b = Buffer.from(modBytesValid); b[Math.floor(b.length / 2)] ^= 0x55; return b; })()
+            : modBytesValid;
+          res.writeHead(200, { 'Content-Type': 'application/octet-stream' });
+          res.end(body);
+          return;
+        }
+        if (p === `${rawBase}/${signedFilename}.sig`) {
+          res.writeHead(200, { 'Content-Type': 'text/plain' });
+          res.end(modSigValid);
+          return;
+        }
+      }
+      if (p === `/raw/${RID_FORGED}/${SHA_REL}/modules-manifest.json`) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(activeManifestBytes);
+        return;
+      }
+      if (p === `/raw/${RID_FORGED}/${SHA_REL}/modules-manifest.json.sig`) {
+        res.writeHead(200, { 'Content-Type': 'text/plain' });
+        res.end(`${'cd'.repeat(64)}\n`);
+        return;
+      }
       // a copy of the releases kept somewhere else that has the signed list and none of the games' files
       if (p === '/mirror/modules-manifest.json') {
         res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -3306,6 +3393,67 @@ __attribute__((constructor)) static void on_load(void) {
     assert.equal(badSource.status, 2, 'a path that is not full is refused');
     const badScheme = await install(profMirror, 'http://example.com/releases');
     assert.equal(badScheme.status, 2, 'plain http to another computer is refused');
+
+    // 8. Radicle as a source of signed release files (#2430, radicle-httpd v1 API + Ed25519).
+    // 8a. rad://<seed>/<rid> resolves the delegate's `releases` branch and verifies module & manifest signatures.
+    const profRad = join(work, 'rad-prof');
+    mkdirSync(profRad, { recursive: true });
+    serverHits.length = 0;
+    const radSource = `rad://127.0.0.1:${port}/${RID_REL}`;
+    const fromRad = await install(profRad, radSource);
+    assert.equal(fromRad.status, 0, fromRad.stderr || fromRad.stdout);
+    assert.ok(installed(profRad), 'installed signed module from Radicle seed');
+    assert.ok(serverHits.includes(`/api/v1/repos/${RID_REL}`), 'queries radicle-httpd repo metadata');
+    assert.ok(serverHits.includes(`/api/v1/repos/${RID_REL}/remotes/${NID_DEL}`), 'queries delegate heads');
+    assert.ok(serverHits.includes(`/raw/${RID_REL}/${SHA_REL}/${signedFilename}`), 'fetches binary from resolved SHA');
+    assert.equal(readFileSync(join(profRad, 'sources.tsv'), 'utf8'), `dp-sources-v1\n${radSource}\n`);
+
+    // 8b. A dedicated releases repo without a `releases` branch falls back to canonical repository head SHA.
+    const profRadDed = join(work, 'rad-ded-prof');
+    mkdirSync(profRadDed, { recursive: true });
+    serverHits.length = 0;
+    const fromRadDed = await install(profRadDed, `rad://127.0.0.1:${port}/${RID_DED}`);
+    assert.equal(fromRadDed.status, 0, fromRadDed.stderr || fromRadDed.stdout);
+    assert.ok(installed(profRadDed), 'installed from dedicated Radicle releases repo head');
+    assert.ok(serverHits.includes(`/raw/${RID_DED}/${SHA_HEAD}/${signedFilename}`), 'resolved head SHA fallback');
+
+    // 8c. Subpath and explicit ref (`rad://<seed>/<rid>/dist#v1-releases`) work cleanly.
+    const profRadSub = join(work, 'rad-sub-prof');
+    mkdirSync(profRadSub, { recursive: true });
+    serverHits.length = 0;
+    const fromRadSub = await install(profRadSub, `rad://127.0.0.1:${port}/${RID_REL}/dist#v1-releases`);
+    assert.equal(fromRadSub.status, 0, fromRadSub.stderr || fromRadSub.stdout);
+    assert.ok(installed(profRadSub), 'installed from Radicle subpath + ref');
+    assert.ok(serverHits.includes(`/raw/${RID_REL}/${SHA_TAG}/dist/${signedFilename}`), 'resolved subpath and ref');
+
+    // 8d. A Radicle seed whose manifest is not signed by the release key fails alone, and is passed over and named.
+    const radForged = `rad://127.0.0.1:${port}/${RID_FORGED}`;
+    const profRadForged = join(work, 'rad-forged-prof');
+    mkdirSync(profRadForged, { recursive: true });
+    const forgedRadAlone = await install(profRadForged, radForged);
+    assert.notEqual(forgedRadAlone.status, 0, 'forged Radicle manifest must fail');
+    assert.equal(existsSync(join(profRadForged, 'modules', signedFilename)), false);
+    const forgedRadFirst = await install(profRadForged, radForged, radSource);
+    assert.equal(forgedRadFirst.status, 0, forgedRadFirst.stderr || forgedRadFirst.stdout);
+    assert.ok(installed(profRadForged), 'good Radicle seed succeeds after forged Radicle seed');
+    assert.ok(forgedRadFirst.stderr.includes(`Passed over ${radForged}`), forgedRadFirst.stderr);
+
+    // 8e. Tampered module binary served from a Radicle seed is blocked before leaving .staging/.
+    serveTamperedMod = true;
+    const profRadTamper = join(work, 'rad-tamper-prof');
+    mkdirSync(profRadTamper, { recursive: true });
+    const radTamperRes = await install(profRadTamper, radSource);
+    assert.notEqual(radTamperRes.status, 0, 'tampered module from Radicle seed must fail');
+    assert.equal(existsSync(join(profRadTamper, 'modules', signedFilename)), false);
+    const radStage = join(profRadTamper, 'modules', '.staging');
+    if (existsSync(radStage)) assert.deepEqual(readdirSync(radStage), []);
+    serveTamperedMod = false;
+
+    // 8f. Invalid Radicle sources exit cleanly with status 2.
+    const badRad1 = await install(profRad, 'rad:not-valid-rid');
+    assert.equal(badRad1.status, 2, 'malformed rad: RID refused');
+    const badRad2 = await install(profRad, `rad://iris.radicle.xyz/${RID_REL}/../escape`);
+    assert.equal(badRad2.status, 2, 'Radicle subpath traversal refused');
   } finally {
     if (server) server.close();
     rmSync(work, { recursive: true, force: true });

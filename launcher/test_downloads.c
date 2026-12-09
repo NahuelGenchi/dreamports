@@ -364,7 +364,69 @@ static int test_downloads_ui_render(void) {
   return 0;
 }
 
+static int test_real_seed(
+  const char *seed_origin,
+  const char *rid,
+  const char *branch,
+  const char *file_path,
+  const char *expected_sha256
+) {
+  char base[512];
+  char sha[41];
+  char err[256];
+  CHECK(dp_downloads_resolve_radicle_base(seed_origin, rid, branch, NULL,
+                                          base, sizeof base, sha, sizeof sha,
+                                          err, sizeof err) == 1,
+        err[0] ? err : "resolve real Radicle seed base");
+  CHECK(strlen(sha) == 40u, "resolved real seed branch commit SHA-1");
+
+  const char *after_scheme = strstr(base, "://");
+  CHECK(after_scheme != NULL, "base URL scheme");
+  const char *slash = strchr(after_scheme + 3, '/');
+  CHECK(slash != NULL, "base URL path");
+  char origin[512];
+  char req_path[1024];
+  snprintf(origin, sizeof origin, "%.*s", (int)(slash - base), base);
+  snprintf(req_path, sizeof req_path, "%.511s/%.255s", slash, file_path);
+
+  dp_http_req req;
+  dp_http_res res;
+  memset(&req, 0, sizeof req);
+  memset(&res, 0, sizeof res);
+  req.method = "GET";
+  req.server_url = origin;
+  req.path_query = req_path;
+  req.max_redirects = DP_NET_MAX_REDIRECTS;
+  req.max_response_bytes = DP_NET_MAX_RESPONSE_BYTES;
+  req.accept = "application/octet-stream";
+  req.timeout_ms = 20000;
+  CHECK(dp_http_request(&req, &res, err, sizeof err) == 1, err[0] ? err : "fetch raw file from real seed");
+  CHECK(res.status_code == 200 && res.body_len > 0u, "HTTP 200 fetching raw file from real seed");
+
+  uint8_t digest[32];
+  char hex[65];
+  dp_net_sha256(res.body, res.body_len, digest);
+  dp_ed25519_bytes_to_hex(digest, sizeof digest, hex);
+  dp_http_res_free(&res);
+  CHECK(strcmp(hex, expected_sha256) == 0, "real Radicle seed file SHA-256 matches repository file");
+
+  char rad_source[768];
+  snprintf(rad_source, sizeof rad_source, "rad://%.*s/%.80s#%.80s",
+           (int)(slash - (after_scheme + 3)), after_scheme + 3, rid, branch);
+  dp_download_list *list = (dp_download_list *)calloc(1u, sizeof *list);
+  CHECK(list != NULL, "alloc download list");
+  int fetched = dp_downloads_fetch_manifest(rad_source, NULL, list, err, sizeof err);
+  free(list);
+  CHECK(fetched == 0, "repo without published releases manifest returns 0 cleanly");
+  CHECK(err[0] != '\0', "non-empty diagnostic on absent manifest");
+  printf("real seed ok: %s -> %s (%s)\n", rad_source, sha, file_path);
+  return 0;
+}
+
 int main(int argc, char **argv) {
+  if (argc >= 7 && strcmp(argv[1], "--real-seed") == 0) {
+    return test_real_seed(argv[2], argv[3], argv[4], argv[5], argv[6]);
+  }
   if (test_sha512_vectors() != 0) return 1;
   if (test_rfc8032_ed25519() != 0) return 1;
   if (test_validation_and_redirects() != 0) return 1;

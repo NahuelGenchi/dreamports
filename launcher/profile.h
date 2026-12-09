@@ -167,6 +167,27 @@ int dp_profile_normalize_source(const char *raw, char *out, size_t out_size);
 /** Whether a normalized source is a web address, not a folder. */
 int dp_profile_source_is_web(const char *source);
 
+/** Whether a source names a Radicle repository (`rad:<rid>` or `rad://<seed>/<rid>`). */
+int dp_profile_source_is_radicle(const char *source);
+
+/**
+ * Parses and validates a Radicle source (`rad:<rid>[/<subpath>][#<ref>]` or
+ * `rad://<host[:port]>/<rid>[/<subpath>][#<ref>]`, where `<rid>` after `/` may omit `rad:`).
+ * Writes normalized seed origin (`https://...` or loopback `http://...`, or empty),
+ * `out_rid` (`rad:z...`), `out_ref` (or empty), and `out_subpath` (or empty).
+ */
+int dp_profile_parse_radicle_source(
+  const char *source,
+  char *out_seed_origin,
+  size_t seed_sz,
+  char *out_rid,
+  size_t rid_sz,
+  char *out_ref,
+  size_t ref_sz,
+  char *out_subpath,
+  size_t subpath_sz
+);
+
 /**
  * Writes `profile->settings.sources` to `<profile>/sources.tsv`, or removes that file when there are none.
  * They are loaded with the settings but kept out of settings.tsv, so a profile's export never carries a

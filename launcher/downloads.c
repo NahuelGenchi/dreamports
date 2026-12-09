@@ -92,6 +92,33 @@ static int valid_sha256_hex(const char *s, char out[65]) {
   return 1;
 }
 
+static int valid_sha1_hex(const char *s, char out[41]) {
+  if (!s) return 0;
+  for (size_t i = 0u; i < 40u; i++) {
+    char c = s[i];
+    if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) out[i] = c;
+    else if (c >= 'A' && c <= 'F') out[i] = (char)(c - 'A' + 'a');
+    else return 0;
+  }
+  if (s[40] != '\0') return 0;
+  out[40] = '\0';
+  return 1;
+}
+
+static int valid_rad_nid(const char *s) {
+  if (!s) return 0;
+  size_t len = strlen(s);
+  if (s[0] != 'z' || len < 21u || len > 65u) return 0;
+  for (size_t i = 1u; i < len; i++) {
+    char c = s[i];
+    int ok = (c >= '1' && c <= '9') || (c >= 'A' && c <= 'H') ||
+             (c >= 'J' && c <= 'N') || (c >= 'P' && c <= 'Z') ||
+             (c >= 'a' && c <= 'k') || (c >= 'm' && c <= 'z');
+    if (!ok) return 0;
+  }
+  return 1;
+}
+
 static int eq_nocase_prefix(const char *s, const char *p) {
   while (*p) {
     if (tolower((unsigned char)*s) != tolower((unsigned char)*p)) return 0;
@@ -528,6 +555,364 @@ static int fetch_location(
   return read_local_file(location, max_bytes, out, err, err_size);
 }
 
+/* --- Strict Minimal JSON Scanner for radicle-httpd v1 APIs ------------------------------- */
+
+static void parse_radicle_meta_head(const char **pp, const char *end, char out_head[41]) {
+  const char *p = skip_ws(*pp, end);
+  if (p >= end || *p != '{') { (void)skip_json_value(pp, end); return; }
+  p = skip_ws(p + 1, end);
+  int first = 1;
+  while (p < end && *p != '}') {
+    if (!first) { if (*p != ',') break; p = skip_ws(p + 1, end); }
+    first = 0;
+    char key[64];
+    if (!parse_json_string(&p, end, key, sizeof key)) break;
+    p = skip_ws(p, end);
+    if (p >= end || *p != ':') break;
+    p = skip_ws(p + 1, end);
+    if (strcmp(key, "head") == 0) {
+      char val[64];
+      if (parse_json_string(&p, end, val, sizeof val)) (void)valid_sha1_hex(val, out_head);
+      else if (!skip_json_value(&p, end)) break;
+    } else if (!skip_json_value(&p, end)) break;
+    p = skip_ws(p, end);
+  }
+  if (p < end && *p == '}') *pp = p + 1;
+}
+
+static void parse_radicle_project_payload(const char **pp, const char *end, char out_head[41]) {
+  const char *p = skip_ws(*pp, end);
+  if (p >= end || *p != '{') { (void)skip_json_value(pp, end); return; }
+  p = skip_ws(p + 1, end);
+  int first = 1;
+  while (p < end && *p != '}') {
+    if (!first) { if (*p != ',') break; p = skip_ws(p + 1, end); }
+    first = 0;
+    char key[64];
+    if (!parse_json_string(&p, end, key, sizeof key)) break;
+    p = skip_ws(p, end);
+    if (p >= end || *p != ':') break;
+    p = skip_ws(p + 1, end);
+    if (strcmp(key, "meta") == 0) parse_radicle_meta_head(&p, end, out_head);
+    else if (!skip_json_value(&p, end)) break;
+    p = skip_ws(p, end);
+  }
+  if (p < end && *p == '}') *pp = p + 1;
+}
+
+static void parse_radicle_payloads(const char **pp, const char *end, char out_head[41]) {
+  const char *p = skip_ws(*pp, end);
+  if (p >= end || *p != '{') { (void)skip_json_value(pp, end); return; }
+  p = skip_ws(p + 1, end);
+  int first = 1;
+  while (p < end && *p != '}') {
+    if (!first) { if (*p != ',') break; p = skip_ws(p + 1, end); }
+    first = 0;
+    char key[96];
+    if (!parse_json_string(&p, end, key, sizeof key)) break;
+    p = skip_ws(p, end);
+    if (p >= end || *p != ':') break;
+    p = skip_ws(p + 1, end);
+    if (strcmp(key, "xyz.radicle.project") == 0) parse_radicle_project_payload(&p, end, out_head);
+    else if (!skip_json_value(&p, end)) break;
+    p = skip_ws(p, end);
+  }
+  if (p < end && *p == '}') *pp = p + 1;
+}
+
+static void parse_radicle_sha_map(
+  const char **pp,
+  const char *end,
+  const char *k1,
+  const char *k2,
+  char out_sha[41]
+) {
+  const char *p = skip_ws(*pp, end);
+  if (p >= end || *p != '{') { (void)skip_json_value(pp, end); return; }
+  p = skip_ws(p + 1, end);
+  int first = 1;
+  while (p < end && *p != '}') {
+    if (!first) { if (*p != ',') break; p = skip_ws(p + 1, end); }
+    first = 0;
+    char key[160];
+    if (!parse_json_string(&p, end, key, sizeof key)) break;
+    p = skip_ws(p, end);
+    if (p >= end || *p != ':') break;
+    p = skip_ws(p + 1, end);
+    if ((k1 && strcmp(key, k1) == 0) || (k2 && strcmp(key, k2) == 0)) {
+      char val[64];
+      if (parse_json_string(&p, end, val, sizeof val)) (void)valid_sha1_hex(val, out_sha);
+      else if (!skip_json_value(&p, end)) break;
+    } else if (!skip_json_value(&p, end)) break;
+    p = skip_ws(p, end);
+  }
+  if (p < end && *p == '}') *pp = p + 1;
+}
+
+static void parse_radicle_refs_obj(const char **pp, const char *end, const char *want_ref, char out_ref_sha[41]) {
+  const char *p = skip_ws(*pp, end);
+  if (p >= end || *p != '{') { (void)skip_json_value(pp, end); return; }
+  char head_key[128], tag_key[128];
+  snprintf(head_key, sizeof head_key, "refs/heads/%s", want_ref);
+  snprintf(tag_key, sizeof tag_key, "refs/tags/%s", want_ref);
+  p = skip_ws(p + 1, end);
+  int first = 1;
+  while (p < end && *p != '}') {
+    if (!first) { if (*p != ',') break; p = skip_ws(p + 1, end); }
+    first = 0;
+    char key[64];
+    if (!parse_json_string(&p, end, key, sizeof key)) break;
+    p = skip_ws(p, end);
+    if (p >= end || *p != ':') break;
+    p = skip_ws(p + 1, end);
+    if (strcmp(key, "refs") == 0) parse_radicle_sha_map(&p, end, head_key, tag_key, out_ref_sha);
+    else if (strcmp(key, "tags") == 0 && !out_ref_sha[0]) parse_radicle_sha_map(&p, end, want_ref, tag_key, out_ref_sha);
+    else if (!skip_json_value(&p, end)) break;
+    p = skip_ws(p, end);
+  }
+  if (p < end && *p == '}') *pp = p + 1;
+}
+
+static void add_delegate_id(const char *raw, char nids[8][80], int *io_count) {
+  if (!raw || !io_count || *io_count >= 8) return;
+  const char *nid = raw;
+  if (strncmp(nid, "did:key:", 8) == 0) nid += 8;
+  if (!valid_rad_nid(nid)) return;
+  for (int i = 0; i < *io_count; i++) {
+    if (strcmp(nids[i], nid) == 0) return;
+  }
+  snprintf(nids[*io_count], 80u, "%s", nid);
+  (*io_count)++;
+}
+
+static void parse_radicle_delegates(const char **pp, const char *end, char nids[8][80], int *out_count) {
+  const char *p = skip_ws(*pp, end);
+  if (p >= end || *p != '[') { (void)skip_json_value(pp, end); return; }
+  p = skip_ws(p + 1, end);
+  int first = 1;
+  while (p < end && *p != ']') {
+    if (!first) { if (*p != ',') break; p = skip_ws(p + 1, end); }
+    first = 0;
+    p = skip_ws(p, end);
+    if (p < end && *p == '"') {
+      char did[128];
+      if (!parse_json_string(&p, end, did, sizeof did)) break;
+      add_delegate_id(did, nids, out_count);
+    } else if (p < end && *p == '{') {
+      p = skip_ws(p + 1, end);
+      int kf = 1;
+      while (p < end && *p != '}') {
+        if (!kf) { if (*p != ',') break; p = skip_ws(p + 1, end); }
+        kf = 0;
+        char k[64];
+        if (!parse_json_string(&p, end, k, sizeof k)) break;
+        p = skip_ws(p, end);
+        if (p >= end || *p != ':') break;
+        p = skip_ws(p + 1, end);
+        if (strcmp(k, "id") == 0) {
+          char did[128];
+          if (parse_json_string(&p, end, did, sizeof did)) add_delegate_id(did, nids, out_count);
+          else if (!skip_json_value(&p, end)) break;
+        } else if (!skip_json_value(&p, end)) break;
+        p = skip_ws(p, end);
+      }
+      if (p < end && *p == '}') p++;
+    } else if (!skip_json_value(&p, end)) break;
+    p = skip_ws(p, end);
+  }
+  if (p < end && *p == ']') *pp = p + 1;
+}
+
+static int parse_radicle_repo_json(
+  const char *json,
+  size_t len,
+  const char *want_ref,
+  char out_head_sha[41],
+  char out_ref_sha[41],
+  char nids[8][80],
+  int *out_nid_count
+) {
+  out_head_sha[0] = '\0';
+  out_ref_sha[0] = '\0';
+  *out_nid_count = 0;
+  const char *end = json + len;
+  const char *p = skip_ws(json, end);
+  if (p >= end || *p != '{') return 0;
+  p = skip_ws(p + 1, end);
+  int first = 1;
+  while (p < end && *p != '}') {
+    if (!first) { if (*p != ',') return 0; p = skip_ws(p + 1, end); }
+    first = 0;
+    char key[64];
+    if (!parse_json_string(&p, end, key, sizeof key)) return 0;
+    p = skip_ws(p, end);
+    if (p >= end || *p != ':') return 0;
+    p = skip_ws(p + 1, end);
+    if (strcmp(key, "payloads") == 0) parse_radicle_payloads(&p, end, out_head_sha);
+    else if (strcmp(key, "refs") == 0) parse_radicle_refs_obj(&p, end, want_ref, out_ref_sha);
+    else if (strcmp(key, "delegates") == 0) parse_radicle_delegates(&p, end, nids, out_nid_count);
+    else if (!skip_json_value(&p, end)) return 0;
+    p = skip_ws(p, end);
+  }
+  return (p < end && *p == '}') ? 1 : 0;
+}
+
+static int parse_radicle_remote_json(const char *json, size_t len, const char *want_ref, char out_ref_sha[41]) {
+  out_ref_sha[0] = '\0';
+  const char *end = json + len;
+  const char *p = skip_ws(json, end);
+  if (p >= end || *p != '{') return 0;
+  p = skip_ws(p + 1, end);
+  int first = 1;
+  while (p < end && *p != '}') {
+    if (!first) { if (*p != ',') return 0; p = skip_ws(p + 1, end); }
+    first = 0;
+    char key[64];
+    if (!parse_json_string(&p, end, key, sizeof key)) return 0;
+    p = skip_ws(p, end);
+    if (p >= end || *p != ':') return 0;
+    p = skip_ws(p + 1, end);
+    if (strcmp(key, "heads") == 0) parse_radicle_sha_map(&p, end, want_ref, NULL, out_ref_sha);
+    else if (!skip_json_value(&p, end)) return 0;
+    p = skip_ws(p, end);
+  }
+  return (p < end && *p == '}') ? 1 : 0;
+}
+
+static int format_radicle_raw_base(
+  const char *seed_origin,
+  const char *rid,
+  const char *rev,
+  const char *subpath_opt,
+  char *out_base_url,
+  size_t out_base_url_size
+) {
+  const char *sub = (subpath_opt && subpath_opt[0]) ? subpath_opt : NULL;
+  int n = snprintf(out_base_url, out_base_url_size, "%s/raw/%s/%s%s%s",
+                   seed_origin, rid, rev, sub ? "/" : "", sub ? sub : "");
+  return (n > 0 && (size_t)n < out_base_url_size) ? 1 : 0;
+}
+
+int dp_downloads_resolve_radicle_base(
+  const char *seed_origin,
+  const char *rid,
+  const char *ref_opt,
+  const char *subpath_opt,
+  char *out_base_url,
+  size_t out_base_url_size,
+  char *out_commit_sha,
+  size_t out_commit_sha_size,
+  char *err,
+  size_t err_size
+) {
+  if (out_base_url && out_base_url_size > 0u) out_base_url[0] = '\0';
+  if (out_commit_sha && out_commit_sha_size > 0u) out_commit_sha[0] = '\0';
+  if (!seed_origin || !rid || !out_base_url || out_base_url_size == 0u) {
+    set_err(err, err_size, "Invalid Radicle seed or repository identifier.");
+    return 0;
+  }
+
+  char clean_origin[256];
+  if (!dp_profile_normalize_server_url(seed_origin, clean_origin, sizeof clean_origin)) {
+    set_err(err, err_size, "Invalid Radicle seed address.");
+    return 0;
+  }
+  if (strncmp(rid, "rad:", 4) != 0 || !valid_rad_nid(rid + 4)) {
+    set_err(err, err_size, "Invalid Radicle repository identifier.");
+    return 0;
+  }
+
+  if (ref_opt && strcmp(ref_opt, "head") == 0) {
+    if (!format_radicle_raw_base(clean_origin, rid, "head", subpath_opt, out_base_url, out_base_url_size)) {
+      set_err(err, err_size, "Radicle release URL is too long.");
+      return 0;
+    }
+    return 1;
+  }
+  char direct_sha[41];
+  if (ref_opt && valid_sha1_hex(ref_opt, direct_sha)) {
+    if (out_commit_sha && out_commit_sha_size > 0u) snprintf(out_commit_sha, out_commit_sha_size, "%s", direct_sha);
+    if (!format_radicle_raw_base(clean_origin, rid, direct_sha, subpath_opt, out_base_url, out_base_url_size)) {
+      set_err(err, err_size, "Radicle release URL is too long.");
+      return 0;
+    }
+    return 1;
+  }
+
+  const char *want_ref = (ref_opt && ref_opt[0]) ? ref_opt : "releases";
+  char repo_path[256];
+  snprintf(repo_path, sizeof repo_path, "/api/v1/repos/%.80s", rid);
+
+  dp_http_req req;
+  dp_http_res res;
+  memset(&req, 0, sizeof req);
+  memset(&res, 0, sizeof res);
+  req.method = "GET";
+  req.server_url = clean_origin;
+  req.path_query = repo_path;
+  req.max_redirects = DP_NET_MAX_REDIRECTS;
+  req.max_response_bytes = DP_NET_MAX_RESPONSE_BYTES;
+  req.accept = "application/json";
+  req.timeout_ms = 15000;
+  if (!dp_http_request(&req, &res, err, err_size)) return 0;
+  if (res.status_code != 200) {
+    if (err && err_size > 0u) {
+      snprintf(err, err_size, "Radicle seed returned HTTP %d for %s.", res.status_code, rid);
+    }
+    dp_http_res_free(&res);
+    return 0;
+  }
+
+  char head_sha[41], ref_sha[41];
+  char nids[8][80];
+  int n_nids = 0;
+  int parsed = parse_radicle_repo_json(res.body, res.body_len, want_ref, head_sha, ref_sha, nids, &n_nids);
+  dp_http_res_free(&res);
+  if (!parsed) {
+    set_err(err, err_size, "Radicle seed returned an unexpected repository response.");
+    return 0;
+  }
+
+  for (int i = 0; i < n_nids && !ref_sha[0]; i++) {
+    char rem_path[256];
+    snprintf(rem_path, sizeof rem_path, "/api/v1/repos/%.80s/remotes/%.80s", rid, nids[i]);
+    memset(&req, 0, sizeof req);
+    memset(&res, 0, sizeof res);
+    req.method = "GET";
+    req.server_url = clean_origin;
+    req.path_query = rem_path;
+    req.max_redirects = DP_NET_MAX_REDIRECTS;
+    req.max_response_bytes = DP_NET_MAX_RESPONSE_BYTES;
+    req.accept = "application/json";
+    req.timeout_ms = 15000;
+    if (dp_http_request(&req, &res, NULL, 0u)) {
+      if (res.status_code == 200) (void)parse_radicle_remote_json(res.body, res.body_len, want_ref, ref_sha);
+      dp_http_res_free(&res);
+    }
+  }
+
+  const char *resolved = NULL;
+  if (ref_sha[0]) {
+    resolved = ref_sha;
+  } else if (ref_opt && ref_opt[0]) {
+    if (err && err_size > 0u) snprintf(err, err_size, "Radicle repository %s has no ref named %s.", rid, ref_opt);
+    return 0;
+  } else if (head_sha[0]) {
+    resolved = head_sha;
+  } else {
+    resolved = "head";
+  }
+
+  if (out_commit_sha && out_commit_sha_size > 0u && valid_sha1_hex(resolved, direct_sha)) {
+    snprintf(out_commit_sha, out_commit_sha_size, "%s", direct_sha);
+  }
+  if (!format_radicle_raw_base(clean_origin, rid, resolved, subpath_opt, out_base_url, out_base_url_size)) {
+    set_err(err, err_size, "Radicle release URL is too long.");
+    return 0;
+  }
+  return 1;
+}
+
 static int try_fetch_from_base(
   const char *base_url,
   const dp_verify_policy *pol,
@@ -621,6 +1006,59 @@ static int try_fetch_from_base(
   return 1;
 }
 
+static int try_fetch_from_radicle(
+  const char *rad_source,
+  const dp_verify_policy *pol,
+  dp_download_list *out,
+  int *out_sig_failed,
+  char *err,
+  size_t err_size
+) {
+  if (out_sig_failed) *out_sig_failed = 0;
+  char seed_origin[256], rid[80], ref_opt[80], subpath[256];
+  if (!dp_profile_parse_radicle_source(rad_source, seed_origin, sizeof seed_origin,
+                                       rid, sizeof rid, ref_opt, sizeof ref_opt,
+                                       subpath, sizeof subpath)) {
+    set_err(err, err_size, "Invalid Radicle release source.");
+    return 0;
+  }
+
+  char seeds[DP_DOWNLOADS_MAX_SOURCES][256];
+  int n_seeds = 0;
+  if (seed_origin[0]) {
+    snprintf(seeds[n_seeds++], sizeof seeds[0], "%s", seed_origin);
+  } else {
+    for (const char *p = DP_DOWNLOADS_DEFAULT_RADICLE_SEEDS; *p && n_seeds < DP_DOWNLOADS_MAX_SOURCES;) {
+      const char *nl = strchr(p, '\n');
+      size_t len = nl ? (size_t)(nl - p) : strlen(p);
+      if (len > 0u && len < sizeof seeds[0]) {
+        memcpy(seeds[n_seeds], p, len);
+        seeds[n_seeds][len] = '\0';
+        n_seeds++;
+      }
+      p = nl ? nl + 1 : p + len;
+    }
+  }
+
+  for (int i = 0; i < n_seeds; i++) {
+    char raw_base[512];
+    if (!dp_downloads_resolve_radicle_base(seeds[i], rid,
+                                           ref_opt[0] ? ref_opt : NULL,
+                                           subpath[0] ? subpath : NULL,
+                                           raw_base, sizeof raw_base, NULL, 0u,
+                                           err, err_size)) {
+      continue;
+    }
+    int sig_fail = 0;
+    out->count = 0u;
+    if (try_fetch_from_base(raw_base, pol, out, &sig_fail, err, err_size)) {
+      return 1;
+    }
+    if (sig_fail && out_sig_failed) *out_sig_failed = 1;
+  }
+  return 0;
+}
+
 int dp_downloads_fetch_manifest(
   const char *sources_opt,
   const dp_verify_policy *policy,
@@ -651,7 +1089,7 @@ int dp_downloads_fetch_manifest(
       if (!dp_profile_normalize_source(raw, cands[n_cands], sizeof cands[n_cands])) {
         free(cands);
         set_err(err, err_size,
-                "A source must be https://... (or http://127.0.0.1 / localhost) or a folder's full path.");
+                "A source must be https://..., http://127.0.0.1/localhost, rad:<rid>, rad://<seed>/<rid>, or a folder's full path.");
         return 0;
       }
       n_cands++;
@@ -676,7 +1114,10 @@ int dp_downloads_fetch_manifest(
   for (int i = 0; i < n_cands && !found; i++) {
     int sig_fail = 0;
     out->count = 0u;
-    if (try_fetch_from_base(cands[i], pol, out, &sig_fail, err, err_size)) {
+    int ok = dp_profile_source_is_radicle(cands[i])
+      ? try_fetch_from_radicle(cands[i], pol, out, &sig_fail, err, err_size)
+      : try_fetch_from_base(cands[i], pol, out, &sig_fail, err, err_size);
+    if (ok) {
       found = 1;
     } else if (sig_fail && !warning[0]) {
       snprintf(sig_err, sizeof sig_err, "%s", (err && err[0]) ? err : "Its list is not signed by the release key.");

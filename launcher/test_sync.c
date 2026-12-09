@@ -158,6 +158,35 @@ static int test_url_normalization_and_pkce(void) {
   CHECK(!dp_profile_normalize_source("ftp://example.org/releases", src, sizeof src), "source: reject other schemes");
   CHECK(!dp_profile_normalize_source("/media/usb\n/etc", src, sizeof src), "source: reject a line break");
   CHECK(!dp_profile_normalize_source("", src, sizeof src), "source: reject nothing");
+
+  /* Radicle release sources: rad:<rid> and rad://<seed>/<rid> with optional subpath and ref */
+  char rseed[256], rrid[80], rref[80], rsub[256];
+  CHECK(dp_profile_normalize_source(" rad:z4RM3Dzp3YbfKwRXg2Y98cVrXn13P/ ", src, sizeof src), "source: bare rad");
+  CHECK(strcmp(src, "rad:z4RM3Dzp3YbfKwRXg2Y98cVrXn13P") == 0, "source: bare rad normalized");
+  CHECK(dp_profile_source_is_radicle(src) && !dp_profile_source_is_web(src), "source: radicle is not web");
+  CHECK(dp_profile_normalize_source("RAD://Iris.Radicle.XYZ/z4RM3Dzp3YbfKwRXg2Y98cVrXn13P/dist#v1-releases", src, sizeof src),
+        "source: rad:// host with subpath and ref");
+  CHECK(strcmp(src, "rad://iris.radicle.xyz/rad:z4RM3Dzp3YbfKwRXg2Y98cVrXn13P/dist#v1-releases") == 0,
+        "source: rad:// normalized");
+  CHECK(dp_profile_parse_radicle_source(src, rseed, sizeof rseed, rrid, sizeof rrid, rref, sizeof rref, rsub, sizeof rsub),
+        "parse normalized rad:// source");
+  CHECK(strcmp(rseed, "https://iris.radicle.xyz") == 0, "parsed remote radicle seed defaults to https");
+  CHECK(strcmp(rrid, "rad:z4RM3Dzp3YbfKwRXg2Y98cVrXn13P") == 0, "parsed normalized rid");
+  CHECK(strcmp(rsub, "dist") == 0 && strcmp(rref, "v1-releases") == 0, "parsed subpath and ref");
+  CHECK(dp_profile_normalize_source("rad://127.0.0.1:8780/rad:z4RM3Dzp3YbfKwRXg2Y98cVrXn13P#head", src, sizeof src),
+        "source: rad:// loopback with port and ref");
+  CHECK(dp_profile_parse_radicle_source(src, rseed, sizeof rseed, rrid, sizeof rrid, rref, sizeof rref, rsub, sizeof rsub),
+        "parse loopback rad:// source");
+  CHECK(strcmp(rseed, "http://127.0.0.1:8780") == 0 && strcmp(rref, "head") == 0 && rsub[0] == '\0',
+        "loopback radicle seed uses http");
+  CHECK(dp_profile_normalize_source("https://iris.radicle.xyz/raw/rad:z4RM3Dzp3YbfKwRXg2Y98cVrXn13P/head", src, sizeof src),
+        "source: https raw rad: URL with colon allowed in path");
+  CHECK(!dp_profile_normalize_source("rad:bad", src, sizeof src), "source: reject short rid");
+  CHECK(!dp_profile_normalize_source("rad:x4RM3Dzp3YbfKwRXg2Y98cVrXn13P", src, sizeof src), "source: reject non-z rid");
+  CHECK(!dp_profile_normalize_source("rad:z0RM3Dzp3YbfKwRXg2Y98cVrXn13P", src, sizeof src), "source: reject non-base58 rid");
+  CHECK(!dp_profile_normalize_source("rad:z4RM3Dzp3YbfKwRXg2Y98cVrXn13P/../etc", src, sizeof src), "source: reject .. subpath");
+  CHECK(!dp_profile_normalize_source("rad:z4RM3Dzp3YbfKwRXg2Y98cVrXn13P#", src, sizeof src), "source: reject empty ref");
+  CHECK(!dp_profile_normalize_source("rad://iris.radicle.xyz", src, sizeof src), "source: reject rad:// without rid");
   CHECK(!dp_profile_normalize_server_url("https://dreamports.net?x=1", out, sizeof out), "reject query");
   CHECK(!dp_profile_normalize_server_url("https://dreamports.net#frag", out, sizeof out), "reject fragment");
   CHECK(!dp_profile_normalize_server_url("ftp://dreamports.net", out, sizeof out), "reject ftp");

@@ -427,6 +427,60 @@ static int eq_nocase_n(const char *a, const char *b, size_t n) {
   return 1;
 }
 
+static int normalize_authority(
+  const char *rest,
+  size_t auth_len,
+  int force_https,
+  int require_loopback_http,
+  char *out_host_port,
+  size_t host_port_sz,
+  int *out_is_https
+) {
+  if (!rest || auth_len == 0u || auth_len >= 240u) return 0;
+  const char *colon = (const char *)memchr(rest, ':', auth_len);
+  size_t host_len = colon ? (size_t)(colon - rest) : auth_len;
+  if (host_len == 0u || host_len >= 200u) return 0;
+
+  char host[200];
+  for (size_t i = 0; i < host_len; i++) {
+    unsigned char ch = (unsigned char)rest[i];
+    if (!isalnum(ch) && ch != '.' && ch != '-') return 0;
+    host[i] = (char)tolower(ch);
+  }
+  host[host_len] = '\0';
+  if (host[0] == '.' || host[0] == '-' || host[host_len - 1u] == '.' || host[host_len - 1u] == '-') return 0;
+  if (strstr(host, "..") != NULL) return 0;
+
+  int is_loopback = (strcmp(host, "127.0.0.1") == 0 || strcmp(host, "localhost") == 0);
+  int is_https = force_https >= 0 ? (force_https ? 1 : 0) : (is_loopback ? 0 : 1);
+  if (require_loopback_http && !is_https && !is_loopback) return 0;
+
+  int port = is_https ? 443 : 80;
+  if (colon) {
+    size_t plen = auth_len - host_len - 1u;
+    if (plen == 0u || plen > 5u) return 0;
+    if (plen > 1u && colon[1] == '0') return 0;
+    int p = 0;
+    for (size_t i = 0; i < plen; i++) {
+      unsigned char ch = (unsigned char)colon[1u + i];
+      if (!isdigit(ch)) return 0;
+      p = p * 10 + (int)(ch - '0');
+    }
+    if (p < 1 || p > 65535) return 0;
+    port = p;
+  }
+
+  int n;
+  if ((is_https && port == 443) || (!is_https && port == 80)) {
+    n = snprintf(out_host_port, host_port_sz, "%s", host);
+  } else {
+    n = snprintf(out_host_port, host_port_sz, "%s:%d", host, port);
+  }
+  if (n <= 0 || (size_t)n >= host_port_sz) return 0;
+  if (out_is_https) *out_is_https = is_https;
+  return 1;
+}
+
 static int normalize_url_common(const char *raw, int allow_path, char *out, size_t out_size) {
   if (!raw || !out || out_size < 16u) return 0;
   out[0] = '\0';
@@ -470,7 +524,7 @@ static int normalize_url_common(const char *raw, int allow_path, char *out, size
       if (tail_len >= sizeof clean_path) return 0;
       for (size_t i = 0; i < tail_len; i++) {
         unsigned char ch = (unsigned char)slash[i];
-        if (!isalnum(ch) && ch != '/' && ch != '-' && ch != '_' && ch != '.') return 0;
+        if (!isalnum(ch) && ch != '/' && ch != '-' && ch != '_' && ch != '.' && ch != ':') return 0;
       }
       if (tail_len > 0u) {
         memcpy(clean_path, slash, tail_len);
@@ -479,46 +533,11 @@ static int normalize_url_common(const char *raw, int allow_path, char *out, size
       }
     }
   }
-  if (auth_len == 0u || auth_len >= 240u) return 0;
 
-  const char *colon = (const char *)memchr(rest, ':', auth_len);
-  size_t host_len = colon ? (size_t)(colon - rest) : auth_len;
-  if (host_len == 0u || host_len >= 200u) return 0;
+  char host_port[224];
+  if (!normalize_authority(rest, auth_len, is_https, 1, host_port, sizeof host_port, NULL)) return 0;
 
-  char host[200];
-  for (size_t i = 0; i < host_len; i++) {
-    unsigned char ch = (unsigned char)rest[i];
-    if (!isalnum(ch) && ch != '.' && ch != '-') return 0;
-    host[i] = (char)tolower(ch);
-  }
-  host[host_len] = '\0';
-  if (host[0] == '.' || host[0] == '-' || host[host_len - 1u] == '.' || host[host_len - 1u] == '-') return 0;
-  if (strstr(host, "..") != NULL) return 0;
-
-  int port = is_https ? 443 : 80;
-  if (colon) {
-    size_t plen = auth_len - host_len - 1u;
-    if (plen == 0u || plen > 5u) return 0;
-    if (plen > 1u && colon[1] == '0') return 0;
-    int p = 0;
-    for (size_t i = 0; i < plen; i++) {
-      unsigned char ch = (unsigned char)colon[1u + i];
-      if (!isdigit(ch)) return 0;
-      p = p * 10 + (int)(ch - '0');
-    }
-    if (p < 1 || p > 65535) return 0;
-    port = p;
-  }
-
-  int is_loopback = (strcmp(host, "127.0.0.1") == 0 || strcmp(host, "localhost") == 0);
-  if (!is_https && !is_loopback) return 0;
-
-  int n;
-  if ((is_https && port == 443) || (!is_https && port == 80)) {
-    n = snprintf(out, out_size, "%s://%s%s", is_https ? "https" : "http", host, clean_path);
-  } else {
-    n = snprintf(out, out_size, "%s://%s:%d%s", is_https ? "https" : "http", host, port, clean_path);
-  }
+  int n = snprintf(out, out_size, "%s://%s%s", is_https ? "https" : "http", host_port, clean_path);
   if (n <= 0 || (size_t)n >= out_size || (size_t)n >= 256u) {
     out[0] = '\0';
     return 0;
@@ -546,11 +565,185 @@ int dp_profile_source_is_web(const char *source) {
   return 0;
 }
 
+static int is_base58_char(char c) {
+  if (c >= '1' && c <= '9') return 1;
+  if (c >= 'A' && c <= 'H') return 1;
+  if (c >= 'J' && c <= 'N') return 1;
+  if (c >= 'P' && c <= 'Z') return 1;
+  if (c >= 'a' && c <= 'k') return 1;
+  if (c >= 'm' && c <= 'z') return 1;
+  return 0;
+}
+
+static int valid_radicle_z_id(const char *s, size_t len) {
+  if (!s || s[0] != 'z' || len < 21u || len > 65u) return 0;
+  for (size_t i = 1u; i < len; i++) {
+    if (!is_base58_char(s[i])) return 0;
+  }
+  return 1;
+}
+
+static int valid_rad_segments(const char *s, size_t len, size_t max_len) {
+  if (!s || len == 0u || len >= max_len) return 0;
+  if (s[0] == '/' || s[len - 1u] == '/') return 0;
+  size_t seg_start = 0u;
+  for (size_t i = 0u; i <= len; i++) {
+    if (i == len || s[i] == '/') {
+      size_t seg_len = i - seg_start;
+      if (seg_len == 0u) return 0;
+      if ((seg_len == 1u && s[seg_start] == '.') ||
+          (seg_len == 2u && s[seg_start] == '.' && s[seg_start + 1u] == '.')) return 0;
+      seg_start = i + 1u;
+    } else {
+      unsigned char ch = (unsigned char)s[i];
+      if (!isalnum(ch) && ch != '-' && ch != '_' && ch != '.') return 0;
+    }
+  }
+  return 1;
+}
+
+int dp_profile_source_is_radicle(const char *source) {
+  if (!source) return 0;
+  while (*source == ' ' || *source == '\t') source++;
+  return eq_nocase_n(source, "rad:", 4u);
+}
+
+int dp_profile_parse_radicle_source(
+  const char *source,
+  char *out_seed_origin,
+  size_t seed_sz,
+  char *out_rid,
+  size_t rid_sz,
+  char *out_ref,
+  size_t ref_sz,
+  char *out_subpath,
+  size_t subpath_sz
+) {
+  if (out_seed_origin && seed_sz > 0u) out_seed_origin[0] = '\0';
+  if (out_rid && rid_sz > 0u) out_rid[0] = '\0';
+  if (out_ref && ref_sz > 0u) out_ref[0] = '\0';
+  if (out_subpath && subpath_sz > 0u) out_subpath[0] = '\0';
+  if (!source) return 0;
+
+  while (*source == ' ' || *source == '\t') source++;
+  size_t raw_len = strlen(source);
+  while (raw_len > 0u && (source[raw_len - 1u] == ' ' || source[raw_len - 1u] == '\t')) raw_len--;
+  if (raw_len < 5u || raw_len >= DP_PROFILE_SOURCE_MAX) return 0;
+
+  for (size_t i = 0u; i < raw_len; i++) {
+    unsigned char ch = (unsigned char)source[i];
+    if (ch <= 0x20u || ch == 0x7Fu || ch == '?' || ch == '@' || ch == '\\') return 0;
+  }
+  if (!eq_nocase_n(source, "rad:", 4u)) return 0;
+
+  const char *end = source + raw_len;
+  const char *hash = (const char *)memchr(source, '#', raw_len);
+  const char *body_end = hash ? hash : end;
+
+  char ref_buf[80];
+  ref_buf[0] = '\0';
+  if (hash) {
+    const char *rp = hash + 1;
+    size_t rlen = (size_t)(end - rp);
+    if (!valid_rad_segments(rp, rlen, sizeof ref_buf)) return 0;
+    memcpy(ref_buf, rp, rlen);
+    ref_buf[rlen] = '\0';
+  }
+
+  char seed_buf[256];
+  seed_buf[0] = '\0';
+  const char *rid_start = NULL;
+  if (raw_len >= 6u && eq_nocase_n(source, "rad://", 6u)) {
+    const char *host_start = source + 6;
+    if (host_start >= body_end) return 0;
+    const char *slash = (const char *)memchr(host_start, '/', (size_t)(body_end - host_start));
+    if (!slash) return 0;
+    char host_port[224];
+    int is_https = 1;
+    if (!normalize_authority(host_start, (size_t)(slash - host_start), -1, 0,
+                             host_port, sizeof host_port, &is_https)) return 0;
+    if (snprintf(seed_buf, sizeof seed_buf, "%s://%s", is_https ? "https" : "http", host_port) >= (int)sizeof seed_buf) {
+      return 0;
+    }
+    rid_start = slash + 1;
+    if ((size_t)(body_end - rid_start) > 4u && eq_nocase_n(rid_start, "rad:", 4u)) {
+      rid_start += 4;
+    }
+  } else {
+    rid_start = source + 4;
+  }
+
+  if (rid_start >= body_end) return 0;
+  const char *sub_slash = (const char *)memchr(rid_start, '/', (size_t)(body_end - rid_start));
+  size_t zid_len = sub_slash ? (size_t)(sub_slash - rid_start) : (size_t)(body_end - rid_start);
+  if (!valid_radicle_z_id(rid_start, zid_len)) return 0;
+
+  char rid_buf[80];
+  if (snprintf(rid_buf, sizeof rid_buf, "rad:%.*s", (int)zid_len, rid_start) >= (int)sizeof rid_buf) return 0;
+
+  char sub_buf[256];
+  sub_buf[0] = '\0';
+  if (sub_slash) {
+    const char *sp = sub_slash + 1;
+    size_t slen = (size_t)(body_end - sp);
+    while (slen > 0u && sp[slen - 1u] == '/') slen--;
+    if (slen > 0u) {
+      if (!valid_rad_segments(sp, slen, sizeof sub_buf)) return 0;
+      memcpy(sub_buf, sp, slen);
+      sub_buf[slen] = '\0';
+    }
+  }
+
+  if (out_seed_origin && seed_sz > 0u) {
+    if (strlen(seed_buf) >= seed_sz) return 0;
+    snprintf(out_seed_origin, seed_sz, "%s", seed_buf);
+  }
+  if (out_rid && rid_sz > 0u) {
+    if (strlen(rid_buf) >= rid_sz) return 0;
+    snprintf(out_rid, rid_sz, "%s", rid_buf);
+  }
+  if (out_ref && ref_sz > 0u) {
+    if (strlen(ref_buf) >= ref_sz) return 0;
+    snprintf(out_ref, ref_sz, "%s", ref_buf);
+  }
+  if (out_subpath && subpath_sz > 0u) {
+    if (strlen(sub_buf) >= subpath_sz) return 0;
+    snprintf(out_subpath, subpath_sz, "%s", sub_buf);
+  }
+  return 1;
+}
+
 int dp_profile_normalize_source(const char *raw, char *out, size_t out_size) {
   if (!raw || !out || out_size == 0u) return 0;
   out[0] = '\0';
   while (*raw == ' ' || *raw == '\t') raw++;
   if (dp_profile_source_is_web(raw)) return dp_profile_normalize_releases_url(raw, out, out_size);
+  if (dp_profile_source_is_radicle(raw)) {
+    char seed[256], rid[80], ref[80], sub[256];
+    if (!dp_profile_parse_radicle_source(raw, seed, sizeof seed, rid, sizeof rid, ref, sizeof ref, sub, sizeof sub)) {
+      return 0;
+    }
+    const char *host_part = seed;
+    if (eq_nocase_n(host_part, "https://", 8u)) host_part += 8;
+    else if (eq_nocase_n(host_part, "http://", 7u)) host_part += 7;
+    int n;
+    if (seed[0]) {
+      n = snprintf(out, out_size, "rad://%s/%s%s%s%s%s",
+                   host_part, rid,
+                   sub[0] ? "/" : "", sub,
+                   ref[0] ? "#" : "", ref);
+    } else {
+      n = snprintf(out, out_size, "%s%s%s%s%s",
+                   rid,
+                   sub[0] ? "/" : "", sub,
+                   ref[0] ? "#" : "", ref);
+    }
+    if (n <= 0 || (size_t)n >= out_size || (size_t)n >= DP_PROFILE_SOURCE_MAX) {
+      out[0] = '\0';
+      return 0;
+    }
+    return 1;
+  }
 
   const char *p = raw;
   if ((p[0] == 'f' || p[0] == 'F') && (p[1] == 'i' || p[1] == 'I') && (p[2] == 'l' || p[2] == 'L') &&
