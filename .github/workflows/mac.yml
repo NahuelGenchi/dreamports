@@ -441,4 +441,6 @@ jobs:
           pattern: ps2-same-*
           merge-multiple: true
       - run: node tools/test/ps2-same.mjs --compare ps2-same-linux.json ps2-same-mac.json
-      - run: node tools/test/ps2-same.mjs --compare ps2-same-linux.json ps2-same-windows.json
+      # Windows is compared even when the Mac isn't there to compare, as when GitHub had no Mac free for this run
+      - if: ${{ !cancelled() }}
+        run: node tools/test/ps2-same.mjs --compare ps2-same-linux.json ps2-same-windows.json

@@ -13,7 +13,8 @@
 // reads none.
 // --compare reads such files, one from each computer of the Game Boy Advance's workflow
 // (.github/workflows/gba.yml), and fails on any file that came out differently on one, or built on one and not
-// another. Nothing from any game's copy is needed: a game's C is in the repository.
+// another, and on a computer whose file isn't there, which it names. Nothing from any game's copy is needed: a game's C
+// is in the repository.
 
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -117,15 +118,28 @@ async function write(file) {
   console.log(`Written: ${file}`);
 }
 
+// each computer's file, by the name .github/workflows/gba.yml gives it
+const COMPUTERS = { 'linux-x64': 'Linux on Intel', 'linux-arm64': 'Linux on ARM', 'mac-arm64': 'the Mac', 'windows-x64': 'Windows' };
+const computerOf = file => COMPUTERS[/gba-same-([\w-]+)\.json$/.exec(file)?.[1]] ?? file;
+
 function compare(files) {
-  const [first, ...others] = files.map(file => JSON.parse(readFileSync(file, 'utf8')));
-  const keys = Object.keys(first.built);
-  console.log(`agbcc built on ${first.computer} and ${others.map(other => other.computer).join(', ')}, ${keys.length} builds`);
   const failures = [];
   const check = (ok, what) => {
     console.log(`  ${ok ? 'ok' : 'FAILED'}: ${what}`);
     if (!ok) failures.push(what);
   };
+  // a computer's file is missing when its job ended before writing it, as when GitHub had no such computer free for it
+  // or its time ran out: the others are still compared, and the comparison fails, naming the one it couldn't hold
+  const missing = files.filter(file => !existsSync(file));
+  for (const file of missing) check(false, `a result from ${computerOf(file)}: there's no ${file}, as its job in this run ended before writing it, and that job's page says why`);
+  const there = files.filter(file => existsSync(file));
+  if (there.length < 2) {
+    console.log('\nFewer than two computers\' results are here, so nothing is compared.');
+    process.exit(1);
+  }
+  const [first, ...others] = there.map(file => JSON.parse(readFileSync(file, 'utf8')));
+  const keys = Object.keys(first.built);
+  console.log(`agbcc built on ${first.computer} and ${others.map(other => other.computer).join(', ')}, ${keys.length} builds`);
   check(PROGRAMS.every(folder => keys.some(key => key.startsWith(`${inRepo(folder)}/`) && builtWell(first.built[key]))), 'each of the project\'s own programs built, with its stack map');
   const [, kit] = groups(first)[1];
   check(kit.length > 0 && kit.every(key => builtWell(first.built[key])), 'every file of the kit\'s libraries built');
