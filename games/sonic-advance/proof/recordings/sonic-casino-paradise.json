@@ -1,5 +1,5 @@
 {"about": "From power-on with Sonic having reached level 4: the menus, Sonic in the character select with Secret Base Zone cleared, the course select down to Casino Paradise Zone act 1 and A on it, all played in both; then the whole act to the goal post, the results screen and the fade into act 2.", "frames": 6954,
-  "clip": { "at": 3450, "frames": 300 }, "start": "unlocked=4&select=1&given=1710", "sets": [{"frame": 1710, "address": "03005168", "bytes": 2, "value": 4}], "held": [[0, []],
+  "clip": { "at": 6500, "frames": 300 }, "start": "unlocked=4&select=1&given=1710", "sets": [{"frame": 1710, "address": "03005168", "bytes": 2, "value": 4}], "held": [[0, []],
   [150, ["A"]],
   [156, []],
   [950, ["START"]],
