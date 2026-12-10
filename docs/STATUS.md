@@ -11,7 +11,7 @@ Both numbers are of the game's version in C, the language every Dreamport is wri
 | Game | Console | Code ported | Gameplay proven | Lead | Try it |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | [Ghosts'n Goblins](../games/ghosts-n-goblins/c/) | NES | [48.08%](../games/ghosts-n-goblins/README.md) | [42.86%, 6 of 14 parts](../docs/progress/ghosts-n-goblins-c.svg) | klaudito70 | [▶&nbsp;Play](https://dreamports.net/play/ghosts-n-goblins/) |
-| [Sonic Advance](../games/sonic-advance/c/) | Game Boy Advance | [40.09%](../games/sonic-advance/README.md) | [24.02%, 12 of 40 parts](../docs/progress/sonic-advance-c.svg) | NahuelGenchi | [▶&nbsp;Play](https://dreamports.net/play/sonic-advance/) |
+| [Sonic Advance](../games/sonic-advance/c/) | Game Boy Advance | [42.93%](../games/sonic-advance/README.md) | [26.42%, 13 of 40 parts](../docs/progress/sonic-advance-c.svg) | NahuelGenchi | [▶&nbsp;Play](https://dreamports.net/play/sonic-advance/) |
 | [Sonic Battle](../games/sonic-battle/c/) | Game Boy Advance | [31.27%](../games/sonic-battle/README.md) | [9.12%, 7 of 20 parts](../docs/progress/sonic-battle-c.svg) | NahuelGenchi | [▶&nbsp;Play](https://dreamports.net/play/sonic-battle/) |
 | [Mega Man](../games/mega-man/c/) | NES | [2.32%](../games/mega-man/README.md) | [7.69%, 1 of 13 parts](../docs/progress/mega-man-c.svg) | NahuelGenchi | [▶&nbsp;Play](https://dreamports.net/play/mega-man/) |
 | [The Sims](../games/the-sims/c/) | PlayStation 2 | [0.52%](../games/the-sims/README.md) | [0%, 0 of 13 parts](../docs/progress/the-sims-c.svg) | SofiaGenchi | [▶&nbsp;Play](https://dreamports.net/play/the-sims/) |
