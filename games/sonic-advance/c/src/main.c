@@ -63,6 +63,7 @@
 #include "bowl.h"
 #include "marble_track.h"
 #include "carousel.h"
+#include "breakable_wall.h"
 #include "boss_collision.h"
 #include "egg_ball.h"
 #include "stage_life_lost.h"
@@ -175,6 +176,8 @@ void Task_8062CB4(void);
 void Task_8062E18(void);
 void TaskDestructor_CourseSelect(struct Task *t);
 void StageMusicResume(void);
+void StageInit_Zone4Act2(void);
+void TaskDestructor_SmallAirBubble(struct Task *t);
 s32 UpdateSpriteAnimation_BG(struct Sprite *s);
 s32 animCmd_GetTiles_BG(void *cursor, struct Sprite *s);
 void DisplaySprite_BG(struct Sprite *s);

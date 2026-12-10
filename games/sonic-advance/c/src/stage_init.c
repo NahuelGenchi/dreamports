@@ -98,6 +98,20 @@ void StageInit_Zone2Act1(void) {
   TIME(0x0803DD74, 0x0803DD78, BACK);
 }
 
+/** StageInit_Zone4Act2, 0x0803DE10: Ice Mountain act 2's own start: its two background animations, its water, and
+ *  its song. */
+void StageInit_Zone4Act2(void) {
+  TIME(0x0803DE10, 0x0803DE20, 0x0800CF05);
+  sub_800CF04(0x2000, 0x336, 0, NULL);
+  TIME(0x0803DE22, 0x0803DE2C, 0x0800CF05);
+  sub_800CF04(0x2000, 0x335, 0, NULL);
+  TIME(0x0803DE2E, 0x0803DE38, 0x0804C5A5);
+  InitWater(1664, 0x7F207F20, 0);
+  TIME(0x0803DE3A, 0x0803DE3E, 0x080977E5);
+  m4aSongNumStart(19);
+  TIME(0x0803DE40, 0x0803DE44, BACK);
+}
+
 /** StageSetTimeLimit, 0x0804CFF8: sets time-limit / demo mode configuration registers at 0x030060E0. */
 void StageSetTimeLimit(u32 param0) {
   u16 *ptr = gUnknown_030060E0;
