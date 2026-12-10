@@ -3,6 +3,8 @@
 #include "core.h"
 #include "bg_triangles.h"
 
+extern const s16 gSineTable[];
+
 // the windows' horizontal registers, which a line's window edges go to: only ever named by where the console has them,
 // as the H-blank's copy reaches them there (gHBlankCopyTarget), in the Dreamport too
 #define REG_WIN0H (*(vu16 *)0x04000040)
@@ -500,4 +502,25 @@ void sub_800724C(u8 bg, TriParam1 *arg1)
         cursor = IncCursor(cursor, gHBlankCopySize);
         minVal++;
     }
+}
+
+/** 0x08006680, sub_8007738: the lines from `first` to `last` waver: each line's scroll across is the background's
+ *  across plus its sine wave of `amp1` at `angle1`, stepping by `step1` a line, masked to a turn of 1,024 and to
+ *  512 across, and down likewise with `amp2`, `angle2` and `step2`. The water's task calls it for the lines under
+ *  its line. */
+void sub_8007738(u8 bg, u8 first, u8 last, u16 angle1, u8 amp1, u8 step1, u16 angle2, u8 amp2, u8 step2, s16 bgX,
+                 s16 bgY) {
+  u16 *cursor;
+
+  gFlags |= FLAGS_EXECUTE_HBLANK_COPY;
+  gHBlankCopyTarget = (void *)&REG_BG0HOFS_BYTES[bg * 4];
+  gHBlankCopySize = 4;
+  cursor = &((u16 *)gBgOffsetsHBlankPrimary)[first * 2];
+  while (first < last) {
+    *cursor++ = ((gSineTable[angle1 & 0x3FF] * amp1 >> 14) + bgX) & 0x1FF;
+    *cursor++ = ((gSineTable[angle2 & 0x3FF] * amp2 >> 14) + bgY) & 0x1FF;
+    angle1 += step1;
+    angle2 += step2;
+    first++;
+  }
 }

@@ -179,6 +179,8 @@ void TaskDestructor_CourseSelect(struct Task *t);
 void StageMusicResume(void);
 void StageInit_Zone4Act2(void);
 void TaskDestructor_SmallAirBubble(struct Task *t);
+void WaterVBlankCallback(void);
+void TaskDestructor_Water(struct Task *t);
 void StageWaterPaletteUpdate(void);
 void StageWaterPaletteInit(void);
 s32 UpdateSpriteAnimation_BG(struct Sprite *s);
@@ -229,6 +231,7 @@ struct Task *PlayerCreateEffect(s16 x, s16 y, u8 flags, s8 playerId, void (*main
 void Task_PlayerEffect(void);
 void TaskDestructor_PlayerEffect(struct Task *t);
 struct Task *PlayerCreateInstaShield(struct StagePlayer *p);
+struct Task *CreateWaterSplash(s16 x, s16 y);
 void PlayerSonicAirAction(struct StagePlayer *p);
 void PlayerUpdateAirInput(struct StagePlayer *p);
 void PlayerUpdateAirTimer(struct StagePlayer *p);

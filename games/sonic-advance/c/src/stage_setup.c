@@ -1,6 +1,10 @@
 // Stage setup, main stage loop, music manager, water init, and input history in C.
 #include "stage_init.h"
+#include "screen.h"
 #include "time.h"
+
+// the VCount interrupt's place in the interrupt table
+#define INTR_INDEX_VCOUNT 3
 
 void m4aSongNumStop(u16 n);
 
@@ -211,6 +215,35 @@ void InitWater(s32 height, u32 unkC, u32 flags) {
 #ifndef MATCHING
   if (height < 0) TIME(0x0804C612, 0x0804C618, BACK);
 #endif
+}
+
+/** TaskDestructor_Water, 0x0804C8DC: the water gone: its flag that turns the VCount interrupt on cleared, the
+ *  VCount interrupt back to its own handler, the water's task gone, and the colours under the water cleared. */
+void TaskDestructor_Water(struct Task *t) {
+  struct StageWater *water = &gStageWater;
+
+  gFlags &= ~FLAGS_40;
+  gIntrTable[INTR_INDEX_VCOUNT] = gIntrTableTemplate[INTR_INDEX_VCOUNT];
+  water->t = NULL;
+  DMA3_FILL32(0, (void *)0x03005C80, 960);
+}
+
+/** WaterVBlankCallback, 0x0804C92C: at the end of the frame, the line the water was drawn with becomes the one the next
+ *  frame's tasks see, and while the water is up, its flag that turns it off is cleared. While that line is above
+ *  the screen the whole screen is under the water, so the backgrounds' and sprites' colours in the water's blend
+ *  go to the palette the console shows, the snow is taken off the display, and both palettes are asked to be
+ *  loaded there. */
+void WaterVBlankCallback(void) {
+  u32 *waterBg = (u32 *)0x03005E80;
+
+  gStageWater.unk0 = gStageWater.unk1;
+  gStageWater.isActive &= ~1;
+  if (gStageWater.unk1 != 0) return;
+
+  DMA3_COPY32(waterBg, (void *)BG_PLTT, 0x1D0);
+  DMA3_COPY32(waterBg - 128, (void *)OBJ_PLTT, 512);
+  REG_WRITE16(REG_DISPCNT, REG_READ16(REG_DISPCNT) & 0xFEFF);
+  gFlags |= FLAGS_UPDATE_BACKGROUND_PALETTES | FLAGS_UPDATE_SPRITE_PALETTES;
 }
 
 /** Task_StageMusicManager, 0x0803C944: arbitrates stage BGM, drowning, invincibility, boss, and extra-life jingles. */

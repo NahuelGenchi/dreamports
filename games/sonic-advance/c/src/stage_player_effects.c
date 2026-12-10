@@ -163,6 +163,27 @@ struct Task *PlayerCreateInstaShield(struct StagePlayer *p) {
   return t;
 }
 
+// the splash's sprite, the hit on the water's surface
+#define ANIM_WATER_SURFACE_HIT 0x245
+#define TILES_WATER_SURFACE_HIT 12
+
+/** CreateWaterSplash, 0x0804C878: the splash where a player went into the water or out of it, at its place across
+ *  and down: a player's effect following the water's level, its sprite the surface hit's, drawn seventh with
+ *  priority 2. */
+struct Task *CreateWaterSplash(s16 x, s16 y) {
+  struct Task *t = PlayerCreateEffect(x, y, EFFECT_FOLLOW_WATER, 0, CODE(Task_PlayerEffect),
+                                      CODE(TaskDestructor_PlayerEffect));
+  struct PlayerEffect *e = TASK_DATA(t);
+  struct Sprite *s = &e->s;
+
+  s->graphics.dest = VramMalloc(TILES_WATER_SURFACE_HIT);
+  s->graphics.anim = ANIM_WATER_SURFACE_HIT;
+  s->variant = 0;
+  s->oamFlags = SPRITE_OAM_ORDER(7);
+  s->frameFlags = SPRITE_PRIORITY(2);
+  return t;
+}
+
 /** PlayerSonicAirAction, 0x080478AC: Sonic's own move in the air: his shield, with its pose and sound, drawn the way
  *  he faces. */
 void PlayerSonicAirAction(struct StagePlayer *p) {
