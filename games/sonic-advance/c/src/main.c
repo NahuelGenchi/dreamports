@@ -52,6 +52,7 @@
 #include "hanabii.h"
 #include "yukimaru.h"
 #include "pen.h"
+#include "drisame.h"
 #include "pierrot.h"
 #include "slot.h"
 #include "red_flag.h"
