@@ -111,6 +111,71 @@ void TaskDestructor_SmallAirBubble(struct Task *t) {
   gSmallAirBubbleCount--;
 }
 
+/** One colour of the palette under water: half of it, word by word, and the water's blend for the other half. */
+#define WATER_TINT_COLOUR(colour, blend)                                                                 \
+  ((((colour) & 0x7BDE7BDE) + (((colour) & 0x739C739C) + (blend) >> 1)) >> 1)
+
+/** StageWaterPaletteUpdate, 0x0804C3D8: the sprites' and backgrounds' colours in the water's blend, into the
+ *  water's own palettes, 128 colours each, by their blue, green and red halves averaged with the blend's. */
+void StageWaterPaletteUpdate(void) {
+  struct StageWater *water = &gStageWater;
+  u32 blend = water->unkC & 0x739C739C;
+  u32 *waterObj = (u32 *)0x03005C80;
+  s32 i;
+
+  for (i = 0; i < 16; i++) {
+    u32 *src = (u32 *)&gObjPalette[i * 16];
+    u32 *dst = waterObj + i * 8;
+
+    dst[0] = WATER_TINT_COLOUR(src[0], blend);
+    dst[1] = WATER_TINT_COLOUR(src[1], blend);
+    dst[2] = WATER_TINT_COLOUR(src[2], blend);
+    dst[3] = WATER_TINT_COLOUR(src[3], blend);
+    dst[4] = WATER_TINT_COLOUR(src[4], blend);
+    dst[5] = WATER_TINT_COLOUR(src[5], blend);
+    dst[6] = WATER_TINT_COLOUR(src[6], blend);
+    dst[7] = WATER_TINT_COLOUR(src[7], blend);
+  }
+
+  {
+    u32 *waterBg = (u32 *)0x03005E80;
+    for (i = 0; i < 16; i++) {
+      u32 *src = (u32 *)&gBgPalette[i * 16];
+      u32 *dst = waterBg + i * 8;
+
+      dst[0] = WATER_TINT_COLOUR(src[0], blend);
+      dst[1] = WATER_TINT_COLOUR(src[1], blend);
+      dst[2] = WATER_TINT_COLOUR(src[2], blend);
+      dst[3] = WATER_TINT_COLOUR(src[3], blend);
+      dst[4] = WATER_TINT_COLOUR(src[4], blend);
+      dst[5] = WATER_TINT_COLOUR(src[5], blend);
+      dst[6] = WATER_TINT_COLOUR(src[6], blend);
+      dst[7] = WATER_TINT_COLOUR(src[7], blend);
+    }
+  }
+}
+
+/** StageWaterPaletteInit, 0x0804C564: the water surface's sprite, turned to face left, with no box. */
+void StageWaterPaletteInit(void) {
+  struct Sprite s;
+
+  s.graphics.dest = NULL;
+  s.graphics.anim = 0x354;
+  s.oamFlags = SPRITE_OAM_ORDER(15);
+  s.hitboxes[0].index = -1;
+  s.x = 0;
+  s.y = 0;
+  s.graphics.size = 0;
+  s.variant = 0;
+  s.animCursor = 0;
+  s.qAnimDelay = 0;
+  s.prevVariant = 0xFF;
+  s.animSpeed = SPRITE_ANIM_SPEED_1;
+  s.palId = 0;
+  s.frameFlags = SPRITE_PRIORITY(2);
+  UpdateSpriteAnimation(&s);
+}
+
 /** InitWater, 0x0804C5A4: initializes stage water state and spawns the water surface task when height is non-negative. */
 void InitWater(s32 height, u32 unkC, u32 flags) {
   struct StageWater *water = &gStageWater;
