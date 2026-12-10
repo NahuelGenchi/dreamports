@@ -474,6 +474,12 @@
     "Task_BumperTriBig2": "0807A81D",
     "sa2__Task_8053A38": "0801D651",
     "__lshrdi3": "0809B208",
-    "__thenan_sf": "03000458"
+    "__thenan_sf": "03000458",
+    "CreateGameOverScreen": "08055D9C",
+    "HandleDeath": "0803D638",
+    "sub_802FB2C": "0802FAFC",
+    "Task_PanelGate_Vertical2": "08081301",
+    "Task_PanelGate_Horizontal2": "08081711",
+    "gFerrisWheelPlatformAnims": "086C8D48"
   }
 }

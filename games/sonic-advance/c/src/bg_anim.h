@@ -25,6 +25,7 @@ struct ACmd_SetIdAndVariant {
 
 u32 sub_80031E8(void *dest, const void *font, u16 x, u16 y, u8 bg, const u8 *text, u8 palette);
 
+s32 animCmd_GetTiles_BG(void *cursor, struct Sprite *s);
 s32 animCmd_GetPalette_BG(void *cursor, struct Sprite *s);
 s32 animCmd_JumpBack_BG(void *cursor, struct Sprite *s);
 s32 animCmd_End_BG(void *cursor, struct Sprite *s);

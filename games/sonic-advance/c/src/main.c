@@ -64,6 +64,18 @@
 #include "marble_track.h"
 #include "carousel.h"
 #include "breakable_wall.h"
+#include "boss_collision.h"
+#include "egg_ball.h"
+#include "stage_life_lost.h"
+#include "stage_player_death.h"
+#include "item_tasks.h"
+#include "red_flag_left.h"
+#include "bumpers_c.h"
+#include "panel_gate.h"
+#include "wall_bumper.h"
+#include "teleport_orb.h"
+#include "ferris_wheel.h"
+#include "interactable_107.h"
 // the shared sound engine the game takes from the kit (kit/gba/c/lib/m4a/, proof/libraries.json)
 #include "m4a_internal.h"
 

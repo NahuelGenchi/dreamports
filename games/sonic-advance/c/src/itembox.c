@@ -13,7 +13,7 @@ u32 Coll_Player_Itembox(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p);
 void CreateDustCloud(s16 x, s16 y);
 void *CreateRoomEvent(void);
 int Div(int num, int denom);
-void CreateItemTask_Shield_Normal(s8 playerId);
+struct Task *CreateItemTask_Shield_Normal(s8 playerId);
 void CreateItemTask_Shield_Magnetic(s8 playerId);
 void CreateItemTask_Invincibility(s8 playerId);
 extern struct MP2KPlayerState gMPlayInfo_BGM;
