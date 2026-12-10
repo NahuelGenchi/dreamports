@@ -184,6 +184,110 @@ struct Task *CreateWaterSplash(s16 x, s16 y) {
   return t;
 }
 
+/** How a sprite is turned, stretched and placed: TransformSprite's second value (sprite.c). */
+struct SpriteTransform {
+  /* 0x00 */ s16 rotation;
+  /* 0x02 */ s16 scaleX;
+  /* 0x04 */ s16 scaleY;
+  /* 0x06 */ s16 x;
+  /* 0x08 */ s16 y;
+};
+
+/** A drowning countdown number: where it appeared against the camera in 8.8ths of a pixel, how fast it rises, its
+ *  frames, and its sprite, turned and stretched by its transform. */
+struct DrowningCountdown {
+  /* 0x00 */ s32 x;
+  /* 0x04 */ s32 y;
+  /* 0x08 */ s16 unk8;
+  /* 0x0A */ s16 unkA;
+  /* 0x0C */ u8 fillerC[4];
+  /* 0x10 */ s16 timer;
+  /* 0x12 */ u16 filler12;
+  /* 0x14 */ u16 flags;
+  /* 0x16 */ s8 playerId;
+  /* 0x17 */ u8 filler17;
+  /* 0x18 */ struct Sprite s;
+  /* 0x48 */ struct SpriteTransform transform;
+};
+
+extern const s16 gSineTable[];
+extern u8 gOamMatrixIndex;
+void TransformSprite(struct Sprite *s, struct SpriteTransform *transform);
+void Task_DrowningCountdown(void);
+
+/** Task_DrowningCountdown, 0x0804BE48: a number of the countdown over a drowning player, where it appeared
+ *  against the camera: growing to full size over its first 32 frames and rising, slower and slower, over its
+ *  first 64, gone after its 129th frame or off the screen. */
+void Task_DrowningCountdown(void) {
+  struct DrowningCountdown *c = TASK_DATA(gCurTask);
+  struct Sprite *s = &c->s;
+  struct SpriteTransform *tf = &c->transform;
+  s32 scale;
+
+  tf->x = c->x >> 8;
+  tf->y = c->y >> 8;
+  scale = (c->timer + 1) << 3;
+  if (scale > 256) scale = 256;
+  tf->scaleX = scale;
+  tf->scaleY = scale;
+  if (c->flags & 1) tf->scaleX = -tf->scaleX;
+  if (c->flags & 2) tf->scaleY = -tf->scaleY;
+
+  if ((u16)(tf->x + 32) > 304 || (u16)(tf->y + 32) > 224 || c->timer > 128) {
+    TaskDestroy(gCurTask);
+    return;
+  }
+
+  if (c->timer <= 64) {
+    c->y += (-(gSineTable[(c->timer * 4) + 256] >> 6) * c->unkA) >> 8;
+  }
+  c->timer++;
+
+  s->frameFlags = SPRITE_PRIORITY(2);
+  s->frameFlags |= gOamMatrixIndex++ | 0x20;
+  UpdateSpriteAnimation(s);
+  TransformSprite(s, tf);
+  DisplaySprite(s);
+}
+
+#define ANIM_DROWNING_COUNTDOWN 0x30D
+#define TILES_DROWNING_COUNTDOWN 4
+
+/** CreateDrowningCountdown, 0x0804BF3C: a number of the drowning countdown, 5 to 0, over its player: where the
+ *  player is against the camera when it appears, in 8.8ths of a pixel, with its sprite the number's, drawn
+ *  ninth with priority 2. */
+struct Task *CreateDrowningCountdown(struct StagePlayer *p, s32 num) {
+  struct StageCamera *cam = &gStageCamera;
+  struct Task *t = PlayerCreateEffect(0, 0, 0, 0, CODE(Task_DrowningCountdown), CODE(TaskDestructor_PlayerEffect));
+  struct DrowningCountdown *c = TASK_DATA(t);
+  struct Sprite *s;
+
+  c->x = p->x - (cam->x << 8);
+  c->y = p->y - (cam->y << 8);
+  c->unk8 = 0;
+  c->unkA = 288;
+  c->timer = 0;
+  c->playerId = p->playerId;
+
+  s = &c->s;
+  s->graphics.dest = VramMalloc(TILES_DROWNING_COUNTDOWN);
+  s->graphics.anim = ANIM_DROWNING_COUNTDOWN;
+  s->variant = 5 - num;
+  s->oamFlags = SPRITE_OAM_ORDER(9);
+  s->frameFlags = SPRITE_PRIORITY(2);
+
+  {
+    struct SpriteTransform *tf = &c->transform;
+
+    tf->rotation = 0;
+    tf->scaleX = 0;
+    tf->scaleY = 0;
+    tf->x = 0;
+    tf->y = 0;
+  }
+  return t;
+}
+
 /** PlayerSonicAirAction, 0x080478AC: Sonic's own move in the air: his shield, with its pose and sound, drawn the way
  *  he faces. */
 void PlayerSonicAirAction(struct StagePlayer *p) {
