@@ -864,6 +864,39 @@ u32 Coll_Player_Gate(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p, u32 
   return result;
 }
 
+/** Coll_Player_SkatingStone, 0x0800B1D4: a skating stone at rest, its sprite at a place, against a player who is
+ *  alive: as a solid object from above and below only, with no sides to push out of. An airborne player, or one
+ *  who stood on it, is tested from above and below and then once more; one on the ground, once. One who stood on
+ *  it and no longer does is in the air again, no longer pushing. */
+u32 Coll_Player_SkatingStone(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p) {
+  s8 body[4] = { -p->unkE, -p->unkF, +p->unkE, +p->unkF };
+  u32 result = 0;
+  bool32 inAir;
+  bool32 stoodOn = FALSE;
+
+  if (s->hitboxes[0].index == -1 || (p->moveState & 0x80)) {
+    return result;
+  }
+
+  inAir = p->moveState & 2;
+  if ((p->moveState & SOLID_ON_TOP) && p->unk28 == (u32)s) {
+    p->moveState &= ~SOLID_ON_TOP;
+    inAir |= 2;
+    stoodOn = TRUE;
+  }
+
+  if (!inAir || !sub_800C934(s, x, y, (struct Box *)body, stoodOn, p, &result)) {
+    if (!sub_800C934(s, x, y, (struct Box *)body, stoodOn, p, &result)) {
+      if (stoodOn && !(p->moveState & SOLID_ON_TOP)) {
+        p->moveState &= ~SOLID_PUSHED;
+        p->moveState |= 2;
+      }
+    }
+  }
+
+  return result;
+}
+
 /** A box at a place in pixels against one at a place in 1/256 pixels, compared in 1/256 pixels: its sides. */
 #define Q_BOX_LEFT(qx, box) ((qx) + ((box).left << 8))
 #define Q_BOX_RIGHT(qx, box) (Q_BOX_LEFT(qx, box) + (((box).right - (box).left) << 8))

@@ -6,5 +6,6 @@
 
 void CreateEntity_ConveyorBelt(struct MapEntity *me, u16 regionX, u16 regionY, u8 id);
 void Task_ConveyorBeltMvt(void);
+void Task_SlowingSnow(void);
 
 #endif
