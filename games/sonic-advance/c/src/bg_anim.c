@@ -58,19 +58,28 @@ s32 UpdateSpriteAnimation_BG(struct Sprite *s) {
     const s32 *script;
     const s32 *const *variants;
     u32 tblAt = (u32)gRefSpriteTablesFull;
+#ifndef MATCHING
+    u32 loopAt;
+#endif
 
     variants = gRefSpriteTablesFull->animations[s->graphics.anim];
     script = variants[s->variant];
     cmd = ReadInstruction(script, s->animCursor);
     TIME(0x080026B8, 0x080026D8, *cmd < 0 ? 0x080026DB : 0x08002723, IW, sAt, tblAt, ROM, sAt, ROM, sAt, ROM);
+#ifndef MATCHING
+    // the first command loads the table's address at 0x080026DA, and each one after starts past that load
+    loopAt = 0x080026DA;
+#endif
     while (*cmd < 0) {
 #ifndef MATCHING
-      if (gAnimCmdTable_BG[~*cmd] == CODE(animCmd_GetPalette_BG)) {
-        TIME(0x080026DA, 0x080026EA, 0x0809984D, ROM);
+      // a command timed by its own runs is called through the veneer at 0x0809984C; the rest aren't timed yet
+      if (gAnimCmdTable_BG[~*cmd] == CODE(animCmd_GetPalette_BG) || gAnimCmdTable_BG[~*cmd] == CODE(animCmd_GetTiles_BG)) {
+        TIME(loopAt, 0x080026EA, 0x0809984D, ROM);
         TIME(0x0809984C, 0x0809984C, (u32)gAnimCmdTable_BG[~*cmd]);
       } else {
-        TIME(0x080026DA, 0x080026E6, 0x080026ED, ROM);
+        TIME(loopAt, 0x080026E6, 0x080026ED, ROM);
       }
+      loopAt = 0x080026DC;
 #endif
       ret = CALL(gAnimCmdTable_BG[~*cmd])((void *)cmd, s);
       TIME(0x080026EC, 0x080026F0, ret == 1 ? 0x08002717 : 0x080026F3);
@@ -121,11 +130,15 @@ s32 UpdateSpriteAnimation_BG(struct Sprite *s) {
  *  memory, unless the sprite keeps its own. */
 s32 animCmd_GetTiles_BG(void *cursor, struct Sprite *s) {
   struct ACmd_GetTiles *cmd = cursor;
+#ifndef MATCHING
+  u32 sAt = (u32)s, cmdAt = (u32)cmd, tblAt = (u32)gRefSpriteTablesFull;
+#endif
 
   s->animCursor += 3;
   if ((s->frameFlags & SPRITE_FLAG_MASK_19) == 0) {
     s32 tileIndex = cmd->tileIndex;
 
+    TIME(0x08002778, 0x08002792, tileIndex < 0 ? 0x08002795 : 0x080027AD, sAt, sAt, sAt, cmdAt);
     if (tileIndex < 0) {
       s->graphics.src = &gRefSpriteTablesFull->tiles_8bpp[tileIndex * 64];
       s->graphics.size = cmd->numTilesToCopy * 64;
@@ -135,7 +148,22 @@ s32 animCmd_GetTiles_BG(void *cursor, struct Sprite *s) {
     }
     gVramGraphicsCopyQueue[gVramGraphicsCopyQueueIndex] = &s->graphics;
     gVramGraphicsCopyQueueIndex = (gVramGraphicsCopyQueueIndex + 1) & 31;
+#ifndef MATCHING
+    // the two ways to the tiles' address and size meet at the store of the size
+    if (tileIndex < 0) {
+      TIME(0x08002794, 0x080027A4, 0x080027BD, IW, tblAt, sAt, cmdAt);
+      TIME(0x080027BC, 0x080027D6, BACK, sAt, IW, IW, IW, IW);
+    } else {
+      TIME(0x080027AC, 0x080027D6, BACK, IW, tblAt, sAt, cmdAt, sAt, IW, IW, IW, IW);
+    }
+#endif
   }
+#ifndef MATCHING
+  else {
+    TIME(0x08002778, 0x0800278C, 0x080027D5, sAt, sAt, sAt);
+    TIME(0x080027D4, 0x080027D6, BACK);
+  }
+#endif
   return 1;
 }
 
