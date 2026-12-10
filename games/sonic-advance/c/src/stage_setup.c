@@ -106,6 +106,11 @@ void RecordInputHistory(u16 keys) {
   *pressedSrc = keys & ~heldSrc[1];
 }
 
+/** TaskDestructor_SmallAirBubble, 0x0804C3C8: a small air bubble gone, and one fewer rising. */
+void TaskDestructor_SmallAirBubble(struct Task *t) {
+  gSmallAirBubbleCount--;
+}
+
 /** InitWater, 0x0804C5A4: initializes stage water state and spawns the water surface task when height is non-negative. */
 void InitWater(s32 height, u32 unkC, u32 flags) {
   struct StageWater *water = &gStageWater;
