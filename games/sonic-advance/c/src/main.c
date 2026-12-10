@@ -48,6 +48,7 @@
 #include "marble_track_pipe.h"
 #include "conveyor_belt.h"
 #include "casino_paradise_bg.h"
+#include "ice_mountain_bg.h"
 #include "hanabii.h"
 #include "pierrot.h"
 #include "slot.h"
@@ -272,6 +273,7 @@ s32 sa2__sub_801EC3C(s32 y, s32 x, s32 layer);
 s32 sub_803FC64(s32 x, s32 y, s32 layer);
 struct Box;
 u32 Coll_Player_Gate(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p, u32 hit);
+u32 Coll_Player_SkatingStone(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p);
 bool32 sub_800CBBC(struct Sprite *s, s32 x, s32 y, struct Box *player, u32 unused, struct StagePlayer *p, u32 *result);
 bool32 sub_800C934(struct Sprite *s, s32 x, s32 y, struct Box *player, u32 stoodOn, struct StagePlayer *p, u32 *result);
 u32 sub_80096B0(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p);

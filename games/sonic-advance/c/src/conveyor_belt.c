@@ -23,7 +23,7 @@ struct ConveyorBeltMvt {
 
 s32 sa2__sub_801F100(s32 y, s32 x, s32 layer, s32 step, s32 (*func)(s32, s32, s32));
 s32 sub_803FC64(s32 x, s32 y, s32 layer);
-void Task_SlowingSnow(void);
+s32 Div(s32 num, s32 denom);
 
 /** Task_ConveyorBeltMvt, 0x08083B7C: the belt carrying each character alive and on the ground inside the box its
  *  entity gives, from its place as wide and as high as its third and fourth numbers say in tiles: right, and back out
@@ -77,6 +77,40 @@ void Task_ConveyorBeltMvt(void) {
             PLAYER_AT(i).x -= qRes;
           }
         }
+      }
+    }
+  } while (++i < (s8)gUnknown_03005088);
+
+  x -= gStageCamera.x;
+  y -= gStageCamera.y;
+
+  if (IS_OUT_OF_CAM_RANGE(x, y)) {
+    SET_MAP_ENTITY_NOT_INITIALIZED(me, mvt->base.meX);
+
+    TaskDestroy(gCurTask);
+    return;
+  }
+}
+
+/** Task_SlowingSnow, 0x08083E8C: Ice Mountain's deep snow: each character alive and on the ground inside the box
+ *  its entity gives, from its place as wide and as high as its third and fourth numbers say in tiles, has their
+ *  ground speed cut to 95% of itself, toward zero. It goes once it's off the screen. */
+void Task_SlowingSnow(void) {
+  struct ConveyorBeltMvt *mvt = TASK_DATA(gCurTask);
+  s16 x, y;
+  struct MapEntity *me = mvt->base.me;
+  s32 i;
+
+  x = TO_WORLD_POS(mvt->base.meX, mvt->base.regionX);
+  y = TO_WORLD_POS(me->y, mvt->base.regionY);
+
+  i = 0;
+  do {
+    if (!(PLAYER_AT(i).moveState & MOVESTATE_DEAD)) {
+      if ((x <= (PLAYER_AT(i).x >> 8)) && (x + me->d[2] * TILE_WIDTH >= (PLAYER_AT(i).x >> 8))
+          && (y <= (PLAYER_AT(i).y >> 8)) && (y + me->d[3] * TILE_WIDTH >= (PLAYER_AT(i).y >> 8))
+          && !(PLAYER_AT(i).moveState & MOVESTATE_IN_AIR)) {
+        PLAYER_AT(i).speedGroundX = Div(PLAYER_AT(i).speedGroundX * 95, 100);
       }
     }
   } while (++i < (s8)gUnknown_03005088);
