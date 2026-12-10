@@ -13,9 +13,9 @@ s32 PlayerSensorPairLeft(struct StagePlayer *p, u8 *rot, s32 *out);
 s32 PlayerSensorPairUp(struct StagePlayer *p, u8 *rot, s32 *out);
 s32 PlayerSensorPairRight(struct StagePlayer *p, u8 *rot, s32 *out);
 s32 PlayerCastCeilingSensor(u8 angle, struct StagePlayer *p);
-void CreateWaterSplash(s32 x, s32 y);
-void CreateDrowningCountdown(struct StagePlayer *p, s32 num);
-void CreateAirBubble(s32 x, s32 y, s32 a, s32 b);
+struct Task *CreateWaterSplash(s32 x, s32 y);
+struct Task *CreateDrowningCountdown(struct StagePlayer *p, s32 num);
+struct Task *CreateAirBubble(s32 x, s32 y, s32 a, s32 b);
 void PlayerDrown(struct StagePlayer *p);
 
 /** PlayerCheckCrouchOrRoll, 0x0804421C: checks ceiling clearance and launches a ground jump or Amy hammer jump. */

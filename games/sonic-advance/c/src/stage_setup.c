@@ -28,6 +28,11 @@ void StageMultiplayerTimeOver(void);
 void StageMusicResume(void);
 void Task_WaterUpdate(void);
 void TaskDestructor_Water(struct Task *t);
+struct Task *PlayerCreateEffect(s16 x, s16 y, u8 flags, s8 playerId, void (*main)(void),
+                                void (*destructor)(struct Task *));
+void TransformSprite(struct Sprite *s, struct SpriteTransform *transform);
+extern u8 gOamMatrixIndex;
+extern const s16 gSineTable[];
 
 typedef void (*VoidFunc)(void);
 extern const VoidFunc gUnknown_084A6A18[];
@@ -113,6 +118,122 @@ void RecordInputHistory(u16 keys) {
 /** TaskDestructor_SmallAirBubble, 0x0804C3C8: a small air bubble gone, and one fewer rising. */
 void TaskDestructor_SmallAirBubble(struct Task *t) {
   gSmallAirBubbleCount--;
+}
+
+/** How a sprite is turned, stretched and placed: TransformSprite's second value (sprite.c). */
+struct SpriteTransform {
+  /* 0x00 */ s16 rotation;
+  /* 0x02 */ s16 scaleX;
+  /* 0x04 */ s16 scaleY;
+  /* 0x06 */ s16 x;
+  /* 0x08 */ s16 y;
+};
+
+#define MAX_SMALL_BUBBLE_COUNT 11
+#define BUBBLE_TILES_SMALL ((void *)0x06012A20)
+#define BUBBLE_TILES_GROUP ((void *)0x06012AA0)
+#define ANIM_BUBBLE_SMALL 0x2F1
+#define ANIM_BUBBLE_GROUP 0x2F2
+
+/** A bubble rising from under the water: where it is in 8.8ths of a pixel, how fast across and up, its frames,
+ *  how it is turned by the random flips it was made with, and its sprite and transform. */
+struct SmallAirBubble {
+  /* 0x00 */ s32 x;
+  /* 0x04 */ s32 y;
+  /* 0x08 */ s16 dx;
+  /* 0x0A */ s16 dy;
+  /* 0x0C */ u8 fillerC[4];
+  /* 0x10 */ s16 t;
+  /* 0x12 */ s16 unk12;
+  /* 0x14 */ u16 flips;
+  /* 0x16 */ s8 playerId;
+  /* 0x17 */ u8 filler17;
+  /* 0x18 */ struct Sprite s;
+  /* 0x48 */ struct SpriteTransform transform;
+};
+
+/** Task_SmallAirBubble, 0x0804C18C: a small bubble rising: swaying sideways, rising half a pixel a frame and
+ *  growing to full size over its first 16 frames, its speed across falling off by an eighth each frame, turned
+ *  by the flips it was made with. It bursts at the water line, after 481 frames, or off the screen. */
+void Task_SmallAirBubble(void) {
+  struct SmallAirBubble *b = TASK_DATA(gCurTask);
+  struct Sprite *s = &b->s;
+  struct SpriteTransform *tf = &b->transform;
+  s16 t = b->t;
+  s32 x = b->x;
+  s32 y = b->y;
+  s32 scale;
+
+  tf->x = ((x + (gSineTable[(t & 0xFF) * 4] >> 4)) >> 8) - gStageCamera.x;
+  tf->y = (y >> 8) - gStageCamera.y;
+  scale = (t + 1) << 4;
+  if (scale > 256) scale = 256;
+  tf->scaleX = scale;
+  tf->scaleY = scale;
+  if (b->flips & 1) tf->scaleX = -scale;
+  if (b->flips & 2) tf->scaleY = -tf->scaleY;
+
+  if ((u16)(tf->x + 32) > 304 || (u16)(tf->y + 32) > 224 || gStageWater.currentWaterLevel < 0
+      || (y >> 8) - 3 < gStageWater.currentWaterLevel || b->t > 480) {
+    TaskDestroy(gCurTask);
+    return;
+  }
+
+  b->x += b->dx;
+  b->y += b->dy;
+  b->dx -= b->dx >> 3;
+  b->t++;
+
+  s->frameFlags = SPRITE_PRIORITY(2);
+  s->frameFlags |= gOamMatrixIndex++ | 0x20;
+  UpdateSpriteAnimation(s);
+  TransformSprite(s, tf);
+  DisplaySprite(s);
+}
+
+/** CreateAirBubble, 0x0804BFF8: a bubble rising from where it is told, in 8.8ths of a pixel, with the speed
+ *  across it is told: a small one, or a group of them turned by the game's random numbers. While 12 are rising
+ *  no more are made, and it gives back nothing then. */
+struct Task *CreateAirBubble(s32 x, s32 y, s32 dx, s32 group) {
+  struct Task *t;
+  struct SmallAirBubble *b;
+  struct Sprite *s;
+  struct SpriteTransform *tf;
+
+  if ((s8)gSmallAirBubbleCount > MAX_SMALL_BUBBLE_COUNT) return NULL;
+  gSmallAirBubbleCount++;
+
+  t = PlayerCreateEffect(0, 0, 0, 0, CODE(Task_SmallAirBubble), CODE(TaskDestructor_SmallAirBubble));
+  b = TASK_DATA(t);
+  s = &b->s;
+  tf = &b->transform;
+
+  b->x = x;
+  b->y = y;
+  b->dx = dx;
+  b->dy = -128;
+  b->t = 0;
+  b->unk12 = 256;
+  b->flips = 0;
+
+  if (group == 0) {
+    s->graphics.dest = BUBBLE_TILES_SMALL;
+    s->graphics.anim = ANIM_BUBBLE_SMALL;
+    s->variant = 0;
+  } else {
+    s->graphics.dest = BUBBLE_TILES_GROUP;
+    s->graphics.anim = ANIM_BUBBLE_GROUP;
+    s->variant = 0;
+    b->flips = ((gPseudoRandom = gPseudoRandom * 0x196225 + 0x3C6EF35F) & 0x30000) >> 16;
+  }
+
+  s->oamFlags = SPRITE_OAM_ORDER(9);
+  tf->rotation = 0;
+  tf->scaleX = 0;
+  tf->scaleY = 0;
+  tf->x = 0;
+  tf->y = 0;
+  return t;
 }
 
 /** One colour of the palette under water: half of it, word by word, and the water's blend for the other half. */
