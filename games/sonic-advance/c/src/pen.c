@@ -3,10 +3,13 @@
 #include "core.h"
 #include "sprite.h"
 #include "stage_init.h"
+#include "stage_objects.h"
 #include "task.h"
 #include "pen.h"
 
 u32 Coll_Player_Projectile(struct Sprite *s, s16 x, s16 y);
+u32 Coll_Player_Enemy_Attack(struct Sprite *s, s16 x, s16 y);
+void TaskDestructor_EntityShared(struct Task *t);
 s32 EntitySensorCast(s32 pos, s32 other, s32 layer, s32 step, u8 *outRotation,
                      s32 (*func)(s32 pos, s32 other, u32 layer, u8 *outRotation));
 s32 Div(s32 num, s32 denom);
@@ -160,5 +163,209 @@ void Task_SnowballDebris(void) {
   UpdateSpriteAnimation(s);
   DisplaySprite(s);
   s->x = (pieces->qRight >> 8) - gStageCamera.x;
+  DisplaySprite(s);
+}
+
+// Pen's sprite and the tiles it takes
+#define ANIM_PEN 426
+#define TILES_PEN 6
+// its sprite's animations: walking, and throwing
+#define PEN_WALKING 0
+#define PEN_THROWING 1
+// its sprite drawn the other way round, as it walks right
+#define SPRITE_FLIP_X 0x400
+// how far it walks a frame, in 256ths of a pixel, and the frames before it can throw again. It is not made on Easy.
+#define PEN_SPEED 0xA0
+#define PEN_RELOAD 60
+// how near the player has to be for it to throw, in pixels
+#define PEN_SEES 80
+// where its snowball leaves from, in pixels from it, and its throw's frames: the snowball on the thirteenth,
+// walking on after the sixteenth
+#define SNOWBALL_RIGHT 4
+#define SNOWBALL_LEFT 6
+#define THROW_SPAWNS 13
+#define THROW_ENDS 16
+
+/** Pen: its entity and sprite, how far it has walked from its place, how far the ground has moved it up or
+ *  down, its speed, the frames of its throw, and the frames before it can throw again. */
+struct Pen {
+  /* 0x00 */ struct SpriteBase base;
+  /* 0x0C */ struct Sprite s;
+  /* 0x3C */ s32 walked;
+  /* 0x40 */ s32 groundY;
+  /* 0x44 */ s16 speed;
+  /* 0x46 */ s16 shooting;
+  /* 0x48 */ s16 reload;
+};
+
+/** CreateEntity_PenMk1, 0x080736A0: Pen's task for its entity, walking left, and its sprite where it is in the
+ *  stage. It is not made in Ice Mountain on Easy. */
+void CreateEntity_PenMk1(struct MapEntity *me, u16 regionX, u16 regionY, u8 id) {
+  struct Task *t;
+  struct Pen *pen;
+  struct Sprite *s;
+
+  if ((gCurrentLevel >> 1) == 3 && gLoadedSaveGame.difficultyLevel != 0) return;
+
+  t = TaskCreate(CODE(Task_PenMk1Main), sizeof(struct Pen), 0x2000, 0, CODE(TaskDestructor_EntityShared));
+  pen = TASK_DATA(t);
+  s = &pen->s;
+
+  pen->base.regionX = regionX;
+  pen->base.regionY = regionY;
+  pen->base.me = me;
+  pen->base.meX = me->x;
+  pen->base.id = id;
+
+  pen->speed = -PEN_SPEED;
+  pen->walked = 0;
+  pen->groundY = 0;
+  pen->shooting = 0;
+  pen->reload = 0;
+
+  s->x = TO_WORLD_POS(me->x, regionX);
+  s->y = TO_WORLD_POS(me->y, regionY);
+  SET_MAP_ENTITY_INITIALIZED(me);
+
+  s->graphics.dest = VramMalloc(TILES_PEN);
+  s->oamFlags = SPRITE_OAM_ORDER(18);
+  s->graphics.size = 0;
+  s->graphics.anim = ANIM_PEN;
+  s->variant = PEN_WALKING;
+  s->animCursor = 0;
+  s->qAnimDelay = 0;
+  s->prevVariant = 0xFF;
+  s->animSpeed = SPRITE_ANIM_SPEED_1;
+  s->palId = 0;
+  s->hitboxes[0].index = -1;
+  s->frameFlags = SPRITE_PRIORITY(2);
+  UpdateSpriteAnimation(s);
+}
+
+/** Task_PenMk1Main, 0x080737C8: Pen walking along its stretch, kept on the ground. At either end it turns, and
+ *  in between, once it can throw again, the player within 80 pixels of it makes it stop to throw a snowball.
+ *  It goes once its place and its sprite are both off the screen, and when the player beats it. */
+void Task_PenMk1Main(void) {
+  struct Pen *pen = TASK_DATA(gCurTask);
+  struct Sprite *s = &pen->s;
+  struct MapEntity *me = pen->base.me;
+  s16 placeX, placeY;
+  s32 fromX, fromY;
+  s16 worldX, worldY;
+  s32 dx, dy;
+
+  placeX = TO_WORLD_POS(pen->base.meX, pen->base.regionX);
+  placeY = TO_WORLD_POS(me->y, pen->base.regionY);
+
+  fromX = placeX;
+  fromY = placeY;
+
+  pen->walked += pen->speed;
+
+  worldX = fromX + (pen->walked >> 8);
+  worldY = fromY + pen->groundY;
+
+  s->x = worldX - gStageCamera.x;
+  s->y = worldY - gStageCamera.y;
+
+  if (IS_OUT_OF_DISPLAY_RANGE(fromX, fromY) && IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
+    SET_MAP_ENTITY_NOT_INITIALIZED(me, pen->base.meX);
+    TaskDestroy(gCurTask);
+    return;
+  }
+
+  if (Coll_Player_Enemy_Attack(s, worldX, worldY)) {
+    TaskDestroy(gCurTask);
+    return;
+  }
+
+  pen->groundY += EntitySensorCast(worldY, worldX, 1, 8, NULL, CODE(GetTileHeightAndRotation));
+
+  dx = (gStagePlayer.x >> 8) - worldX;
+  dx = dx * dx;
+  dy = (gStagePlayer.y >> 8) - worldY;
+  dy = dy * dy;
+
+  if ((pen->walked >> 8) <= ((s8)me->d[0] + 1) * 8) {
+    if (~s->frameFlags & SPRITE_FLIP_X) {
+      s->frameFlags |= SPRITE_FLIP_X;
+      pen->speed = PEN_SPEED;
+    }
+  } else if ((pen->walked >> 8) >= ((s8)me->d[0] + me->d[2]) * 8) {
+    if (s->frameFlags & SPRITE_FLIP_X) {
+      s->frameFlags &= ~SPRITE_FLIP_X;
+      pen->speed = -PEN_SPEED;
+    }
+  } else if (pen->reload != 0) {
+    pen->reload--;
+  } else if (dx + dy < PEN_SEES * PEN_SEES) {
+    pen->shooting = 0;
+    pen->reload = PEN_RELOAD;
+    s->variant = PEN_THROWING;
+    s->prevVariant = 0xFF;
+    gCurTask->main = CODE(Task_PenMk1Throw);
+  }
+
+  UpdateSpriteAnimation(s);
+  DisplaySprite(s);
+}
+
+/** Task_PenMk1Throw, 0x080739CC: Pen throwing where it stopped, kept on the ground twice a frame from the same
+ *  place, its snowball sliding off on the thirteenth frame the way it faces, and walking on after the
+ *  sixteenth. It goes as when walking, off the screen or beaten. */
+void Task_PenMk1Throw(void) {
+  struct Pen *pen = TASK_DATA(gCurTask);
+  struct Sprite *s = &pen->s;
+  struct MapEntity *me = pen->base.me;
+  s16 placeX, placeY;
+  s32 fromX, fromY;
+  u8 rotation;
+  s16 worldY, worldX;
+
+  placeX = TO_WORLD_POS(pen->base.meX, pen->base.regionX);
+  placeY = TO_WORLD_POS(me->y, pen->base.regionY);
+
+  fromX = placeX;
+  fromY = placeY;
+
+  worldX = fromX + (pen->walked >> 8);
+  worldY = fromY + pen->groundY;
+
+  s->x = worldX - gStageCamera.x;
+  s->y = worldY - gStageCamera.y;
+
+  pen->groundY += EntitySensorCast(worldY, worldX, 1, 8, &rotation, CODE(GetTileHeightAndRotation));
+
+  pen->shooting++;
+
+  if (IS_OUT_OF_DISPLAY_RANGE(fromX, fromY) && IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
+    SET_MAP_ENTITY_NOT_INITIALIZED(me, pen->base.meX);
+    TaskDestroy(gCurTask);
+    return;
+  }
+
+  if (Coll_Player_Enemy_Attack(s, worldX, worldY)) {
+    TaskDestroy(gCurTask);
+    return;
+  }
+
+  if (pen->shooting == THROW_SPAWNS) {
+    if (s->frameFlags & SPRITE_FLIP_X) {
+      CreatePenMk1Snowball(worldX + SNOWBALL_RIGHT, worldY, 1);
+    } else {
+      CreatePenMk1Snowball(worldX - SNOWBALL_LEFT, worldY, 0);
+    }
+  }
+
+  pen->groundY += EntitySensorCast(worldY, worldX, 1, 8, &rotation, CODE(GetTileHeightAndRotation));
+
+  if (pen->shooting > THROW_ENDS) {
+    pen->shooting = 0;
+    s->prevVariant = 0xFF;
+    s->variant = PEN_WALKING;
+    gCurTask->main = CODE(Task_PenMk1Main);
+  }
+
+  UpdateSpriteAnimation(s);
   DisplaySprite(s);
 }
