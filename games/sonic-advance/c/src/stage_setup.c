@@ -411,12 +411,14 @@ void Task_WaterUpdate(void) {
               gBgScrollRegs[3][0], gBgScrollRegs[3][1]);
 
   {
-    void *dest = (u8 *)gBgOffsetsHBlankPrimary + (gHBlankCopySize << 5);
+    void *primary = gBgOffsetsHBlankPrimary;
+    u8 size = gHBlankCopySize;
+    void *dest = (u8 *)primary + (size << 5);
     u32 i = 32;
 
     do {
-      DMA_SET(3, gBgOffsetsHBlankPrimary, dest, 0x84000000 | ((gHBlankCopySize << 5) >> 2));
-      dest = (u8 *)dest + (gHBlankCopySize << 5);
+      DMA3_COPY32(primary, dest, size << 5);
+      dest = (u8 *)dest + (size << 5);
     } while ((i += 32) <= 159);
   }
 

@@ -208,7 +208,7 @@ void Task_SkatingStoneInit(void) {
         PLAYER_AT(i).unkF = 14;
         PLAYER_AT(i).y = (worldY - 44) << 8;
 
-        stone->riding |= 1 << i;
+        if (i < 8) stone->riding |= 1 << i;
         stone->qVelX = 0;
         stone->qVelY = 0;
         stone->qOffX = 0;
@@ -278,7 +278,7 @@ void Task_SkatingStoneSlide(void) {
     if (!(PLAYER_AT(i).moveState & MOVESTATE_DEAD)) {
       if (i == 0) layer = PLAYER_AT(i).unk27;
 
-      if (stone->riding & (1 << i)) {
+      if (i < 8 && (stone->riding & (1 << i))) {
         PLAYER_AT(i).y =
             (worldY << 8) + stone->qOffY - ((PLAYER_AT(i).moveState & 0x404) ? 42 : 46) * 256;
       }
@@ -297,7 +297,7 @@ void Task_SkatingStoneSlide(void) {
       if (stone->hops == 0) {
         i = 0;
         do {
-          if (!(PLAYER_AT(i).moveState & MOVESTATE_DEAD) && (stone->riding & (1 << i))) {
+          if (!(PLAYER_AT(i).moveState & MOVESTATE_DEAD) && i < 8 && (stone->riding & (1 << i))) {
             PLAYER_AT(i).speedAirY = -768;
             PLAYER_AT(i).speedAirX = stone->qVelX;
             PLAYER_AT(i).speedGroundX = stone->qVelX;
@@ -332,7 +332,7 @@ void Task_SkatingStoneSlide(void) {
     } else {
       i = 0;
       do {
-        if (!(PLAYER_AT(i).moveState & MOVESTATE_DEAD) && (stone->riding & (1 << i))) {
+        if (!(PLAYER_AT(i).moveState & MOVESTATE_DEAD) && i < 8 && (stone->riding & (1 << i))) {
           PLAYER_AT(i).x += stone->left ? Div(gSineTable[(rot << 2) + 256], 6070)
                                         : -Div(gSineTable[(rot << 2) + 256], 6070);
         }
@@ -349,7 +349,7 @@ void Task_SkatingStoneSlide(void) {
       < 0) {
     i = 0;
     do {
-      if (!(PLAYER_AT(i).moveState & MOVESTATE_DEAD) && (stone->riding & (1 << i))) {
+      if (!(PLAYER_AT(i).moveState & MOVESTATE_DEAD) && i < 8 && (stone->riding & (1 << i))) {
         PLAYER_AT(i).speedAirY = -768;
         PLAYER_AT(i).speedAirX = stone->qVelX;
         PLAYER_AT(i).speedGroundX = stone->qVelX;
@@ -365,7 +365,7 @@ void Task_SkatingStoneSlide(void) {
     i = 0;
     do {
       if (!(PLAYER_AT(i).moveState & MOVESTATE_DEAD)) {
-        if (stone->riding & (1 << i)) {
+        if (i < 8 && (stone->riding & (1 << i))) {
           if (PLAYER_AT(i).moveState & MOVESTATE_IN_AIR) {
             stone->riding &= ~(1 << i);
           } else {
@@ -436,7 +436,7 @@ void Task_SkatingStoneSlide(void) {
                                                  &PLAYER_AT(i))
                    & SOLID_ON_TOP) {
           PLAYER_AT(i).y += 0x100;
-          stone->riding |= 1 << i;
+          if (i < 8) stone->riding |= 1 << i;
           Player_TransitionCancelFlyingAndBoost(&PLAYER_AT(i));
           PLAYER_AT(i).moveState |= MOVESTATE_STOOD_ON_OBJ;
           PLAYER_AT(i).moveState &= ~MOVESTATE_IN_AIR;
