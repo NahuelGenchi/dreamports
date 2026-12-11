@@ -154,13 +154,12 @@ void CreateEntity_SkatingStone(struct MapEntity *me, u16 regionX, u16 regionY, u
  *  it and its sprite is off the screen, it goes. */
 void Task_SkatingStoneInit(void) {
   bool32 sliding = FALSE;
+  s16 worldX, worldY;
   struct SkatingStone *stone = TASK_DATA(gCurTask);
   struct Sprite *s = &stone->s;
-  s16 worldX, worldY;
+  struct MapEntity *me = stone->base.me;
   s32 i;
-  struct MapEntity *me;
 
-  me = stone->base.me;
   worldX = TO_WORLD_POS(stone->base.meX, stone->base.regionX);
   worldY = TO_WORLD_POS(me->y, stone->base.regionY);
 
