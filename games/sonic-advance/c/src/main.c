@@ -54,6 +54,7 @@
 #include "yukimaru_wall.h"
 #include "pen.h"
 #include "drisame.h"
+#include "skating_stone.h"
 #include "pierrot.h"
 #include "slot.h"
 #include "red_flag.h"
