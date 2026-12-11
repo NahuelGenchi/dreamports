@@ -351,20 +351,22 @@ void InitWater(s32 height, u32 unkC, u32 flags) {
  *  the copy that tiles them is set going, unless the line is at the top, where the VBlank handler starts it. */
 void Task_WaterUpdate(void) {
   struct StageWater *water = &gStageWater;
-  struct Sprite *s = &water->s;
+  struct StageCamera *camera = &gStageCamera;
 
   if (gUnknown_03005120 & 1) {
-    if (water->currentWaterLevel < water->targetWaterLevel) {
-      water->currentWaterLevel++;
-    } else if (water->currentWaterLevel > water->targetWaterLevel) {
-      water->currentWaterLevel--;
+    if (water->currentWaterLevel != water->targetWaterLevel) {
+      if (water->currentWaterLevel < water->targetWaterLevel) {
+        water->currentWaterLevel++;
+      } else if (water->currentWaterLevel > water->targetWaterLevel) {
+        water->currentWaterLevel--;
+      }
     }
   }
 
-  if (water->currentWaterLevel <= gStageCamera.y) {
+  if (water->currentWaterLevel <= camera->y) {
     water->unk1 = 0;
-  } else if (water->currentWaterLevel < gStageCamera.y + 160) {
-    water->unk1 = water->currentWaterLevel - gStageCamera.y;
+  } else if (water->currentWaterLevel < camera->y + 160) {
+    water->unk1 = water->currentWaterLevel - camera->y;
   } else {
     water->unk1 = 255;
   }
@@ -373,9 +375,10 @@ void Task_WaterUpdate(void) {
   gFlags |= FLAGS_EXECUTE_VBLANK_CALLBACKS;
 
   if ((u8)(water->unk0 - 1) <= 158) {
+    struct Sprite *s = &water->s;
     s32 i;
 
-    s->x = -((((gUnknown_03005120 + 1) >> 2) + gStageCamera.x) & 15);
+    s->x = -((((gUnknown_03005120 + 1) >> 2) + camera->x) & 15);
     s->y = water->unk1 + 1;
     s->frameFlags |= 0xC0000;
     UpdateSpriteAnimation(s);
@@ -398,7 +401,7 @@ void Task_WaterUpdate(void) {
   }
 
   if ((u8)water->unk1 > 159) {
-    gFlags &= ~5;
+    gFlags &= ~FLAGS_EXECUTE_HBLANK_COPY;
     return;
   }
 
@@ -409,7 +412,7 @@ void Task_WaterUpdate(void) {
 
   {
     void *dest = (u8 *)gBgOffsetsHBlankPrimary + (gHBlankCopySize << 5);
-    s32 i = 32;
+    u32 i = 32;
 
     do {
       DMA_SET(3, gBgOffsetsHBlankPrimary, dest, 0x84000000 | ((gHBlankCopySize << 5) >> 2));
@@ -418,7 +421,7 @@ void Task_WaterUpdate(void) {
   }
 
   if (water->unk1 != 0) {
-    gFlags &= ~5;
+    gFlags &= ~FLAGS_EXECUTE_HBLANK_COPY;
   }
 }
 

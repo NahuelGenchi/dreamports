@@ -103,7 +103,7 @@ void Task_PenMk1Snowball(void) {
   s->y = worldY;
 
   {
-    s32 slope = Div(gSineTable[(snowball->angle << 2) & 0x3FF], 1000);
+    s16 slope = Div(gSineTable[(snowball->angle << 2) & 0x3FF], 1000);
 
     if (slope < 0 && snowball->velX + slope > 0xFFFE) {
       snowball->velX = -1;

@@ -97,11 +97,15 @@ void CreateEntity_BreakableWall(struct MapEntity *me, u16 regionX, u16 regionY, 
  *  multiplayer game. A wall another console broke breaks here too, for every character in turn. Otherwise it's
  *  solid to every character, and goes when it's far off the screen; its place is only set then. */
 void Task_BreakableWall(void) {
-  struct BreakableWall *wall = TASK_DATA(gCurTask);
-  struct Sprite *s = &wall->s;
-  struct MapEntity *me = wall->base.me;
-  s16 worldX, worldY;
   s32 i;
+  s16 worldX, worldY;
+  struct MapEntity *me;
+  struct BreakableWall *wall;
+  struct Sprite *s;
+
+  wall = TASK_DATA(gCurTask);
+  s = &wall->s;
+  me = wall->base.me;
 
   worldX = TO_WORLD_POS(wall->base.meX, wall->base.regionX);
   worldY = TO_WORLD_POS(me->y, wall->base.regionY);
@@ -174,7 +178,7 @@ void Task_BreakableWall2(void) {
   struct Sprite *s = &wall->s;
   struct MapEntity *me = wall->base.me;
   s16 worldX, worldY;
-  u16 belowScreen;
+  s16 belowScreen;
   const u16 *oamFrames;
   const u16 *oam;
   u8 row, col;
@@ -182,7 +186,7 @@ void Task_BreakableWall2(void) {
   worldX = TO_WORLD_POS(wall->base.meX, wall->base.regionX);
   worldY = TO_WORLD_POS(me->y, wall->base.regionY);
 
-  belowScreen = (u16)(gStageCamera.y - worldY + 160);
+  belowScreen = (gStageCamera.y - worldY) + 160;
   s->x = worldX - gStageCamera.x;
   s->y = worldY - gStageCamera.y;
 
