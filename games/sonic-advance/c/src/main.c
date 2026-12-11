@@ -184,6 +184,7 @@ void Task_8062CB4(void);
 void Task_8062E18(void);
 void TaskDestructor_CourseSelect(struct Task *t);
 void StageMusicResume(void);
+void StageInit_Zone4Act1(void);
 void StageInit_Zone4Act2(void);
 void TaskDestructor_SmallAirBubble(struct Task *t);
 void WaterVBlankCallback(void);

@@ -1,5 +1,5 @@
 {"about": "From power-on with Sonic having reached level 5: the menus, Sonic in the character select with Casino Paradise Zone act 1 cleared, the course select down to Casino Paradise Zone act 2 and A on it, and the act's title card, all played in both; then the whole act, its boss, the capsule, the results and the hand-over to Ice Mountain Zone act 1, up to the frame before its title card.", "frames": 13192,
-  "clip": { "at": 11580, "frames": 300 }, "start": "unlocked=5&select=1&given=3759", "sets": [{"frame": 3759, "address": "03005168", "bytes": 2, "value": 5}], "held": [[0, []],
+  "clip": { "at": 12662, "frames": 300 }, "start": "unlocked=5&select=1&given=3759", "sets": [{"frame": 3759, "address": "03005168", "bytes": 2, "value": 5}], "held": [[0, []],
   [149, ["A"]],
   [155, []],
   [3599, ["START"]],
