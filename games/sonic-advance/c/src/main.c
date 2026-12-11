@@ -51,6 +51,7 @@
 #include "ice_mountain_bg.h"
 #include "hanabii.h"
 #include "yukimaru.h"
+#include "yukimaru_wall.h"
 #include "pen.h"
 #include "drisame.h"
 #include "pierrot.h"
