@@ -56,6 +56,7 @@
 #include "drisame.h"
 #include "skating_stone.h"
 #include "air_bubbles.h"
+#include "ice_block.h"
 #include "pierrot.h"
 #include "slot.h"
 #include "red_flag.h"
