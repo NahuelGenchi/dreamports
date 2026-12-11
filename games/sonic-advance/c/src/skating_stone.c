@@ -204,11 +204,11 @@ void Task_SkatingStoneInit(void) {
         PLAYER_AT(i).moveState &= ~0x10;
 
         PlayerSetHeight(&PLAYER_AT(i), 14);
-        PLAYER_AT(i).unkE = 6;
-        PLAYER_AT(i).unkF = 14;
+        PLAYER(i)->unkE = 6;
+        PLAYER(i)->unkF = 14;
         PLAYER_AT(i).y = (worldY - 44) << 8;
 
-        if (i < 8) stone->riding |= 1 << i;
+        stone->riding |= 1 << i;
         stone->qVelX = 0;
         stone->qVelY = 0;
         stone->qOffX = 0;

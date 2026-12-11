@@ -405,22 +405,55 @@ void Task_WaterUpdate(void) {
     return;
   }
 
-  sub_8007738(3, 0, 32,
-              (4 * gUnknown_03005120 + (((gBgScrollRegs[3][1] + water->unk1) & 31) << 6)) & 1023, 2, 64,
-              (2 * gUnknown_03005120 + (((gBgScrollRegs[3][1] + water->unk1) & 31) << 5) + 256) & 1023, 10, 32,
-              gBgScrollRegs[3][0], gBgScrollRegs[3][1]);
-
   {
-    void *primary = gBgOffsetsHBlankPrimary;
-    u8 size = gHBlankCopySize;
-    void *dest = (u8 *)primary + (size << 5);
-    u32 i = 32;
+    u32 clock;
+    s32 scrollY4;
+    s32 scrollY7;
+
+    clock = gUnknown_03005120;
+    sub_8007738(3, 0, 32,
+                (4 * clock + ((((scrollY4 = gBgScrollRegs[3][1]) + water->unk1) & 31) << 6)) & 1023, 2, 64,
+                (2 * clock + ((((scrollY7 = gBgScrollRegs[3][1]) + water->unk1) & 31) << 5) + 256) & 1023, 10, 32,
+                gBgScrollRegs[3][0], gBgScrollRegs[3][1]);
+  }
+
+#ifdef MATCHING
+  {
+    s32 control;
+    u32 i;
+    vu32 *dmaRegs;
+    void *primary;
+    u8 size;
+    void *dest;
+    s32 step;
+
+    i = 32;
+    dmaRegs = (vu32 *)0x040000D4;
+    primary = gBgOffsetsHBlankPrimary;
+    size = gHBlankCopySize;
+    dest = (void *)((size << 5) + (u32)primary);
+    control = 0x84000000;
+    step = size << 5;
 
     do {
-      DMA3_COPY32(primary, dest, size << 5);
-      dest = (u8 *)dest + (size << 5);
+      dmaRegs[0] = (vu32)primary;
+      dmaRegs[1] = (vu32)dest;
+      dmaRegs[2] = (vu32)control | ((size << 5) / 4);
+      dmaRegs[2];
+      dest = (u8 *)dest + step;
     } while ((i += 32) <= 159);
   }
+#else
+  {
+    u32 i = 32;
+    void *dest = (u8 *)gBgOffsetsHBlankPrimary + (gHBlankCopySize << 5);
+
+    do {
+      DMA_SET(3, gBgOffsetsHBlankPrimary, dest, 0x84000000 | ((gHBlankCopySize << 5) / 4));
+      dest = (u8 *)dest + (gHBlankCopySize << 5);
+    } while ((i += 32) <= 159);
+  }
+#endif
 
   if (water->unk1 != 0) {
     gFlags &= ~FLAGS_EXECUTE_HBLANK_COPY;

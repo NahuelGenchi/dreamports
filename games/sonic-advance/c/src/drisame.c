@@ -50,6 +50,8 @@ struct Task *CreateIceBlock(u16 x, u16 y) {
   struct Task *t;
   struct DrisameIceBlock *block;
   struct Sprite *large, *small, *whole;
+  s16 sx, sy;
+  s16 *pieceVX;
   u8 i;
 
   memcpy(offsets, (const void *)0x086C8C18, sizeof(offsets));
@@ -65,24 +67,28 @@ struct Task *CreateIceBlock(u16 x, u16 y) {
   block->shatterTimer = 0;
   block->shattered = 0;
 
+  sx = (s16)x;
+  sy = (s16)y;
+  pieceVX = block->pieceVX;
+
   for (i = 0; i < 2; i++) {
     block->pieceVY[i] = PIECE_THROW_UP_FIRST;
-    block->pieceVX[i] = (i & 1) ? -2 : 3;
-    block->pieceQX[i] = ((s16)x + offsets[i][0]) << 2;
-    block->pieceX[i] = (s16)x + offsets[i][0];
-    block->pieceY[i] = (s16)y + offsets[i][1];
+    pieceVX[i] = (i & 1) ? -2 : 3;
+    block->pieceQX[i] = ((sx + offsets[i][0]) << 2);
+    block->pieceX[i] = sx + offsets[i][0];
+    block->pieceY[i] = sy + offsets[i][1];
   }
 
   for (; i < 4; i++) {
     block->pieceVY[i] = PIECE_THROW_UP_SECOND;
     block->pieceVX[i] = (i & 1) ? 2 : -3;
-    block->pieceQX[i] = ((s16)x + offsets[i][0]) << 2;
-    block->pieceX[i] = (s16)x + offsets[i][0];
-    block->pieceY[i] = (s16)y + offsets[i][1];
+    block->pieceQX[i] = ((sx + offsets[i][0]) << 2);
+    block->pieceX[i] = sx + offsets[i][0];
+    block->pieceY[i] = sy + offsets[i][1];
   }
 
-  large->x = block->spawnX;
-  large->y = block->spawnY;
+  large->x = x;
+  large->y = y;
   large->graphics.dest = VramMalloc(TILES_DRISAME_ICE_LARGE);
   large->oamFlags = SPRITE_OAM_ORDER(10);
   large->graphics.size = 0;
@@ -96,8 +102,8 @@ struct Task *CreateIceBlock(u16 x, u16 y) {
   large->hitboxes[0].index = -1;
   large->frameFlags = SPRITE_PRIORITY(1);
 
-  small->x = block->spawnX;
-  small->y = block->spawnY;
+  small->x = x;
+  small->y = y;
   small->graphics.dest = VramMalloc(TILES_DRISAME_ICE_SMALL);
   small->oamFlags = SPRITE_OAM_ORDER(10);
   small->graphics.size = 0;
@@ -111,8 +117,8 @@ struct Task *CreateIceBlock(u16 x, u16 y) {
   small->hitboxes[0].index = -1;
   small->frameFlags = SPRITE_PRIORITY(1);
 
-  whole->x = block->spawnX;
-  whole->y = block->spawnY;
+  whole->x = x;
+  whole->y = y;
   whole->graphics.dest = VramMalloc(TILES_DRISAME_ICE_WHOLE);
   whole->oamFlags = SPRITE_OAM_ORDER(10);
   whole->graphics.size = 0;

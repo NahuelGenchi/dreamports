@@ -97,10 +97,10 @@ void Task_PenMk1Snowball(void) {
 
   snowball->qX += snowball->velX;
   snowball->qY += snowball->velY;
-  worldX = snowball->originX + (snowball->qX >> 8);
-  worldY = snowball->originY + (snowball->qY >> 8);
-  s->x = worldX;
-  s->y = worldY;
+  s->x = snowball->originX + (snowball->qX >> 8);
+  s->y = snowball->originY + (snowball->qY >> 8);
+  worldX = s->x;
+  worldY = s->y;
 
   {
     const s16 *sine = gSineTable;
