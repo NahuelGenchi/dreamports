@@ -98,6 +98,20 @@ void StageInit_Zone2Act1(void) {
   TIME(0x0803DD74, 0x0803DD78, BACK);
 }
 
+/** StageInit_Zone4Act1, 0x0803DDCC: Ice Mountain act 1's own start: its two background animations, its water, and
+ *  its song. */
+void StageInit_Zone4Act1(void) {
+  TIME(0x0803DDCC, 0x0803DDDC, 0x0800CF05);
+  sub_800CF04(0x2000, 0x336, 0, NULL);
+  TIME(0x0803DDDE, 0x0803DDE8, 0x0800CF05);
+  sub_800CF04(0x2000, 0x335, 0, NULL);
+  TIME(0x0803DDEA, 0x0803DDF2, 0x0804C5A5);
+  InitWater(1546, 0x7F207F20, 0);
+  TIME(0x0803DDF4, 0x0803DDF8, 0x080977E5);
+  m4aSongNumStart(18);
+  TIME(0x0803DDFA, 0x0803DDFE, BACK);
+}
+
 /** StageInit_Zone4Act2, 0x0803DE10: Ice Mountain act 2's own start: its two background animations, its water, and
  *  its song. */
 void StageInit_Zone4Act2(void) {
