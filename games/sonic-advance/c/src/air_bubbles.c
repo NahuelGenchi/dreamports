@@ -9,6 +9,11 @@
 #include "air_bubbles.h"
 
 s32 Div(s32 num, s32 denom);
+u32 Coll_Player_Entity_Intersection(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p);
+void Player_TransitionCancelFlyingAndBoost(struct StagePlayer *p);
+void PlayerSetHeight(struct StagePlayer *p, s32 height);
+void m4aSongNumStart(u16 n);
+void m4aSongNumStop(u16 n);
 extern const s16 gSineTable[];
 
 // the frames between two big bubbles, in turn, from the cartridge's table
@@ -23,6 +28,22 @@ extern const u16 gUnknown_086C8D7C[];
 #define SMALL_DELAY_DIV 2
 // a big bubble, by its kind byte, which keeps its sprite animating and lets the player breathe from it
 #define BIG_BUBBLE_KIND 4
+// the frames a big bubble rises before a player can breathe from it, and the frames it then stays where it is
+#define AIR_BUBBLE_BREATHE_TIMER 79
+#define AIR_BUBBLE_AFTER_FRAMES 16
+// a player's state breathing, and the drowning music it stops, and the breath's own sound
+#define CHARSTATE_BREATHE 27
+#define SONG_DROWNING 27
+#define SONG_AIR_BUBBLE 191
+// a player's bits: in the air, and curled up spinning
+#define MOVESTATE_IN_AIR 0x2
+#define MOVESTATE_SPIN_ATTACK 0x4
+// a player standing: how wide and how tall from its middle, in pixels
+#define PLAYER_STANDING_WIDTH 6
+#define PLAYER_STANDING_HEIGHT 14
+// the air a breath gives a player: its full air each way, in frames
+#define AIR_BUBBLE_AIR_B 60
+#define AIR_BUBBLE_AIR_A 30
 
 /** The air bubbles' maker: its entity and sprite, its timers to the next small bubbles and the next big
  *  bubble, and which delay comes next. */
@@ -163,6 +184,96 @@ void CreateBubbleContainingAir(s16 x, s16 y, u8 unk3C) {
   s->hitboxes[0].index = -1;
   s->frameFlags = SPRITE_PRIORITY(2);
   UpdateSpriteAnimation(s);
+}
+
+/** Task_BubbleContainingAir, 0x08090E20: a big bubble rising and swaying from where it was set off, animating
+ *  while it is young for its kind. From its 80th frame, a player whose body touches its box breathes: no longer
+ *  flying or boosting, standing if it was spinning, its speeds gone and its air full again, the drowning music
+ *  stopped for the first player, and the bubble staying where it is for 16 more frames. It bursts at the water
+ *  line or off the screen. */
+void Task_BubbleContainingAir(void) {
+  struct AirBubble *bubble = TASK_DATA(gCurTask);
+  struct Sprite *s = &bubble->s;
+  s16 worldX, worldY;
+  s32 i;
+
+  s->x = bubble->spawnX - gStageCamera.x + (gSineTable[(bubble->timer * 3) & 0x3FF] >> 11);
+  s->y = bubble->spawnY - gStageCamera.y - (bubble->timer >> 1);
+
+  if (IS_OUT_OF_CAM_RANGE(s->x, s->y) || gStageWater.currentWaterLevel < 0
+      || bubble->spawnY - (bubble->timer >> 1) < gStageWater.currentWaterLevel) {
+    TaskDestroy(gCurTask);
+    return;
+  }
+
+  bubble->timer++;
+
+  if (bubble->dx * 8 > bubble->timer) {
+    UpdateSpriteAnimation(s);
+  } else if (bubble->dx == BIG_BUBBLE_KIND) {
+    UpdateSpriteAnimation(s);
+  } else {
+    DisplaySprite(s);
+    return;
+  }
+
+  if (bubble->dx == BIG_BUBBLE_KIND && bubble->timer > AIR_BUBBLE_BREATHE_TIMER) {
+    i = 0;
+    do {
+      worldX = gStageCamera.x + s->x;
+      worldY = gStageCamera.y + s->y;
+
+      if (Coll_Player_Entity_Intersection(s, worldX, worldY, &PLAYER_AT(i))) {
+        Player_TransitionCancelFlyingAndBoost(&PLAYER_AT(i));
+
+        PLAYER_AT(i).unk40 = CHARSTATE_BREATHE;
+
+        if (PLAYER_AT(i).moveState & MOVESTATE_SPIN_ATTACK) {
+          PLAYER_AT(i).moveState &= ~MOVESTATE_SPIN_ATTACK;
+          PLAYER_AT(i).moveState &= ~0x10;
+
+          if (!(PLAYER_AT(i).moveState & MOVESTATE_IN_AIR)) {
+            PlayerSetHeight(&PLAYER_AT(i), PLAYER_STANDING_HEIGHT);
+          }
+          PLAYER_AT(i).unkE = PLAYER_STANDING_WIDTH;
+          PLAYER_AT(i).unkF = PLAYER_STANDING_HEIGHT;
+        }
+
+        PLAYER_AT(i).speedAirX = 0;
+        PLAYER_AT(i).speedAirY = 0;
+        PLAYER_AT(i).speedGroundX = 0;
+        PLAYER_AT(i).moveState &= ~0x20;
+        PLAYER_AT(i).unk5B = AIR_BUBBLE_AIR_B;
+        PLAYER_AT(i).unk5A = AIR_BUBBLE_AIR_A;
+
+        if (PLAYER_AT(i).playerId == 0) m4aSongNumStop(SONG_DROWNING);
+        m4aSongNumStart(SONG_AIR_BUBBLE);
+        gCurTask->main = CODE(Task_BubbleContainingAirAfter);
+        bubble->unk3D = AIR_BUBBLE_AFTER_FRAMES;
+      }
+    } while (++i < (s8)gUnknown_03005088);
+  }
+
+  DisplaySprite(s);
+}
+
+/** Task_BubbleContainingAirAfter, 0x08091124: a big bubble a player has breathed from, staying where it is,
+ *  swaying with its frozen frames, for 16 more frames. It bursts at the water line or off the screen. */
+void Task_BubbleContainingAirAfter(void) {
+  struct AirBubble *bubble = TASK_DATA(gCurTask);
+  struct Sprite *s = &bubble->s;
+
+  s->x = bubble->spawnX - gStageCamera.x + (gSineTable[(bubble->timer * 3) & 0x3FF] >> 11);
+  s->y = bubble->spawnY - gStageCamera.y - (bubble->timer >> 1);
+
+  if (IS_OUT_OF_CAM_RANGE(s->x, s->y) || (s8)--bubble->unk3D < 0 || gStageWater.currentWaterLevel < 0
+      || bubble->spawnY - (bubble->timer >> 1) < gStageWater.currentWaterLevel) {
+    TaskDestroy(gCurTask);
+    return;
+  }
+
+  UpdateSpriteAnimation(s);
+  DisplaySprite(s);
 }
 
 /** CreateSmallBubble, 0x08091200: a small bubble set off from a place in the stage, in pixels, turned by
