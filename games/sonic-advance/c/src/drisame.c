@@ -285,6 +285,7 @@ void Task_DrisameWait(void) {
   struct MapEntity *me = drisame->base.me;
   struct Sprite *s = &drisame->s;
   s32 angle;
+  s32 dx, dy;
   s16 spawnX = TO_WORLD_POS(drisame->base.meX, drisame->base.regionX);
   s16 spawnY = TO_WORLD_POS(me->y, drisame->base.regionY);
 
@@ -299,11 +300,13 @@ void Task_DrisameWait(void) {
     return;
   }
 
-  angle = sa2__sub_8004418((gStagePlayer.y >> 8) - spawnY, (gStagePlayer.x >> 8) - spawnX) & 0x3FF;
+  dy = (gStagePlayer.y >> 8) - spawnY;
+  dx = (gStagePlayer.x >> 8) - spawnX;
+  angle = sa2__sub_8004418(dy, dx) & 0x3FF;
 
   if ((u16)(angle - 385) <= 254
-      && ((gStagePlayer.x >> 8) - spawnX) * ((gStagePlayer.x >> 8) - spawnX)
-             + ((gStagePlayer.y >> 8) - spawnY) * ((gStagePlayer.y >> 8) - spawnY)
+      && ((gStagePlayer.y >> 8) - spawnY) * ((gStagePlayer.y >> 8) - spawnY)
+             + ((gStagePlayer.x >> 8) - spawnX) * ((gStagePlayer.x >> 8) - spawnX)
                  <= DRISAME_NEAR) {
     ((struct DrisameIceBlock *)TASK_DATA(drisame->blockTask))->shattered = 1;
     s->frameFlags &= ~SPRITE_FLIP_X;
@@ -319,8 +322,8 @@ void Task_DrisameWait(void) {
   }
 
   if ((u16)(angle - 128) > 768
-      && ((gStagePlayer.x >> 8) - spawnX) * ((gStagePlayer.x >> 8) - spawnX)
-             + ((gStagePlayer.y >> 8) - spawnY) * ((gStagePlayer.y >> 8) - spawnY)
+      && ((gStagePlayer.y >> 8) - spawnY) * ((gStagePlayer.y >> 8) - spawnY)
+             + ((gStagePlayer.x >> 8) - spawnX) * ((gStagePlayer.x >> 8) - spawnX)
                  <= DRISAME_NEAR) {
     ((struct DrisameIceBlock *)TASK_DATA(drisame->blockTask))->shattered = 1;
     s->frameFlags |= SPRITE_FLIP_X;
