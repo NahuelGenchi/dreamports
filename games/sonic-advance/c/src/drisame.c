@@ -43,6 +43,91 @@ struct DrisameIceBlock {
   /* 0xBE */ u8 fillerBE[192 - 0xBE];
 };
 
+/** CreateIceBlock, 0x08072C84: Drisame's block at a place in the stage, in pixels: its whole sprite in the
+ *  middle and its four pieces around it, each half with its own tiles, drawn tenth with priority 1. */
+struct Task *CreateIceBlock(u16 x, u16 y) {
+  s8 offsets[4][2];
+  struct Task *t;
+  struct DrisameIceBlock *block;
+  struct Sprite *large, *small, *whole;
+  s32 i;
+
+  memcpy(offsets, (const void *)0x086C8C18, sizeof(offsets));
+
+  t = TaskCreate(CODE(Task_DrisameIceBlock), sizeof(struct DrisameIceBlock), 0x3000, 0, CODE(TaskDestructor_IceBlock));
+  block = TASK_DATA(t);
+  large = &block->large;
+  small = &block->small;
+  whole = &block->whole;
+
+  block->spawnX = x;
+  block->spawnY = y;
+  block->shatterTimer = 0;
+  block->shattered = 0;
+
+  for (i = 0; i < 2; i++) {
+    block->pieceVY[i] = PIECE_THROW_UP_FIRST;
+    block->pieceVX[i] = (i & 1) ? -2 : 3;
+    block->pieceQX[i] = ((s16)x + offsets[i][0]) << 2;
+    block->pieceX[i] = (s16)x + offsets[i][0];
+    block->pieceY[i] = (s16)y + offsets[i][1];
+  }
+
+  for (i = 2; i < 4; i++) {
+    block->pieceVY[i] = PIECE_THROW_UP_SECOND;
+    block->pieceVX[i] = (i & 1) ? 2 : -3;
+    block->pieceQX[i] = ((s16)x + offsets[i][0]) << 2;
+    block->pieceX[i] = (s16)x + offsets[i][0];
+    block->pieceY[i] = (s16)y + offsets[i][1];
+  }
+
+  large->x = block->spawnX;
+  large->y = block->spawnY;
+  large->graphics.dest = VramMalloc(TILES_DRISAME_ICE_LARGE);
+  large->oamFlags = SPRITE_OAM_ORDER(10);
+  large->graphics.size = 0;
+  large->graphics.anim = ANIM_DRISAME_ICE_LARGE;
+  large->variant = 0;
+  large->animCursor = 0;
+  large->qAnimDelay = 0;
+  large->prevVariant = 0xFF;
+  large->animSpeed = SPRITE_ANIM_SPEED_1;
+  large->palId = 0;
+  large->hitboxes[0].index = -1;
+  large->frameFlags = SPRITE_PRIORITY(1);
+
+  small->x = block->spawnX;
+  small->y = block->spawnY;
+  small->graphics.dest = VramMalloc(TILES_DRISAME_ICE_SMALL);
+  small->oamFlags = SPRITE_OAM_ORDER(10);
+  small->graphics.size = 0;
+  small->graphics.anim = ANIM_DRISAME_ICE_SMALL;
+  small->variant = 0;
+  small->animCursor = 0;
+  small->qAnimDelay = 0;
+  small->prevVariant = 0xFF;
+  small->animSpeed = SPRITE_ANIM_SPEED_1;
+  small->palId = 0;
+  small->hitboxes[0].index = -1;
+  small->frameFlags = SPRITE_PRIORITY(1);
+
+  whole->x = block->spawnX;
+  whole->y = block->spawnY;
+  whole->graphics.dest = VramMalloc(TILES_DRISAME_ICE_WHOLE);
+  whole->oamFlags = SPRITE_OAM_ORDER(10);
+  whole->graphics.size = 0;
+  whole->graphics.anim = ANIM_DRISAME_ICE_WHOLE;
+  whole->variant = 0;
+  whole->animCursor = 0;
+  whole->qAnimDelay = 0;
+  whole->prevVariant = 0xFF;
+  whole->animSpeed = SPRITE_ANIM_SPEED_1;
+  whole->palId = 0;
+  whole->hitboxes[0].index = -1;
+  whole->frameFlags = SPRITE_PRIORITY(1);
+  return t;
+}
+
 /** Task_DrisameIceBlock, 0x08072F78: Drisame's block whole, where it was made, until the fish breaks out of
  *  it: then its pieces take over from the next frame, this frame still drawing it whole. Gone once its place
  *  and its sprite are both off the screen. */
@@ -112,4 +197,110 @@ void TaskDestructor_IceBlock(struct Task *t) {
   VramFree(block->large.graphics.dest);
   VramFree(block->small.graphics.dest);
   VramFree(block->whole.graphics.dest);
+}
+
+// Drisame's sprite and the tiles it takes
+#define ANIM_DRISAME 424
+#define TILES_DRISAME 10
+// Drisame's sprite drawn the other way round, as it darts right
+#define SPRITE_FLIP_X 0x400
+// how near the player has to be for Drisame to dart at him, in pixels squared
+#define DRISAME_NEAR 0x18FF
+// the divisor of its dart's speed, by the sine table's full values
+#define DRISAME_SPEED_DIV 35
+
+s16 sa2__sub_8004418(s16 x, s16 y);
+void TaskDestructor_EntityShared(struct Task *t);
+s32 Div(s32 num, s32 denom);
+extern const s16 gSineTable[];
+u32 Coll_Player_Enemy_Attack(struct Sprite *s, s16 x, s16 y);
+
+/** Drisame: its entity and sprite, how fast it darts across and down, where it is against its block in 256ths
+ *  of a pixel, where its block is in the stage, and its block's task. */
+struct Drisame {
+  /* 0x00 */ struct SpriteBase base;
+  /* 0x0C */ struct Sprite s;
+  /* 0x3C */ s32 velX;
+  /* 0x40 */ s32 velY;
+  /* 0x44 */ s32 qx;
+  /* 0x48 */ s32 qy;
+  /* 0x4C */ s32 spawnX;
+  /* 0x50 */ s32 spawnY;
+  /* 0x54 */ struct Task *blockTask;
+};
+
+/** CreateEntity_Drisame, 0x080727D8: Drisame's task for its entity, waiting in its block where it is in the
+ *  stage, its sprite drawn eleventh with priority 1, and its block made under it. */
+void CreateEntity_Drisame(struct MapEntity *me, u16 regionX, u16 regionY, u8 id) {
+  struct Task *t = TaskCreate(CODE(Task_DrisameWait), sizeof(struct Drisame), 0x2000, 0, CODE(TaskDestructor_EntityShared));
+  struct Drisame *drisame = TASK_DATA(t);
+  struct Sprite *s = &drisame->s;
+
+  drisame->base.regionX = regionX;
+  drisame->base.regionY = regionY;
+  drisame->base.me = me;
+  drisame->base.meX = me->x;
+  drisame->base.id = id;
+
+  drisame->velX = 0;
+  drisame->velY = 0;
+  drisame->qx = 0;
+  drisame->qy = 0;
+
+  s->x = TO_WORLD_POS(me->x, regionX);
+  s->y = TO_WORLD_POS(me->y, regionY);
+  SET_MAP_ENTITY_INITIALIZED(me);
+
+  s->graphics.dest = VramMalloc(TILES_DRISAME);
+  s->oamFlags = SPRITE_OAM_ORDER(11);
+  s->graphics.size = 0;
+  s->graphics.anim = ANIM_DRISAME;
+  s->variant = 0;
+  s->animCursor = 0;
+  s->qAnimDelay = 0;
+  s->prevVariant = 0xFF;
+  s->animSpeed = SPRITE_ANIM_SPEED_1;
+  s->palId = 0;
+  s->hitboxes[0].index = -1;
+  s->frameFlags = SPRITE_PRIORITY(1);
+  UpdateSpriteAnimation(s);
+
+  drisame->blockTask = CreateIceBlock(s->x, s->y);
+}
+
+/** Task_DrisameDart, 0x08072B70: Drisame darting straight at where the player was, about 1.8 pixels a frame, and
+ *  keeping going. It goes once its place and its sprite are both off the screen - its place's across tested
+ *  for its down as well, as the original does - and when the player beats it. */
+void Task_DrisameDart(void) {
+  struct Drisame *drisame = TASK_DATA(gCurTask);
+  struct Sprite *s = &drisame->s;
+  struct MapEntity *me = drisame->base.me;
+  s16 placeX, placeY;
+  s16 worldX, worldY;
+
+  drisame->qx += drisame->velX;
+  drisame->qy += drisame->velY;
+
+  placeX = TO_WORLD_POS(drisame->base.meX, drisame->base.regionX);
+  placeY = TO_WORLD_POS(me->y, drisame->base.regionY);
+
+  worldX = placeX + (drisame->qx >> 8);
+  worldY = placeY + (drisame->qy >> 8);
+
+  s->x = worldX - gStageCamera.x;
+  s->y = worldY - gStageCamera.y;
+
+  if (IS_OUT_OF_DISPLAY_RANGE(placeX, drisame->spawnX) && IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
+    SET_MAP_ENTITY_NOT_INITIALIZED(me, drisame->base.meX);
+    TaskDestroy(gCurTask);
+    return;
+  }
+
+  if (Coll_Player_Enemy_Attack(s, worldX, worldY)) {
+    TaskDestroy(gCurTask);
+    return;
+  }
+
+  UpdateSpriteAnimation(s);
+  DisplaySprite(s);
 }
