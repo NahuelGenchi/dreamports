@@ -23,6 +23,8 @@ extern const s16 gSineTable[];
 #define PEN_SNOWBALL_LIFE 800
 // falling, anything faster than this when it lands breaks the snowball, in 256ths of a pixel a frame
 #define PEN_SNOWBALL_LANDS_HARD 0x400
+// how much faster down it falls a frame, in 256ths of a pixel a frame
+#define SNOWBALL_GRAVITY 60
 
 /** A snowball Pen slides along the floor: its sprite, how fast across and down it goes, where it is against
  *  where it started in 256ths of a pixel, where it started, how long it lasts, the floor's angle and whether
@@ -78,6 +80,100 @@ void CreatePenMk1Snowball(s16 x, s16 y, u8 right) {
   s->frameFlags = SPRITE_PRIORITY(2);
 
   UpdateSpriteAnimation(s);
+}
+
+/** Task_PenMk1Snowball, 0x08073C8C: a snowball Pen slides along the floor. It gathers speed on slopes,
+ *  falls where the floor drops away and lands as many times as it was left to, and breaks into pieces when
+ *  it lands too hard, when its life runs out, when something hits it, or when it reaches a steep slope.
+ *  Off the screen it simply goes. */
+void Task_PenMk1Snowball(void) {
+  struct PenSnowball *snowball = TASK_DATA(gCurTask);
+  struct Sprite *s = &snowball->s;
+  s16 worldX, worldY;
+  s32 d;
+  u8 rotation;
+
+  if (snowball->air) snowball->velY += SNOWBALL_GRAVITY;
+
+  snowball->qX += snowball->velX;
+  snowball->qY += snowball->velY;
+  worldX = snowball->originX + (snowball->qX >> 8);
+  worldY = snowball->originY + (snowball->qY >> 8);
+  s->x = worldX;
+  s->y = worldY;
+
+  {
+    s32 slope = Div(gSineTable[(snowball->angle << 2) & 0x3FF], 1000);
+
+    if (slope < 0 && snowball->velX + slope > 0xFFFE) {
+      snowball->velX = -1;
+    } else {
+      snowball->velX += Div(gSineTable[(snowball->angle << 2) & 0x3FF], 1000);
+    }
+  }
+  snowball->qY += Div(gSineTable[((snowball->angle << 2) & 0x3FF) + 256], 1000);
+
+  if (snowball->life) snowball->life--;
+
+  if (Coll_Player_Projectile(s, worldX, worldY) || snowball->life == 0) {
+    goto burst;
+  }
+
+  s->x -= gStageCamera.x;
+  s->y -= gStageCamera.y;
+
+  d = EntitySensorCast(worldY, worldX, 1, 8, &rotation, CODE(GetTileHeightAndRotation));
+
+  if (d > 0) {
+    if (!snowball->air) snowball->velY = 0;
+    snowball->air = 1;
+  } else {
+    if (snowball->air) {
+      snowball->angle = 0;
+      if (snowball->velY > PEN_SNOWBALL_LANDS_HARD) goto burst;
+    }
+
+    if (d < 0) snowball->air = 0;
+
+    if (!snowball->air) {
+      s32 turn;
+
+      if (d < 0) {
+        snowball->qY += d << 8;
+        snowball->velY = 0;
+      } else {
+        snowball->velY += d << 6;
+      }
+
+      turn = (s8)(snowball->angle - rotation);
+      if (turn < 0) turn = -turn;
+      if (turn > 0x3F) goto burst2;
+
+      snowball->angle = rotation;
+    }
+  }
+
+  if (d >= -5 && d <= 0) {
+    if ((u8)(rotation + 0x3F) <= 0x1C || (u8)(rotation + 0x5D) <= 0x1C) {
+      goto burst2;
+    }
+  } else if ((u16)(s->x + 60) > 360 || s->y + 60 < 0 || s->y > 300) {
+    TaskDestroy(gCurTask);
+    return;
+  }
+
+  UpdateSpriteAnimation(s);
+  DisplaySprite(s);
+  return;
+
+burst:
+  CreatePenMk1SnowballDebris(worldX, worldY);
+  TaskDestroy(gCurTask);
+  return;
+
+burst2:
+  CreatePenMk1SnowballDebris(worldX, worldY);
+  TaskDestroy(gCurTask);
 }
 
 // the pieces' sprite, in the fixed slot its tiles are loaded into
