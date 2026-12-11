@@ -10,6 +10,7 @@ void CreateEntity_AirBubbles(struct MapEntity *me, u16 regionX, u16 regionY, u8 
 void Task_AirBubbles(void);
 void CreateBubbleContainingAir(s16 x, s16 y, u8 unk3C);
 void Task_BubbleContainingAir(void);
+void Task_BubbleContainingAirAfter(void);
 void CreateSmallBubble(s16 x, s16 y, u8 n);
 void Task_SmallBubble(void);
 void TaskDestructor_AirBubbles(struct Task *t);
