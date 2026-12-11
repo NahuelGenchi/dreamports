@@ -276,30 +276,36 @@ void CreateEntity_Drisame(struct MapEntity *me, u16 regionX, u16 regionY, u8 id)
  *  the screen, and when the player beats it. */
 void Task_DrisameWait(void) {
   struct Drisame *drisame = TASK_DATA(gCurTask);
-  struct Sprite *s = &drisame->s;
   struct MapEntity *me = drisame->base.me;
+  struct Sprite *s = &drisame->s;
   s32 angle;
+  s16 spawnX = TO_WORLD_POS(drisame->base.meX, drisame->base.regionX);
+  s16 spawnY = TO_WORLD_POS(me->y, drisame->base.regionY);
 
-  drisame->spawnX = TO_WORLD_POS(drisame->base.meX, drisame->base.regionX);
-  drisame->spawnY = TO_WORLD_POS(me->y, drisame->base.regionY);
-  s->x = drisame->spawnX - gStageCamera.x;
-  s->y = drisame->spawnY - gStageCamera.y;
+  drisame->spawnX = spawnX;
+  drisame->spawnY = spawnY;
+  s->x = spawnX - gStageCamera.x;
+  s->y = spawnY - gStageCamera.y;
 
-  if (IS_OUT_OF_DISPLAY_RANGE(drisame->spawnX, drisame->spawnY) && IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
+  if (IS_OUT_OF_DISPLAY_RANGE(spawnX, spawnY) && IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
     SET_MAP_ENTITY_NOT_INITIALIZED(me, drisame->base.meX);
     TaskDestroy(gCurTask);
     return;
   }
 
-  angle = sa2__sub_8004418((gStagePlayer.y >> 8) - drisame->spawnY, (gStagePlayer.x >> 8) - drisame->spawnX) & 0x3FF;
+  angle = sa2__sub_8004418((gStagePlayer.y >> 8) - spawnY, (gStagePlayer.x >> 8) - spawnX) & 0x3FF;
 
   if ((u16)(angle - 385) <= 254
-      && ((gStagePlayer.x >> 8) - drisame->spawnX) * ((gStagePlayer.x >> 8) - drisame->spawnX)
-             + ((gStagePlayer.y >> 8) - drisame->spawnY) * ((gStagePlayer.y >> 8) - drisame->spawnY)
+      && ((gStagePlayer.x >> 8) - spawnX) * ((gStagePlayer.x >> 8) - spawnX)
+             + ((gStagePlayer.y >> 8) - spawnY) * ((gStagePlayer.y >> 8) - spawnY)
                  <= DRISAME_NEAR) {
     ((struct DrisameIceBlock *)TASK_DATA(drisame->blockTask))->shattered = 1;
     s->frameFlags &= ~SPRITE_FLIP_X;
-    drisame->velX = -ABS(Div(gSineTable[angle + 256], DRISAME_SPEED_DIV));
+    if (Div(gSineTable[angle + 256], DRISAME_SPEED_DIV) < 0) {
+      drisame->velX = Div(gSineTable[angle + 256], DRISAME_SPEED_DIV);
+    } else {
+      drisame->velX = -Div(gSineTable[angle + 256], DRISAME_SPEED_DIV);
+    }
     drisame->velY = Div(gSineTable[angle], DRISAME_SPEED_DIV);
     drisame->qx = 0;
     drisame->qy = 0;
@@ -307,8 +313,8 @@ void Task_DrisameWait(void) {
   }
 
   if ((u16)(angle - 128) > 768
-      && ((gStagePlayer.x >> 8) - drisame->spawnX) * ((gStagePlayer.x >> 8) - drisame->spawnX)
-             + ((gStagePlayer.y >> 8) - drisame->spawnY) * ((gStagePlayer.y >> 8) - drisame->spawnY)
+      && ((gStagePlayer.x >> 8) - spawnX) * ((gStagePlayer.x >> 8) - spawnX)
+             + ((gStagePlayer.y >> 8) - spawnY) * ((gStagePlayer.y >> 8) - spawnY)
                  <= DRISAME_NEAR) {
     ((struct DrisameIceBlock *)TASK_DATA(drisame->blockTask))->shattered = 1;
     s->frameFlags |= SPRITE_FLIP_X;
@@ -319,7 +325,7 @@ void Task_DrisameWait(void) {
     gCurTask->main = CODE(Task_DrisameDart);
   }
 
-  if (Coll_Player_Enemy_Attack(s, drisame->spawnX, drisame->spawnY)) {
+  if (Coll_Player_Enemy_Attack(s, spawnX, spawnY)) {
     TaskDestroy(gCurTask);
     return;
   }

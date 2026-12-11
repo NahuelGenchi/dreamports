@@ -191,12 +191,17 @@ u32 sub_8091E88(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p) {
  *  when one of its players broke it. Otherwise it's solid to every player, and goes when its sprite is off the
  *  screen. It never comes back until the act starts over. */
 void Task_IceBlock(void) {
-  s32 i = 0;
-  struct IceBlock *block = TASK_DATA(gCurTask);
-  struct Sprite *s = &block->s;
-  struct MapEntity *me = block->base.me;
+  struct MapEntity *me;
+  struct IceBlock *block;
+  s32 i;
+  struct Sprite *s;
   s16 worldX, worldY;
   bool32 landed;
+
+  i = 0;
+  block = TASK_DATA(gCurTask);
+  s = &block->s;
+  me = block->base.me;
 
   worldX = TO_WORLD_POS(block->base.meX, block->base.regionX);
   worldY = TO_WORLD_POS(me->y, block->base.regionY);
@@ -221,14 +226,17 @@ void Task_IceBlock(void) {
     struct StagePlayer *p = &PLAYER_AT(i);
 
     if (!(p->moveState & MOVESTATE_DEAD)) {
-      landed = FALSE;
-
       if ((s8)p->unk40 == CHARSTATE_SPINATTACK) {
-        u32 onTop = sub_80096B0(s, worldX, worldY, p);
+        u32 onTop;
+
+        landed = FALSE;
+        onTop = sub_80096B0(s, worldX, worldY, p);
 
         if (p->character != CHARACTER_AMY) {
           landed = (onTop & SOLID_ON_TOP) != 0;
         }
+      } else {
+        landed = FALSE;
       }
 
       if (sub_800C394(s, worldX, worldY, p) || sub_8091E88(s, worldX, worldY, p) || landed) {
@@ -238,7 +246,7 @@ void Task_IceBlock(void) {
           struct StagePlayer *p = &PLAYER_AT(j);
 
           if ((p->moveState & MOVESTATE_STOOD_ON_OBJ) && p->unk28 == (u32)s) {
-            p->moveState &= ~9;
+            p->moveState &= ~MOVESTATE_STOOD_ON_OBJ;
             p->moveState |= MOVESTATE_IN_AIR;
           }
         } while (++j < (s8)gUnknown_03005088);
