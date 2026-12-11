@@ -10,8 +10,25 @@
 
 void m4aSongNumStop(u16 n);
 u32 Coll_Player_SkatingStone(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p);
+u32 Coll_Player_PlatformCrumbling(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p);
+u32 Coll_Player_Entity_Intersection(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p);
 void PlayerSetHeight(struct StagePlayer *p, s32 height);
+void Player_TransitionCancelFlyingAndBoost(struct StagePlayer *p);
 void *CreateRoomEvent(void);
+s32 Div(s32 num, s32 denom);
+s32 EntitySensorCast(s32 pos, s32 other, s32 layer, s32 step, u8 *outRotation,
+                     s32 (*func)(s32 pos, s32 other, u32 layer, u8 *outRotation));
+s32 PlayerSensorCast(s32 pos, s32 other, s32 layer, s32 step, u8 *outRotation,
+                     s32 (*func)(s32 pos, s32 other, u32 layer, u8 *outRotation));
+s32 GetTileWidthAndRotation(s32 x, s32 y, u32 layerAndFlags, u8 *outRotation);
+
+// Amy, and a player walking
+#define CHARACTER_AMY 3
+#define CHARSTATE_WALK_A 4
+
+extern const s16 gSineTable[];
+
+#define ABS(value) ((value) < 0 ? -(value) : (value))
 
 // a player dead, in the air, stood on something, curled up spinning, and turned with its run
 #define MOVESTATE_IN_AIR 0x2
@@ -225,6 +242,232 @@ void Task_SkatingStoneInit(void) {
   } else {
     DisplaySprite(s);
   }
+}
+
+/** Task_SkatingStoneSlide, 0x0808C970: the stone sliding with its riders standing on it. It follows the
+ *  ground on the first player's layer, gathering speed downhill and throwing its riders up the slope, leaps
+ *  where the ground drops away, and lands the number of times it was left to land. It breaks, throwing its
+ *  riders off, when it lands with none left or runs into a wall ahead of it on its right, whichever way it
+ *  slides. A player who comes down on it while it slides climbs aboard; walls to either side of a rider push
+ *  him off it, and while his body touches its box 12 pixels up it carries him, dropping him where that would
+ *  take him into a wall; it is drawn under his feet. */
+void Task_SkatingStoneSlide(void) {
+  struct SkatingStone *stone = TASK_DATA(gCurTask);
+  struct Sprite *s = &stone->s;
+  struct MapEntity *me = stone->base.me;
+  s16 worldX, worldY;
+  s32 layer = 0;
+  s32 i;
+  u8 rot;
+
+  worldX = TO_WORLD_POS(stone->base.meX, stone->base.regionX);
+  worldY = TO_WORLD_POS(me->y, stone->base.regionY);
+
+  stone->qOffY += stone->qVelY;
+  s->y = (stone->qOffY >> 8) + worldY - gStageCamera.y;
+
+  if (IS_OUT_OF_DISPLAY_RANGE(worldX, worldY) && IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
+    m4aSongNumStop(SONG_SKATING_STONE);
+    SET_MAP_ENTITY_NOT_INITIALIZED(me, stone->base.meX);
+    TaskDestroy(gCurTask);
+    return;
+  }
+
+  i = 0;
+  do {
+    if (!(PLAYER_AT(i).moveState & MOVESTATE_DEAD)) {
+      if (i == 0) layer = PLAYER_AT(i).unk27;
+
+      if (stone->riding & (1 << i)) {
+        PLAYER_AT(i).y =
+            (worldY << 8) + stone->qOffY - ((PLAYER_AT(i).moveState & 0x404) ? 42 : 46) * 256;
+      }
+    }
+  } while (++i < (s8)gUnknown_03005088);
+
+  if (stone->air != 0) {
+    if (EntitySensorCast(worldY + (stone->qOffY >> 8), worldX + (stone->qOffX >> 8), layer, 8, NULL,
+                         CODE(GetTileHeightAndRotation))
+        >= 0) {
+      stone->qVelY += 32;
+    } else {
+      stone->qVelY = 0;
+      stone->air = 0;
+
+      if (stone->hops == 0) {
+        i = 0;
+        do {
+          if (!(PLAYER_AT(i).moveState & MOVESTATE_DEAD) && (stone->riding & (1 << i))) {
+            PLAYER_AT(i).speedAirY = -768;
+            PLAYER_AT(i).speedAirX = stone->qVelX;
+            PLAYER_AT(i).speedGroundX = stone->qVelX;
+            Player_TransitionCancelFlyingAndBoost(&PLAYER_AT(i));
+            PLAYER_AT(i).moveState &= ~MOVESTATE_STOOD_ON_OBJ;
+            PLAYER_AT(i).moveState |= MOVESTATE_IN_AIR;
+            PLAYER_AT(i).unk28 = 0;
+            PLAYER_AT(i).unk40 = PLAYER_AT(i).character == CHARACTER_AMY ? 85 : 5;
+            stone->riding &= ~(1 << i);
+          }
+        } while (++i < (s8)gUnknown_03005088);
+
+        goto break_up;
+      }
+
+      m4aSongNumStart(SONG_SKATING_STONE);
+      stone->hops--;
+    }
+  } else {
+    s32 ground = PlayerSensorCast(worldY + (stone->qOffY >> 8), worldX + (stone->qOffX >> 8), layer, 8, &rot,
+                                  CODE(GetTileHeightAndRotation));
+
+    if (ground > 5) {
+      m4aSongNumStop(SONG_SKATING_STONE);
+
+      if ((gCurrentLevel >> 1) == ZONE_ICE_MOUNTAIN) {
+        stone->qVelY += ABS(Div(stone->qVelX * 2, 5));
+      } else {
+        stone->qVelY -= ABS(Div(stone->qVelX * 3, 5));
+      }
+      stone->air = 1;
+    } else {
+      i = 0;
+      do {
+        if (!(PLAYER_AT(i).moveState & MOVESTATE_DEAD) && (stone->riding & (1 << i))) {
+          PLAYER_AT(i).x += stone->left ? Div(gSineTable[(rot << 2) + 256], 6070)
+                                        : -Div(gSineTable[(rot << 2) + 256], 6070);
+        }
+      } while (++i < (s8)gUnknown_03005088);
+
+      stone->qVelX += stone->left ? -Div(gSineTable[(rot << 2) + 256], 1440)
+                                  : Div(gSineTable[(rot << 2) + 256], 1440);
+      stone->qOffY += (ground + 3) << 8;
+    }
+  }
+
+  if (EntitySensorCast(worldX + (stone->qOffX >> 8) + 18, worldY + (stone->qOffY >> 8) - 30, layer, 8, &rot,
+                       CODE(GetTileWidthAndRotation))
+      < 0) {
+    i = 0;
+    do {
+      if (!(PLAYER_AT(i).moveState & MOVESTATE_DEAD) && (stone->riding & (1 << i))) {
+        PLAYER_AT(i).speedAirY = -768;
+        PLAYER_AT(i).speedAirX = stone->qVelX;
+        PLAYER_AT(i).speedGroundX = stone->qVelX;
+        Player_TransitionCancelFlyingAndBoost(&PLAYER_AT(i));
+        PLAYER_AT(i).moveState &= ~MOVESTATE_STOOD_ON_OBJ;
+        PLAYER_AT(i).moveState |= MOVESTATE_IN_AIR;
+        PLAYER_AT(i).unk28 = 0;
+        PLAYER_AT(i).unk40 = PLAYER_AT(i).character == CHARACTER_AMY ? 85 : 5;
+        stone->riding &= ~(1 << i);
+      }
+    } while (++i < (s8)gUnknown_03005088);
+  } else {
+    i = 0;
+    do {
+      if (!(PLAYER_AT(i).moveState & MOVESTATE_DEAD)) {
+        if (stone->riding & (1 << i)) {
+          if (PLAYER_AT(i).moveState & MOVESTATE_IN_AIR) {
+            stone->riding &= ~(1 << i);
+          } else {
+            s32 res;
+
+            PLAYER_AT(i).moveState &= ~MOVESTATE_IN_AIR;
+            PLAYER_AT(i).moveState &= ~0x100;
+            PLAYER_AT(i).moveState &= ~0x10;
+
+            res = EntitySensorCast(PLAYER_AT(i).x >> 8, PLAYER_AT(i).y >> 8, PLAYER_AT(i).unk27, 8, NULL,
+                                   CODE(GetTileWidthAndRotation));
+            if (res < 0) {
+              PLAYER_AT(i).moveState &= ~MOVESTATE_STOOD_ON_OBJ;
+              PLAYER_AT(i).moveState |= MOVESTATE_IN_AIR;
+              stone->riding &= ~(1 << i);
+              PLAYER_AT(i).x += res << 8;
+            }
+
+            res = EntitySensorCast(PLAYER_AT(i).x >> 8, PLAYER_AT(i).y >> 8, PLAYER_AT(i).unk27, -8, NULL,
+                                   CODE(GetTileWidthAndRotation));
+            if (res < 0) {
+              PLAYER_AT(i).moveState &= ~MOVESTATE_STOOD_ON_OBJ;
+              PLAYER_AT(i).moveState |= MOVESTATE_IN_AIR;
+              stone->riding &= ~(1 << i);
+              PLAYER_AT(i).x -= res << 8;
+            }
+
+            if (!Coll_Player_Entity_Intersection(s, worldX + (stone->qOffX >> 8),
+                                                 worldY + (stone->qOffY >> 8) - 12, &PLAYER_AT(i))) {
+              Player_TransitionCancelFlyingAndBoost(&PLAYER_AT(i));
+              PLAYER_AT(i).moveState &= ~MOVESTATE_STOOD_ON_OBJ;
+              PLAYER_AT(i).moveState |= MOVESTATE_IN_AIR;
+              stone->riding &= ~(1 << i);
+            } else {
+              PLAYER_AT(i).x += stone->qVelX * 2;
+
+              res = PlayerSensorCast((PLAYER_AT(i).x + stone->qVelX * 2) >> 8, PLAYER_AT(i).y >> 8,
+                                     PLAYER_AT(i).unk27, 8, NULL, CODE(GetTileWidthAndRotation));
+              if (res < 0) {
+                Player_TransitionCancelFlyingAndBoost(&PLAYER_AT(i));
+                PLAYER_AT(i).moveState &= ~MOVESTATE_STOOD_ON_OBJ;
+                PLAYER_AT(i).moveState |= MOVESTATE_IN_AIR;
+                PLAYER_AT(i).unk40 = PLAYER_AT(i).character == CHARACTER_AMY ? 85 : 5;
+                PLAYER_AT(i).unk28 = 0;
+                stone->riding &= ~(1 << i);
+                PLAYER_AT(i).x += res << 8;
+                PLAYER_AT(i).speedAirX = 0;
+              } else {
+                res = PlayerSensorCast((PLAYER_AT(i).x + stone->qVelX * 2) >> 8, PLAYER_AT(i).y >> 8,
+                                       PLAYER_AT(i).unk27, -8, NULL, CODE(GetTileWidthAndRotation));
+                if (res < 0) {
+                  Player_TransitionCancelFlyingAndBoost(&PLAYER_AT(i));
+                  PLAYER_AT(i).moveState &= ~MOVESTATE_STOOD_ON_OBJ;
+                  PLAYER_AT(i).moveState |= MOVESTATE_IN_AIR;
+                  PLAYER_AT(i).unk40 = PLAYER_AT(i).character == CHARACTER_AMY ? 85 : 5;
+                  PLAYER_AT(i).unk28 = 0;
+                  stone->riding &= ~(1 << i);
+                  PLAYER_AT(i).x -= res << 8;
+                  PLAYER_AT(i).speedAirX = 0;
+                }
+              }
+
+              s->y = (PLAYER_AT(i).y >> 8) - gStageCamera.y
+                     + ((PLAYER_AT(i).moveState & 0x404) ? 42 : 46);
+            }
+          }
+        } else if (Coll_Player_PlatformCrumbling(s, worldX + (stone->qOffX >> 8), worldY + (stone->qOffY >> 8),
+                                                 &PLAYER_AT(i))
+                   & SOLID_ON_TOP) {
+          PLAYER_AT(i).y += 0x100;
+          stone->riding |= 1 << i;
+          Player_TransitionCancelFlyingAndBoost(&PLAYER_AT(i));
+          PLAYER_AT(i).moveState |= MOVESTATE_STOOD_ON_OBJ;
+          PLAYER_AT(i).moveState &= ~MOVESTATE_IN_AIR;
+          PLAYER_AT(i).moveState &= ~0x100;
+          PLAYER_AT(i).moveState &= ~0x10;
+          PLAYER_AT(i).moveState &= ~MOVESTATE_SPIN_ATTACK;
+          PLAYER_AT(i).unk40 = CHARSTATE_WALK_A;
+          PlayerSetHeight(&PLAYER_AT(i), 14);
+          PLAYER_AT(i).unkE = 6;
+          PLAYER_AT(i).unkF = 14;
+        }
+      }
+    } while (++i < (s8)gUnknown_03005088);
+
+    stone->qOffX += stone->qVelX * 2;
+    s->x = worldX + (stone->qOffX >> 8) - gStageCamera.x;
+    UpdateSpriteAnimation(s);
+    DisplaySprite(s);
+    return;
+  }
+
+break_up:
+  m4aSongNumStop(SONG_SKATING_STONE);
+
+  // the place the pieces turn about, as the screen's middle
+  gUnknown_0300120C = s->x;
+  gUnknown_030020C0 = s->y;
+  CreateSkatingStoneDebris(worldX + (stone->qOffX >> 8) - s->x, worldY + (stone->qOffY >> 8) - (s->y + 20));
+
+  SET_MAP_ENTITY_NOT_INITIALIZED(me, stone->base.meX);
+  TaskDestroy(gCurTask);
 }
 
 /** TaskDestructor_SkatingStone, 0x0808DB20: the stone gone, its tiles given back and its sound stopped. */
