@@ -50,7 +50,7 @@ struct Task *CreateIceBlock(u16 x, u16 y) {
   struct Task *t;
   struct DrisameIceBlock *block;
   struct Sprite *large, *small, *whole;
-  s32 i;
+  u8 i;
 
   memcpy(offsets, (const void *)0x086C8C18, sizeof(offsets));
 
@@ -73,7 +73,7 @@ struct Task *CreateIceBlock(u16 x, u16 y) {
     block->pieceY[i] = (s16)y + offsets[i][1];
   }
 
-  for (i = 2; i < 4; i++) {
+  for (; i < 4; i++) {
     block->pieceVY[i] = PIECE_THROW_UP_SECOND;
     block->pieceVX[i] = (i & 1) ? 2 : -3;
     block->pieceQX[i] = ((s16)x + offsets[i][0]) << 2;

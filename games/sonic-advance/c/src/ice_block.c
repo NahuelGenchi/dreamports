@@ -216,7 +216,7 @@ void Task_IceBlock(void) {
     // the place the shards turn about, as the screen's middle
     gUnknown_0300120C = s->x;
     gUnknown_030020C0 = s->y;
-    CreateIceBlockShards(worldX - s->x, worldY - s->y - 16);
+    CreateIceBlockShards(worldX - s->x, worldY - (s16)(s->y + 16));
 
     TaskDestroy(gCurTask);
     return;
@@ -228,12 +228,15 @@ void Task_IceBlock(void) {
     if (!(p->moveState & MOVESTATE_DEAD)) {
       if ((s8)p->unk40 == CHARSTATE_SPINATTACK) {
         u32 onTop;
+        s32 ch;
 
-        landed = FALSE;
         onTop = sub_80096B0(s, worldX, worldY, p);
+        ch = p->character;
+        landed = FALSE;
 
-        if (p->character != CHARACTER_AMY) {
-          landed = (onTop & SOLID_ON_TOP) != 0;
+        if (ch != CHARACTER_AMY) {
+          // worked out with the sign bit, as the original's code does
+          landed = (-(onTop & SOLID_ON_TOP)) >> 31;
         }
       } else {
         landed = FALSE;
@@ -256,7 +259,7 @@ void Task_IceBlock(void) {
 
         gUnknown_0300120C = s->x;
         gUnknown_030020C0 = s->y;
-        CreateIceBlockShards(worldX - s->x, worldY - s->y - 16);
+        CreateIceBlockShards(worldX - s->x, worldY - (s16)(s->y + 16));
 
         if (gGameMode > 1) {
           struct RoomEventPlatform *roomEvent = CreateRoomEvent();
