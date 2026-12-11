@@ -355,6 +355,7 @@ struct Task *CreateGrindEffect(void);
 void Task_GrindEffect(void);
 void TaskDestructor_GrindEffect(struct Task *t);
 u32 sub_800C394(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p);
+u32 sub_8091E88(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p);
 void sa2__sub_8004E14(struct Sprite *s, struct PlayerSpriteInfo *transform);
 void UnusedTransform(struct Sprite *s, struct PlayerSpriteInfo *transform);
 void CreateEntity_ItemBox(struct MapEntity *me, u16 regionX, u16 regionY, u8 id);

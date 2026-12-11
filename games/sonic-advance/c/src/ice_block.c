@@ -6,8 +6,59 @@
 
 void VramFree(void *addr);
 void sa2__sub_8004E14(struct Sprite *s, struct PieceTransform *transform);
+u32 sub_800C394(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p);
+u32 sub_80096B0(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p);
+void CreateDustCloud(s16 x, s16 y);
+void *CreateRoomEvent(void);
+void TaskDestructor_EntityShared(struct Task *t);
 
 extern u8 gOamMatrixIndex;   // the next of the console's matrices a turned sprite takes
+
+// the block's sprite and the tiles it takes
+#define ANIM_ICE_BLOCK 0x22B
+#define TILES_ICE_BLOCK 25
+// the sounds it breaks with: the first like a beaten enemy, then the block's own breaking
+#define SE_ENEMY_DEFEAT 138
+#define SE_ICE_BLOCK_BREAK 193
+// a player standing on something, in the air, and dead; and a player curled up
+#define MOVESTATE_IN_AIR 0x2
+#define MOVESTATE_STOOD_ON_OBJ 0x8
+#define MOVESTATE_DEAD 0x80
+#define CHARSTATE_SPINATTACK 5
+// what a solid object answers for a player stood on it
+#define SOLID_ON_TOP 0x8
+// a block another console in the game has broken
+#define MAP_ENTITY_SET_OFF_ELSEWHERE -3
+// what this console tells the others when it breaks one
+#define ROOMEVENT_PLATFORM_CHANGE 1
+// the characters, by their numbers
+#define CHARACTER_SONIC 0
+#define CHARACTER_TAILS 1
+#define CHARACTER_KNUCKLES 2
+#define CHARACTER_AMY 3
+// a box's sides from the point it's around
+#define BOX_LEFT(x, box) ((x) + (box).left)
+#define BOX_RIGHT(x, box) (BOX_LEFT(x, box) + ((box).right - (box).left))
+#define BOX_TOP(y, box) ((y) + (box).top)
+#define BOX_BOTTOM(y, box) (BOX_TOP(y, box) + ((box).bottom - (box).top))
+// whether two boxes touch: across, then down, each with either one first
+#define BOXES_MEET_X(x0, b0, x1, b1)                                                   \
+  ((BOX_LEFT(x0, b0) <= BOX_LEFT(x1, b1) && BOX_RIGHT(x0, b0) >= BOX_LEFT(x1, b1))  \
+   || (BOX_LEFT(x0, b0) >= BOX_LEFT(x1, b1) && BOX_RIGHT(x1, b1) >= BOX_LEFT(x0, b0)))
+#define BOXES_MEET_Y(y0, b0, y1, b1)                                               \
+  ((BOX_TOP(y0, b0) <= BOX_TOP(y1, b1) && BOX_BOTTOM(y0, b0) >= BOX_TOP(y1, b1))  \
+   || (BOX_TOP(y0, b0) >= BOX_TOP(y1, b1) && BOX_BOTTOM(y1, b1) >= BOX_TOP(y0, b0)))
+#define BOXES_MEET(x0, y0, b0, x1, y1, b1) (BOXES_MEET_X(x0, b0, x1, b1) && BOXES_MEET_Y(y0, b0, y1, b1))
+
+// what this console tells the others of a block it broke: which region its entity is in, which entity, and
+// what it does
+struct RoomEventPlatform {
+  /* 0x00 */ u8 type;
+  /* 0x01 */ u8 x;
+  /* 0x02 */ u8 y;
+  /* 0x03 */ u8 id;
+  /* 0x04 */ u8 action;
+};
 
 // the shards' two kinds, small and large, and the tiles each takes
 #define ANIM_ICE_SHARDS_SMALL 0x22D
@@ -58,6 +109,173 @@ struct IceBlockShards {
   /* 0xF0 */ u16 frames;
   /* 0xF2 */ s16 qSpeedY;
 };
+
+/** The block's task: its entity and sprite. */
+struct IceBlock {
+  /* 0x00 */ struct SpriteBase base;
+  /* 0x0C */ struct Sprite s;
+};
+
+/** CreateEntity_IceBlock, 0x08091408: the task for an ice block entity, where it is in the stage, its sprite
+ *  drawn eighth. */
+void CreateEntity_IceBlock(struct MapEntity *me, u16 regionX, u16 regionY, u8 id) {
+  struct Task *t = TaskCreate(CODE(Task_IceBlock), sizeof(struct IceBlock), 0x2000, 0,
+                              CODE(TaskDestructor_EntityShared));
+  struct IceBlock *block = TASK_DATA(t);
+  struct Sprite *s = &block->s;
+
+  block->base.regionX = regionX;
+  block->base.regionY = regionY;
+  block->base.me = me;
+  block->base.meX = me->x;
+  block->base.id = id;
+
+  s->x = TO_WORLD_POS(me->x, regionX);
+  s->y = TO_WORLD_POS(me->y, regionY);
+  SET_MAP_ENTITY_INITIALIZED(me);
+
+  s->graphics.dest = VramMalloc(TILES_ICE_BLOCK);
+  s->oamFlags = SPRITE_OAM_ORDER(8);
+  s->graphics.size = 0;
+  s->graphics.anim = ANIM_ICE_BLOCK;
+  s->variant = 0;
+  s->animCursor = 0;
+  s->qAnimDelay = 0;
+  s->prevVariant = 0xFF;
+  s->animSpeed = SPRITE_ANIM_SPEED_1;
+  s->palId = 0;
+  s->frameFlags = SPRITE_PRIORITY(2);
+  UpdateSpriteAnimation(s);
+}
+
+/** sub_8091E88, 0x08091B90: whether a player's attack box touches the block, in a state that breaks it: Amy
+ *  with her hammer or her dive's slam, Tails flying or turning in flight as well as curled up or charging a
+ *  spin dash, Knuckles gliding and its kin besides those, and Sonic curled up or charging. */
+u32 sub_8091E88(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p) {
+  if (p->character == CHARACTER_AMY) {
+    if (((s8)p->unk40 == 87 || (s8)p->unk40 == 88 || (s8)p->unk40 == 89 || (s8)p->unk40 == 90
+         || (s8)p->unk40 == 92)
+        && p->bodySprite->s.hitboxes[1].index != -1
+        && BOXES_MEET(x, y, s->hitboxes[0], p->x >> 8, p->y >> 8, p->bodySprite->s.hitboxes[1])) {
+      return TRUE;
+    }
+  } else if (p->character == CHARACTER_TAILS) {
+    if (((s8)p->unk40 == 53 || (s8)p->unk40 == 54 || (s8)p->unk40 == CHARSTATE_SPINATTACK
+         || (s8)p->unk40 == 6 || (s8)p->unk40 == 7)
+        && p->bodySprite->s.hitboxes[1].index != -1
+        && BOXES_MEET(x, y, s->hitboxes[0], p->x >> 8, p->y >> 8, p->bodySprite->s.hitboxes[1])) {
+      return TRUE;
+    }
+  } else if (p->character == CHARACTER_SONIC) {
+    if (((s8)p->unk40 == CHARSTATE_SPINATTACK || (s8)p->unk40 == 6 || (s8)p->unk40 == 7)
+        && p->bodySprite->s.hitboxes[1].index != -1
+        && BOXES_MEET(x, y, s->hitboxes[0], p->x >> 8, p->y >> 8, p->bodySprite->s.hitboxes[1])) {
+      return TRUE;
+    }
+  } else if (p->character == CHARACTER_KNUCKLES) {
+    if (((s8)p->unk40 == 62 || (s8)p->unk40 == 63 || (s8)p->unk40 == 64 || (s8)p->unk40 == 65
+         || (s8)p->unk40 == 66 || (s8)p->unk40 == 67 || (s8)p->unk40 == 68 || (s8)p->unk40 == 69
+         || (s8)p->unk40 == CHARSTATE_SPINATTACK || (s8)p->unk40 == 6 || (s8)p->unk40 == 7)
+        && p->bodySprite->s.hitboxes[1].index != -1
+        && BOXES_MEET(x, y, s->hitboxes[0], p->x >> 8, p->y >> 8, p->bodySprite->s.hitboxes[1])) {
+      return TRUE;
+    }
+  }
+
+  return FALSE;
+}
+
+/** Task_IceBlock, 0x080914F8: the block in its place. Broken by a player -- coming down on it rolled up, which
+ *  stands them on it first, or touching it with an attack -- or by another console in the game, it leaves a
+ *  dust cloud and its shards, with its sounds, and drops whoever stood on it; this console tells the others
+ *  when one of its players broke it. Otherwise it's solid to every player, and goes when its sprite is off the
+ *  screen. It never comes back until the act starts over. */
+void Task_IceBlock(void) {
+  s32 i = 0;
+  struct IceBlock *block = TASK_DATA(gCurTask);
+  struct Sprite *s = &block->s;
+  struct MapEntity *me = block->base.me;
+  s16 worldX, worldY;
+  bool32 landed;
+
+  worldX = TO_WORLD_POS(block->base.meX, block->base.regionX);
+  worldY = TO_WORLD_POS(me->y, block->base.regionY);
+
+  s->x = worldX - gStageCamera.x;
+  s->y = worldY - gStageCamera.y;
+
+  if (gGameMode > 1 && (s8)me->x == MAP_ENTITY_SET_OFF_ELSEWHERE) {
+    CreateDustCloud(worldX, worldY);
+    m4aSongNumStart(SE_ENEMY_DEFEAT);
+
+    // the place the shards turn about, as the screen's middle
+    gUnknown_0300120C = s->x;
+    gUnknown_030020C0 = s->y;
+    CreateIceBlockShards(worldX - s->x, worldY - s->y - 16);
+
+    TaskDestroy(gCurTask);
+    return;
+  }
+
+  do {
+    struct StagePlayer *p = &PLAYER_AT(i);
+
+    if (!(p->moveState & MOVESTATE_DEAD)) {
+      landed = FALSE;
+
+      if ((s8)p->unk40 == CHARSTATE_SPINATTACK) {
+        u32 onTop = sub_80096B0(s, worldX, worldY, p);
+
+        if (p->character != CHARACTER_AMY) {
+          landed = (onTop & SOLID_ON_TOP) != 0;
+        }
+      }
+
+      if (sub_800C394(s, worldX, worldY, p) || sub_8091E88(s, worldX, worldY, p) || landed) {
+        s32 j = 0;
+
+        do {
+          struct StagePlayer *p = &PLAYER_AT(j);
+
+          if ((p->moveState & MOVESTATE_STOOD_ON_OBJ) && p->unk28 == (u32)s) {
+            p->moveState &= ~9;
+            p->moveState |= MOVESTATE_IN_AIR;
+          }
+        } while (++j < (s8)gUnknown_03005088);
+
+        CreateDustCloud(worldX, worldY);
+        m4aSongNumStart(SE_ENEMY_DEFEAT);
+
+        gUnknown_0300120C = s->x;
+        gUnknown_030020C0 = s->y;
+        CreateIceBlockShards(worldX - s->x, worldY - s->y - 16);
+
+        if (gGameMode > 1) {
+          struct RoomEventPlatform *roomEvent = CreateRoomEvent();
+          roomEvent->type = ROOMEVENT_PLATFORM_CHANGE;
+          roomEvent->x = block->base.regionX;
+          roomEvent->y = block->base.regionY;
+          roomEvent->id = block->base.id;
+          roomEvent->action = 0;
+        }
+
+        m4aSongNumStart(SE_ICE_BLOCK_BREAK);
+        TaskDestroy(gCurTask);
+        return;
+      }
+    }
+
+    sub_80096B0(s, worldX, worldY, p);
+  } while (++i < (s8)gUnknown_03005088);
+
+  if (IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
+    SET_MAP_ENTITY_NOT_INITIALIZED(me, block->base.meX);
+    TaskDestroy(gCurTask);
+    return;
+  } else {
+    DisplaySprite(s);
+  }
+}
 
 /** CreateIceBlockShards, 0x08091780: an ice block's four shards at a place from the middle the screen turns
  *  about: a small one and a large one where the block was, and the same pair 16 pixels above. Each is turned by
