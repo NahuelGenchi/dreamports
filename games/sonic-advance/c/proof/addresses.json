@@ -53,6 +53,7 @@
     "CreateIceBlock": "08072C85",
     "Task_DrisameWait": "080728E9",
     "Task_SkatingStoneInit": "0808C629",
+    "Task_SkatingStoneSlide": "0808C971",
     "CreateBubbleContainingAir": "08090D3D",
     "Task_BubbleContainingAir": "08090E21",
     "Task_BubbleContainingAirAfter": "08091125",
