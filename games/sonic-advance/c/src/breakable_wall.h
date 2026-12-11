@@ -8,6 +8,7 @@ struct MapEntity;
 
 void CreateEntity_BreakableWall(struct MapEntity *me, u16 regionX, u16 regionY, u8 id);
 void Task_BreakableWall(void);
+void Task_BreakableWall2(void);
 void TaskDestructor_BreakableWall(struct Task *t);
 
 #endif
