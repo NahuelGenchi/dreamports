@@ -268,6 +268,66 @@ void CreateEntity_Drisame(struct MapEntity *me, u16 regionX, u16 regionY, u8 id)
   drisame->blockTask = CreateIceBlock(s->x, s->y);
 }
 
+#define ABS(n) ((n) >= 0 ? (n) : -(n))
+
+/** Task_DrisameWait, 0x080728E8: Drisame waiting in its block where it was left. When the player comes near
+ *  it on its left or its right, it shatters its ice block and darts straight at where the player was, turned
+ *  the way it darts; below and above it keeps waiting. It goes when its place and its sprite are both off
+ *  the screen, and when the player beats it. */
+void Task_DrisameWait(void) {
+  struct Drisame *drisame = TASK_DATA(gCurTask);
+  struct Sprite *s = &drisame->s;
+  struct MapEntity *me = drisame->base.me;
+  s32 angle;
+
+  drisame->spawnX = TO_WORLD_POS(drisame->base.meX, drisame->base.regionX);
+  drisame->spawnY = TO_WORLD_POS(me->y, drisame->base.regionY);
+  s->x = drisame->spawnX - gStageCamera.x;
+  s->y = drisame->spawnY - gStageCamera.y;
+
+  if (IS_OUT_OF_DISPLAY_RANGE(drisame->spawnX, drisame->spawnY) && IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
+    SET_MAP_ENTITY_NOT_INITIALIZED(me, drisame->base.meX);
+    TaskDestroy(gCurTask);
+    return;
+  }
+
+  angle = sa2__sub_8004418((gStagePlayer.y >> 8) - drisame->spawnY, (gStagePlayer.x >> 8) - drisame->spawnX) & 0x3FF;
+
+  if ((u16)(angle - 385) <= 254
+      && ((gStagePlayer.x >> 8) - drisame->spawnX) * ((gStagePlayer.x >> 8) - drisame->spawnX)
+             + ((gStagePlayer.y >> 8) - drisame->spawnY) * ((gStagePlayer.y >> 8) - drisame->spawnY)
+                 <= DRISAME_NEAR) {
+    ((struct DrisameIceBlock *)TASK_DATA(drisame->blockTask))->shattered = 1;
+    s->frameFlags &= ~SPRITE_FLIP_X;
+    drisame->velX = -ABS(Div(gSineTable[angle + 256], DRISAME_SPEED_DIV));
+    drisame->velY = Div(gSineTable[angle], DRISAME_SPEED_DIV);
+    drisame->qx = 0;
+    drisame->qy = 0;
+    gCurTask->main = CODE(Task_DrisameDart);
+  }
+
+  if ((u16)(angle - 128) > 768
+      && ((gStagePlayer.x >> 8) - drisame->spawnX) * ((gStagePlayer.x >> 8) - drisame->spawnX)
+             + ((gStagePlayer.y >> 8) - drisame->spawnY) * ((gStagePlayer.y >> 8) - drisame->spawnY)
+                 <= DRISAME_NEAR) {
+    ((struct DrisameIceBlock *)TASK_DATA(drisame->blockTask))->shattered = 1;
+    s->frameFlags |= SPRITE_FLIP_X;
+    drisame->velX = Div(gSineTable[angle + 256], DRISAME_SPEED_DIV);
+    drisame->velY = Div(gSineTable[angle], DRISAME_SPEED_DIV);
+    drisame->qx = 0;
+    drisame->qy = 0;
+    gCurTask->main = CODE(Task_DrisameDart);
+  }
+
+  if (Coll_Player_Enemy_Attack(s, drisame->spawnX, drisame->spawnY)) {
+    TaskDestroy(gCurTask);
+    return;
+  }
+
+  UpdateSpriteAnimation(s);
+  DisplaySprite(s);
+}
+
 /** Task_DrisameDart, 0x08072B70: Drisame darting straight at where the player was, about 1.8 pixels a frame, and
  *  keeping going. It goes once its place and its sprite are both off the screen - its place's across tested
  *  for its down as well, as the original does - and when the player beats it. */
