@@ -325,6 +325,8 @@
     "CreateTimeAttackLobbyScreen": "0806A171",
     "StageMusicResume": "0803CB4C",
     "Task_WaterUpdate": "0804C635",
+    "WaterVBlankCallback": "0804C92D",
+    "WaterVCountIntr": "0804C9A1",
     "TaskDestructor_Water": "0804C8DD",
     "GetMetatileId": "08040080",
     "CreateBrakingDustTask": "080405B0",

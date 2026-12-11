@@ -2,6 +2,8 @@
 #include "stage_init.h"
 #include "screen.h"
 #include "time.h"
+#include "bg_triangles.h"
+#include "dma.h"
 
 // the VCount interrupt's place in the interrupt table
 #define INTR_INDEX_VCOUNT 3
@@ -28,6 +30,8 @@ void StageMultiplayerTimeOver(void);
 void StageMusicResume(void);
 void Task_WaterUpdate(void);
 void TaskDestructor_Water(struct Task *t);
+void WaterVBlankCallback(void);
+void WaterVCountIntr(void);
 struct Task *PlayerCreateEffect(s16 x, s16 y, u8 flags, s8 playerId, void (*main)(void),
                                 void (*destructor)(struct Task *));
 void TransformSprite(struct Sprite *s, struct SpriteTransform *transform);
@@ -327,7 +331,7 @@ void InitWater(s32 height, u32 unkC, u32 flags) {
     s->palId = 0;
     s->frameFlags = 0;
     TIME(0x0804C5CC, 0x0804C5FE, 0x080034CD, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
-    UpdateSpriteAnimation(s);
+    UpdateSpriteAnimation(&water->s);
 
     TIME(0x0804C600, 0x0804C60E, 0x08001589);
     water->t = TaskCreate(CODE(Task_WaterUpdate), 0, 0xFFFE, 0, CODE(TaskDestructor_Water));
@@ -336,6 +340,86 @@ void InitWater(s32 height, u32 unkC, u32 flags) {
 #ifndef MATCHING
   if (height < 0) TIME(0x0804C612, 0x0804C618, BACK);
 #endif
+}
+
+/** Task_WaterUpdate, 0x0804C634: the water each frame. Its level steps toward its target every other frame,
+ *  its line on the screen is worked out, and the end-of-frame callback that keeps that line for the next
+ *  frame is asked for. While that line was on the screen last frame, its surface is drawn 17 times 16 pixels
+ *  apart on the frames with bit 1 of the clock set, its waves moving left with the camera and a pixel every
+ *  4 frames. The VCount interrupt is turned on to the water line, or back to its own handler below it. Above
+ *  the screen, the H-blank copy is left off; on it, the background's waves under the water are worked out and
+ *  the copy that tiles them is set going, unless the line is at the top, where the VBlank handler starts it. */
+void Task_WaterUpdate(void) {
+  struct StageWater *water = &gStageWater;
+  struct Sprite *s = &water->s;
+
+  if (gUnknown_03005120 & 1) {
+    if (water->currentWaterLevel < water->targetWaterLevel) {
+      water->currentWaterLevel++;
+    } else if (water->currentWaterLevel > water->targetWaterLevel) {
+      water->currentWaterLevel--;
+    }
+  }
+
+  if (water->currentWaterLevel <= gStageCamera.y) {
+    water->unk1 = 0;
+  } else if (water->currentWaterLevel < gStageCamera.y + 160) {
+    water->unk1 = water->currentWaterLevel - gStageCamera.y;
+  } else {
+    water->unk1 = 255;
+  }
+
+  gVBlankCallbacks[gNumVBlankCallbacks++] = CODE(WaterVBlankCallback);
+  gFlags |= FLAGS_EXECUTE_VBLANK_CALLBACKS;
+
+  if ((u8)(water->unk0 - 1) <= 158) {
+    s32 i;
+
+    s->x = -((((gUnknown_03005120 + 1) >> 2) + gStageCamera.x) & 15);
+    s->y = water->unk1 + 1;
+    s->frameFlags |= 0xC0000;
+    UpdateSpriteAnimation(s);
+
+    if ((gUnknown_03005120 & 2) && (u16)(s->y - 1) <= 238) {
+      for (i = 16; i >= 0; i--) {
+        DisplaySprite(s);
+        s->x += 16;
+      }
+    }
+  }
+
+  if ((u8)(water->unk1 - 1) <= 158) {
+    gIntrTable[INTR_INDEX_VCOUNT] = CODE(WaterVCountIntr);
+    gUnknown_03002114 = water->unk1 - 1;
+    gFlags |= FLAGS_40;
+  } else {
+    gIntrTable[INTR_INDEX_VCOUNT] = gIntrTableTemplate[INTR_INDEX_VCOUNT];
+    gFlags &= ~FLAGS_40;
+  }
+
+  if ((u8)water->unk1 > 159) {
+    gFlags &= ~5;
+    return;
+  }
+
+  sub_8007738(3, 0, 32,
+              (4 * gUnknown_03005120 + (((gBgScrollRegs[3][1] + water->unk1) & 31) << 6)) & 1023, 2, 64,
+              (2 * gUnknown_03005120 + (((gBgScrollRegs[3][1] + water->unk1) & 31) << 5) + 256) & 1023, 10, 32,
+              gBgScrollRegs[3][0], gBgScrollRegs[3][1]);
+
+  {
+    void *dest = (u8 *)gBgOffsetsHBlankPrimary + (gHBlankCopySize << 5);
+    s32 i = 32;
+
+    do {
+      DMA_SET(3, gBgOffsetsHBlankPrimary, dest, 0x84000000 | ((gHBlankCopySize << 5) >> 2));
+      dest = (u8 *)dest + (gHBlankCopySize << 5);
+    } while ((i += 32) <= 159);
+  }
+
+  if (water->unk1 != 0) {
+    gFlags &= ~5;
+  }
 }
 
 /** TaskDestructor_Water, 0x0804C8DC: the water gone: its flag that turns the VCount interrupt on cleared, the
@@ -365,6 +449,21 @@ void WaterVBlankCallback(void) {
   DMA3_COPY32(waterBg - 128, (void *)OBJ_PLTT, 512);
   REG_WRITE16(REG_DISPCNT, REG_READ16(REG_DISPCNT) & 0xFEFF);
   gFlags |= FLAGS_UPDATE_BACKGROUND_PALETTES | FLAGS_UPDATE_SPRITE_PALETTES;
+}
+
+/** WaterVCountIntr, 0x0804C9A0: at the water line, the colours under the water go to the palette the console
+ *  shows, the snow is taken off the display, both palettes are asked to be loaded there, and the H-blank copy
+ *  starts from the water's own offsets, repeating. */
+void WaterVCountIntr(void) {
+  u32 *waterBg;
+
+  DMA_SET(0, (u32 *)0x03005E80, (void *)BG_PLTT, 0x84000074);
+  waterBg = (u32 *)0x03005E80;
+  DMA_SET(0, waterBg - 128, (void *)OBJ_PLTT, 0x84000080);
+  REG_WRITE16(REG_DISPCNT, REG_READ16(REG_DISPCNT) & 0xFEFF);
+  gFlags |= FLAGS_UPDATE_BACKGROUND_PALETTES | FLAGS_UPDATE_SPRITE_PALETTES;
+  DMA_SET(0, gBgOffsetsHBlankSecondary, (void *)0x0400001C, 0xA2600000 | (gHBlankCopySize >> 1));
+  REG_WRITE16(REG_IF, INTR_FLAG_VCOUNT);
 }
 
 /** Task_StageMusicManager, 0x0803C944: arbitrates stage BGM, drowning, invincibility, boss, and extra-life jingles. */
