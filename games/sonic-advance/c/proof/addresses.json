@@ -53,6 +53,8 @@
     "CreateIceBlock": "08072C85",
     "Task_DrisameWait": "080728E9",
     "Task_SkatingStoneInit": "0808C629",
+    "CreateBubbleContainingAir": "08090D3D",
+    "Task_BubbleContainingAir": "08090E21",
     "Task_YukimaruWallLeft": "08071E91",
     "Task_YukimaruWallThrow": "080724BD",
     "Task_BreakableWall2": "08027D59",
