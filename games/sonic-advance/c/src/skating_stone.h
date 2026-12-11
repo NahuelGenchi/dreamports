@@ -11,5 +11,7 @@ void Task_SkatingStoneInit(void);
 void Task_SkatingStoneSlide(void);
 void TaskDestructor_SkatingStone(struct Task *t);
 void TaskDestructor_SkatingStoneDebris(struct Task *t);
+void CreateSkatingStoneDebris(s16 x, s16 y);
+void Task_SkatingStoneDebris(void);
 
 #endif

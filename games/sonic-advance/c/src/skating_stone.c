@@ -39,6 +39,37 @@ struct RoomEventPlatform {
   /* 0x04 */ u8 action;
 };
 
+// a sprite turned, at twice its size, by one of the console's matrices
+#define SPRITE_ROTATED(matrix) ((matrix) | 0x20 | 0x40)
+// what `from` points at copied to `to`, and `from` pointed at the copy: the original names the copy's place in the
+// copy itself, which the console's compiler takes after where from; elsewhere that order has to be written out
+#ifdef MATCHING
+#define COPY_ON(from, to) DMA3_COPY16(from, (from = (to)), sizeof(*(from)))
+#else
+#define COPY_ON(from, to) { DMA3_COPY16(from, to, sizeof(*(from))) from = (to); }
+#endif
+// the breaking sound a stone's pieces make
+#define SE_BOSS_HIT 143
+// the pieces' kinds, small and large, stone and ice, and the tiles each takes
+#define ANIM_ICE_STONE_PIECE_SMALL 0x22A
+#define ANIM_STONE_PIECE_SMALL 0x225
+#define TILES_STONE_PIECE_SMALL 1
+#define ANIM_ICE_STONE_PIECE_LARGE 0x229
+#define TILES_ICE_STONE_PIECE_LARGE 64
+#define ANIM_STONE_PIECE_LARGE 0x224
+#define TILES_STONE_PIECE_LARGE 16
+// how many frames the pieces fly, how fast they start up and fall back, how fast they grow and how big they get
+#define PIECES_FRAMES 60
+#define PIECES_RISE -0x200
+#define PIECES_FALL 40
+#define PIECES_GROWTH 8
+#define PIECES_BIGGEST 0x200
+// how far each pair of pieces turns a frame
+#define PIECES_TURN_FAST 42
+#define PIECES_TURN_SLOW 14
+
+extern u8 gOamMatrixIndex;   // the next of the console's matrices a turned sprite takes
+
 // the stone's sound, started when it lands after a fall and stopped when it breaks or goes
 #define SONG_SKATING_STONE 198
 // its sprite and the tiles it takes, and its animations on Ice Mountain and elsewhere
@@ -205,16 +236,32 @@ void TaskDestructor_SkatingStone(struct Task *t) {
   m4aSongNumStop(SONG_SKATING_STONE);
 }
 
-/** The pieces a skating stone breaks into: their four sprites, their transforms, and how far they have
- *  fallen and how fast. */
+void sa2__sub_8004E14(struct Sprite *s, struct PieceTransform *transform);
+
+/** How a piece is turned, stretched and placed. The console's compiler made every struct a whole number of words
+ *  long, so each takes 12 bytes in the pieces' task. */
+struct PieceTransform {
+  /* 0x00 */ s16 rotation;
+  /* 0x02 */ s16 scaleX;
+  /* 0x04 */ s16 scaleY;
+  /* 0x06 */ s16 x;
+  /* 0x08 */ s16 y;
+  /* 0x0A */ u16 unused;
+};
+
+/** The pieces a skating stone breaks into: their four sprites, how each is turned, stretched and placed, the
+ *  frames they have flown, and how fast they go up, in 256ths of a pixel. */
 struct SkatingStoneDebris {
   /* 0x00 */ struct Sprite s1;
   /* 0x30 */ struct Sprite s2;
   /* 0x60 */ struct Sprite s3;
   /* 0x90 */ struct Sprite s4;
-  /* 0xC0 */ u8 fillerC0[48];
-  /* 0xF0 */ u16 frame;
-  /* 0xF2 */ s16 fallSpeed;
+  /* 0xC0 */ struct PieceTransform transform1;
+  /* 0xCC */ struct PieceTransform transform2;
+  /* 0xD8 */ struct PieceTransform transform3;
+  /* 0xE4 */ struct PieceTransform transform4;
+  /* 0xF0 */ u16 frames;
+  /* 0xF2 */ s16 qSpeedY;
 };
 
 /** TaskDestructor_SkatingStoneDebris, 0x0808DB3C: the pieces gone, the first and third sprites' tiles given
@@ -224,4 +271,148 @@ void TaskDestructor_SkatingStoneDebris(struct Task *t) {
 
   VramFree(debris->s1.graphics.dest);
   VramFree(debris->s3.graphics.dest);
+}
+
+/** CreateSkatingStoneDebris, 0x0808D6EC: a skating stone's four pieces at a place from the middle the screen
+ *  turns about: a small one and a large one where the stone was, and the same pair 16 pixels above, ice in Ice
+ *  Mountain and stone elsewhere. Each is turned by a matrix of its own, starting at three quarters of its size
+ *  and flying up, with the sound of breaking. */
+void CreateSkatingStoneDebris(s16 x, s16 y) {
+  struct Task *t = TaskCreate(CODE(Task_SkatingStoneDebris), sizeof(struct SkatingStoneDebris), 0x2000, 0,
+                              CODE(TaskDestructor_SkatingStoneDebris));
+  struct SkatingStoneDebris *debris = TASK_DATA(t);
+  struct Sprite *s = &debris->s1;
+  struct PieceTransform *tf = &debris->transform1;
+
+  debris->frames = 0;
+  debris->qSpeedY = PIECES_RISE;
+
+  // a small piece
+  s->graphics.dest = VramMalloc(TILES_STONE_PIECE_SMALL);
+  if ((gCurrentLevel >> 1) == ZONE_ICE_MOUNTAIN) {
+    s->graphics.anim = ANIM_ICE_STONE_PIECE_SMALL;
+  } else {
+    s->graphics.anim = ANIM_STONE_PIECE_SMALL;
+  }
+  s->variant = 0;
+  s->oamFlags = SPRITE_OAM_ORDER(8);
+  s->graphics.size = 0;
+  s->animCursor = 0;
+  s->qAnimDelay = 0;
+  s->prevVariant = 0xFF;
+  s->animSpeed = SPRITE_ANIM_SPEED_1;
+  s->palId = 0;
+  s->frameFlags = SPRITE_ROTATED(12);
+
+  tf->rotation = 0;
+  tf->scaleX = 0xC0;
+  tf->scaleY = 0xC0;
+  tf->x = x;
+  tf->y = y;
+  UpdateSpriteAnimation(s);
+
+  // the same, above it
+  COPY_ON(s, &debris->s2);
+  COPY_ON(tf, &debris->transform2);
+
+  s->frameFlags = SPRITE_ROTATED(13);
+  tf->y = y - 16;
+
+  // a large piece, where the stone was
+  s = &debris->s3;
+  COPY_ON(tf, &debris->transform3);
+
+  if ((gCurrentLevel >> 1) == ZONE_ICE_MOUNTAIN) {
+    s->graphics.dest = VramMalloc(TILES_ICE_STONE_PIECE_LARGE);
+    s->graphics.anim = ANIM_ICE_STONE_PIECE_LARGE;
+  } else {
+    s->graphics.dest = VramMalloc(TILES_STONE_PIECE_LARGE);
+    s->graphics.anim = ANIM_STONE_PIECE_LARGE;
+  }
+  s->variant = 0;
+  s->oamFlags = SPRITE_OAM_ORDER(8);
+  s->graphics.size = 0;
+  s->animCursor = 0;
+  s->qAnimDelay = 0;
+  s->prevVariant = 0xFF;
+  s->animSpeed = SPRITE_ANIM_SPEED_1;
+  s->palId = 0;
+  s->frameFlags = SPRITE_ROTATED(14);
+
+  tf->y = y;
+  UpdateSpriteAnimation(s);
+
+  // the same, above it
+  COPY_ON(s, &debris->s4);
+  COPY_ON(tf, &debris->transform4);
+
+  s->frameFlags = SPRITE_ROTATED(15);
+  tf->y = y - 16;
+
+  m4aSongNumStart(SE_BOSS_HIT);
+}
+
+/** A piece of the broken stone for a frame, before it's shown: risen or fallen by the pieces' speed, its place
+ *  in the stage kept, and moved onto the screen and `dx` across. */
+#define PIECE_ONTO_SCREEN(dx)    \
+  tf->y += debris->qSpeedY >> 8; \
+  stageX = tf->x;                \
+  stageY = tf->y;                \
+  tf->x -= gStageCamera.x;       \
+  tf->y -= gStageCamera.y;       \
+  tf->x += (dx);
+
+/** The same piece at the pieces' size, turned by `turn`, given the next of the console's matrices and shown, then
+ *  put back at its place in the stage. */
+#define PIECE_SHOWN(turn)             \
+  tf->scaleX = scale;                     \
+  tf->scaleY = scale;                     \
+  tf->rotation = (tf->rotation + (turn)) & 0x3FF; \
+  s->frameFlags &= ~0x1F;             \
+  s->frameFlags |= gOamMatrixIndex++; \
+  sa2__sub_8004E14(s, tf);            \
+  DisplaySprite(s);                   \
+  tf->x = stageX;                     \
+  tf->y = stageY;
+
+/** Task_SkatingStoneDebris, 0x0808D8A4: a skating stone's four pieces flying apart: up, then falling faster
+ *  each frame, the two of each size spreading to either side and turning opposite ways, and all growing to
+ *  twice their size. Then they're gone. */
+void Task_SkatingStoneDebris(void) {
+  struct SkatingStoneDebris *debris = TASK_DATA(gCurTask);
+  struct Sprite *s = &debris->s1;
+  struct PieceTransform *tf;
+  u16 stageX, stageY;
+  s16 scale;
+
+  if (debris->frames++ > PIECES_FRAMES) {
+    TaskDestroy(gCurTask);
+    return;
+  }
+
+  debris->qSpeedY += PIECES_FALL;
+
+  // the first small piece, which works out the pieces' size from its own
+  tf = &debris->transform1;
+  PIECE_ONTO_SCREEN(-debris->frames * 2)
+  scale = tf->scaleX + PIECES_GROWTH;
+  if (scale > PIECES_BIGGEST) {
+    scale = PIECES_BIGGEST;
+  }
+  PIECE_SHOWN(-PIECES_TURN_FAST)
+
+  s = &debris->s2;
+  tf = &debris->transform2;
+  PIECE_ONTO_SCREEN(debris->frames)
+  PIECE_SHOWN(PIECES_TURN_FAST)
+
+  s = &debris->s3;
+  tf = &debris->transform3;
+  PIECE_ONTO_SCREEN(debris->frames * 2)
+  PIECE_SHOWN(PIECES_TURN_SLOW)
+
+  s = &debris->s4;
+  tf = &debris->transform4;
+  PIECE_ONTO_SCREEN(-debris->frames)
+  PIECE_SHOWN(-PIECES_TURN_SLOW)
 }
