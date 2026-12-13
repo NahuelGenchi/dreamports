@@ -38,6 +38,7 @@ extras:
     icon: zap
     text: Hold a button and Sonic blasts ahead in Sonic Rush’s blue aura and trail.
     needs: Sonic Rush
+    kit: nds
     screen:
       clip: /media/sonic-rush-boost
       still: /media/sonic-rush-boost-still.webp

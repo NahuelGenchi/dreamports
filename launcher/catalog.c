@@ -1435,6 +1435,7 @@ void dp_catalog_free(dp_catalog *cat) {
       dp_media_clip_free(&cat->games[i].preview);
       free(cat->games[i].achievements);
       free(cat->games[i].module_achievements);
+      free(cat->games[i].session_copies);
       free(cat->games[i].body);
       for (uint32_t v = 0u; v < cat->games[i].version_count && v < DP_PROOF_MAX_VERSIONS; v++) {
         free(cat->games[i].versions[v].parts);
@@ -1522,6 +1523,28 @@ void dp_catalog_sync_game_from_copies(
   }
 
   dp_copies_disabled_extras_summary(copies, NULL, game->disabled_extras, sizeof game->disabled_extras);
+
+  free(game->session_copies);
+  game->session_copies = NULL;
+  game->session_copy_count = 0u;
+  uint32_t ready_n = 0u;
+  for (uint32_t i = 0u; i < copies->slot_count; i++) {
+    if (copies->slots[i].ready && copies->slots[i].path[0]) ready_n++;
+  }
+  if (ready_n > 0u) {
+    game->session_copies = (dp_session_copy *)calloc(ready_n, sizeof *game->session_copies);
+    if (game->session_copies) {
+      uint32_t out_i = 0u;
+      for (uint32_t i = 0u; i < copies->slot_count && out_i < ready_n; i++) {
+        const dp_copy_slot_state *s = &copies->slots[i];
+        if (!s->ready || !s->path[0]) continue;
+        copy_str(game->session_copies[out_i].slot_id, sizeof game->session_copies[out_i].slot_id, s->id);
+        copy_str(game->session_copies[out_i].path, sizeof game->session_copies[out_i].path, s->path);
+        out_i++;
+      }
+      game->session_copy_count = out_i;
+    }
+  }
 
   uint32_t lim = game->extra_count < copies->extra_count ? game->extra_count : copies->extra_count;
   for (uint32_t i = 0u; i < lim; i++) {

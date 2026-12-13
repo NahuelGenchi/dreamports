@@ -49,6 +49,87 @@ static const char *base_name_of(const char *path) {
   return sep ? sep + 1 : path;
 }
 
+static int eq_nocase_n(const char *a, const char *b, size_t n) {
+  for (size_t i = 0; i < n; i++) {
+    if (tolower((unsigned char)a[i]) != tolower((unsigned char)b[i])) return 0;
+  }
+  return 1;
+}
+
+static int path_matches_extensions(const char *path, const char *extensions) {
+  if (!extensions || !extensions[0]) return 1;
+  if (!path || !path[0]) return 0;
+  const char *base = base_name_of(path);
+  size_t blen = strlen(base);
+  const char *p = extensions;
+  while (*p) {
+    while (*p == ',' || *p == ';' || *p == ' ') p++;
+    if (!*p) break;
+    const char *start = p;
+    while (*p && *p != ',' && *p != ';' && *p != ' ') p++;
+    const char *tok = start;
+    size_t tlen = (size_t)(p - start);
+    if (tlen > 0 && tok[0] == '.') {
+      tok++;
+      tlen--;
+    }
+    if (tlen > 0 && blen > tlen && base[blen - tlen - 1] == '.' &&
+        eq_nocase_n(base + blen - tlen, tok, tlen)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+static int slot_fits_unpinned(const dp_copy_slot *slot, const char *path, uint64_t size_bytes) {
+  if (!slot || slot->version_count != 0u) return 0;
+  if (!path_matches_extensions(path, slot->extensions)) return 0;
+  if (slot->max_bytes > 0u && size_bytes > slot->max_bytes) return 0;
+  return 1;
+}
+
+static int find_open_unpinned_slot(
+  const dp_copies_state *st,
+  const uint8_t *assigned,
+  const char *path,
+  uint64_t size_bytes
+) {
+  for (uint32_t s = 0; s < st->slot_count; s++) {
+    if (!st->slots[s].ready && !assigned[s] && slot_fits_unpinned(&st->info->copies[s], path, size_bytes)) {
+      return (int)s;
+    }
+  }
+  for (uint32_t s = 0; s < st->slot_count; s++) {
+    if (!assigned[s] && slot_fits_unpinned(&st->info->copies[s], path, size_bytes)) {
+      return (int)s;
+    }
+  }
+  return -1;
+}
+
+static void format_unpinned_rejection(
+  const dp_copy_slot *slot,
+  const char *slot_label,
+  const char *path,
+  uint64_t size_bytes,
+  char *err,
+  size_t err_size
+) {
+  const char *lbl = (slot_label && slot_label[0]) ? slot_label : ((slot->label && slot->label[0]) ? slot->label : "slot");
+  if (slot->extensions && slot->extensions[0] && !path_matches_extensions(path, slot->extensions)) {
+    set_msg(err, err_size, "");
+    if (err && err_size) {
+      snprintf(err, err_size, "%s is not a supported file type for %s (expected %s).", base_name_of(path), lbl, slot->extensions);
+    }
+    return;
+  }
+  if (slot->max_bytes > 0u && size_bytes > slot->max_bytes) {
+    if (err && err_size) snprintf(err, err_size, "%s is too large for %s.", base_name_of(path), lbl);
+    return;
+  }
+  if (err && err_size) snprintf(err, err_size, "%s did not match %s.", base_name_of(path), lbl);
+}
+
 static void refresh_slot_disabled_extras(dp_copies_state *st, uint32_t slot_idx) {
   if (!st || slot_idx >= st->slot_count) return;
   dp_copy_slot_state *slot = &st->slots[slot_idx];
@@ -216,6 +297,11 @@ int dp_copies_verify_slot(
         short_hash
       );
     }
+    return 0;
+  }
+  if (slot->version_count == 0u && slot->extensions && slot->extensions[0] &&
+      !path_matches_extensions(path, slot->extensions)) {
+    format_unpinned_rejection(slot, slot->label, path, hr->size_bytes, err, err_size);
     return 0;
   }
   if (out_version && ver_size) {
@@ -615,7 +701,19 @@ int dp_copies_add_files(
     if (match_idx < 0) {
       /* No fixed SHA-1 claimed this file: check preferred unpinned slot, else open unpinned slot. */
       if (pref_idx >= 0 && st->info->copies[pref_idx].version_count == 0u) {
-        match_idx = pref_idx;
+        if (slot_fits_unpinned(&st->info->copies[pref_idx], p, hr.size_bytes)) {
+          match_idx = pref_idx;
+        } else {
+          match_idx = find_open_unpinned_slot(st, assigned, p, hr.size_bytes);
+          if (match_idx < 0) {
+            char msg[256];
+            format_unpinned_rejection(&st->info->copies[pref_idx], st->slots[pref_idx].label, p, hr.size_bytes, msg, sizeof msg);
+            st->slots[pref_idx].status_is_error = 1;
+            snprintf(st->slots[pref_idx].status, sizeof st->slots[pref_idx].status, "%s", msg);
+            set_msg(note_buf, note_size, msg);
+            continue;
+          }
+        }
       } else if (pref_idx >= 0 && count == 1) {
         /* Single file dropped onto a SHA-1-pinned slot that didn't match any slot's SHA-1. */
         char verr[256];
@@ -625,28 +723,29 @@ int dp_copies_add_files(
         set_msg(note_buf, note_size, verr);
         continue;
       } else {
-        for (uint32_t s = 0; s < st->slot_count; s++) {
-          if (st->info->copies[s].version_count == 0u && !st->slots[s].ready && !assigned[s]) {
-            match_idx = (int)s;
-            break;
-          }
-        }
-        if (match_idx < 0) {
-          for (uint32_t s = 0; s < st->slot_count; s++) {
-            if (st->info->copies[s].version_count == 0u && !assigned[s]) {
-              match_idx = (int)s;
-              break;
-            }
-          }
-        }
+        match_idx = find_open_unpinned_slot(st, assigned, p, hr.size_bytes);
       }
     }
 
     if (match_idx < 0) {
       char msg[256];
-      char sh[13];
-      snprintf(sh, sizeof sh, "%.12s", hr.sha1);
-      snprintf(msg, sizeof msg, "%s did not match any expected copy version (SHA-1 %s).", base_name_of(p), sh);
+      const dp_copy_slot *matched_ext_slot = NULL;
+      uint32_t matched_ext_idx = 0u;
+      for (uint32_t s = 0; s < st->slot_count; s++) {
+        if (st->info->copies[s].version_count == 0u &&
+            path_matches_extensions(p, st->info->copies[s].extensions)) {
+          matched_ext_slot = &st->info->copies[s];
+          matched_ext_idx = s;
+          break;
+        }
+      }
+      if (matched_ext_slot && matched_ext_slot->max_bytes > 0u && hr.size_bytes > matched_ext_slot->max_bytes) {
+        snprintf(msg, sizeof msg, "%s is too large for %s.", base_name_of(p), st->slots[matched_ext_idx].label);
+      } else {
+        char sh[13];
+        snprintf(sh, sizeof sh, "%.12s", hr.sha1);
+        snprintf(msg, sizeof msg, "%s did not match any expected copy version (SHA-1 %s).", base_name_of(p), sh);
+      }
       if (pref_idx >= 0) {
         st->slots[pref_idx].status_is_error = 1;
         snprintf(st->slots[pref_idx].status, sizeof st->slots[pref_idx].status, "%s", msg);

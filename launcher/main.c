@@ -2724,6 +2724,19 @@ static void on_game_unlock(const char *id, void *userdata) {
   }
 }
 
+static void apply_catalog_session_copies(dp_copies_state *copies, const dp_catalog_game *game) {
+  if (!copies || !game || !game->session_copies || game->session_copy_count == 0u) return;
+  for (uint32_t i = 0u; i < game->session_copy_count; i++) {
+    const dp_session_copy *sc = &game->session_copies[i];
+    if (!sc->slot_id[0] || !sc->path[0]) continue;
+    int idx = dp_copies_find_slot(copies, sc->slot_id);
+    if (idx < 0 || copies->slots[idx].ready) continue;
+    const char *p = sc->path;
+    char note[256];
+    (void)dp_copies_add_files(copies, &p, 1, sc->slot_id, 0, note, sizeof note);
+  }
+}
+
 static int run_game_module(
   const char *module_path,
   const launcher_opts *opts,
@@ -2791,6 +2804,7 @@ static int run_game_module(
     fprintf(stderr, "%s\n", err);
     goto cleanup;
   }
+  if (sync_game) apply_catalog_session_copies(copies, sync_game);
 
   {
     const char *main_slot = info->copy_count && info->copies[0].id ? info->copies[0].id : "main";
@@ -3562,6 +3576,7 @@ static int run_catalog_game_setup(
   dp_copies_init(copies, info, store_path);
   copies->remember = opts->remember_opt;
   (void)dp_copies_load_remembered(copies, err, sizeof err);
+  apply_catalog_session_copies(copies, game);
   if (use_profile) dp_profile_apply_extras(profile, copies);
 
   dp_host_config scfg;
@@ -3649,6 +3664,7 @@ static int run_catalog_game_viewer(
   dp_copies_init(copies, info, store_path);
   copies->remember = opts->remember_opt;
   (void)dp_copies_load_remembered(copies, err, sizeof err);
+  apply_catalog_session_copies(copies, game);
   if (use_profile) dp_profile_apply_extras(profile, copies);
 
   int vres = run_viewer_screen(
@@ -5810,7 +5826,7 @@ static int run_catalog_mode(
         if (sres < 0) exit_code = 1;
         break;
       }
-      int should_play = (act == DP_CATALOG_ACT_SETUP_TO_PLAY && sres > 0 && cat.games[game_idx].copies_ready);
+      int should_play = (sres == 1 && cat.games[game_idx].copies_ready);
       if (should_play) {
         dp_transition_kind tkind = use_profile ? dp_transition_parse(profile->settings.transition, NULL) : DP_TRANSITION_PIXELS;
         dp_motion_pref tmot = use_profile ? dp_motion_parse(profile->settings.motion, NULL) : DP_MOTION_FULL;
