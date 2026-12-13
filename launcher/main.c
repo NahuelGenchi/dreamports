@@ -2737,6 +2737,12 @@ static void apply_catalog_session_copies(dp_copies_state *copies, const dp_catal
   }
 }
 
+static void record_game_error(char *out_err, size_t out_err_size, const char *msg) {
+  const char *text = (msg && msg[0]) ? msg : "The game stopped unexpectedly.";
+  fprintf(stderr, "%s\n", text);
+  if (out_err && out_err_size > 0u) snprintf(out_err, out_err_size, "%s", text);
+}
+
 static int run_game_module(
   const char *module_path,
   const launcher_opts *opts,
@@ -2754,14 +2760,17 @@ static int run_game_module(
   int print_summary,
   int catalog_mode,
   dp_report_session **out_last_session,
-  int *out_window_closed
+  int *out_window_closed,
+  char *out_err,
+  size_t out_err_size
 ) {
+  if (out_err && out_err_size > 0u) out_err[0] = '\0';
   if (out_window_closed) *out_window_closed = 0;
 
   dp_loaded_module mod;
   char err[512];
   if (!dp_loader_open(module_path, &mod, err, sizeof err)) {
-    fprintf(stderr, "%s\n", err);
+    record_game_error(out_err, out_err_size, err);
     return 1;
   }
   const dp_module_api *api = mod.api;
@@ -2769,6 +2778,7 @@ static int run_game_module(
 
   dp_copies_state *copies = (dp_copies_state *)calloc(1u, sizeof *copies);
   if (!copies) {
+    record_game_error(out_err, out_err_size, "Out of memory.");
     dp_loader_close(&mod);
     return 1;
   }
@@ -2786,6 +2796,7 @@ static int run_game_module(
   int used_3d = 0;
   dp_report_session *rec = (dp_report_session *)calloc(1u, sizeof *rec);
   if (!rec) {
+    record_game_error(out_err, out_err_size, "Out of memory.");
     free(copies);
     dp_loader_close(&mod);
     return 1;
@@ -2796,12 +2807,12 @@ static int run_game_module(
 
   if (opts->forget_copies && store_path) {
     if (!dp_copies_forget_all(copies, err, sizeof err)) {
-      fprintf(stderr, "%s\n", err);
+      record_game_error(out_err, out_err_size, err);
       goto cleanup;
     }
   }
   if (!dp_copies_load_remembered(copies, err, sizeof err)) {
-    fprintf(stderr, "%s\n", err);
+    record_game_error(out_err, out_err_size, err);
     goto cleanup;
   }
   if (sync_game) apply_catalog_session_copies(copies, sync_game);
@@ -2812,14 +2823,15 @@ static int run_game_module(
       char note[256];
       int idx = dp_copies_find_slot(copies, opts->optionals[i].key);
       if (idx < 0) {
-        fprintf(stderr, "Unknown copy slot: %s\n", opts->optionals[i].key);
+        snprintf(err, sizeof err, "Unknown copy slot: %s", opts->optionals[i].key);
+        record_game_error(out_err, out_err_size, err);
         goto cleanup;
       }
       const char *opt_path = opts->optionals[i].val;
       int added = dp_copies_add_files(copies, &opt_path, 1, opts->optionals[i].key,
                                       copies->remember && store_path != NULL, note, sizeof note);
       if (added == 0 && !opts->show_setup) {
-        fprintf(stderr, "%s\n", note[0] ? note : "failed to attach optional copy");
+        record_game_error(out_err, out_err_size, note[0] ? note : "failed to attach optional copy");
         goto cleanup;
       }
     }
@@ -2830,7 +2842,7 @@ static int run_game_module(
       int added = dp_copies_add_files(copies, opts->pos_copies, opts->pos_copy_count, pref,
                                       copies->remember && store_path != NULL, note, sizeof note);
       if (added == 0 && !opts->show_setup) {
-        fprintf(stderr, "%s\n", note[0] ? note : "failed to verify copy");
+        record_game_error(out_err, out_err_size, note[0] ? note : "failed to verify copy");
         goto cleanup;
       }
     }
@@ -2849,7 +2861,7 @@ static int run_game_module(
   for (int i = 0; i < opts->extra_count; i++) {
     int enabled = atoi(opts->extras[i].val) != 0;
     if (!dp_copies_set_extra(copies, opts->extras[i].key, enabled, err, sizeof err)) {
-      fprintf(stderr, "%s\n", err);
+      record_game_error(out_err, out_err_size, err);
       goto cleanup;
     }
   }
@@ -2861,8 +2873,9 @@ static int run_game_module(
       !opts->viewer_info && !need_setup && !dp_copies_ready(copies)) {
     for (uint32_t i = 0; i < copies->slot_count; i++) {
       if (copies->slots[i].required && !copies->slots[i].ready) {
-        if (copies->slots[i].status[0]) fprintf(stderr, "%s\n", copies->slots[i].status);
-        else fprintf(stderr, "Missing required copy: %s\n", copies->slots[i].label);
+        if (copies->slots[i].status[0]) snprintf(err, sizeof err, "%s", copies->slots[i].status);
+        else snprintf(err, sizeof err, "Missing required copy: %s", copies->slots[i].label);
+        record_game_error(out_err, out_err_size, err);
       }
     }
     char disabled[256];
@@ -2901,7 +2914,7 @@ static int run_game_module(
   if (!*host_inout) {
     *host_inout = dp_host_open(&hcfg, err, sizeof err);
     if (!*host_inout) {
-      fprintf(stderr, "%s\n", err);
+      record_game_error(out_err, out_err_size, err);
       goto cleanup;
     }
     dp_host_set_volume(*host_inout, opts->volume);
@@ -2910,7 +2923,7 @@ static int run_game_module(
     owns_host = 1;
   } else {
     if (!dp_host_reconfigure(*host_inout, &hcfg, err, sizeof err)) {
-      fprintf(stderr, "%s\n", err);
+      record_game_error(out_err, out_err_size, err);
       goto cleanup;
     }
   }
@@ -2945,7 +2958,7 @@ static int run_game_module(
     }
     fill_game_host_config(info, opts, theme, &resolved_cc, effective_sound_rate, 1, &hcfg);
     if (!dp_host_reconfigure(host, &hcfg, err, sizeof err)) {
-      fprintf(stderr, "%s\n", err);
+      record_game_error(out_err, out_err_size, err);
       goto cleanup;
     }
   }
@@ -3007,7 +3020,7 @@ static int run_game_module(
     }
     fill_game_host_config(info, opts, theme, &resolved_cc, effective_sound_rate, 1, &hcfg);
     if (!dp_host_reconfigure(host, &hcfg, err, sizeof err)) {
-      fprintf(stderr, "%s\n", err);
+      record_game_error(out_err, out_err_size, err);
       goto cleanup;
     }
   }
@@ -3051,7 +3064,7 @@ static int run_game_module(
         }
         fill_game_host_config(info, opts, theme, &resolved_cc, effective_sound_rate, 1, &hcfg);
         if (!dp_host_reconfigure(host, &hcfg, err, sizeof err)) {
-          fprintf(stderr, "%s\n", err);
+          record_game_error(out_err, out_err_size, err);
           setup_res = -1;
           break;
         }
@@ -3070,14 +3083,14 @@ static int run_game_module(
     dp_controls_resolve(controls, info->console_id, info->console_name, info->buttons, info->button_count, &resolved_cc);
     fill_game_host_config(info, opts, theme, &resolved_cc, effective_sound_rate, 0, &hcfg);
     if (!dp_host_reconfigure(host, &hcfg, err, sizeof err)) {
-      fprintf(stderr, "%s\n", err);
+      record_game_error(out_err, out_err_size, err);
       goto cleanup;
     }
   } else {
     dp_controls_resolve(controls, info->console_id, info->console_name, info->buttons, info->button_count, &resolved_cc);
     fill_game_host_config(info, opts, theme, &resolved_cc, effective_sound_rate, 0, &hcfg);
     if (!dp_host_reconfigure(host, &hcfg, err, sizeof err)) {
-      fprintf(stderr, "%s\n", err);
+      record_game_error(out_err, out_err_size, err);
       goto cleanup;
     }
   }
@@ -3096,13 +3109,13 @@ static int run_game_module(
   if (!save_path) {
     if (use_profile) {
       if (!dp_profile_save_path(profile, info->game_id, default_save, sizeof default_save)) {
-        fprintf(stderr, "save path too long\n");
+        record_game_error(out_err, out_err_size, "save path too long");
         goto cleanup;
       }
     } else {
       const char *save_base = opts->dump_path ? opts->dump_path : (main_ready_path ? main_ready_path : module_path);
       if (snprintf(default_save, sizeof default_save, "%s.sav", save_base) >= (int)sizeof default_save) {
-        fprintf(stderr, "save path too long\n");
+        record_game_error(out_err, out_err_size, "save path too long");
         goto cleanup;
       }
     }
@@ -3112,7 +3125,7 @@ static int run_game_module(
   dp_save_guard save_guard;
   dp_save_guard_init(&save_guard, save_path);
   if (!api->set_save_path(save_path)) {
-    fprintf(stderr, "%s\n", api->last_error() ? api->last_error() : "bad save path");
+    record_game_error(out_err, out_err_size, api->last_error() ? api->last_error() : "bad save path");
     goto cleanup;
   }
   api->set_save_notify(dp_save_guard_on_write, &save_guard);
@@ -3130,7 +3143,7 @@ static int run_game_module(
   api->set_unlock_notify(on_game_unlock, &unlock_ctx);
 
   if (!dp_copies_apply_to_module(copies, api, err, sizeof err)) {
-    fprintf(stderr, "%s\n", err);
+    record_game_error(out_err, out_err_size, err);
     goto cleanup;
   }
 
@@ -3147,17 +3160,17 @@ static int run_game_module(
   }
 
   if (!dp_save_guard_check_external(&save_guard, err, sizeof err)) {
-    fprintf(stderr, "%s\n", err);
+    record_game_error(out_err, out_err_size, err);
     goto cleanup;
   }
   if (!dp_report_session_init(rec, info, opts->start_point) ||
       !dp_report_session_snapshot_save(rec, save_path)) {
-    fprintf(stderr, "failed to prepare report session\n");
+    record_game_error(out_err, out_err_size, "failed to prepare report session");
     goto cleanup;
   }
   api->set_start_point(opts->start_point);
   if (!api->start() || api->stopped()) {
-    fprintf(stderr, "%s\n", api->last_error() ? api->last_error() : "game start failed");
+    record_game_error(out_err, out_err_size, api->last_error() ? api->last_error() : "game start failed");
     goto cleanup;
   }
   if (catalog_mode && !opts->headless && !opts->ui_keys_script) {
@@ -3179,7 +3192,7 @@ static int run_game_module(
   if ((opts->buttons_path && !buttons_file) ||
       (!game_dump_file && opts->dump_path && !owned_dump) ||
       (!game_sound_file && opts->dump_sound_path && !owned_sound)) {
-    fprintf(stderr, "can't open launcher I/O file\n");
+    record_game_error(out_err, out_err_size, "can't open launcher I/O file");
     if (buttons_file) fclose(buttons_file);
     if (owned_dump) fclose(owned_dump);
     if (owned_sound) fclose(owned_sound);
@@ -3307,17 +3320,17 @@ static int run_game_module(
     }
 
     if (!dp_save_guard_check_external(&save_guard, err, sizeof err)) {
-      fprintf(stderr, "%s\n", err);
+      record_game_error(out_err, out_err_size, err);
       exit_code = 1;
       break;
     }
     if (!api->step(&step_in) || api->stopped()) {
-      fprintf(stderr, "%s\n", api->last_error() ? api->last_error() : "game step failed");
+      record_game_error(out_err, out_err_size, api->last_error() ? api->last_error() : "game step failed");
       exit_code = 1;
       break;
     }
     if (!dp_report_session_record_frame(rec, step_in.buttons)) {
-      fprintf(stderr, "out of memory recording report frames\n");
+      record_game_error(out_err, out_err_size, "out of memory recording report frames");
       exit_code = 1;
       break;
     }
@@ -3334,7 +3347,7 @@ static int run_game_module(
           int gw = dl.width > 0 ? dl.width : (info->screen_width > 0 ? info->screen_width : 640);
           int gh = dl.height > 0 ? dl.height : (info->screen_height > 0 ? info->screen_height : 448);
           if (!dp_gpu_decode_ps2_gs(dl.bytes, dl.byte_size, gw, gh, &gpu_frame_buf, err, sizeof err)) {
-            fprintf(stderr, "%s\n", err[0] ? err : "failed to decode PS2 GS draw list");
+            record_game_error(out_err, out_err_size, err[0] ? err : "failed to decode PS2 GS draw list");
             exit_code = 1;
             break;
           }
@@ -3348,7 +3361,7 @@ static int run_game_module(
           if (need > gpu_pixel_cap) {
             uint32_t *np = (uint32_t *)realloc(gpu_pixels, need * sizeof(uint32_t));
             if (!np) {
-              fprintf(stderr, "out of memory for 3D framebuffer\n");
+              record_game_error(out_err, out_err_size, "out of memory for 3D framebuffer");
               exit_code = 1;
               break;
             }
@@ -3356,7 +3369,7 @@ static int run_game_module(
             gpu_pixel_cap = need;
           }
           if (!dp_host_render_3d(host, gframe, gpu_pixels, gframe->width, gframe->height, err, sizeof err)) {
-            fprintf(stderr, "%s\n", err[0] ? err : "3D GPU render failed");
+            record_game_error(out_err, out_err_size, err[0] ? err : "3D GPU render failed");
             exit_code = 1;
             break;
           }
@@ -3370,7 +3383,7 @@ static int run_game_module(
       }
     }
     if (!drew_3d && (!api->draw(&frame) || api->stopped())) {
-      fprintf(stderr, "%s\n", api->last_error() ? api->last_error() : "game draw failed");
+      record_game_error(out_err, out_err_size, api->last_error() ? api->last_error() : "game draw failed");
       exit_code = 1;
       break;
     }
@@ -3389,12 +3402,13 @@ static int run_game_module(
       }
     }
     if (!dp_host_present(host, &frame)) {
-      fprintf(stderr, "host present failed\n");
+      record_game_error(out_err, out_err_size, "host present failed");
       exit_code = 1;
       break;
     }
     if (dump_out) write_frame_pixels(dump_out, &frame);
     if (unlock_ctx.io_failed) {
+      record_game_error(out_err, out_err_size, "failed saving achievement progress");
       exit_code = 1;
       break;
     }
@@ -3407,17 +3421,18 @@ static int run_game_module(
       left = (float *)calloc((size_t)sample_room, sizeof(float));
       right = (float *)calloc((size_t)sample_room, sizeof(float));
       if (!left || !right) {
+        record_game_error(out_err, out_err_size, "Out of memory.");
         exit_code = 1;
         break;
       }
     }
     if (!api->sound_render(left, right, count) || api->stopped()) {
-      fprintf(stderr, "%s\n", api->last_error() ? api->last_error() : "game sound failed");
+      record_game_error(out_err, out_err_size, api->last_error() ? api->last_error() : "game sound failed");
       exit_code = 1;
       break;
     }
     if (!dp_host_push_audio(host, left, right, count)) {
-      fprintf(stderr, "host audio output failed\n");
+      record_game_error(out_err, out_err_size, "host audio output failed");
       exit_code = 1;
       break;
     }
@@ -3456,13 +3471,13 @@ static int run_game_module(
   if (owned_sound) fclose(owned_sound);
 
   if (exit_code == 0 && api->last_error()) {
-    fprintf(stderr, "%s\n", api->last_error());
+    record_game_error(out_err, out_err_size, api->last_error());
     exit_code = 1;
   }
   if (exit_code == 0 && opts->save_report_set && opts->save_report_path) {
     char rerr[256];
     if (!dp_report_save_files(rec, opts->save_report_reason, opts->save_report_path, rerr, sizeof rerr)) {
-      fprintf(stderr, "%s\n", rerr[0] ? rerr : "failed to save report");
+      record_game_error(out_err, out_err_size, rerr[0] ? rerr : "failed to save report");
       exit_code = 1;
     } else {
       printf("report_saved=%s\n", opts->save_report_path);
@@ -3473,7 +3488,7 @@ static int run_game_module(
     const char *srv = effective_server_url(opts, profile, use_profile);
     const char *dir = (use_profile && profile && profile->reports_dir[0]) ? profile->reports_dir : NULL;
     if (!dp_report_send(rec, opts->send_report_reason, srv, dir, &sres)) {
-      fprintf(stderr, "%s\n", sres.message[0] ? sres.message : "failed to send report");
+      record_game_error(out_err, out_err_size, sres.message[0] ? sres.message : "failed to send report");
       exit_code = 1;
     }
     printf("report_sent=%d saved=%s\n", (int)sres.status, sres.saved_json_path);
@@ -3721,7 +3736,9 @@ static int launch_catalog_game(
   FILE *game_dump_file,
   FILE *game_sound_file,
   dp_report_session **out_last_session,
-  int *out_window_closed
+  int *out_window_closed,
+  char *out_err,
+  size_t out_err_size
 ) {
   launcher_opts play_opts = *opts;
   play_opts.show_setup = 0;
@@ -3730,7 +3747,7 @@ static int launch_catalog_game(
   return run_game_module(
     game->module_path, &play_opts, profile, auth, use_profile, store_path,
     controls, achievements, theme, game, &host, game_dump_file, game_sound_file,
-    0, 1, out_last_session, out_window_closed
+    0, 1, out_last_session, out_window_closed, out_err, out_err_size
   );
 }
 
@@ -5251,6 +5268,73 @@ static void load_catalog_labels(dp_labels_bg *bg, const char *argv0, const launc
   }
 }
 
+static int play_catalog_game_and_return(
+  dp_host *host,
+  dp_catalog *cat,
+  dp_catalog_ui *ui,
+  int game_idx,
+  dp_profile *profile,
+  dp_profile_auth *auth,
+  int use_profile,
+  const char *store_path,
+  dp_controls_store *controls,
+  dp_achievements_store *achievements,
+  launcher_theme_state *theme,
+  const launcher_opts *opts,
+  FILE *game_dump,
+  FILE *game_sound,
+  dp_frame *frame,
+  dp_host_config *hcfg,
+  dp_report_session **io_last_session,
+  uint64_t *io_last_frame_ns,
+  uint32_t *io_dt_ms,
+  int *out_fatal_err
+) {
+  *out_fatal_err = 0;
+  int closed = 0;
+  char game_err[512];
+  dp_transition_kind tkind = use_profile ? dp_transition_parse(profile->settings.transition, NULL) : DP_TRANSITION_PIXELS;
+  dp_motion_pref tmot = use_profile ? dp_motion_parse(profile->settings.motion, NULL) : DP_MOTION_FULL;
+  play_catalog_transition(host, frame, &cat->games[game_idx], ui, tkind, tmot, theme->mode, opts, 1);
+  dp_host_set_native_ui(host, 0);
+  int rc = launch_catalog_game(
+    host, &cat->games[game_idx], profile, auth, use_profile, store_path, controls, achievements, theme, opts,
+    game_dump, game_sound, io_last_session, &closed, game_err, sizeof game_err
+  );
+  if (use_profile && profile->settings.sync_enabled &&
+      dp_sync_is_signed_in_for_server(auth, profile->settings.server_url)) {
+    char serr[512];
+    (void)dp_sync_achievements(profile, auth, achievements, NULL, serr, sizeof serr);
+  }
+  dp_catalog_sync_achievements(cat, achievements);
+  if (closed) return 0;
+  if (rc != 0) {
+    dp_catalog_ui_set_note(ui, game_err[0] ? game_err : "The game stopped unexpectedly.", 1);
+  }
+  catalog_host_config(opts, theme, hcfg);
+  char herr[512];
+  if (!dp_host_reconfigure(host, hcfg, herr, sizeof herr)) {
+    fprintf(stderr, "%s\n", herr);
+    *out_fatal_err = 1;
+    return 0;
+  }
+  if (hcfg->native_ui) {
+    int ww = 0, wh = 0;
+    dp_host_window_size(host, &ww, &wh);
+    dp_catalog_ui_set_size(ui, ww, wh);
+  }
+  dp_catalog_ui_render(ui, cat, frame);
+  if (rc == 0) {
+    play_catalog_transition(host, frame, &cat->games[game_idx], ui, tkind, tmot, theme->mode, opts, 0);
+  } else if (!dp_host_present(host, frame)) {
+    *out_fatal_err = 1;
+    return 0;
+  }
+  *io_last_frame_ns = 0ULL;
+  *io_dt_ms = 16u;
+  return 1;
+}
+
 static int run_catalog_mode(
   const char *argv0,
   launcher_opts *opts,
@@ -5828,34 +5912,15 @@ static int run_catalog_mode(
       }
       int should_play = (sres == 1 && cat.games[game_idx].copies_ready);
       if (should_play) {
-        dp_transition_kind tkind = use_profile ? dp_transition_parse(profile->settings.transition, NULL) : DP_TRANSITION_PIXELS;
-        dp_motion_pref tmot = use_profile ? dp_motion_parse(profile->settings.motion, NULL) : DP_MOTION_FULL;
-        play_catalog_transition(host, &frame, &cat.games[game_idx], ui, tkind, tmot, theme->mode, opts, 1);
-        dp_host_set_native_ui(host, 0);
-        int rc = launch_catalog_game(
-          host, &cat.games[game_idx], profile, auth, use_profile, store_path, controls, achievements, theme, opts,
-          game_dump, game_sound, &last_session, &closed
-        );
-        if (use_profile && profile->settings.sync_enabled &&
-            dp_sync_is_signed_in_for_server(auth, profile->settings.server_url)) {
-          (void)dp_sync_achievements(profile, auth, achievements, NULL, err, sizeof err);
-        }
-        dp_catalog_sync_achievements(&cat, achievements);
-        if (rc != 0) exit_code = rc;
-        if (closed || rc != 0) break;
-        catalog_host_config(opts, theme, &hcfg);
-        if (!dp_host_reconfigure(host, &hcfg, err, sizeof err)) {
-          fprintf(stderr, "%s\n", err);
-          exit_code = 1;
+        int fatal = 0;
+        if (!play_catalog_game_and_return(
+              host, &cat, ui, game_idx, profile, auth, use_profile, store_path, controls, achievements,
+              theme, opts, game_dump, game_sound, &frame, &hcfg, &last_session,
+              &last_frame_ns, &dt_ms, &fatal
+            )) {
+          if (fatal) exit_code = 1;
           break;
         }
-        if (hcfg.native_ui) {
-          int ww = 0, wh = 0;
-          dp_host_window_size(host, &ww, &wh);
-          dp_catalog_ui_set_size(ui, ww, wh);
-        }
-        dp_catalog_ui_render(ui, &cat, &frame);
-        play_catalog_transition(host, &frame, &cat.games[game_idx], ui, tkind, tmot, theme->mode, opts, 0);
         continue;
       }
       catalog_host_config(opts, theme, &hcfg);
@@ -5868,40 +5933,15 @@ static int run_catalog_mode(
     }
 
     if (act == DP_CATALOG_ACT_PLAY && game_idx >= 0 && (uint32_t)game_idx < cat.count) {
-      int closed = 0;
-      dp_transition_kind tkind = use_profile ? dp_transition_parse(profile->settings.transition, NULL) : DP_TRANSITION_PIXELS;
-      dp_motion_pref tmot = use_profile ? dp_motion_parse(profile->settings.motion, NULL) : DP_MOTION_FULL;
-      play_catalog_transition(host, &frame, &cat.games[game_idx], ui, tkind, tmot, theme->mode, opts, 1);
-      dp_host_set_native_ui(host, 0);
-      int rc = launch_catalog_game(
-        host, &cat.games[game_idx], profile, auth, use_profile, store_path, controls, achievements, theme, opts,
-        game_dump, game_sound, &last_session, &closed
-      );
-      if (use_profile && profile->settings.sync_enabled &&
-          dp_sync_is_signed_in_for_server(auth, profile->settings.server_url)) {
-        (void)dp_sync_achievements(profile, auth, achievements, NULL, err, sizeof err);
-      }
-      dp_catalog_sync_achievements(&cat, achievements);
-      if (rc != 0) {
-        exit_code = rc;
+      int fatal = 0;
+      if (!play_catalog_game_and_return(
+            host, &cat, ui, game_idx, profile, auth, use_profile, store_path, controls, achievements,
+            theme, opts, game_dump, game_sound, &frame, &hcfg, &last_session,
+            &last_frame_ns, &dt_ms, &fatal
+          )) {
+        if (fatal) exit_code = 1;
         break;
       }
-      if (closed) break;
-      catalog_host_config(opts, theme, &hcfg);
-      if (!dp_host_reconfigure(host, &hcfg, err, sizeof err)) {
-        fprintf(stderr, "%s\n", err);
-        exit_code = 1;
-        break;
-      }
-      if (hcfg.native_ui) {
-        int ww = 0, wh = 0;
-        dp_host_window_size(host, &ww, &wh);
-        dp_catalog_ui_set_size(ui, ww, wh);
-      }
-      dp_catalog_ui_render(ui, &cat, &frame);
-      play_catalog_transition(host, &frame, &cat.games[game_idx], ui, tkind, tmot, theme->mode, opts, 0);
-      last_frame_ns = 0ULL;
-      dt_ms = 16u;
       continue;
     }
 
@@ -6733,7 +6773,7 @@ static int dp_launcher_main(int argc, char **argv) {
     dp_host *host = NULL;
     rc = run_game_module(
       opts->module_path, opts, profile, auth, use_profile, store_path,
-      controls, &achievements, &theme, NULL, &host, NULL, NULL, 1, 0, NULL, NULL
+      controls, &achievements, &theme, NULL, &host, NULL, NULL, 1, 0, NULL, NULL, NULL, 0u
     );
   }
 

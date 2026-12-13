@@ -1050,6 +1050,117 @@ test('game catalog, entry.md frontmatter, C-only extras filtering, and multi-gam
     assert.equal(noRemRun.status, 0, noRemRun.stderr);
     assert.equal(readFileSync(noRemDump).length, 2 * frameSize);
     assert.equal(existsSync(join(noRemProf, 'copies.tsv')), false);
+
+    // 4. Stopping with an in-game error returns cleanly to the catalog with a visible red error note instead of closing.
+    const errProf = join(work, 'profile-err');
+    const errModDir = join(work, 'mods-err');
+    mkdirSync(errModDir, { recursive: true });
+    const errSrc = join(work, 'err_stop.c');
+    writeFileSync(errSrc, `
+      #include <stdint.h>
+      #include <string.h>
+      #include "module.h"
+      static const char *BTNS[] = { "A", "B", "START", "UP", "DOWN", "LEFT", "RIGHT" };
+      static const dp_copy_version VER[] = { { "v1", "${shaA}", "ErrStop", "ES", 4 } };
+      static const dp_copy_slot COPIES[] = { { "main", "Game", DP_COPY_CARTRIDGE, 1, ".mu", 1024, VER, 1 } };
+      static const dp_module_info INFO = {
+        "err-stop", "Error Stop Game", "made-up", "Made-up console", "direct",
+        64, 48, 1, 50, 44100.0, 0, 0, BTNS, 7, COPIES, 1, NULL, 0, NULL, 0
+      };
+      static uint32_t fb[64 * 48];
+      static int steps;
+      static const char *err_msg;
+      static const dp_module_info *m_info(void) { return &INFO; }
+      static int m_save_path(const char *p) { (void)p; return 1; }
+      static void m_save_notify(dp_save_notify_fn fn, void *u) { (void)fn; (void)u; }
+      static void m_unlock_notify(dp_unlock_notify_fn fn, void *u) { (void)fn; (void)u; }
+      static uint32_t m_sw(void) { return 0u; }
+      static uint32_t m_sf(void) { return 0u; }
+      static void m_sp(const char *w) { (void)w; }
+      static int m_attach(const char *id, const char *p) { (void)id; (void)p; return 1; }
+      static int m_attached(const char *id) { return id && strcmp(id, "main") == 0; }
+      static int m_eavail(const char *id) { (void)id; return 0; }
+      static int m_eget(const char *id) { (void)id; return 0; }
+      static int m_eset(const char *id, int on) { (void)id; (void)on; return 0; }
+      static void m_srate(int r, int raw) { (void)r; (void)raw; }
+      static int m_start(void) { steps = 0; err_msg = NULL; return 1; }
+      static int m_step(const dp_input *in) {
+        (void)in;
+        steps++;
+        if (steps >= 2) { err_msg = "The game called CreatePauseMenu, which has no code in it yet"; return 0; }
+        return 1;
+      }
+      static int m_draw(dp_frame *out) {
+        for (int i = 0; i < 64 * 48; i++) fb[i] = 0xFF00FF00u;
+        out->pixels = fb; out->width = 64; out->height = 48; out->stride_pixels = 64;
+        return 1;
+      }
+      static int m_sound(float *l, float *r, int n) { for (int i = 0; i < n; i++) l[i] = r[i] = 0.0f; return 1; }
+      static int m_stop(void) { return err_msg != NULL; }
+      static const char *m_err(void) { return err_msg; }
+      static void m_clr(void) { err_msg = NULL; }
+      static void m_shut(void) {}
+      static const dp_module_api API = {
+        DP_MODULE_ABI_VERSION, sizeof(dp_module_api),
+        m_info, m_save_path, m_save_notify, m_unlock_notify, m_sw, m_sf, m_sp, m_attach, m_attached,
+        m_eavail, m_eget, m_eset, m_srate, m_start, m_step, m_draw, m_sound, m_stop, m_err, m_clr, m_shut
+      };
+      DP_MODULE_API int dp_module_describe(uint32_t hv, uint32_t *mv, const dp_module_api **oa) {
+        if (mv) *mv = DP_MODULE_ABI_VERSION;
+        if (hv != DP_MODULE_ABI_VERSION) { if (oa) *oa = NULL; return 0; }
+        if (oa) *oa = &API;
+        return 1;
+      }
+    `);
+    const modErr = join(errModDir, `err-stop${ext}`);
+    runCompile(['-std=c11', '-O2', ...sharedFlags, '-I', LAUNCHER_DIR, '-DDP_MODULE_BUILDING', '-include', 'string.h', errSrc, '-o', modErr]);
+
+    // Direct CLI run still fails non-zero and prints the error.
+    const directErrRun = spawnSync(launcher, [modErr, copyAPath, '--allow-unsigned', '--headless', '--profile', errProf, '--frames', '10'], { encoding: 'utf8', env: envDummy });
+    assert.notEqual(directErrRun.status, 0);
+    assert.ok(directErrRun.stderr.includes('The game called CreatePauseMenu, which has no code in it yet'), directErrRun.stderr);
+
+    // Catalog run returns cleanly to inspect screen, shows error note, and keeps running until user backs out (BBB).
+    const errCatDump = join(work, 'cat-err.bin');
+    const errGameDump = join(work, 'err-game.bin');
+    const errCatRun = spawnSync(launcher, [
+      '--allow-unsigned',
+      '--headless',
+      '--modules-dir', errModDir,
+      '--profile', errProf,
+      '--dump-catalog', errCatDump,
+      '--dump', errGameDump,
+      '--ui-keys', 'AADA.BBB',
+    ], { encoding: 'utf8', env: envDummy });
+    assert.equal(errCatRun.status, 0, errCatRun.stderr);
+    assert.ok(errCatRun.stderr.includes('The game called CreatePauseMenu, which has no code in it yet'), errCatRun.stderr);
+    assert.equal(readFileSync(errGameDump).length, 1 * frameSize);
+
+    const errCatRaw = readFileSync(errCatDump);
+    const uiFrameBytes = 8 + 640 * 400 * 4;
+    assert.ok(errCatRaw.length >= 8 * uiFrameBytes);
+    const beforeErrFrame = errCatRaw.subarray(3 * uiFrameBytes + 8, 4 * uiFrameBytes);
+    const afterErrFrame = errCatRaw.subarray(4 * uiFrameBytes + 8, 5 * uiFrameBytes);
+    assert.equal(Buffer.compare(beforeErrFrame, afterErrFrame) !== 0, true, 'catalog inspect frame updates to render error note');
+
+    // Desktop 1280x760 inspect page also returns cleanly from error and renders wrapped error note under Play.
+    const wideCatDump = join(work, 'cat-err-wide.bin');
+    const wideRun = spawnSync(launcher, [
+      '--allow-unsigned',
+      '--headless',
+      '--ui-size', '1280x760',
+      '--modules-dir', errModDir,
+      '--profile', errProf,
+      '--dump-catalog', wideCatDump,
+      '--ui-keys', 'AADA.BBB',
+    ], { encoding: 'utf8', env: envDummy });
+    assert.equal(wideRun.status, 0, wideRun.stderr);
+    const wideRaw = readFileSync(wideCatDump);
+    const wideFrameBytes = 8 + 1280 * 760 * 4;
+    assert.ok(wideRaw.length >= 8 * wideFrameBytes);
+    const beforeWide = wideRaw.subarray(3 * wideFrameBytes + 8, 4 * wideFrameBytes);
+    const afterWide = wideRaw.subarray(4 * wideFrameBytes + 8, 5 * wideFrameBytes);
+    assert.equal(Buffer.compare(beforeWide, afterWide) !== 0, true, 'desktop 1280x760 inspect frame updates to render error note');
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
