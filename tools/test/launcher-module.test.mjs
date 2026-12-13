@@ -5167,10 +5167,223 @@ test('launcher overlay UIs and Inspect ViewBar render at native 1280x760 with Mo
       }
     }
 
-    for (const f of ['settings_ui.c', 'about_ui.c', 'profile_ui.c', 'setup_ui.c', 'controls_ui.c', 'achievements_ui.c', 'downloads_ui.c', 'viewer_ui.c', 'report_ui.c']) {
+    for (const f of ['settings_ui.c', 'about_ui.c', 'profile_ui.c', 'setup_ui.c', 'controls_ui.c', 'achievements_ui.c', 'downloads_ui.c', 'viewer_ui.c', 'report_ui.c', 'pause_ui.c']) {
       const s = readFileSync(join(LAUNCHER_DIR, f), 'utf8');
       assert.equal(s.includes('FONT5X7'), false, `${f} must not use legacy 5x7 font`);
     }
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test('in-game Settings sheet pauses cleanly on H or View+Menu, toggles settings, confirms quit, and leaves A+B+Select+Start soft reset untouched', async () => {
+  const work = join(LOCAL, 'tmp', `launcher-pause-${process.pid}`);
+  rmSync(work, { recursive: true, force: true });
+  mkdirSync(work, { recursive: true });
+  try {
+    const stackFlag = (process.platform !== 'darwin' && (/gcc/i.test(cc) || (process.platform === 'linux' && cc === 'cc')))
+      ? ['-Wstack-usage=32768']
+      : [];
+    const libs = [
+      '-lm',
+      ...(process.platform === 'linux' ? ['-ldl'] : []),
+      ...(process.platform === 'win32' ? ['-lbcrypt'] : []),
+    ];
+    const unitSrcs = [
+      join(LAUNCHER_DIR, 'test_pause.c'),
+      join(LAUNCHER_DIR, 'pause_ui.c'),
+      join(LAUNCHER_DIR, 'font.c'),
+      join(LAUNCHER_DIR, 'ui_draw.c'),
+      join(LAUNCHER_DIR, 'mark.c'),
+      join(LAUNCHER_DIR, 'media.c'),
+      join(LAUNCHER_DIR, 'copies.c'),
+      join(LAUNCHER_DIR, 'disc_hash.c'),
+      join(LAUNCHER_DIR, 'touch_ui.c'),
+      join(LAUNCHER_DIR, 'controls.c'),
+      join(LAUNCHER_DIR, 'theme.c'),
+    ];
+    const unitBin = join(work, process.platform === 'win32' ? 'test_pause.exe' : 'test_pause');
+    runCompile([
+      '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
+      ...stackFlag,
+      '-I', LAUNCHER_DIR,
+      '-o', unitBin,
+      ...unitSrcs,
+      ...libs,
+    ]);
+    const unitRun = spawnSync(unitBin, [], { encoding: 'utf8' });
+    assert.equal(unitRun.status, 0, `${unitBin} failed:\n${unitRun.stdout}\n${unitRun.stderr}`);
+    assert.ok(unitRun.stdout.includes('test_pause ok'), unitRun.stdout);
+
+    if (process.platform !== 'win32') {
+      const clangChk = spawnSync('clang', ['--version'], { encoding: 'utf8' });
+      if (clangChk.status === 0) {
+        const sanBin = join(work, 'test_pause_san');
+        const sanBuild = spawnSync('clang', [
+          '-std=c11', '-O1', '-g', '-fsanitize=address,undefined', '-fno-omit-frame-pointer',
+          '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
+          '-I', LAUNCHER_DIR,
+          '-o', sanBin,
+          ...unitSrcs,
+          ...libs,
+        ], { encoding: 'utf8' });
+        assert.equal(sanBuild.status, 0, `clang ASan+UBSan build failed:\n${sanBuild.stderr}`);
+        const sanRun = spawnSync(sanBin, [], { encoding: 'utf8' });
+        assert.equal(sanRun.status, 0, `clang ASan+UBSan run failed:\n${sanRun.stdout}\n${sanRun.stderr}`);
+        assert.ok(sanRun.stdout.includes('test_pause ok'), sanRun.stdout);
+      }
+    }
+
+    if (!sdl3Flags()) return;
+
+    const launcher = buildLauncher(join(work, process.platform === 'win32' ? 'dreamports-launcher.exe' : 'dreamports-launcher'));
+    const kit = cKit('made-up');
+    const gameSrc = join(work, 'pause_game.c');
+    writeFileSync(gameSrc, `
+#include "console.h"
+#include <stdint.h>
+
+static uint32_t frame_no;
+static uint32_t last_buttons;
+static int palette_on;
+
+void dp_vblank_keys(uint32_t keys) { (void)keys; }
+void dp_sound_output(int rate, int raw) { (void)rate; (void)raw; }
+
+void dp_extra_set(uint32_t index, int32_t enabled) {
+  if (index == 0) palette_on = enabled ? 1 : 0;
+}
+
+void game_start(void) {
+  frame_no = 0;
+  last_buttons = 0;
+}
+
+void game_step(uint32_t buttons) {
+  frame_no++;
+  last_buttons = buttons;
+}
+
+void game_draw(void) {
+  uint32_t *px = kit_screen(SCREEN_W, SCREEN_H);
+  uint32_t bg = palette_on ? 0xFF205030u : 0xFF102030u;
+  for (int i = 0; i < SCREEN_W * SCREEN_H; i++) px[i] = bg;
+  px[0] = 0xFF000000u | (frame_no & 0x00FFFFFFu);
+  px[1] = 0xFF000000u | (last_buttons & 0x00FFFFFFu);
+}
+
+void game_sound(float *left, float *right, int count) {
+  for (int i = 0; i < count; i++) {
+    left[i] = 0.0f;
+    right[i] = 0.0f;
+  }
+}
+`);
+    const copyBytes = Buffer.from('PAUSE-TEST-GBA-ROM');
+    const copySha1 = createHash('sha1').update(copyBytes).digest('hex');
+    const copyPath = join(work, 'pause-test.gba');
+    writeFileSync(copyPath, copyBytes);
+
+    const meta = {
+      gameId: 'pause-test-gba',
+      title: 'Pause Test Game',
+      consoleId: 'gba',
+      consoleName: 'Game Boy Advance',
+      screenWidth: 64,
+      screenHeight: 48,
+      frameTicks: 1,
+      frameClock: 60,
+      soundRate: 48000,
+      hasTouch: false,
+      usesDisc: false,
+      buttons: ['A', 'B', 'L', 'R', 'SELECT', 'START', 'UP', 'DOWN', 'LEFT', 'RIGHT'],
+      copies: [
+        {
+          id: 'main',
+          label: 'Game Cartridge',
+          kind: 'cartridge',
+          required: true,
+          extensions: '.gba',
+          maxBytes: 1024 * 1024,
+          versions: [{ name: 'Test', sha1: copySha1, title: 'PAUSETEST', code: 'PT', sizeBytes: copyBytes.length }],
+        },
+      ],
+      extras: [
+        { id: 'palette', name: 'Alt Palette', description: 'Live extra toggle.', needsCopy: null, defaultOn: false },
+      ],
+      hasExtraSet: true,
+    };
+
+    const modDir = join(work, 'mods');
+    const entriesDir = join(work, 'entries');
+    const profDir = join(work, 'profile');
+    mkdirSync(modDir, { recursive: true });
+    mkdirSync(join(entriesDir, 'pause-test-gba'), { recursive: true });
+    const modPath = join(modDir, `pause-test-gba${ext}`);
+    await buildModule([...kit.launcherHost.direct, gameSrc], modPath, { folders: kit.folders, meta });
+
+    writeFileSync(join(entriesDir, 'pause-test-gba', 'entry.md'), [
+      '---',
+      'title: Pause Test Game',
+      'platform: Game Boy Advance',
+      'needs: GBA ROM',
+      'ownCopy:',
+      '  confirm: I own Pause Test Game',
+      '---',
+    ].join('\n'));
+
+    const envDummy = { ...process.env, SDL_VIDEODRIVER: 'dummy', SDL_AUDIODRIVER: 'dummy' };
+    const uiFrameBytes = 8 + 640 * 400 * 4;
+    const gameFrameBytes = 8 + 64 * 48 * 4;
+
+    // (a) Direct launch with --hold-key H opens the in-game Settings sheet, dumps it, and resumes cleanly for 3 frames.
+    const hPauseDump = join(work, 'pause-h.bin');
+    const hGameDump = join(work, 'game-h.bin');
+    const hRun = spawnSync(launcher, [
+      modPath, copyPath,
+      '--allow-unsigned', '--headless', '--profile', profDir,
+      '--hold-key', 'H', '--dump-pause', hPauseDump, '--ui-keys', 'A',
+      '--dump', hGameDump, '--frames', '3',
+    ], { encoding: 'utf8', env: envDummy, timeout: 15000 });
+    assert.equal(hRun.status, 0, hRun.stderr);
+    const hPauseRaw = readFileSync(hPauseDump);
+    assert.equal(hPauseRaw.readUInt32LE(0), 640);
+    assert.equal(hPauseRaw.readUInt32LE(4), 400);
+    assert.ok(hPauseRaw.length >= uiFrameBytes);
+    const hGameRaw = readFileSync(hGameDump);
+    assert.equal(hGameRaw.length, 3 * gameFrameBytes);
+    assert.equal(hGameRaw.readUInt32LE(2 * gameFrameBytes + 8), 0xFF000003);
+
+    // (b) Catalog launch + View+Menu (BACK+START): pauses without leaking BACK/START, confirms Quit back to catalog, exits cleanly.
+    const catPauseDump = join(work, 'pause-pad.bin');
+    const catGameDump = join(work, 'game-pad.bin');
+    const catRun = spawnSync(launcher, [
+      '--allow-unsigned', '--headless',
+      '--modules-dir', modDir, '--entries-dir', entriesDir, '--profile', profDir,
+      '--hold-pad', 'BACK', '--hold-pad', 'START',
+      '--dump-pause', catPauseDump, '--dump', catGameDump, '--frames', '3',
+      '--ui-keys', 'APDADABB',
+    ], { encoding: 'utf8', env: envDummy, timeout: 15000 });
+    assert.equal(catRun.status, 0, catRun.stderr);
+    const catPauseRaw = readFileSync(catPauseDump);
+    assert.equal(catPauseRaw.readUInt32LE(0), 640);
+    assert.equal(catPauseRaw.readUInt32LE(4), 400);
+    assert.ok(catPauseRaw.length >= 4 * uiFrameBytes, `expected Settings+Quit frames, got ${catPauseRaw.length} bytes`);
+    assert.equal(existsSync(catGameDump) ? readFileSync(catGameDump).length : 0, 0, 'BACK+START must pause immediately before stepping the game');
+
+    // (c) A+B+View+Menu (BACK+START) preserves GBA soft reset and delivers all 4 buttons (0x001 | 0x002 | 0x004 | 0x008 = 0x00F).
+    const softDump = join(work, 'game-softreset.bin');
+    const softRun = spawnSync(launcher, [
+      modPath, copyPath,
+      '--allow-unsigned', '--headless', '--profile', profDir, '--no-remember',
+      '--hold-pad', 'A', '--hold-pad', 'B', '--hold-pad', 'BACK', '--hold-pad', 'START',
+      '--dump', softDump, '--frames', '2',
+    ], { encoding: 'utf8', env: envDummy, timeout: 15000 });
+    assert.equal(softRun.status, 0, softRun.stderr);
+    const softRaw = readFileSync(softDump);
+    assert.equal(softRaw.length, 2 * gameFrameBytes);
+    assert.equal(softRaw.readUInt32LE(8), 0xFF000001);
+    assert.equal(softRaw.readUInt32LE(12), 0xFF00000F);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

@@ -21,6 +21,7 @@
 #include "mark.h"
 #include "media.h"
 #include "net.h"
+#include "pause_ui.h"
 #include "profile.h"
 #include "profile_archive.h"
 #include "profile_ui.h"
@@ -96,6 +97,7 @@ typedef struct launcher_opts {
   const char *dump_controls_path;
   const char *dump_achievements_path;
   const char *dump_settings_path;
+  const char *dump_pause_path;
   const char *dump_about_path;
   const char *dump_profile_path;
   const char *dump_report_path;
@@ -640,8 +642,8 @@ static void usage(const char *prog) {
     "          [--drop <path>] [--ui-keys <seq>] [--ui-script <path>] [--trace-ui <path>]\n"
     "          [--capture-keys <list>]\n"
     "          [--dump-catalog <path>] [--dump-setup <path>] [--dump-controls <path>]\n"
-    "          [--dump-achievements <path>] [--dump-settings <path>] [--dump-report <path>]\n"
-    "          [--dump-viewer <path>]\n"
+    "          [--dump-achievements <path>] [--dump-settings <path>] [--dump-pause <path>]\n"
+    "          [--dump-report <path>] [--dump-viewer <path>]\n"
     "          [--hold-key <id>] [--hold-pad <id>] [--scale <n>] [--integer-scale]\n"
     "          [--theme system|light|dark] [--system-theme light|dark]\n"
     "          [--gpu auto|sdl3|gles2|software] [--touch-controls auto|on|off]\n"
@@ -955,8 +957,8 @@ static int parse_capture_list(const char *spec, capture_step *steps, int max_ste
 static int opts_has_ui_dump(const launcher_opts *opts) {
   if (!opts) return 0;
   return (opts->dump_catalog_path || opts->dump_setup_path || opts->dump_controls_path ||
-          opts->dump_achievements_path || opts->dump_settings_path || opts->dump_report_path ||
-          opts->dump_viewer_path || opts->dump_downloads_path) ? 1 : 0;
+          opts->dump_achievements_path || opts->dump_settings_path || opts->dump_pause_path ||
+          opts->dump_report_path || opts->dump_viewer_path || opts->dump_downloads_path) ? 1 : 0;
 }
 
 /*
@@ -2743,9 +2745,294 @@ static void record_game_error(char *out_err, size_t out_err_size, const char *ms
   if (out_err && out_err_size > 0u) snprintf(out_err, out_err_size, "%s", text);
 }
 
+static void build_module_achievement_view(
+  const dp_module_info *info,
+  const dp_achievements_store *achievements,
+  dp_catalog_game *out_view,
+  int *out_earned
+) {
+  memset(out_view, 0, sizeof *out_view);
+  if (out_earned) *out_earned = 0;
+  if (!info) return;
+  snprintf(out_view->game_id, sizeof out_view->game_id, "%s", info->game_id ? info->game_id : "game");
+  snprintf(out_view->title, sizeof out_view->title, "%s",
+           (info->title && info->title[0]) ? info->title : out_view->game_id);
+  if (!info->achievements || info->achievement_count == 0u) return;
+
+  uint32_t acount = info->achievement_count;
+  if (acount > DP_ACHIEVEMENTS_MAX_PER_GAME) acount = DP_ACHIEVEMENTS_MAX_PER_GAME;
+  out_view->achievements = (dp_catalog_achievement *)calloc(acount, sizeof *out_view->achievements);
+  out_view->module_achievements = (dp_achievement_desc *)calloc(acount, sizeof *out_view->module_achievements);
+  if (!out_view->achievements || !out_view->module_achievements) {
+    free(out_view->achievements);
+    free(out_view->module_achievements);
+    out_view->achievements = NULL;
+    out_view->module_achievements = NULL;
+    return;
+  }
+  out_view->achievement_count = acount;
+  int earned = 0;
+  for (uint32_t ai = 0u; ai < acount; ai++) {
+    const dp_achievement_desc *src = &info->achievements[ai];
+    snprintf(out_view->achievements[ai].id, sizeof out_view->achievements[ai].id, "%s", src->id ? src->id : "");
+    snprintf(out_view->achievements[ai].title, sizeof out_view->achievements[ai].title, "%s",
+             (src->title && src->title[0]) ? src->title : out_view->achievements[ai].id);
+    snprintf(out_view->achievements[ai].description, sizeof out_view->achievements[ai].description, "%s",
+             src->description ? src->description : "");
+    out_view->achievements[ai].beaten = src->beaten ? 1 : 0;
+    out_view->module_achievements[ai].id = out_view->achievements[ai].id;
+    out_view->module_achievements[ai].title = out_view->achievements[ai].title;
+    out_view->module_achievements[ai].description = out_view->achievements[ai].description;
+    out_view->module_achievements[ai].beaten = out_view->achievements[ai].beaten;
+    if (achievements && dp_achievements_earned_at(achievements, out_view->game_id, out_view->achievements[ai].id,
+                                                 &out_view->achievements[ai].timestamp_ms)) {
+      out_view->achievements[ai].earned = 1;
+      earned++;
+    }
+  }
+  if (out_earned) *out_earned = earned;
+}
+
+static int run_pause_sheet(
+  dp_host *host,
+  const dp_loaded_module *mod,
+  dp_copies_state *copies,
+  const dp_frame *last_game_frame,
+  int has_game_frame,
+  const dp_report_session *rec,
+  launcher_opts *opts,
+  dp_profile *profile,
+  dp_profile_auth *auth,
+  int use_profile,
+  dp_controls_store *controls,
+  dp_console_controls *resolved_cc,
+  dp_achievements_store *achievements,
+  launcher_theme_state *theme,
+  dp_catalog_game *sync_game,
+  size_t *io_script_pos,
+  FILE *dump_pause_file,
+  int *out_window_closed
+) {
+  if (out_window_closed) *out_window_closed = 0;
+  const dp_module_info *info = mod->api->info();
+
+  dp_host_clear_audio(host);
+  (void)dp_host_set_overlay(host, NULL, 0, 0);
+  if (!opts->headless) dp_host_set_vsync(host, 1);
+
+  dp_host_config mcfg;
+  char title[300];
+  snprintf(title, sizeof title, "Settings - %s", (info->title && info->title[0]) ? info->title : "Dreamports");
+  menu_host_config(opts, theme, title, &mcfg);
+  char err[512];
+  if (!dp_host_reconfigure(host, &mcfg, err, sizeof err)) {
+    fprintf(stderr, "%s\n", err);
+    return -1;
+  }
+
+  dp_pause_ui *ui = (dp_pause_ui *)calloc(1u, sizeof *ui);
+  if (!ui) return -1;
+  dp_pause_ui_init(ui);
+  if (has_game_frame && last_game_frame && last_game_frame->pixels) {
+    dp_pause_ui_set_game_frame(ui, last_game_frame->pixels, last_game_frame->width,
+                               last_game_frame->height, last_game_frame->stride_pixels);
+  }
+  dp_pause_ui_set_extras(ui, info, copies);
+
+  dp_catalog_game ach_view;
+  int earned = 0;
+  build_module_achievement_view(info, achievements, &ach_view, &earned);
+  ui->has_achievements = (ach_view.achievement_count > 0u) ? 1 : 0;
+  ui->earned_achievements = earned;
+  ui->total_achievements = (int)ach_view.achievement_count;
+  free(ach_view.achievements);
+  free(ach_view.module_achievements);
+
+  ui->has_viewer = (mod->assets_fn != NULL || (copies && copies->slot_count > 0u)) ? 1 : 0;
+  ui->sound_on = !opts->muted;
+  ui->integer_scale = opts->integer_scale;
+  ui->touch_opacity = opts->touch_opacity;
+  theme_state_sync_from_host(theme, host, NULL);
+  if (theme) dp_pause_ui_set_theme(ui, theme->pref, theme->mode);
+
+  size_t script_len = opts->ui_keys_script ? strlen(opts->ui_keys_script) : 0u;
+  uint64_t last_frame_ns = 0ULL;
+  uint32_t dt_ms = 16u;
+  int result = 0;
+
+  for (;;) {
+    if (ui_script_before_poll(host)) {
+      result = 0;
+      break;
+    }
+    dp_host_events ev;
+    dp_host_poll(host, &ev);
+    theme_state_sync_from_host(theme, host, &ev);
+    if (theme) dp_pause_ui_set_theme(ui, theme->pref, theme->mode);
+    if (ev.quit) {
+      if (out_window_closed) *out_window_closed = 1;
+      result = 1;
+      break;
+    }
+
+    if (mcfg.native_ui) {
+      int ww = 0, wh = 0;
+      dp_host_window_size(host, &ww, &wh);
+      dp_pause_ui_set_viewport(ui, ww, wh);
+    }
+    dp_pause_ui_set_input_mode(ui, dp_host_input_mode(host), dp_host_gamepad_connected(host));
+    dp_pause_ui_set_mouse(ui, ev.mouse_x, ev.mouse_y, ev.mouse_down);
+
+    if (ev.mouse_wheel_y != 0) (void)dp_pause_ui_scroll_wheel(ui, ev.mouse_wheel_y);
+    if (ev.pad_scroll_y != 0) (void)dp_pause_ui_scroll_wheel(ui, ev.pad_scroll_y > 0 ? -1 : 1);
+
+    uint32_t keys = ev.ui_keys;
+    if (ev.captured_key == DP_KEY_Z) keys |= DP_UI_ACTIVATE;
+    if (ev.escape_pressed || ev.text_backspace || ev.captured_key == DP_KEY_X) {
+      keys |= DP_UI_BACK;
+    }
+    if (script_len > 0u && io_script_pos) {
+      if (*io_script_pos < script_len) {
+        keys |= parse_script_key(opts->ui_keys_script[(*io_script_pos)++]);
+      } else {
+        result = 0;
+        break;
+      }
+    }
+
+    int extra_idx = -1;
+    int act = dp_pause_ui_step_input(ui, keys, ev.sheet_toggle, ev.mouse_x, ev.mouse_y, ev.mouse_clicked, &extra_idx);
+    dp_pause_ui_tick(ui, (opts->headless || opts_script_active(opts)) ? 16u : dt_ms);
+
+    dp_frame frame;
+    dp_pause_ui_render(ui, &frame);
+    if (!dp_host_present(host, &frame)) {
+      result = -1;
+      break;
+    }
+    if (dump_pause_file) write_frame_pixels(dump_pause_file, &frame);
+
+    if (act == DP_PAUSE_ACT_RESUME) {
+      play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_CLOSE);
+      result = 0;
+      break;
+    }
+    if (act == DP_PAUSE_ACT_QUIT) {
+      play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_CLOSE);
+      result = 1;
+      break;
+    }
+    if (act == DP_PAUSE_ACT_TOGGLE_SOUND) {
+      opts->muted = !opts->muted;
+      ui->sound_on = !opts->muted;
+      dp_host_set_muted(host, opts->muted);
+      if (use_profile) {
+        profile->settings.muted = opts->muted;
+        (void)dp_profile_save_settings(profile, err, sizeof err);
+      }
+      if (!opts->muted) play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_ON);
+      dp_pause_ui_set_note(ui, opts->muted ? "Sound muted" : "Sound on", 0);
+    } else if (act == DP_PAUSE_ACT_TOGGLE_INT_SCALE) {
+      opts->integer_scale = !opts->integer_scale;
+      ui->integer_scale = opts->integer_scale;
+      if (use_profile) {
+        profile->settings.integer_scale = opts->integer_scale;
+        (void)dp_profile_save_settings(profile, err, sizeof err);
+      }
+      play_ui_sound(host, s_menu_sounds, opts, opts->integer_scale ? DP_UI_SND_ON : DP_UI_SND_OFF);
+      dp_pause_ui_set_note(ui, opts->integer_scale ? "Integer scaling: On" : "Integer scaling: Off", 0);
+    } else if (act == DP_PAUSE_ACT_OPACITY) {
+      opts->touch_opacity = ui->touch_opacity;
+      dp_host_set_touch_opacity(host, opts->touch_opacity);
+      if (use_profile) {
+        profile->settings.touch_opacity = opts->touch_opacity;
+        (void)dp_profile_save_settings(profile, err, sizeof err);
+      }
+      play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_TICK);
+    } else if (act == DP_PAUSE_ACT_TOGGLE_EXTRA && extra_idx >= 0 && (uint32_t)extra_idx < ui->extra_count) {
+      dp_pause_extra_item *ex = &ui->extras[extra_idx];
+      if (!ex->available) {
+        dp_pause_ui_set_note(ui, "Needs the optional copy to turn on.", 1);
+        play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_EDGE);
+      } else {
+        int next = !ex->enabled;
+        if (!dp_copies_set_extra(copies, ex->id, next, err, sizeof err)) {
+          dp_pause_ui_set_note(ui, err[0] ? err : "Could not change extra.", 1);
+        } else {
+          if (mod->api->extra_set) (void)mod->api->extra_set(ex->id, next);
+          ex->enabled = next;
+          if (use_profile) {
+            dp_profile_capture_extras(profile, copies);
+            (void)dp_profile_save_settings(profile, err, sizeof err);
+          }
+          if (sync_game) dp_catalog_sync_game_from_copies(sync_game, copies, use_profile ? profile : NULL);
+          play_ui_sound(host, s_menu_sounds, opts, next ? DP_UI_SND_ON : DP_UI_SND_OFF);
+        }
+      }
+    } else if (act == DP_PAUSE_ACT_CONTROLS || act == DP_PAUSE_ACT_ACHIEVEMENTS ||
+               act == DP_PAUSE_ACT_VIEWER || act == DP_PAUSE_ACT_REPORT ||
+               act == DP_PAUSE_ACT_LAUNCHER_SETTINGS) {
+      int sub_closed = 0;
+      int sres = 0;
+      play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_OPEN);
+      s_next_underlay = &frame;
+      if (act == DP_PAUSE_ACT_CONTROLS) {
+        sres = run_controls_screen(
+          host, controls, theme, info->console_id, info->console_name, info->buttons, info->button_count,
+          use_profile ? profile->controls_path : NULL, opts,
+          io_script_pos, NULL, 0, NULL, NULL, &sub_closed
+        );
+        dp_controls_resolve(controls, info->console_id, info->console_name, info->buttons, info->button_count, resolved_cc);
+      } else if (act == DP_PAUSE_ACT_ACHIEVEMENTS) {
+        dp_catalog_game cur_ach;
+        int cur_earned = 0;
+        build_module_achievement_view(info, achievements, &cur_ach, &cur_earned);
+        sres = run_achievements_screen(host, &cur_ach, achievements, theme, opts, io_script_pos, NULL, &sub_closed);
+        free(cur_ach.achievements);
+        free(cur_ach.module_achievements);
+      } else if (act == DP_PAUSE_ACT_VIEWER) {
+        sres = run_viewer_screen(host, info, copies, mod->assets_fn, theme, opts, io_script_pos, NULL, &sub_closed);
+      } else if (act == DP_PAUSE_ACT_REPORT) {
+        sres = run_report_screen(host, rec, profile, use_profile, theme, opts, 1, io_script_pos, NULL, &sub_closed);
+      } else {
+        sres = run_settings_screen(
+          host, opts, profile, auth, use_profile, controls, achievements, NULL, NULL,
+          theme, io_script_pos, NULL, 0, NULL, NULL, NULL, &frame, &sub_closed
+        );
+        ui->sound_on = !opts->muted;
+        ui->integer_scale = opts->integer_scale;
+        ui->touch_opacity = opts->touch_opacity;
+      }
+      if (sub_closed) {
+        if (out_window_closed) *out_window_closed = 1;
+        result = 1;
+        break;
+      }
+      if (sres < 0) {
+        result = -1;
+        break;
+      }
+      menu_host_config(opts, theme, title, &mcfg);
+      if (!dp_host_reconfigure(host, &mcfg, err, sizeof err)) {
+        result = -1;
+        break;
+      }
+      last_frame_ns = 0ULL;
+      dt_ms = 16u;
+      continue;
+    }
+
+    if (!opts_script_active(opts)) dp_host_pace_ui_frame(host, &last_frame_ns, &dt_ms);
+  }
+
+  dp_pause_ui_free(ui);
+  free(ui);
+  return result;
+}
+
 static int run_game_module(
   const char *module_path,
-  const launcher_opts *opts,
+  launcher_opts *opts,
   dp_profile *profile,
   dp_profile_auth *auth,
   int use_profile,
@@ -2762,7 +3049,8 @@ static int run_game_module(
   dp_report_session **out_last_session,
   int *out_window_closed,
   char *out_err,
-  size_t out_err_size
+  size_t out_err_size,
+  size_t *io_script_pos
 ) {
   if (out_err && out_err_size > 0u) out_err[0] = '\0';
   if (out_window_closed) *out_window_closed = 0;
@@ -2965,34 +3253,7 @@ static int run_game_module(
 
   if (opts->show_achievements) {
     dp_catalog_game view;
-    memset(&view, 0, sizeof view);
-    snprintf(view.game_id, sizeof view.game_id, "%s", info->game_id ? info->game_id : "game");
-    snprintf(view.title, sizeof view.title, "%s", (info->title && info->title[0]) ? info->title : view.game_id);
-    if (info->achievements && info->achievement_count > 0u) {
-      uint32_t acount = info->achievement_count;
-      if (acount > DP_ACHIEVEMENTS_MAX_PER_GAME) acount = DP_ACHIEVEMENTS_MAX_PER_GAME;
-      view.achievements = (dp_catalog_achievement *)calloc(acount, sizeof *view.achievements);
-      view.module_achievements = (dp_achievement_desc *)calloc(acount, sizeof *view.module_achievements);
-      if (view.achievements && view.module_achievements) {
-        view.achievement_count = acount;
-        for (uint32_t ai = 0u; ai < acount; ai++) {
-          const dp_achievement_desc *src = &info->achievements[ai];
-          snprintf(view.achievements[ai].id, sizeof view.achievements[ai].id, "%s", src->id ? src->id : "");
-          snprintf(view.achievements[ai].title, sizeof view.achievements[ai].title, "%s",
-                   (src->title && src->title[0]) ? src->title : view.achievements[ai].id);
-          snprintf(view.achievements[ai].description, sizeof view.achievements[ai].description, "%s",
-                   src->description ? src->description : "");
-          view.achievements[ai].beaten = src->beaten ? 1 : 0;
-          view.module_achievements[ai].id = view.achievements[ai].id;
-          view.module_achievements[ai].title = view.achievements[ai].title;
-          view.module_achievements[ai].description = view.achievements[ai].description;
-          view.module_achievements[ai].beaten = view.achievements[ai].beaten;
-          if (achievements && dp_achievements_earned_at(achievements, view.game_id, view.achievements[ai].id, &view.achievements[ai].timestamp_ms)) {
-            view.achievements[ai].earned = 1;
-          }
-        }
-      }
-    }
+    build_module_achievement_view(info, achievements, &view, NULL);
     FILE *ach_dump = opts->dump_achievements_path ? fopen(opts->dump_achievements_path, "wb") : NULL;
     int ach_closed = 0;
     int ares = run_achievements_screen(host, &view, achievements, theme, opts, &script_pos, ach_dump, &ach_closed);
@@ -3241,6 +3502,13 @@ static int run_game_module(
   life_ctx.use_profile = use_profile;
   dp_host_set_lifecycle_hook(host, on_game_lifecycle, &life_ctx);
 
+  FILE *pause_dump = opts->dump_pause_path ? fopen(opts->dump_pause_path, "wb") : NULL;
+  dp_frame last_frame;
+  memset(&last_frame, 0, sizeof last_frame);
+  int has_last_frame = 0;
+  size_t local_pause_script_pos = 0u;
+  size_t *pause_script_pos = io_script_pos ? io_script_pos : &local_pause_script_pos;
+
   while (opts->max_frames < 0 || frame_no < opts->max_frames) {
     if (buttons_file && !has_btn) break;
 
@@ -3257,8 +3525,31 @@ static int run_game_module(
       if (out_window_closed) *out_window_closed = 1;
       break;
     }
-    if (ev.escape_pressed || ev.menu_pressed) {
-      break;
+    if (ev.sheet_toggle || ev.escape_pressed || ev.menu_pressed) {
+      unlock_ctx.toast_active = 0;
+      int pause_closed = 0;
+      int pres = run_pause_sheet(
+        host, &mod, copies, &last_frame, has_last_frame, rec, opts, profile, auth, use_profile,
+        controls, &resolved_cc, achievements, theme, sync_game, pause_script_pos, pause_dump, &pause_closed
+      );
+      if (pause_closed && out_window_closed) *out_window_closed = 1;
+      if (pres < 0) {
+        record_game_error(out_err, out_err_size, "pause sheet error");
+        exit_code = 1;
+        break;
+      }
+      if (pres > 0) {
+        break;
+      }
+      fill_game_host_config(info, opts, theme, &resolved_cc, effective_sound_rate, 0, &hcfg);
+      if (!dp_host_reconfigure(host, &hcfg, err, sizeof err)) {
+        record_game_error(out_err, out_err_size, err);
+        exit_code = 1;
+        break;
+      }
+      if (!opts->headless) dp_host_set_vsync(host, 0);
+      next_frame_at = dp_host_now_ns();
+      continue;
     }
     if (ev.report_pressed) {
       dp_host_clear_audio(host);
@@ -3387,6 +3678,8 @@ static int run_game_module(
       exit_code = 1;
       break;
     }
+    last_frame = frame;
+    has_last_frame = 1;
     if (unlock_ctx.toast_active && dp_host_now_ns() >= unlock_ctx.toast_until_ns) {
       (void)dp_host_set_overlay(host, NULL, 0, 0);
       unlock_ctx.toast_active = 0;
@@ -3466,6 +3759,7 @@ static int run_game_module(
 
   free(left);
   free(right);
+  if (pause_dump) fclose(pause_dump);
   if (buttons_file) fclose(buttons_file);
   if (owned_dump) fclose(owned_dump);
   if (owned_sound) fclose(owned_sound);
@@ -3732,23 +4026,29 @@ static int launch_catalog_game(
   dp_controls_store *controls,
   dp_achievements_store *achievements,
   launcher_theme_state *theme,
-  const launcher_opts *opts,
+  launcher_opts *opts,
   FILE *game_dump_file,
   FILE *game_sound_file,
   dp_report_session **out_last_session,
   int *out_window_closed,
   char *out_err,
-  size_t out_err_size
+  size_t out_err_size,
+  size_t *io_script_pos
 ) {
   launcher_opts play_opts = *opts;
   play_opts.show_setup = 0;
   play_opts.show_controls = 0;
   play_opts.show_achievements = 0;
-  return run_game_module(
+  int rc = run_game_module(
     game->module_path, &play_opts, profile, auth, use_profile, store_path,
     controls, achievements, theme, game, &host, game_dump_file, game_sound_file,
-    0, 1, out_last_session, out_window_closed, out_err, out_err_size
+    0, 1, out_last_session, out_window_closed, out_err, out_err_size, io_script_pos
   );
+  opts->muted = play_opts.muted;
+  opts->volume = play_opts.volume;
+  opts->integer_scale = play_opts.integer_scale;
+  opts->touch_opacity = play_opts.touch_opacity;
+  return rc;
 }
 
 static void resolve_primary_modules_dir(
@@ -5280,12 +5580,13 @@ static int play_catalog_game_and_return(
   dp_controls_store *controls,
   dp_achievements_store *achievements,
   launcher_theme_state *theme,
-  const launcher_opts *opts,
+  launcher_opts *opts,
   FILE *game_dump,
   FILE *game_sound,
   dp_frame *frame,
   dp_host_config *hcfg,
   dp_report_session **io_last_session,
+  size_t *io_script_pos,
   uint64_t *io_last_frame_ns,
   uint32_t *io_dt_ms,
   int *out_fatal_err
@@ -5299,7 +5600,7 @@ static int play_catalog_game_and_return(
   dp_host_set_native_ui(host, 0);
   int rc = launch_catalog_game(
     host, &cat->games[game_idx], profile, auth, use_profile, store_path, controls, achievements, theme, opts,
-    game_dump, game_sound, io_last_session, &closed, game_err, sizeof game_err
+    game_dump, game_sound, io_last_session, &closed, game_err, sizeof game_err, io_script_pos
   );
   if (use_profile && profile->settings.sync_enabled &&
       dp_sync_is_signed_in_for_server(auth, profile->settings.server_url)) {
@@ -5915,7 +6216,7 @@ static int run_catalog_mode(
         int fatal = 0;
         if (!play_catalog_game_and_return(
               host, &cat, ui, game_idx, profile, auth, use_profile, store_path, controls, achievements,
-              theme, opts, game_dump, game_sound, &frame, &hcfg, &last_session,
+              theme, opts, game_dump, game_sound, &frame, &hcfg, &last_session, &script_pos,
               &last_frame_ns, &dt_ms, &fatal
             )) {
           if (fatal) exit_code = 1;
@@ -5936,7 +6237,7 @@ static int run_catalog_mode(
       int fatal = 0;
       if (!play_catalog_game_and_return(
             host, &cat, ui, game_idx, profile, auth, use_profile, store_path, controls, achievements,
-            theme, opts, game_dump, game_sound, &frame, &hcfg, &last_session,
+            theme, opts, game_dump, game_sound, &frame, &hcfg, &last_session, &script_pos,
             &last_frame_ns, &dt_ms, &fatal
           )) {
         if (fatal) exit_code = 1;
@@ -6064,6 +6365,8 @@ static int dp_launcher_main(int argc, char **argv) {
       opts->dump_achievements_path = argv[++i];
     } else if (strcmp(argv[i], "--dump-settings") == 0 && i + 1 < argc) {
       opts->dump_settings_path = argv[++i];
+    } else if (strcmp(argv[i], "--dump-pause") == 0 && i + 1 < argc) {
+      opts->dump_pause_path = argv[++i];
     } else if (strcmp(argv[i], "--dump-about") == 0 && i + 1 < argc) {
       opts->dump_about_path = argv[++i];
     } else if (strcmp(argv[i], "--dump-profile") == 0 && i + 1 < argc) {
@@ -6773,7 +7076,7 @@ static int dp_launcher_main(int argc, char **argv) {
     dp_host *host = NULL;
     rc = run_game_module(
       opts->module_path, opts, profile, auth, use_profile, store_path,
-      controls, &achievements, &theme, NULL, &host, NULL, NULL, 1, 0, NULL, NULL, NULL, 0u
+      controls, &achievements, &theme, NULL, &host, NULL, NULL, 1, 0, NULL, NULL, NULL, 0u, NULL
     );
   }
 

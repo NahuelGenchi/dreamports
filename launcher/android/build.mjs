@@ -582,6 +582,7 @@ function buildMainSharedLib(tools, sdlInfo, outSo) {
     'label_scenes.c',
     'setup_ui.c',
     'settings_ui.c',
+    'pause_ui.c',
     'viewer.c',
     'viewer_ui.c',
     'achievements.c',
