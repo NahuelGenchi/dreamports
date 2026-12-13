@@ -56,6 +56,7 @@ typedef struct dp_host_events {
   int quit;
   int escape_pressed;
   int menu_pressed;
+  int sheet_toggle;
   int background_requested;
   int report_pressed;
   int viewer_pressed;
