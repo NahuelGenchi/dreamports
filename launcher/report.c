@@ -14,6 +14,7 @@
 #endif
 
 #include "report.h"
+#include "controls.h"
 #include "net.h"
 
 #include <ctype.h>
@@ -190,7 +191,8 @@ int dp_report_session_init(
       if (dup) continue;
       uint32_t idx = session->button_count++;
       snprintf(session->button_names[idx], sizeof session->button_names[idx], "%s", b);
-      session->button_orig_bit[idx] = (uint8_t)i;
+      uint32_t bit = dp_controls_button_bit(info->console_id, b, i);
+      session->button_orig_bit[idx] = (uint8_t)(bit < 32u ? bit : i);
     }
     /* Sort lexicographically so held button arrays match kit/gba/session.js. */
     for (uint32_t i = 0u; i + 1u < session->button_count; i++) {

@@ -238,6 +238,21 @@ const char *dp_controls_console_name(const char *console_id) {
   return console_id;
 }
 
+uint32_t dp_controls_button_bit(const char *console_id, const char *button_name, uint32_t fallback_index) {
+  if (!console_id || strcmp(console_id, "gba") != 0 || !button_name) return fallback_index;
+  static const struct {
+    const char *name;
+    uint32_t bit;
+  } GBA_BITS[] = {
+    { "A", 0u }, { "B", 1u }, { "SELECT", 2u }, { "START", 3u }, { "RIGHT", 4u },
+    { "LEFT", 5u }, { "UP", 6u }, { "DOWN", 7u }, { "R", 8u }, { "L", 9u }
+  };
+  for (size_t i = 0u; i < sizeof GBA_BITS / sizeof GBA_BITS[0]; i++) {
+    if (strcmp(GBA_BITS[i].name, button_name) == 0) return GBA_BITS[i].bit;
+  }
+  return fallback_index;
+}
+
 void dp_controls_store_init(dp_controls_store *store) {
   if (!store) return;
   memset(store, 0, sizeof *store);

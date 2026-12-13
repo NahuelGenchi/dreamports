@@ -112,6 +112,13 @@ const char *const *dp_controls_console_buttons(const char *console_id, uint32_t 
 /** Looks up display name for built-in `console_id`, or returns `console_id` if unknown. */
 const char *dp_controls_console_name(const char *console_id);
 
+/**
+ * Returns the bit index in `dp_input.buttons` for `button_name` on `console_id`.
+ * Most consoles pack bits in `info->buttons` order (`fallback_index`); GBA modules
+ * take hardware KEYINPUT bits (`kit/gba/c/gba.h`), which differ from UI button order.
+ */
+uint32_t dp_controls_button_bit(const char *console_id, const char *button_name, uint32_t fallback_index);
+
 /** Initializes an empty controls store. */
 void dp_controls_store_init(dp_controls_store *store);
 
