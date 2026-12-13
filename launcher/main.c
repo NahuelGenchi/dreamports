@@ -148,10 +148,12 @@ typedef struct launcher_opts {
   int forget_copies;
   int window_scale;
   int integer_scale;
+  int display_scale;
   float volume;
   int muted;
   int scale_set;
   int int_scale_set;
+  int display_scale_set;
   int volume_set;
   int mute_set;
   dp_theme_pref theme_pref;
@@ -645,6 +647,7 @@ static void usage(const char *prog) {
     "          [--dump-achievements <path>] [--dump-settings <path>] [--dump-pause <path>]\n"
     "          [--dump-report <path>] [--dump-viewer <path>]\n"
     "          [--hold-key <id>] [--hold-pad <id>] [--scale <n>] [--integer-scale]\n"
+    "          [--display-scale 1x|2x|3x|4x|auto|fit]\n"
     "          [--theme system|light|dark] [--system-theme light|dark]\n"
     "          [--gpu auto|sdl3|gles2|software] [--touch-controls auto|on|off]\n"
     "          [--touch-opacity <20..100>] [--window-size <WxH>] [--ui-size <WxH>]\n"
@@ -1151,6 +1154,7 @@ static void fill_game_host_config(
   out->screen_height = setup_mode ? DP_SETUP_HEIGHT : (info->screen_height > 0 ? info->screen_height : 160);
   out->window_scale = opts->window_scale;
   out->integer_scale = opts->integer_scale;
+  out->display_scale = setup_mode ? DP_DISPLAY_SCALE_LEGACY : opts->display_scale;
   out->sound_rate = effective_sound_rate > 0.0 ? effective_sound_rate : 48000.0;
   out->headless = opts->headless;
   out->touch_mode = opts->touch_mode;
@@ -1794,6 +1798,7 @@ static void reload_profile_live(
       opts->volume = profile->settings.volume;
       opts->muted = profile->settings.muted;
       opts->integer_scale = profile->settings.integer_scale;
+      opts->display_scale = profile->settings.display_scale ? profile->settings.display_scale : DP_DISPLAY_SCALE_1X;
       opts->window_scale = profile->settings.window_scale;
       if (host) {
         dp_host_set_volume(host, opts->volume);
@@ -2327,8 +2332,14 @@ static int run_settings_screen(
       dp_settings_ui_set_note(ui, opts->muted ? "Sound muted" : "Sound unmuted", 0);
     } else if (act == DP_SETTINGS_ACT_SCALE_TOGGLE) {
       opts->integer_scale = !opts->integer_scale;
+      if (opts->integer_scale && opts->display_scale == DP_DISPLAY_SCALE_FIT) {
+        opts->display_scale = DP_DISPLAY_SCALE_AUTO;
+      } else if (!opts->integer_scale && opts->display_scale != DP_DISPLAY_SCALE_FIT) {
+        opts->display_scale = DP_DISPLAY_SCALE_FIT;
+      }
       if (use_profile) {
         profile->settings.integer_scale = opts->integer_scale;
+        profile->settings.display_scale = opts->display_scale;
         (void)dp_profile_save_settings(profile, err, sizeof err);
       }
       menu_host_config(opts, theme, "Settings - Dreamports", &mcfg);
@@ -2793,6 +2804,41 @@ static void build_module_achievement_view(
   if (out_earned) *out_earned = earned;
 }
 
+static void apply_module_view_size(
+  const dp_loaded_module *mod,
+  const dp_module_info *info,
+  const dp_copies_state *copies,
+  dp_host *host,
+  const launcher_opts *opts
+) {
+  if (!mod || !mod->set_view_fn || !info || !host || !opts) return;
+  int wide_on = 0;
+  if (copies) {
+    for (uint32_t i = 0u; i < copies->extra_count && i < DP_COPIES_MAX_EXTRAS; i++) {
+      const char *eid = (info->extras && i < info->extra_count) ? info->extras[i].id : NULL;
+      if (eid && strcmp(eid, "widescreen") == 0 && dp_copies_extra_available(copies, i) && copies->extra_enabled[i]) {
+        wide_on = 1;
+        break;
+      }
+    }
+  }
+  int base_w = info->screen_width > 0 ? info->screen_width : 240;
+  int base_h = info->screen_height > 0 ? info->screen_height : 160;
+  if (!wide_on) {
+    (void)mod->set_view_fn(base_w, base_h);
+    return;
+  }
+  int win_w = 0, win_h = 0;
+  dp_host_window_size(host, &win_w, &win_h);
+  int is_gba = (info->console_id && strcmp(info->console_id, "gba") == 0);
+  int max_w = is_gba ? 368 : (base_w * 3) / 2;
+  int max_h = is_gba ? 208 : (base_h * 4) / 3;
+  int vw = base_w, vh = base_h;
+  dp_display_wideview_size(win_w, win_h, base_w, base_h, max_w, max_h,
+                           opts->display_scale, opts->integer_scale, &vw, &vh);
+  (void)mod->set_view_fn(vw, vh);
+}
+
 static int run_pause_sheet(
   dp_host *host,
   const dp_loaded_module *mod,
@@ -2845,15 +2891,35 @@ static int run_pause_sheet(
   ui->has_achievements = (ach_view.achievement_count > 0u) ? 1 : 0;
   ui->earned_achievements = earned;
   ui->total_achievements = (int)ach_view.achievement_count;
+  {
+    int beaten_total = 0, beaten_earned = 0;
+    for (uint32_t ai = 0u; ai < ach_view.achievement_count; ai++) {
+      if (ach_view.achievements[ai].beaten) {
+        beaten_total++;
+        if (ach_view.achievements[ai].earned) beaten_earned++;
+      }
+    }
+    ui->ach_beaten = (beaten_total > 0 && beaten_earned == beaten_total) ? 1 : 0;
+    ui->ach_mastered = (ach_view.achievement_count > 0u && earned == (int)ach_view.achievement_count) ? 1 : 0;
+  }
   free(ach_view.achievements);
   free(ach_view.module_achievements);
 
   ui->has_viewer = (mod->assets_fn != NULL || (copies && copies->slot_count > 0u)) ? 1 : 0;
+  ui->extras_implemented = (!mod->extras_supported_fn || mod->extras_supported_fn() != 0) ? 1 : 0;
+  ui->base_game_w = info->screen_width > 0 ? info->screen_width : 240;
+  ui->base_game_h = info->screen_height > 0 ? info->screen_height : 160;
   ui->sound_on = !opts->muted;
+  ui->display_scale = opts->display_scale;
   ui->integer_scale = opts->integer_scale;
   ui->touch_opacity = opts->touch_opacity;
   theme_state_sync_from_host(theme, host, NULL);
   if (theme) dp_pause_ui_set_theme(ui, theme->pref, theme->mode);
+
+  int animate = (!opts->headless && !opts_script_active(opts)) ? 1 : 0;
+  dp_motion_pref pause_motion = (use_profile && profile)
+    ? dp_motion_parse(profile->settings.motion, NULL) : DP_MOTION_FULL;
+  if (animate) dp_pause_ui_begin_open(ui, pause_motion);
 
   size_t script_len = opts->ui_keys_script ? strlen(opts->ui_keys_script) : 0u;
   uint64_t last_frame_ns = 0ULL;
@@ -2914,6 +2980,14 @@ static int run_pause_sheet(
 
     if (act == DP_PAUSE_ACT_RESUME) {
       play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_CLOSE);
+      if (animate) {
+        dp_pause_ui_begin_close(ui, pause_motion);
+      } else {
+        result = 0;
+        break;
+      }
+    }
+    if (ui->close_anim && dp_pause_ui_close_done(ui)) {
       result = 0;
       break;
     }
@@ -2932,15 +3006,21 @@ static int run_pause_sheet(
       }
       if (!opts->muted) play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_ON);
       dp_pause_ui_set_note(ui, opts->muted ? "Sound muted" : "Sound on", 0);
-    } else if (act == DP_PAUSE_ACT_TOGGLE_INT_SCALE) {
-      opts->integer_scale = !opts->integer_scale;
+    } else if (act == DP_PAUSE_ACT_SCALE_PREV || act == DP_PAUSE_ACT_SCALE_NEXT) {
+      opts->display_scale = (act == DP_PAUSE_ACT_SCALE_PREV)
+        ? dp_display_scale_prev(opts->display_scale)
+        : dp_display_scale_next(opts->display_scale);
+      opts->integer_scale = (opts->display_scale != DP_DISPLAY_SCALE_FIT) ? 1 : 0;
+      ui->display_scale = opts->display_scale;
       ui->integer_scale = opts->integer_scale;
+      dp_host_set_display_scale(host, opts->display_scale);
+      dp_pause_ui_invalidate_bg(ui);
       if (use_profile) {
+        profile->settings.display_scale = opts->display_scale;
         profile->settings.integer_scale = opts->integer_scale;
         (void)dp_profile_save_settings(profile, err, sizeof err);
       }
-      play_ui_sound(host, s_menu_sounds, opts, opts->integer_scale ? DP_UI_SND_ON : DP_UI_SND_OFF);
-      dp_pause_ui_set_note(ui, opts->integer_scale ? "Integer scaling: On" : "Integer scaling: Off", 0);
+      play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_TICK);
     } else if (act == DP_PAUSE_ACT_OPACITY) {
       opts->touch_opacity = ui->touch_opacity;
       dp_host_set_touch_opacity(host, opts->touch_opacity);
@@ -2951,7 +3031,10 @@ static int run_pause_sheet(
       play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_TICK);
     } else if (act == DP_PAUSE_ACT_TOGGLE_EXTRA && extra_idx >= 0 && (uint32_t)extra_idx < ui->extra_count) {
       dp_pause_extra_item *ex = &ui->extras[extra_idx];
-      if (!ex->available) {
+      if (!ui->extras_implemented) {
+        dp_pause_ui_set_note(ui, "Not yet implemented in the C port.", 1);
+        play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_EDGE);
+      } else if (!ex->available) {
         dp_pause_ui_set_note(ui, "Needs the optional copy to turn on.", 1);
         play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_EDGE);
       } else {
@@ -3000,8 +3083,10 @@ static int run_pause_sheet(
           theme, io_script_pos, NULL, 0, NULL, NULL, NULL, &frame, &sub_closed
         );
         ui->sound_on = !opts->muted;
+        ui->display_scale = opts->display_scale;
         ui->integer_scale = opts->integer_scale;
         ui->touch_opacity = opts->touch_opacity;
+        dp_pause_ui_invalidate_bg(ui);
       }
       if (sub_closed) {
         if (out_window_closed) *out_window_closed = 1;
@@ -3434,6 +3519,7 @@ static int run_game_module(
     record_game_error(out_err, out_err_size, api->last_error() ? api->last_error() : "game start failed");
     goto cleanup;
   }
+  apply_module_view_size(&mod, info, copies, host, opts);
   if (catalog_mode && !opts->headless && !opts->ui_keys_script) {
     const char *ltitle = (sync_game && sync_game->title[0]) ? sync_game->title : (info->title ? info->title : "game");
     int cstat = maybe_present_opening_cover(
@@ -3508,12 +3594,34 @@ static int run_game_module(
   int has_last_frame = 0;
   size_t local_pause_script_pos = 0u;
   size_t *pause_script_pos = io_script_pos ? io_script_pos : &local_pause_script_pos;
+  int last_win_w = 0, last_win_h = 0;
+  dp_host_window_size(host, &last_win_w, &last_win_h);
 
   while (opts->max_frames < 0 || frame_no < opts->max_frames) {
     if (buttons_file && !has_btn) break;
 
     dp_host_events ev;
     dp_host_poll(host, &ev);
+    {
+      int hds = dp_host_display_scale(host);
+      if (hds != DP_DISPLAY_SCALE_LEGACY && hds != opts->display_scale) {
+        opts->display_scale = hds;
+        opts->integer_scale = (hds != DP_DISPLAY_SCALE_FIT) ? 1 : 0;
+        if (use_profile && profile) {
+          profile->settings.display_scale = opts->display_scale;
+          profile->settings.integer_scale = opts->integer_scale;
+          (void)dp_profile_save_settings(profile, err, sizeof err);
+        }
+        apply_module_view_size(&mod, info, copies, host, opts);
+      }
+      int cur_ww = 0, cur_wh = 0;
+      dp_host_window_size(host, &cur_ww, &cur_wh);
+      if (cur_ww != last_win_w || cur_wh != last_win_h) {
+        last_win_w = cur_ww;
+        last_win_h = cur_wh;
+        apply_module_view_size(&mod, info, copies, host, opts);
+      }
+    }
     if (theme && !theme->sys_override && ev.system_theme_changed) {
       theme->sys_theme = ev.system_theme;
       theme_state_refresh(theme);
@@ -3547,6 +3655,7 @@ static int run_game_module(
         exit_code = 1;
         break;
       }
+      apply_module_view_size(&mod, info, copies, host, opts);
       if (!opts->headless) dp_host_set_vsync(host, 0);
       next_frame_at = dp_host_now_ns();
       continue;
@@ -6308,6 +6417,7 @@ static int dp_launcher_main(int argc, char **argv) {
   opts->start_point = "";
   opts->remember_opt = 1;
   opts->volume = 1.0f;
+  opts->display_scale = DP_DISPLAY_SCALE_1X;
   opts->touch_mode = DP_TOUCH_MODE_AUTO;
   opts->touch_opacity = DP_TOUCH_OPACITY_DEFAULT;
   opts->max_frames = -1;
@@ -6522,6 +6632,18 @@ static int dp_launcher_main(int argc, char **argv) {
     } else if (strcmp(argv[i], "--integer-scale") == 0) {
       opts->integer_scale = 1;
       opts->int_scale_set = 1;
+      if (!opts->display_scale_set) opts->display_scale = DP_DISPLAY_SCALE_AUTO;
+    } else if (strcmp(argv[i], "--display-scale") == 0 && i + 1 < argc) {
+      int ok = 0;
+      opts->display_scale = dp_display_scale_parse(argv[++i], &ok);
+      if (!ok) {
+        fprintf(stderr, "invalid --display-scale value (expected 1x, 2x, 3x, 4x, auto, or fit)\n");
+        rc = 2;
+        goto done;
+      }
+      opts->display_scale_set = 1;
+      opts->integer_scale = (opts->display_scale != DP_DISPLAY_SCALE_FIT) ? 1 : 0;
+      opts->int_scale_set = 1;
     } else if (strcmp(argv[i], "--volume") == 0 && i + 1 < argc) {
       char *end = NULL;
       opts->volume = strtof(argv[++i], &end);
@@ -6726,6 +6848,9 @@ static int dp_launcher_main(int argc, char **argv) {
     if (!opts->mute_set) opts->muted = profile->settings.muted;
     if (!opts->scale_set) opts->window_scale = profile->settings.window_scale;
     if (!opts->int_scale_set) opts->integer_scale = profile->settings.integer_scale;
+    if (!opts->display_scale_set && !opts->int_scale_set && profile->settings.display_scale != DP_DISPLAY_SCALE_LEGACY) {
+      opts->display_scale = profile->settings.display_scale;
+    }
     if (!opts->touch_opacity_set && profile->settings.touch_opacity > 0) {
       opts->touch_opacity = dp_touch_clamp_opacity(profile->settings.touch_opacity);
     }

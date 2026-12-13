@@ -70,6 +70,7 @@ struct dp_host {
   int tex_width;
   int tex_height;
   int integer_scale;
+  int display_scale;
   int native_ui;
   int headless;
   dp_gpu_mode gpu_mode;
@@ -858,6 +859,7 @@ dp_host *dp_host_open(const dp_host_config *config, char *error_buf, size_t erro
   }
 
   host->integer_scale = config->integer_scale ? 1 : 0;
+  host->display_scale = config->display_scale;
   host->native_ui = config->native_ui ? 1 : 0;
   host->headless = config->headless ? 1 : 0;
   host->gpu_mode = config->gpu_mode;
@@ -945,6 +947,7 @@ int dp_host_reconfigure(dp_host *host, const dp_host_config *config, char *error
   if (host->window) SDL_SetWindowTitle(host->window, title);
 
   host->integer_scale = config->integer_scale ? 1 : 0;
+  host->display_scale = config->display_scale;
   host->native_ui = config->native_ui ? 1 : 0;
   if (host->gpu_mode != config->gpu_mode) {
     dp_gpu_backend_destroy(host->gpu);
@@ -1232,11 +1235,16 @@ static void draw_desktop_settings_button(dp_host *host) {
   }
 
   uint8_t alpha = host->settings_btn_hover ? 255u : (uint8_t)((host->touch_ui.opacity * 179) / 100);
-  (void)SDL_SetRenderLogicalPresentation(host->renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
+  int restore_logical = !host->touch_present_mode;
+  if (restore_logical) {
+    (void)SDL_SetRenderLogicalPresentation(host->renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
+  }
   SDL_SetTextureAlphaMod(host->settings_btn_tex, alpha);
   SDL_FRect dst = { 12.0f, 12.0f, 44.0f, 44.0f };
   SDL_RenderTexture(host->renderer, host->settings_btn_tex, NULL, &dst);
-  (void)update_logical_presentation(host);
+  if (restore_logical) {
+    (void)update_logical_presentation(host);
+  }
 }
 
 void dp_host_poll(dp_host *host, dp_host_events *out) {
@@ -1279,8 +1287,13 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
         } else if (ev.key.key == SDLK_F10) {
           out->viewer_pressed = 1;
         } else if (ev.key.key == SDLK_F11) {
-          host->integer_scale = !host->integer_scale;
-          (void)update_logical_presentation(host);
+          if (host->display_scale != DP_DISPLAY_SCALE_LEGACY) {
+            host->display_scale = dp_display_scale_next(host->display_scale);
+            host->integer_scale = (host->display_scale != DP_DISPLAY_SCALE_FIT) ? 1 : 0;
+          } else {
+            host->integer_scale = !host->integer_scale;
+            (void)update_logical_presentation(host);
+          }
         }
       } else {
         if (ev.key.scancode == SDL_SCANCODE_UP ||
@@ -1599,10 +1612,29 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
         }
       }
     } else {
-      float gx = 0.0f, gy = 0.0f;
-      if (SDL_RenderCoordinatesFromWindow(host->renderer, use_wx, use_wy, &gx, &gy)) {
-        int ix = (int)gx;
-        int iy = (int)gy;
+      int mapped_ok = 0;
+      int ix = 0, iy = 0;
+      if (host->touch_present_mode && host->tex_width > 0 && host->tex_height > 0) {
+        int win_w = 0, win_h = 0;
+        get_host_window_size(host, &win_w, &win_h);
+        SDL_FRect gd;
+        dp_display_scale_rect(win_w, win_h, host->tex_width, host->tex_height,
+                              host->display_scale, host->integer_scale,
+                              &gd.x, &gd.y, &gd.w, &gd.h);
+        if (gd.w > 0.0f && gd.h > 0.0f) {
+          ix = (int)(((use_wx - gd.x) * (float)host->tex_width) / gd.w);
+          iy = (int)(((use_wy - gd.y) * (float)host->tex_height) / gd.h);
+          mapped_ok = 1;
+        }
+      } else {
+        float gx = 0.0f, gy = 0.0f;
+        if (SDL_RenderCoordinatesFromWindow(host->renderer, use_wx, use_wy, &gx, &gy)) {
+          ix = (int)gx;
+          iy = (int)gy;
+          mapped_ok = 1;
+        }
+      }
+      if (mapped_ok) {
         out->mouse_x = ix;
         out->mouse_y = iy;
         out->mouse_clicked = click_this_frame ? 1 : 0;
@@ -1760,16 +1792,13 @@ int dp_host_set_cover(dp_host *host, const dp_frame *cover) {
   return host->cover_active;
 }
 
-/* Where the game stands in a window of `win_w` by `win_h`: as large as fits, in whole steps when asked, in the middle. */
+/* Where the game stands in a window of `win_w` by `win_h`: at its picked scale or integer/fit fallback, centered. */
 static void game_rect_in_window(const dp_host *host, int win_w, int win_h, SDL_FRect *out) {
-  float sx = (float)win_w / (float)host->tex_width;
-  float sy = (float)win_h / (float)host->tex_height;
-  float k = sx < sy ? sx : sy;
-  if (host->integer_scale && k >= 1.0f) k = (float)(int)k;
-  out->w = (float)host->tex_width * k;
-  out->h = (float)host->tex_height * k;
-  out->x = ((float)win_w - out->w) / 2.0f;
-  out->y = ((float)win_h - out->h) / 2.0f;
+  dp_display_scale_rect(
+    win_w, win_h, host->tex_width, host->tex_height,
+    host->display_scale, host->integer_scale,
+    &out->x, &out->y, &out->w, &out->h
+  );
 }
 
 static int present_texture(dp_host *host, int show) {
@@ -1867,6 +1896,41 @@ static int present_texture(dp_host *host, int show) {
     SDL_RenderTexture(host->renderer, host->texture, NULL, &game_dst);
     SDL_FRect full = { 0.0f, 0.0f, (float)win_w, (float)win_h };
     SDL_RenderTexture(host->renderer, host->cover_texture, NULL, &full);
+    if (show) SDL_RenderPresent(host->renderer);
+    return 1;
+  }
+
+  if (!host->native_ui && !covered && host->display_scale != DP_DISPLAY_SCALE_LEGACY) {
+    int win_w = 0, win_h = 0;
+    get_host_window_size(host, &win_w, &win_h);
+    SDL_SetRenderLogicalPresentation(host->renderer, win_w, win_h, SDL_LOGICAL_PRESENTATION_STRETCH);
+    host->touch_present_mode = 1;
+
+    uint8_t cr = 0, cg = 0, cb = 0;
+    dp_theme_rgba_to_rgb(host->clear_rgba, &cr, &cg, &cb);
+    SDL_SetRenderDrawColor(host->renderer, cr, cg, cb, 255);
+    SDL_RenderClear(host->renderer);
+
+    SDL_FRect game_dst;
+    game_rect_in_window(host, win_w, win_h, &game_dst);
+    SDL_RenderTexture(host->renderer, host->texture, NULL, &game_dst);
+
+    if (host->overlay_active && host->overlay_texture && host->overlay_width > 0 && host->overlay_height > 0) {
+      int max_w = win_w > 24 ? win_w - 16 : win_w;
+      float draw_w = (float)host->overlay_width;
+      float draw_h = (float)host->overlay_height;
+      if (draw_w > (float)max_w && max_w > 0) {
+        float scale = (float)max_w / draw_w;
+        draw_w = (float)max_w;
+        draw_h *= scale;
+      }
+      float ox = (float)win_w - draw_w - (float)host->overlay_margin_x;
+      if (ox < (float)host->overlay_margin_x) ox = (float)host->overlay_margin_x;
+      float oy = (float)host->overlay_margin_y;
+      SDL_FRect dst = { ox, oy, draw_w, draw_h };
+      SDL_RenderTexture(host->renderer, host->overlay_texture, NULL, &dst);
+    }
+    draw_desktop_settings_button(host);
     if (show) SDL_RenderPresent(host->renderer);
     return 1;
   }
@@ -1996,6 +2060,20 @@ dp_ui_input_mode dp_host_input_mode(const dp_host *host) {
 void dp_host_set_input_mode(dp_host *host, dp_ui_input_mode mode) {
   if (!host) return;
   host->input_mode = mode;
+}
+
+void dp_host_set_display_scale(dp_host *host, int display_scale) {
+  if (!host) return;
+  host->display_scale = display_scale;
+  if (display_scale != DP_DISPLAY_SCALE_LEGACY) {
+    host->integer_scale = (display_scale != DP_DISPLAY_SCALE_FIT) ? 1 : 0;
+  } else {
+    (void)update_logical_presentation(host);
+  }
+}
+
+int dp_host_display_scale(const dp_host *host) {
+  return host ? host->display_scale : DP_DISPLAY_SCALE_LEGACY;
 }
 
 void dp_host_set_clear_color(dp_host *host, uint32_t rgba) {

@@ -1,8 +1,8 @@
 /*
  * Web-matching in-game pause/Settings overlay sheet for the Dreamports native
- * launcher (kit/gba/ui/settings.js, sheet.js, quit-view.js, styles/kit.css).
- * Renders at native window resolution over a blurred paused game frame with
- * zero SDL3 dependencies.
+ * launcher (kit/gba/styles/kit.css, ui/sheet.js, ui/quit-view.js, ui/settings.js).
+ * Renders at native window resolution over a softly blurred, gently zoomed paused
+ * game frame with zero SDL3 dependencies.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -11,6 +11,7 @@
 #define DREAMPORTS_LAUNCHER_PAUSE_UI_H
 
 #include "catalog.h"
+#include "mark.h"
 #include "setup_ui.h"
 #include "theme.h"
 #include "touch_ui.h"
@@ -42,8 +43,9 @@ typedef enum dp_pause_ui_action {
   DP_PAUSE_ACT_LAUNCHER_SETTINGS = 7,
   DP_PAUSE_ACT_TOGGLE_EXTRA = 8,
   DP_PAUSE_ACT_TOGGLE_SOUND = 9,
-  DP_PAUSE_ACT_TOGGLE_INT_SCALE = 10,
-  DP_PAUSE_ACT_OPACITY = 11
+  DP_PAUSE_ACT_SCALE_PREV = 10,
+  DP_PAUSE_ACT_SCALE_NEXT = 11,
+  DP_PAUSE_ACT_OPACITY = 12
 } dp_pause_ui_action;
 
 typedef struct dp_pause_extra_item {
@@ -64,12 +66,21 @@ typedef struct dp_pause_ui {
   uint32_t *game_bg;
   int game_w;
   int game_h;
-  uint32_t *bg_cache;
+  uint32_t *bg_sharp;
+  uint32_t *bg_blurred;
   int bg_w;
   int bg_h;
   int bg_mode;
+  int bg_scale;
   int bg_int_scale;
   int bg_valid;
+
+  uint32_t *sheet_buf;
+  int sheet_buf_cap;
+  uint32_t *sheet_old;
+  int sheet_old_cap;
+  int sheet_old_w;
+  int sheet_old_h;
 
   dp_pause_view view;
   int focus;
@@ -84,12 +95,18 @@ typedef struct dp_pause_ui {
   int has_achievements;
   int earned_achievements;
   int total_achievements;
+  int ach_beaten;
+  int ach_mastered;
   int has_viewer;
 
   dp_pause_extra_item extras[DP_CATALOG_MAX_EXTRAS];
   uint32_t extra_count;
+  int extras_implemented;
 
+  int base_game_w;
+  int base_game_h;
   int sound_on;
+  int display_scale;
   int integer_scale;
   int touch_opacity;
 
@@ -101,19 +118,35 @@ typedef struct dp_pause_ui {
   dp_theme_mode theme_mode;
   dp_ui_input_mode input_mode;
   int pad_connected;
+
+  dp_motion_pref motion;
+  uint32_t blink_ms;
+  int open_anim;
+  uint32_t open_ms;
+  uint32_t open_dur;
+  int close_anim;
+  int close_finished;
+  uint32_t close_ms;
+  uint32_t close_dur;
+  int morph_anim;
+  uint32_t morph_ms;
+  uint32_t morph_dur;
 } dp_pause_ui;
 
 /** Initializes in-game Settings sheet state cleanly. */
 void dp_pause_ui_init(dp_pause_ui *ui);
 
-/** Frees dynamic buffers owned by `ui`. */
+/** Frees all dynamic framebuffers and caches owned by `ui`. */
 void dp_pause_ui_free(dp_pause_ui *ui);
 
 /** Sets the native viewport size (in pixels) used for rendering and hit-testing. */
 void dp_pause_ui_set_viewport(dp_pause_ui *ui, int w, int h);
 
-/** Captures the paused game's framebuffer to blur softly behind the sheet. */
+/** Captures the paused game's framebuffer to show and blur softly behind the sheet. */
 void dp_pause_ui_set_game_frame(dp_pause_ui *ui, const uint32_t *pixels, int width, int height, int stride_pixels);
+
+/** Invalidates the cached sharp/blurred backdrop (e.g. after changing resolution scale). */
+void dp_pause_ui_invalidate_bg(dp_pause_ui *ui);
 
 /** Populates extras from `copies` (and `info->extras` descriptions) for live in-game toggling. */
 void dp_pause_ui_set_extras(dp_pause_ui *ui, const dp_module_info *info, const dp_copies_state *copies);
@@ -130,14 +163,23 @@ void dp_pause_ui_set_note(dp_pause_ui *ui, const char *note, int is_error);
 /** Updates hover coordinates and pressed state for clickable sheet rows/buttons. */
 void dp_pause_ui_set_mouse(dp_pause_ui *ui, int mouse_x, int mouse_y, int mouse_down);
 
-/** Advances note timer by `dt_ms` milliseconds. */
+/** Starts the Web sheet rise + veil + backdrop blur open transition. */
+void dp_pause_ui_begin_open(dp_pause_ui *ui, dp_motion_pref motion);
+
+/** Starts the Web sheet fade + scale + unblur close transition. */
+void dp_pause_ui_begin_close(dp_pause_ui *ui, dp_motion_pref motion);
+
+/** Returns 1 once the close transition has finished (or closing without animation). */
+int dp_pause_ui_close_done(const dp_pause_ui *ui);
+
+/** Advances note, pause-bar blink, and open/close/morph transitions by `dt_ms` milliseconds. */
 void dp_pause_ui_tick(dp_pause_ui *ui, uint32_t dt_ms);
 
 /** Scrolls overflowing sheet content via mouse wheel or right stick (`wheel_y > 0` scrolls up). */
 int dp_pause_ui_scroll_wheel(dp_pause_ui *ui, int wheel_y);
 
 /**
- * Handles navigation, slider adjustment, back/close, and mouse clicks.
+ * Handles navigation, slider/scale adjustment, back/close, and mouse clicks.
  * Returns one of `dp_pause_ui_action`; when `DP_PAUSE_ACT_TOGGLE_EXTRA` is returned,
  * writes the extra index into `*out_extra_idx`.
  */
@@ -151,7 +193,7 @@ int dp_pause_ui_step_input(
   int *out_extra_idx
 );
 
-/** Renders the blurred paused backdrop and Settings / Quit sheet into `out_frame`. */
+/** Renders the blurred paused backdrop and animated Settings / Quit sheet into `out_frame`. */
 void dp_pause_ui_render(dp_pause_ui *ui, dp_frame *out_frame);
 
 #ifdef __cplusplus

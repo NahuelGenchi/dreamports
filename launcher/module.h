@@ -27,6 +27,12 @@ extern "C" {
 /** Optional entrypoint symbol returning the latest frame's 3D draw list. */
 #define DP_MODULE_DRAW_LIST_SYMBOL "dp_module_draw_list"
 
+/** Optional entrypoint symbol setting a dynamic viewport size (e.g. widescreen). */
+#define DP_MODULE_SET_VIEW_SYMBOL "dp_module_set_view"
+
+/** Optional entrypoint symbol reporting whether this C port actually handles `dp_extra_set` toggles. */
+#define DP_MODULE_EXTRAS_SUPPORT_SYMBOL "dp_module_extras_supported"
+
 #if defined(_WIN32)
 #ifdef DP_MODULE_BUILDING
 #define DP_MODULE_API __declspec(dllexport)
@@ -228,11 +234,13 @@ typedef struct dp_asset_bundle {
 
 typedef const dp_asset_bundle *(*dp_module_assets_fn)(const char *main_copy_path);
 
-/**
- * Optional asset-bundle entrypoint exported by modules that supply custom
- * decoded pictures, facts, or sounds from the player's attached copy.
+/** Optional asset-bundle entrypoint exported by modules that supply custom
+ *  decoded pictures, facts, or sounds from the player's attached copy.
  */
 DP_MODULE_API const dp_asset_bundle *dp_module_assets(const char *main_copy_path);
+
+typedef int (*dp_module_set_view_fn)(int width, int height);
+typedef int (*dp_module_extras_supported_fn)(void);
 
 /** Wire/command format returned by dp_module_draw_list. */
 typedef enum dp_draw_list_format {

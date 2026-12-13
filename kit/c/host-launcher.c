@@ -52,6 +52,15 @@ void dp_vblank_keys(uint32_t keys);
 void dp_extra_set(uint32_t index, int32_t enabled);
 #endif
 
+#if DP_META_HAS_VIEW_SET && !defined(KIT_MODULE)
+int dp_view_set(int width, int height);
+#endif
+
+#ifdef KIT_MODULE
+int dp_has_extra_set(void);
+int dp_view_set(int width, int height);
+#endif
+
 static uint8_t copy_attached_flags[DP_META_COPY_COUNT ? DP_META_COPY_COUNT : 1];
 static uint8_t extra_states[DP_META_EXTRA_COUNT ? DP_META_EXTRA_COUNT : 1];
 static int extras_initialized;
@@ -398,6 +407,26 @@ DP_MODULE_API int dp_module_describe(
   if (!out_api) return 0;
   *out_api = &module_api;
   return 1;
+}
+
+DP_MODULE_API int dp_module_set_view(int width, int height) {
+#if DP_META_HAS_VIEW_SET || defined(KIT_MODULE)
+  return dp_view_set(width, height) ? 1 : 0;
+#else
+  (void)width;
+  (void)height;
+  return 0;
+#endif
+}
+
+DP_MODULE_API int dp_module_extras_supported(void) {
+#ifdef KIT_MODULE
+  return dp_has_extra_set() ? 1 : 0;
+#elif DP_META_HAS_EXTRA_SET
+  return 1;
+#else
+  return 0;
+#endif
 }
 
 DP_MODULE_API int dp_module_draw_list(dp_draw_list_view *out_view) {

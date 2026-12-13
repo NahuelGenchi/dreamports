@@ -56,6 +56,7 @@ typedef struct dp_profile_settings {
   int muted;
   int window_scale;
   int integer_scale;
+  int display_scale;
   char theme[16];
   int menu_sounds;
   char motion[16];

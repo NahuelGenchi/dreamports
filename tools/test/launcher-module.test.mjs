@@ -5246,6 +5246,8 @@ test('in-game Settings sheet pauses cleanly on H or View+Menu, toggles settings,
 static uint32_t frame_no;
 static uint32_t last_buttons;
 static int palette_on;
+static int view_w = SCREEN_W;
+static int view_h = SCREEN_H;
 
 void dp_vblank_keys(uint32_t keys) { (void)keys; }
 void dp_sound_output(int rate, int raw) { (void)rate; (void)raw; }
@@ -5254,9 +5256,20 @@ void dp_extra_set(uint32_t index, int32_t enabled) {
   if (index == 0) palette_on = enabled ? 1 : 0;
 }
 
+int dp_view_set(int width, int height) {
+  if (width > 0 && height > 0) {
+    view_w = width;
+    view_h = height;
+    return 1;
+  }
+  return 0;
+}
+
 void game_start(void) {
   frame_no = 0;
   last_buttons = 0;
+  view_w = SCREEN_W;
+  view_h = SCREEN_H;
 }
 
 void game_step(uint32_t buttons) {
@@ -5265,9 +5278,9 @@ void game_step(uint32_t buttons) {
 }
 
 void game_draw(void) {
-  uint32_t *px = kit_screen(SCREEN_W, SCREEN_H);
+  uint32_t *px = kit_screen(view_w, view_h);
   uint32_t bg = palette_on ? 0xFF205030u : 0xFF102030u;
-  for (int i = 0; i < SCREEN_W * SCREEN_H; i++) px[i] = bg;
+  for (int i = 0; i < view_w * view_h; i++) px[i] = bg;
   px[0] = 0xFF000000u | (frame_no & 0x00FFFFFFu);
   px[1] = 0xFF000000u | (last_buttons & 0x00FFFFFFu);
 }
@@ -5310,8 +5323,10 @@ void game_sound(float *left, float *right, int count) {
       ],
       extras: [
         { id: 'palette', name: 'Alt Palette', description: 'Live extra toggle.', needsCopy: null, defaultOn: false },
+        { id: 'widescreen', name: 'Widescreen', description: 'Wider viewport.', needsCopy: null, defaultOn: false },
       ],
       hasExtraSet: true,
+      hasViewSet: true,
     };
 
     const modDir = join(work, 'mods');
@@ -5384,6 +5399,66 @@ void game_sound(float *left, float *right, int count) {
     assert.equal(softRaw.length, 2 * gameFrameBytes);
     assert.equal(softRaw.readUInt32LE(8), 0xFF000001);
     assert.equal(softRaw.readUInt32LE(12), 0xFF00000F);
+
+    // (d) Wideview module support + literal 1x default: --extra widescreen=1 resizes the module viewport to 368x208 in a 1280x760 window.
+    const wideDump = join(work, 'game-wide.bin');
+    const wideRun = spawnSync(launcher, [
+      modPath, copyPath,
+      '--allow-unsigned', '--headless', '--profile', profDir, '--no-remember',
+      '--window-size', '1280x760', '--extra', 'widescreen=1',
+      '--dump', wideDump, '--frames', '2',
+    ], { encoding: 'utf8', env: envDummy, timeout: 15000 });
+    assert.equal(wideRun.status, 0, wideRun.stderr);
+    const wideRaw = readFileSync(wideDump);
+    const wideFrameBytes = 8 + 368 * 208 * 4;
+    assert.equal(wideRaw.length, 2 * wideFrameBytes);
+    assert.equal(wideRaw.readUInt32LE(0), 368);
+    assert.equal(wideRaw.readUInt32LE(4), 208);
+
+    // (e) Extras-support symbol accurately distinguishes modules implementing dp_extra_set from unfinished C ports.
+    if (process.platform !== 'win32') {
+      const noExtSrc = join(work, 'noext_game.c');
+      writeFileSync(noExtSrc, `
+#include "console.h"
+void dp_vblank_keys(uint32_t keys) { (void)keys; }
+void dp_sound_output(int rate, int raw) { (void)rate; (void)raw; }
+void game_start(void) {}
+void game_step(uint32_t buttons) { (void)buttons; }
+void game_draw(void) { kit_screen(SCREEN_W, SCREEN_H); }
+void game_sound(float *left, float *right, int count) { (void)left; (void)right; (void)count; }
+`);
+      const noExtMeta = { ...meta, gameId: 'noext-test', hasExtraSet: false, hasViewSet: false };
+      const noExtMod = join(work, `noext${ext}`);
+      await buildModule([...kit.launcherHost.direct, noExtSrc], noExtMod, { folders: kit.folders, meta: noExtMeta });
+
+      const probeSrc = join(work, 'probe_syms.c');
+      const probeBin = join(work, 'probe_syms');
+      writeFileSync(probeSrc, `
+#include <dlfcn.h>
+#include <stdio.h>
+static int query(const char *path, const char *sym) {
+  void *h = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+  if (!h) return -1;
+  int (*fn)(void) = (int (*)(void))dlsym(h, sym);
+  int r = fn ? fn() : -2;
+  dlclose(h);
+  return r;
+}
+int main(int argc, char **argv) {
+  if (argc < 3) return 2;
+  int sup1 = query(argv[1], "dp_module_extras_supported");
+  int sup0 = query(argv[2], "dp_module_extras_supported");
+  if (sup1 != 1 || sup0 != 0) {
+    fprintf(stderr, "unexpected extras support: %d vs %d\\n", sup1, sup0);
+    return 1;
+  }
+  return 0;
+}
+`);
+      runCompile(['-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-o', probeBin, probeSrc, ...(process.platform === 'linux' ? ['-ldl'] : [])]);
+      const probeRun = spawnSync(probeBin, [modPath, noExtMod], { encoding: 'utf8' });
+      assert.equal(probeRun.status, 0, probeRun.stderr || probeRun.stdout);
+    }
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

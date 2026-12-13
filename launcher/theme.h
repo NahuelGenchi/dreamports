@@ -87,6 +87,66 @@ const dp_theme_palette *dp_theme_palette_for(dp_theme_mode mode);
 /** Extracts 8-bit RGB channels from an RGBA8888 little-endian color word. */
 void dp_theme_rgba_to_rgb(uint32_t rgba, uint8_t *r, uint8_t *g, uint8_t *b);
 
+/** Native game pixel scaling preference (`1x..4x`, largest integer fit, or stretched fit). */
+typedef enum dp_display_scale {
+  DP_DISPLAY_SCALE_LEGACY = 0,
+  DP_DISPLAY_SCALE_1X = 1,
+  DP_DISPLAY_SCALE_2X = 2,
+  DP_DISPLAY_SCALE_3X = 3,
+  DP_DISPLAY_SCALE_4X = 4,
+  DP_DISPLAY_SCALE_AUTO = 5,
+  DP_DISPLAY_SCALE_FIT = 6
+} dp_display_scale;
+
+/** Returns canonical lowercase identifier (`"1x"`, `"2x"`, `"3x"`, `"4x"`, `"auto"`, `"fit"`). */
+const char *dp_display_scale_id(int scale);
+
+/** Returns display label (`"1x"`, `"2x"`, `"3x"`, `"4x"`, `"Auto"`, `"Fit"`). */
+const char *dp_display_scale_label(int scale);
+
+/** Parses scale identifier or integer; unknown strings return DP_DISPLAY_SCALE_1X (`*out_ok = 0`). */
+int dp_display_scale_parse(const char *s, int *out_ok);
+
+/** Cycles display scale forward: 1x -> 2x -> 3x -> 4x -> Auto -> Fit -> 1x. */
+int dp_display_scale_next(int scale);
+
+/** Cycles display scale backward. */
+int dp_display_scale_prev(int scale);
+
+/**
+ * Computes centered destination rectangle for `game_w x game_h` inside `win_w x win_h`
+ * using `display_scale` (falling back to `integer_scale ? AUTO : FIT` when LEGACY).
+ */
+void dp_display_scale_rect(
+  int win_w,
+  int win_h,
+  int game_w,
+  int game_h,
+  int display_scale,
+  int integer_scale,
+  float *out_x,
+  float *out_y,
+  float *out_w,
+  float *out_h
+);
+
+/**
+ * Computes dynamic widescreen frame dimensions for `(base_w, base_h)` up to `(max_w, max_h)`
+ * inside `(win_w, win_h)` at the active display scale (matching Web `fitScreen()`).
+ */
+void dp_display_wideview_size(
+  int win_w,
+  int win_h,
+  int base_w,
+  int base_h,
+  int max_w,
+  int max_h,
+  int display_scale,
+  int integer_scale,
+  int *out_w,
+  int *out_h
+);
+
 #ifdef __cplusplus
 }
 #endif
