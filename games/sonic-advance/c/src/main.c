@@ -84,6 +84,19 @@
 #include "teleport_orb.h"
 #include "ferris_wheel.h"
 #include "interactable_107.h"
+#include "angel_island_bg.h"
+#include "torch.h"
+#include "leon.h"
+#include "wamu.h"
+#include "lift.h"
+#include "moving_spring.h"
+#include "iron_ball.h"
+#include "run_wheel.h"
+#include "toggle_player_float.h"
+#include "boulder_spawner.h"
+#include "debris.h"
+#include "propeller.h"
+#include "platforms_slow.h"
 // the shared sound engine the game takes from the kit (kit/gba/c/lib/m4a/, proof/libraries.json)
 #include "m4a_internal.h"
 
@@ -186,6 +199,8 @@ void TaskDestructor_CourseSelect(struct Task *t);
 void StageMusicResume(void);
 void StageInit_Zone4Act1(void);
 void StageInit_Zone4Act2(void);
+void StageInit_Zone5Act1(void);
+void StageInit_Zone5Act2(void);
 void TaskDestructor_SmallAirBubble(struct Task *t);
 void WaterVBlankCallback(void);
 void TaskDestructor_Water(struct Task *t);

@@ -48,6 +48,8 @@
     "StageInit_Zone2Act1": "0803DD45",
     "StageInit_Zone2Act2": "0803DD89",
     "StageInit_Zone4Act2": "0803DE11",
+    "StageInit_Zone5Act1": "0803DE55",
+    "StageInit_Zone5Act2": "0803DE75",
     "Task_BreakableWall": "08027A55",
     "Task_PenMk1Snowball": "08073C8D",
     "CreateIceBlock": "08072C85",
@@ -498,6 +500,7 @@
     "sub_802FB2C": "0802FAFC",
     "Task_PanelGate_Vertical2": "08081301",
     "Task_PanelGate_Horizontal2": "08081711",
-    "gFerrisWheelPlatformAnims": "086C8D48"
+    "gFerrisWheelPlatformAnims": "086C8D48",
+    "Task_806EBAC": "0806EBAD"
   }
 }
