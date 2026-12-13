@@ -3673,7 +3673,6 @@ test('signed release bundles carry full entry.md, preview stills, proof snapshot
   rmSync(work, { recursive: true, force: true });
   mkdirSync(work, { recursive: true });
   try {
-    const launcher = buildLauncher(join(work, process.platform === 'win32' ? 'dreamports-launcher.exe' : 'dreamports-launcher'));
     const runLauncher = (bin, args) => spawnSync(bin, args, {
       encoding: 'utf8',
       timeout: 30_000,
@@ -3781,6 +3780,9 @@ DP_MODULE_API int dp_module_describe(uint32_t host, uint32_t *mod, const dp_modu
     assert.equal(existsSync(join(newerDir, 'ghosts-n-goblins.entry.md')), true);
     assert.equal(existsSync(join(newerDir, 'ghosts-n-goblins.webp')), true);
     assert.equal(existsSync(join(newerDir, 'ghosts-n-goblins.proof.json')), true);
+
+    if (!sdl3Flags()) return;
+    const launcher = buildLauncher(join(work, process.platform === 'win32' ? 'dreamports-launcher.exe' : 'dreamports-launcher'));
 
     // 2. Freshness preference: olderDir listed first, newerDir second -> launcher selects newerDir (serial 8 > 3).
     const profFresh = join(work, 'prof-fresh');
