@@ -1131,6 +1131,7 @@ test('remappable keyboard and controller bindings persist in profile and drive i
       static int m_draw(dp_frame *out) {
         uint32_t col = (held_btns & 1u) ? 0xFF00FF00u : 0xFF0000FFu;
         for (int i = 0; i < 64 * 48; i++) fb[i] = col;
+        fb[1] = 0xFF000000u | (held_btns & 0x00FFFFFFu);
         out->pixels = fb; out->width = 64; out->height = 48; out->stride_pixels = 64;
         return 1;
       }
@@ -1204,6 +1205,43 @@ test('remappable keyboard and controller bindings persist in profile and drive i
     const runY = spawnSync(launcher, [modPath, '--allow-unsigned', '--headless', '--profile', profDir, '--hold-pad', 'Y', '--frames', '2', '--dump', dumpY], { encoding: 'utf8', env: envDummy });
     assert.equal(runY.status, 0, runY.stderr);
     assert.equal(readFileSync(dumpY).readUInt32LE(8), 0xFF00FF00);
+
+    // 4. Default GBA bindings map all 10 Xbox controller and keyboard inputs to hardware KEYINPUT bits (not BTNS_GBA index)
+    const defaultProf = join(work, 'default-profile');
+    const seedDefault = spawnSync(launcher, [modPath, romPath, '--allow-unsigned', '--headless', '--profile', defaultProf, '--frames', '1'], { encoding: 'utf8', env: envDummy });
+    assert.equal(seedDefault.status, 0, seedDefault.stderr);
+
+    const gbaPadExpect = [
+      ['A', 0x001],
+      ['B', 0x002],
+      ['BACK', 0x004],
+      ['START', 0x008],
+      ['DPAD_RIGHT', 0x010],
+      ['DPAD_LEFT', 0x020],
+      ['DPAD_UP', 0x040],
+      ['DPAD_DOWN', 0x080],
+      ['RB', 0x100],
+      ['LB', 0x200],
+    ];
+    for (const [padBtn, expectedMask] of gbaPadExpect) {
+      const dumpPad = join(work, `hold-pad-${padBtn}.bin`);
+      const res = spawnSync(launcher, [modPath, '--allow-unsigned', '--headless', '--profile', defaultProf, '--hold-pad', padBtn, '--frames', '2', '--dump', dumpPad], { encoding: 'utf8', env: envDummy });
+      assert.equal(res.status, 0, res.stderr);
+      const gotMask = readFileSync(dumpPad).readUInt32LE(12) & 0x00FFFFFF;
+      assert.equal(gotMask, expectedMask, `GBA pad ${padBtn} expected 0x${expectedMask.toString(16)}, got 0x${gotMask.toString(16)}`);
+    }
+
+    const gbaKeyExpect = [
+      ['RIGHT', 0x010],
+      ['ENTER', 0x008],
+    ];
+    for (const [keyCode, expectedMask] of gbaKeyExpect) {
+      const dumpKey = join(work, `hold-key-${keyCode}.bin`);
+      const res = spawnSync(launcher, [modPath, '--allow-unsigned', '--headless', '--profile', defaultProf, '--hold-key', keyCode, '--frames', '2', '--dump', dumpKey], { encoding: 'utf8', env: envDummy });
+      assert.equal(res.status, 0, res.stderr);
+      const gotMask = readFileSync(dumpKey).readUInt32LE(12) & 0x00FFFFFF;
+      assert.equal(gotMask, expectedMask, `GBA key ${keyCode} expected 0x${expectedMask.toString(16)}, got 0x${gotMask.toString(16)}`);
+    }
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

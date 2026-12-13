@@ -56,6 +56,7 @@ typedef struct button_map {
   dp_pad_code dp_pad;
   SDL_Scancode key;
   int is_dpad;
+  uint32_t bit;
 } button_map;
 
 struct dp_host {
@@ -304,6 +305,7 @@ static void init_button_map(dp_host *host, const dp_host_config *config) {
     m->dp_key = b->key;
     m->dp_pad = b->pad;
     m->key = sdl_scancode_from_dp(b->key);
+    m->bit = dp_controls_button_bit(cc->console_id, b->name, i);
     m->is_dpad = 0;
     if (strncmp(b->name, "STICK_", 6) == 0) host->has_stick_buttons = 1;
     if (strcmp(b->name, "LEFT") == 0) m->is_dpad = 1;
@@ -1365,7 +1367,7 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
       else if (m->is_dpad == 3 && ly < -STICK_DEADZONE) down = 1;
       else if (m->is_dpad == 4 && ly > STICK_DEADZONE) down = 1;
     }
-    if (down) mask |= (1u << i);
+    if (down && m->bit < 32u) mask |= (1u << m->bit);
   }
   out->input.buttons = mask;
 

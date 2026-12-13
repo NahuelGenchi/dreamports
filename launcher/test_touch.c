@@ -215,6 +215,17 @@ static void test_multitouch_combo_and_game_touch(void) {
   dp_touch_ui_handle_pointer(&ui, &hid_lay, 401u, mx, my, DP_TOUCH_UP);
   memset(&in, 0, sizeof in);
   assert(dp_touch_ui_step_input(&ui, &cc, &in) == 1);
+
+  /* Default BTNS_GBA display order still emits GBA KEYINPUT bit positions */
+  dp_console_controls gba_default;
+  dp_controls_resolve(NULL, "gba", NULL, NULL, 0u, &gba_default);
+  dp_touch_ui_release_all(&ui);
+  dp_touch_ui_handle_pointer(&ui, &lay, 501u, dpx, dpy, DP_TOUCH_DOWN);
+  dp_touch_ui_handle_pointer(&ui, &lay, 502u, ax, ay, DP_TOUCH_DOWN);
+  dp_touch_ui_handle_pointer(&ui, &lay, 503u, lbx, lby, DP_TOUCH_DOWN);
+  memset(&in, 0, sizeof in);
+  assert(dp_touch_ui_step_input(&ui, &gba_default, &in) == 0);
+  assert(in.buttons == ((1u << 0) | (1u << 4) | (1u << 6) | (1u << 9)));
 }
 
 static void test_render_palette_alpha_and_circles(void) {

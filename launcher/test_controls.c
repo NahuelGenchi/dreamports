@@ -47,6 +47,22 @@ static void test_labels_and_consoles(void) {
     CHECK(cc.buttons[0].key != DP_KEY_NONE, "default primary key set");
     CHECK(cc.buttons[0].pad != DP_PAD_NONE, "default primary pad set");
   }
+
+  /* GBA buttons use KEYINPUT bit positions even though BTNS_GBA is in display order. */
+  uint32_t gba_cnt = 0u;
+  const char *const *gba_btns = dp_controls_console_buttons("gba", &gba_cnt);
+  CHECK(gba_btns != NULL && gba_cnt == 10u, "gba has 10 buttons");
+  static const uint32_t EXPECTED_GBA_BITS[10] = {
+    0u, 1u, 9u, 8u, 2u, 3u, 6u, 7u, 5u, 4u
+  };
+  for (uint32_t i = 0u; i < gba_cnt; i++) {
+    CHECK(dp_controls_button_bit("gba", gba_btns[i], i) == EXPECTED_GBA_BITS[i],
+          "gba hardware KEYINPUT bit index");
+  }
+  CHECK(dp_controls_button_bit("nes", "SELECT", 2u) == 2u, "non-gba uses fallback bit");
+  CHECK(dp_controls_button_bit("snes", "L", 4u) == 4u, "snes uses fallback bit");
+  CHECK(dp_controls_button_bit("nds", "RIGHT", 11u) == 11u, "nds uses fallback bit");
+  CHECK(dp_controls_button_bit(NULL, "A", 7u) == 7u, "NULL console uses fallback bit");
 }
 
 static void test_rebind_swap_reset_and_persistence(const char *tmp_dir) {
