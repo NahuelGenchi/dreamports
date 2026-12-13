@@ -3332,6 +3332,24 @@ static void ins_draw_words(dp_catalog_ui *ui, const dp_catalog_game *g, const in
   }
 }
 
+static void draw_inspect_note(
+  const ins_layout *L,
+  const dp_catalog_ui *ui,
+  const dp_theme_palette *pal,
+  uint32_t *cb,
+  int W,
+  int CH,
+  double oy
+) {
+  if (!ui->note[0]) return;
+  if (L->mode == INS_PHONE && ui->note_is_error) return;
+  int ny = js_round(L->note_y + oy) + ins_line_top(DP_FONT_13_5, 20.0);
+  int max_lines = (L->mode == INS_PHONE) ? 2 : 3;
+  (void)dp_font_draw_wrapped(cb, W, CH, js_round(L->note_x + 2.0), ny,
+                             js_round(L->note_w - 4.0), max_lines, 4,
+                             DP_FONT_13_5, ui->note_is_error ? pal->err : pal->dim, ui->note);
+}
+
 /* the picture's side: its light, the picture, the box to tick, Play and the note under them */
 static void ins_draw_show(dp_catalog_ui *ui, const dp_catalog_game *g, const ins_layout *L,
                           const dp_theme_palette *pal, uint32_t *fb, int W, int clip_y0, int clip_y1,
@@ -3393,6 +3411,7 @@ static void ins_draw_show(dp_catalog_ui *ui, const dp_catalog_game *g, const ins
       if (focus && ui->keyed && focus->kind == STOP_MK_PLAY) {
         dp_ui_draw_outline(cb, W, CH, x0, y0 + bdy, w0, h0, 4, 2, pal->blue);
       }
+      draw_inspect_note(L, ui, pal, cb, W, CH, oy);
     }
     return;
   }
@@ -3441,10 +3460,7 @@ static void ins_draw_show(dp_catalog_ui *ui, const dp_catalog_game *g, const ins
   dp_font_draw(cb, W, CH, js_round(cx + icon_w + L->btn_gap), text_y, L->btn_font, ink, "Play");
 
   /* what the launcher has to say about the game, in the note's line under Play (.gate-note) */
-  if (ui->note[0]) {
-    dp_font_draw_clipped(cb, W, CH, js_round(L->note_x + 2.0), js_round(L->note_y + oy) + ins_line_top(DP_FONT_13_5, 20.0),
-                         js_round(L->note_w - 4.0), DP_FONT_13_5, ui->note_is_error ? pal->err : pal->dim, ui->note);
-  }
+  draw_inspect_note(L, ui, pal, cb, W, CH, oy);
 
   if (focus && ui->keyed && (focus->kind == STOP_OWN || focus->kind == STOP_PLAY)) {
     double fx, fy2, fw2, fh2;
@@ -3825,7 +3841,7 @@ void dp_catalog_ui_set_note(dp_catalog_ui *ui, const char *note, int is_error) {
   if (!ui) return;
   snprintf(ui->note, sizeof ui->note, "%s", note ? note : "");
   ui->note_is_error = is_error ? 1 : 0;
-  ui->note_ms = (note && note[0]) ? 3200u : 0u;
+  ui->note_ms = (note && note[0]) ? (is_error ? 8000u : 3200u) : 0u;
 }
 
 void dp_catalog_ui_handle_text(
@@ -4070,21 +4086,27 @@ static void render_scene(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t *fb,
     lay = lay_now;
   }
 
-  /* Quiet centered status note pill near top bar if active; a game's page says it under Play */
+  /* Quiet centered status note pill near top bar if active; a game's page says it under Play (or pill on narrow view) */
   const char *note_str = ui->note[0] ? ui->note : (cat && cat->warning_count > 0u ? cat->warnings[0] : "");
   int note_warn = (!ui->note[0] && cat && cat->warning_count > 0u);
-  if (note_str[0] && !ins_open) {
+  int phone_ins_err = (ins_open && lay.w <= 640 && ui->note[0] && ui->note_is_error);
+  if (note_str[0] && (!ins_open || phone_ins_err)) {
     int ntw = dp_font_measure(DP_FONT_SM, note_str);
-    int pw = ntw + 20;
+    int wrap_err = (ui->note_is_error && ntw + 20 > W - 40);
+    int lh = dp_font_line_height(DP_FONT_SM);
+    int pw = wrap_err ? (W - 40) : (ntw + 20);
     if (pw > W - 40) pw = W - 40;
-    int ph = 24;
+    int ph = wrap_err ? (lh * 2 + 16) : 24;
     int px = (W - pw) / 2;
-    int py = lay.top_h + 6;
+    int py = ins_open ? 8 : (lay.top_h + 6);
     uint32_t bd = ui->note_is_error ? pal->err : (note_warn ? pal->warn : pal->line);
     uint32_t fg = ui->note_is_error ? pal->err : (note_warn ? pal->warn : pal->ink);
     dp_ui_draw_notched_box(fb, W, H, px + 2, py + 2, pw - 4, ph - 4, pal->paper, bd, 2);
-    dp_font_draw_clipped(fb, W, H, px + 10, py + (ph - dp_font_line_height(DP_FONT_SM)) / 2,
-                         pw - 20, DP_FONT_SM, fg, note_str);
+    if (wrap_err) {
+      (void)dp_font_draw_wrapped(fb, W, H, px + 10, py + 6, pw - 20, 2, 4, DP_FONT_SM, fg, note_str);
+    } else {
+      dp_font_draw_clipped(fb, W, H, px + 10, py + (ph - lh) / 2, pw - 20, DP_FONT_SM, fg, note_str);
+    }
   }
 
   if (ins_open) {
