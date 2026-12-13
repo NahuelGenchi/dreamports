@@ -951,6 +951,7 @@ export function moduleMetaHeader(meta) {
     `#define DP_META_EXTRA_COUNT ${extras.length}`,
     `#define DP_META_ACHIEVEMENT_COUNT ${achievements.length}`,
     `#define DP_META_HAS_EXTRA_SET ${meta.hasExtraSet ? 1 : 0}`,
+    `#define DP_META_HAS_VIEW_SET ${meta.hasViewSet ? 1 : 0}`,
     '',
   ];
   if (buttons.length) {
@@ -1064,7 +1065,8 @@ export async function buildModule(sources, out, { folders, computerFlags = [], m
 export async function buildGameModule(folder, out, { way = null, meta = null, target = null } = {}) {
   const parts = await partsOf(folder), chosen = way ?? (parts.twins || FROM_MODULE.includes(parts.kit.id) ? 'module' : 'direct');
   const hasExtraSet = chosen === 'direct' && parts.own.some(file => /\bdp_extra_set\s*\(/.test(readFileSync(file, 'utf8')));
-  const fullMeta = { ...(await gameModuleMeta(folder)), hasExtraSet, ...(meta ?? {}) };
+  const hasViewSet = chosen === 'direct' && parts.own.some(file => /\bdp_view_set\s*\(/.test(readFileSync(file, 'utf8')));
+  const fullMeta = { ...(await gameModuleMeta(folder)), hasExtraSet, hasViewSet, ...(meta ?? {}) };
   if (chosen === 'module') return buildModule(parts.kit.launcherHost.module, out, { ...parts.kit, module: await buildGame(folder), meta: fullMeta, target });
   const defines = parts.flags.filter(flag => flag.startsWith('-D'));
   return buildModule([...parts.own, ...parts.libraries.flatMap(library => library.files), ...parts.kit.launcherHost.direct], out, { ...parts.kit, folders: parts.folders, computerFlags: [...(parts.kit.computerFlags ?? []), ...defines], meta: fullMeta, target });

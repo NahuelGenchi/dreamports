@@ -1,7 +1,8 @@
-/* Unit tests for the pure-C in-game pause / Settings sheet (pause_ui.c). */
+/* Unit tests for the Web-matching in-game Settings sheet (pause_ui.c) and display scaling helpers (theme.c). */
 
 #include "pause_ui.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -21,10 +22,38 @@ static int frame_has_variance(const dp_frame *f) {
   return 0;
 }
 
+static int near_f(float a, float b) {
+  return fabsf(a - b) < 0.05f;
+}
+
 int main(void) {
+  /* Display scale & wideview sizing checks: default 1x GBA 240x160 centered in 1280x760. */
+  float rx = 0, ry = 0, rw = 0, rh = 0;
+  dp_display_scale_rect(1280, 760, 240, 160, DP_DISPLAY_SCALE_1X, 0, &rx, &ry, &rw, &rh);
+  if (!near_f(rx, 520.0f) || !near_f(ry, 300.0f) || !near_f(rw, 240.0f) || !near_f(rh, 160.0f)) {
+    return fail("expected literal 1x GBA centered at (520, 300, 240, 160) in 1280x760");
+  }
+  dp_display_scale_rect(1280, 760, 240, 160, DP_DISPLAY_SCALE_2X, 1, &rx, &ry, &rw, &rh);
+  if (!near_f(rx, 400.0f) || !near_f(ry, 220.0f) || !near_f(rw, 480.0f) || !near_f(rh, 320.0f)) {
+    return fail("expected 2x GBA centered at (400, 220, 480, 320)");
+  }
+  dp_display_scale_rect(1280, 760, 240, 160, DP_DISPLAY_SCALE_AUTO, 1, &rx, &ry, &rw, &rh);
+  if (!near_f(rx, 160.0f) || !near_f(ry, 60.0f) || !near_f(rw, 960.0f) || !near_f(rh, 640.0f)) {
+    return fail("expected auto integer GBA at 4x (960x640) in 1280x760");
+  }
+  dp_display_scale_rect(1280, 760, 240, 160, DP_DISPLAY_SCALE_FIT, 0, &rx, &ry, &rw, &rh);
+  if (!near_f(rw, 1140.0f) || !near_f(rh, 760.0f)) {
+    return fail("expected fit GBA at (1140x760) in 1280x760");
+  }
+  int vw = 0, vh = 0;
+  dp_display_wideview_size(1280, 760, 240, 160, 368, 208, DP_DISPLAY_SCALE_1X, 1, &vw, &vh);
+  if (vw != 368 || vh != 208) return fail("expected 1x wideview max 368x208 in 1280x760");
+  dp_display_wideview_size(1280, 760, 240, 160, 368, 208, DP_DISPLAY_SCALE_AUTO, 1, &vw, &vh);
+  if (vw != 320 || vh != 190) return fail("expected 4x auto wideview 320x190 in 1280x760");
+
   dp_pause_ui *ui = (dp_pause_ui *)calloc(1u, sizeof *ui);
   dp_copies_state *copies = (dp_copies_state *)calloc(1u, sizeof *copies);
-  uint32_t *bg_pixels = (uint32_t *)malloc((size_t)(64 * 48) * sizeof(uint32_t));
+  uint32_t *bg_pixels = (uint32_t *)malloc((size_t)(240 * 160) * sizeof(uint32_t));
   if (!ui || !copies || !bg_pixels) {
     free(bg_pixels);
     free(copies);
@@ -60,6 +89,8 @@ int main(void) {
   memset(&info, 0, sizeof info);
   info.game_id = "test-pause";
   info.title = "Pause Sheet Test";
+  info.screen_width = 240;
+  info.screen_height = 160;
   info.copies = slots;
   info.copy_count = 2u;
   info.extras = extras;
@@ -67,39 +98,44 @@ int main(void) {
 
   dp_copies_init(copies, &info, NULL);
 
-  for (int y = 0; y < 48; y++) {
-    for (int x = 0; x < 64; x++) {
-      uint32_t r = (uint32_t)((x * 4) & 0xFF);
-      uint32_t g = (uint32_t)((y * 5) & 0xFF);
-      bg_pixels[y * 64 + x] = 0xFF000000u | (0x40u << 16) | (g << 8) | r;
+  for (int y = 0; y < 160; y++) {
+    for (int x = 0; x < 240; x++) {
+      uint32_t r = (uint32_t)((x * 2) & 0xFF);
+      uint32_t g = (uint32_t)((y * 3) & 0xFF);
+      bg_pixels[y * 240 + x] = 0xFF000000u | (0x40u << 16) | (g << 8) | r;
     }
   }
 
   dp_pause_ui_init(ui);
-  dp_pause_ui_set_game_frame(ui, bg_pixels, 64, 48, 64);
+  ui->base_game_w = 240;
+  ui->base_game_h = 160;
+  dp_pause_ui_set_game_frame(ui, bg_pixels, 240, 160, 240);
   dp_pause_ui_set_extras(ui, &info, copies);
-  free(bg_pixels);
-  free(copies);
   ui->has_achievements = 1;
   ui->earned_achievements = 2;
   ui->total_achievements = 8;
+  ui->ach_beaten = 1;
   ui->has_viewer = 1;
 
   if (ui->extra_count != 2u) return fail("expected 2 extras populated");
   if (!ui->extras[0].available || !ui->extras[0].enabled) return fail("expected extra 0 available and enabled");
   if (ui->extras[1].available || ui->extras[1].enabled) return fail("expected extra 1 locked and disabled");
 
-  /* Desktop 1280x760 Light render */
+  /* Desktop 1280x760 Light render + open animation ticks */
   dp_pause_ui_set_viewport(ui, 1280, 760);
   dp_pause_ui_set_theme(ui, DP_THEME_LIGHT, DP_THEME_MODE_LIGHT);
   dp_pause_ui_set_input_mode(ui, DP_UI_INPUT_KEYS, 1);
+  dp_pause_ui_begin_open(ui, DP_MOTION_FULL);
 
   dp_frame frame;
   memset(&frame, 0, sizeof frame);
+  dp_pause_ui_tick(ui, 120u);
   dp_pause_ui_render(ui, &frame);
   if (frame.width != 1280 || frame.height != 760 || !frame_has_variance(&frame)) {
-    return fail("expected non-empty 1280x760 light settings frame");
+    return fail("expected non-empty 1280x760 light settings frame mid-open");
   }
+  dp_pause_ui_tick(ui, 500u);
+  if (ui->open_anim != 0) return fail("expected open animation to finish after 620ms");
 
   /* Compact 640x400 Dark render */
   dp_pause_ui_set_viewport(ui, 640, 400);
@@ -110,18 +146,33 @@ int main(void) {
     return fail("expected non-empty 640x400 dark settings frame");
   }
 
+  /* Render with unimplemented extras hint */
+  ui->extras_implemented = 0;
+  dp_pause_ui_render(ui, &frame);
+  ui->extras_implemented = 1;
+
   /* sheet_toggle closes cleanly back to game */
   int extra_idx = -1;
   if (dp_pause_ui_step_input(ui, 0u, 1, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_RESUME) {
     return fail("sheet_toggle should resume the game");
   }
 
-  /* Back to 1280x760 two-column layout for navigation tests */
+  /* Close animation runs and signals dp_pause_ui_close_done */
+  dp_pause_ui_begin_close(ui, DP_MOTION_FULL);
+  if (dp_pause_ui_close_done(ui)) return fail("close animation should not be done at 0ms");
+  dp_pause_ui_tick(ui, 80u);
+  dp_pause_ui_render(ui, &frame);
+  dp_pause_ui_tick(ui, 300u);
+  if (!dp_pause_ui_close_done(ui)) return fail("close animation should finish after 380ms");
+  ui->close_anim = 0;
+  ui->close_finished = 0;
+
+  /* Back to 1280x760 two-column layout for navigation + morph tests */
   dp_pause_ui_set_viewport(ui, 1280, 760);
   dp_pause_ui_set_theme(ui, DP_THEME_LIGHT, DP_THEME_MODE_LIGHT);
   dp_pause_ui_set_input_mode(ui, DP_UI_INPUT_KEYS, 0);
 
-  /* Focus starts on Resume (0); Down moves to Open Quit (1); Activate opens Quit view focused on Back (0) */
+  /* Focus starts on Resume (0); Down moves to Open Quit (1); Activate starts morph into Quit focused on Back (0) */
   if (dp_pause_ui_step_input(ui, DP_UI_DOWN, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_NONE) {
     return fail("down from resume should return NONE");
   }
@@ -132,8 +183,9 @@ int main(void) {
   if (ui->view != DP_PAUSE_VIEW_QUIT || ui->focus != 0) {
     return fail("expected Quit view focused on Back to the game (0)");
   }
-
-  /* Render Quit confirmation sheet too */
+  dp_pause_ui_tick(ui, 120u);
+  dp_pause_ui_render(ui, &frame);
+  dp_pause_ui_tick(ui, 500u);
   dp_pause_ui_render(ui, &frame);
   if (frame.width != 1280 || frame.height != 760 || !frame_has_variance(&frame)) {
     return fail("expected non-empty 1280x760 quit frame");
@@ -143,42 +195,48 @@ int main(void) {
   if (dp_pause_ui_step_input(ui, DP_UI_BACK, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_NONE) {
     return fail("back from quit view should return NONE");
   }
+  dp_pause_ui_tick(ui, 600u);
   if (ui->view != DP_PAUSE_VIEW_SETTINGS || ui->focus != 1) {
     return fail("expected return to Settings with Quit focused (1)");
   }
 
   /* Re-open Quit, move down to Quit confirm (1), Activate -> DP_PAUSE_ACT_QUIT */
   dp_pause_ui_step_input(ui, DP_UI_ACTIVATE, 0, 0, 0, 0, &extra_idx);
+  dp_pause_ui_tick(ui, 600u);
   dp_pause_ui_step_input(ui, DP_UI_DOWN, 0, 0, 0, 0, &extra_idx);
   if (dp_pause_ui_step_input(ui, DP_UI_ACTIVATE, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_QUIT) {
     return fail("confirming quit should return DP_PAUSE_ACT_QUIT");
   }
 
-  /* Reset focus to top and test right-column controls: 2 extras + Sound + Int scale + Opacity */
+  /* Reset focus to top and test right-column controls: 2 extras (7,8) + Sound (9) + Resolution (10) + Opacity (11) */
   ui->view = DP_PAUSE_VIEW_SETTINGS;
+  ui->morph_anim = 0;
   ui->focus = 0;
   dp_pause_ui_step_input(ui, DP_UI_RIGHT, 0, 0, 0, 0, &extra_idx);
-  if (ui->focus != 6) return fail("expected DP_UI_RIGHT from top-left to land on Extra 0 (stop 6)");
+  if (ui->focus != 7) return fail("expected DP_UI_RIGHT from top-left to land on Extra 0 (stop 7)");
 
   int act = dp_pause_ui_step_input(ui, DP_UI_ACTIVATE, 0, 0, 0, 0, &extra_idx);
   if (act != DP_PAUSE_ACT_TOGGLE_EXTRA || extra_idx != 0) {
     return fail("expected DP_PAUSE_ACT_TOGGLE_EXTRA for extra 0");
   }
 
-  /* Down past Extra 1 (7) -> Sound (8) */
+  /* Down past Extra 1 (8) -> Sound (9) */
   dp_pause_ui_step_input(ui, DP_UI_DOWN, 0, 0, 0, 0, &extra_idx);
   dp_pause_ui_step_input(ui, DP_UI_DOWN, 0, 0, 0, 0, &extra_idx);
   if (dp_pause_ui_step_input(ui, DP_UI_ACTIVATE, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_TOGGLE_SOUND) {
-    return fail("expected DP_PAUSE_ACT_TOGGLE_SOUND at stop 8");
+    return fail("expected DP_PAUSE_ACT_TOGGLE_SOUND at stop 9");
   }
 
-  /* Down -> Integer scaling (9) */
+  /* Down -> Resolution scale (10) */
   dp_pause_ui_step_input(ui, DP_UI_DOWN, 0, 0, 0, 0, &extra_idx);
-  if (dp_pause_ui_step_input(ui, DP_UI_ACTIVATE, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_TOGGLE_INT_SCALE) {
-    return fail("expected DP_PAUSE_ACT_TOGGLE_INT_SCALE at stop 9");
+  if (dp_pause_ui_step_input(ui, DP_UI_RIGHT, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_SCALE_NEXT) {
+    return fail("expected DP_PAUSE_ACT_SCALE_NEXT on Resolution right press");
+  }
+  if (dp_pause_ui_step_input(ui, DP_UI_LEFT, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_SCALE_PREV) {
+    return fail("expected DP_PAUSE_ACT_SCALE_PREV on Resolution left press");
   }
 
-  /* Down -> Button opacity slider (10) */
+  /* Down -> Button opacity slider (11) */
   dp_pause_ui_step_input(ui, DP_UI_DOWN, 0, 0, 0, 0, &extra_idx);
   int start_op = ui->touch_opacity;
   if (dp_pause_ui_step_input(ui, DP_UI_RIGHT, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_OPACITY ||
@@ -207,11 +265,13 @@ int main(void) {
   }
 
   /* Note auto-expiration via dp_pause_ui_tick */
-  dp_pause_ui_set_note(ui, "Needs the optional copy to turn on.", 1);
+  dp_pause_ui_set_note(ui, "Not yet implemented in the C port.", 1);
   if (!ui->note[0] || !ui->note_is_error) return fail("expected error note set");
   dp_pause_ui_tick(ui, 5000u);
   if (ui->note[0]) return fail("expected note to expire after 5000ms");
 
+  free(bg_pixels);
+  free(copies);
   dp_pause_ui_free(ui);
   free(ui);
   printf("test_pause ok\n");

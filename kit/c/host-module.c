@@ -523,6 +523,25 @@ void dp_extra_set(uint32_t index, int32_t enabled) {
 #endif
 }
 
+int dp_has_extra_set(void) {
+#ifdef MODULE_dp_extra_set
+  return 1;
+#else
+  return 0;
+#endif
+}
+
+int dp_view_set(int width, int height) {
+#ifdef MODULE_dp_view_set
+  ENTER(0)
+  return MODULE_dp_view_set(&game, width, height) != 0;
+#else
+  (void)width;
+  (void)height;
+  return 0;
+#endif
+}
+
 // whether the game is paused partway through its frame, by the function the module says it with, dp_paused unless the
 // build was told another (MODULE_PAUSED); a module with none never pauses
 int kit_frame_paused(void) {

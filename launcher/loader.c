@@ -127,19 +127,31 @@ int dp_loader_open_with_policy(
   {
     dp_module_assets_fn assets_fn = NULL;
     dp_module_draw_list_fn draw_list_fn = NULL;
+    dp_module_set_view_fn set_view_fn = NULL;
+    dp_module_extras_supported_fn extras_supported_fn = NULL;
 #if defined(_WIN32)
     FARPROC asym = GetProcAddress((HMODULE)handle, DP_MODULE_ASSETS_SYMBOL);
     if (asym) memcpy(&assets_fn, &asym, sizeof assets_fn);
     FARPROC dsym = GetProcAddress((HMODULE)handle, DP_MODULE_DRAW_LIST_SYMBOL);
     if (dsym) memcpy(&draw_list_fn, &dsym, sizeof draw_list_fn);
+    FARPROC vsym = GetProcAddress((HMODULE)handle, DP_MODULE_SET_VIEW_SYMBOL);
+    if (vsym) memcpy(&set_view_fn, &vsym, sizeof set_view_fn);
+    FARPROC esym = GetProcAddress((HMODULE)handle, DP_MODULE_EXTRAS_SUPPORT_SYMBOL);
+    if (esym) memcpy(&extras_supported_fn, &esym, sizeof extras_supported_fn);
 #else
     void *asym = dlsym(handle, DP_MODULE_ASSETS_SYMBOL);
     if (asym) memcpy(&assets_fn, &asym, sizeof assets_fn);
     void *dsym = dlsym(handle, DP_MODULE_DRAW_LIST_SYMBOL);
     if (dsym) memcpy(&draw_list_fn, &dsym, sizeof draw_list_fn);
+    void *vsym = dlsym(handle, DP_MODULE_SET_VIEW_SYMBOL);
+    if (vsym) memcpy(&set_view_fn, &vsym, sizeof set_view_fn);
+    void *esym = dlsym(handle, DP_MODULE_EXTRAS_SUPPORT_SYMBOL);
+    if (esym) memcpy(&extras_supported_fn, &esym, sizeof extras_supported_fn);
 #endif
     out->assets_fn = assets_fn;
     out->draw_list_fn = draw_list_fn;
+    out->set_view_fn = set_view_fn;
+    out->extras_supported_fn = extras_supported_fn;
   }
   return 1;
 }

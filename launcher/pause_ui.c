@@ -1,6 +1,6 @@
 /*
  * Web-matching in-game pause/Settings overlay sheet for the Dreamports native
- * launcher (kit/gba/ui/settings.js, sheet.js, quit-view.js, styles/kit.css).
+ * launcher (kit/gba/styles/kit.css, ui/sheet.js, ui/quit-view.js, ui/settings.js).
  * Zero SDL3 dependencies; MIT licensed.
  *
  * SPDX-License-Identifier: MIT
@@ -26,15 +26,13 @@ enum {
   STOP_CONTROLS = 3,
   STOP_VIEWER = 4,
   STOP_REPORT = 5,
-  STOP_EXTRA = 6,
-  STOP_SOUND = 7,
-  STOP_INT_SCALE = 8,
-  STOP_OPACITY = 9,
-  STOP_LAUNCHER_SETTINGS = 10,
+  STOP_LAUNCHER_SETTINGS = 6,
+  STOP_EXTRA = 7,
+  STOP_SOUND = 8,
+  STOP_RES_SCALE = 9,
+  STOP_OPACITY = 10,
   STOP_QUIT_BACK = 11,
-  STOP_QUIT_CONFIRM = 12,
-  STOP_HEADER_BACK = 13,
-  STOP_HEADER_CLOSE = 14
+  STOP_QUIT_CONFIRM = 12
 };
 
 #define MAX_PAUSE_STOPS (16 + (int)DP_CATALOG_MAX_EXTRAS)
@@ -43,51 +41,109 @@ typedef struct pause_stop {
   int kind;
   int extra_idx;
   int col;
-  int x, y, w, h; /* content-space coordinates */
+  int x;
+  int y;
+  int w;
+  int h;
+  int row_group;
+  int is_first_in_group;
+  int is_last_in_group;
 } pause_stop;
 
 typedef struct pause_layout {
-  int w, h;
-  int sheet_x, sheet_y, sheet_w, sheet_h;
-  int head_h, foot_h;
-  int body_x, body_y, body_w, body_h;
+  int w;
+  int h;
   int two_col;
-  int left_x, left_w, right_x, right_w;
-  int back_x, back_y, back_w, back_h;
-  int close_x, close_y, close_w, close_h;
-  int slider_x, slider_y, slider_w, slider_h;
+  int show_paused_badge;
+  int sheet_x;
+  int sheet_y;
+  int sheet_w;
+  int sheet_h;
+  int head_h;
+  int foot_h;
+  int body_x;
+  int body_y;
+  int body_w;
+  int body_h;
+  int left_x;
+  int left_w;
+  int right_x;
+  int right_w;
   int content_h;
   int max_scroll;
+  int back_x, back_y, back_w, back_h;
+  int slider_x, slider_y, slider_w, slider_h;
+  int warn_y, warn_h;
+  int extras_lbl_y;
+  int left_grp_y, left_grp_h;
+  int extra_grp_y, extra_grp_h;
+  int pref_grp_y, pref_grp_h;
   pause_stop stops[MAX_PAUSE_STOPS];
   int stop_count;
 } pause_layout;
 
-static int pt_in(int x, int y, int rx, int ry, int rw, int rh) {
-  return x >= rx && x < rx + rw && y >= ry && y < ry + rh;
+static int clamp_int(int v, int lo, int hi) {
+  if (v < lo) return lo;
+  if (v > hi) return hi;
+  return v;
 }
 
-static uint32_t blend_argb(uint32_t dst, uint32_t src, uint8_t alpha) {
-  if (alpha == 0u) return dst;
-  if (alpha == 255u) return src | 0xFF000000u;
-  uint32_t dr = dst & 0xFFu;
-  uint32_t dg = (dst >> 8) & 0xFFu;
-  uint32_t db = (dst >> 16) & 0xFFu;
-  uint32_t sr = src & 0xFFu;
-  uint32_t sg = (src >> 8) & 0xFFu;
-  uint32_t sb = (src >> 16) & 0xFFu;
-  uint32_t inv = 255u - (uint32_t)alpha;
-  uint32_t rr = (sr * (uint32_t)alpha + dr * inv) / 255u;
-  uint32_t rg = (sg * (uint32_t)alpha + dg * inv) / 255u;
-  uint32_t rb = (sb * (uint32_t)alpha + db * inv) / 255u;
-  return 0xFF000000u | (rb << 16) | (rg << 8) | rr;
+static int pt_in(int x, int y, int rx, int ry, int rw, int rh) {
+  return rw > 0 && rh > 0 && x >= rx && x < rx + rw && y >= ry && y < ry + rh;
+}
+
+static uint32_t blend_px(uint32_t dst, uint32_t src, uint32_t a) {
+  if (a == 0u) return dst;
+  if (a >= 255u) return src | 0xFF000000u;
+  uint32_t inv = 255u - a;
+  uint32_t dr = dst & 0xFFu, dg = (dst >> 8) & 0xFFu, db = (dst >> 16) & 0xFFu;
+  uint32_t sr = src & 0xFFu, sg = (src >> 8) & 0xFFu, sb = (src >> 16) & 0xFFu;
+  uint32_t r = (sr * a + dr * inv + 127u) / 255u;
+  uint32_t g = (sg * a + dg * inv + 127u) / 255u;
+  uint32_t b = (sb * a + db * inv + 127u) / 255u;
+  return 0xFF000000u | (b << 16) | (g << 8) | r;
+}
+
+static double ease_bezier(double x1, double y1, double x2, double y2, double t) {
+  if (t <= 0.0) return 0.0;
+  if (t >= 1.0) return 1.0;
+  double u = t;
+  for (int i = 0; i < 6; i++) {
+    double inv = 1.0 - u;
+    double x = 3.0 * inv * inv * u * x1 + 3.0 * inv * u * u * x2 + u * u * u;
+    double dx = 3.0 * inv * inv * x1 + 6.0 * inv * u * (x2 - x1) + 3.0 * u * u * (1.0 - x2);
+    if (dx > 1e-6 || dx < -1e-6) {
+      u -= (x - t) / dx;
+      if (u < 0.0) u = 0.0;
+      if (u > 1.0) u = 1.0;
+    }
+  }
+  double inv = 1.0 - u;
+  return 3.0 * inv * inv * u * y1 + 3.0 * inv * u * u * y2 + u * u * u;
+}
+
+static double ease_rise(double t) { return ease_bezier(0.2, 0.9, 0.25, 1.0, t); }
+static double ease_grow(double t) { return ease_bezier(0.65, 0.0, 0.2, 1.0, t); }
+static double ease_out_css(double t) { return ease_bezier(0.0, 0.0, 0.58, 1.0, t); }
+static double ease_in_css(double t) { return ease_bezier(0.42, 0.0, 1.0, 1.0, t); }
+static double ease_css(double t) { return ease_bezier(0.25, 0.1, 0.25, 1.0, t); }
+
+static uint32_t *ensure_buf(uint32_t **buf, int *cap, int need) {
+  if (need <= 0) return NULL;
+  if (*buf && *cap >= need) return *buf;
+  uint32_t *nbuf = (uint32_t *)realloc(*buf, (size_t)need * sizeof(uint32_t));
+  if (!nbuf) return *buf;
+  *buf = nbuf;
+  *cap = need;
+  return *buf;
 }
 
 static uint32_t *pause_fb(dp_pause_ui *ui, int *out_w, int *out_h) {
   int w = (ui->vp_w > 0) ? ui->vp_w : DP_PAUSE_WIDTH;
   int h = (ui->vp_h > 0) ? ui->vp_h : DP_PAUSE_HEIGHT;
   if (w == DP_PAUSE_WIDTH && h == DP_PAUSE_HEIGHT) {
-    *out_w = w;
-    *out_h = h;
+    *out_w = DP_PAUSE_WIDTH;
+    *out_h = DP_PAUSE_HEIGHT;
     return ui->pixels;
   }
   int need = w * h;
@@ -106,7 +162,19 @@ static uint32_t *pause_fb(dp_pause_ui *ui, int *out_w, int *out_h) {
   return ui->dyn_pixels;
 }
 
-static void add_stop(pause_layout *L, int kind, int extra_idx, int col, int x, int y, int w, int h) {
+static void add_stop(
+  pause_layout *L,
+  int kind,
+  int extra_idx,
+  int col,
+  int x,
+  int y,
+  int w,
+  int h,
+  int group,
+  int is_first,
+  int is_last
+) {
   if (L->stop_count >= MAX_PAUSE_STOPS) return;
   pause_stop *s = &L->stops[L->stop_count++];
   s->kind = kind;
@@ -116,6 +184,9 @@ static void add_stop(pause_layout *L, int kind, int extra_idx, int col, int x, i
   s->y = y;
   s->w = w;
   s->h = h;
+  s->row_group = group;
+  s->is_first_in_group = is_first;
+  s->is_last_in_group = is_last;
 }
 
 static void compute_layout(const dp_pause_ui *ui, pause_layout *L) {
@@ -123,35 +194,38 @@ static void compute_layout(const dp_pause_ui *ui, pause_layout *L) {
   L->w = (ui->vp_w > 0) ? ui->vp_w : DP_PAUSE_WIDTH;
   L->h = (ui->vp_h > 0) ? ui->vp_h : DP_PAUSE_HEIGHT;
 
-  int pad_x = L->w >= 760 ? 32 : 14;
-  int pad_y = L->h >= 500 ? 28 : 12;
-  int max_sw = (ui->view == DP_PAUSE_VIEW_QUIT) ? 540 : 820;
-  L->sheet_w = L->w - pad_x * 2;
-  if (L->sheet_w > max_sw) L->sheet_w = max_sw;
-  if (L->sheet_w < 280) L->sheet_w = L->w > 280 ? 280 : L->w;
+  int gap = L->h <= 500 ? 8 : (L->w <= 720 ? 10 : 16);
+  L->two_col = (ui->view == DP_PAUSE_VIEW_SETTINGS && L->w > 720) ? 1 : 0;
+  int target_w = (ui->view == DP_PAUSE_VIEW_QUIT) ? 480 : (L->two_col ? 720 : 440);
+  L->sheet_w = L->w - gap * 2 - 4;
+  if (L->sheet_w > target_w) L->sheet_w = target_w;
+  if (L->sheet_w < 260) L->sheet_w = L->w > 260 ? 260 : L->w - 4;
+  if (L->sheet_w < 200) L->sheet_w = L->w;
 
-  L->head_h = L->h >= 460 ? 54 : 46;
-  L->foot_h = (ui->input_mode == DP_UI_INPUT_TOUCH) ? 14 : 38;
+  L->head_h = (L->h <= 500) ? 40 : 54;
+  int show_foot = (L->h > 500 && ui->input_mode != DP_UI_INPUT_TOUCH) ? 1 : 0;
+  L->foot_h = show_foot ? 38 : 0;
+  L->show_paused_badge = (ui->view == DP_PAUSE_VIEW_SETTINGS && L->w > 720 && L->h > 500) ? 1 : 0;
 
-  L->two_col = (ui->view == DP_PAUSE_VIEW_SETTINGS && L->sheet_w >= 620) ? 1 : 0;
-  int body_pad = L->sheet_w >= 560 ? 20 : 14;
+  int body_pad = (L->w <= 720 || L->h <= 500) ? 16 : 20;
   L->body_x = body_pad;
   L->body_w = L->sheet_w - body_pad * 2;
+  if (L->body_w < 160) L->body_w = L->sheet_w - 8;
 
   if (ui->view == DP_PAUSE_VIEW_QUIT) {
-    int y = 16;
-    char note[256] = "We advise saving your progress in the game first, if you haven't already. Anything not saved will be lost.";
-    (void)note;
-    int warn_lines = L->body_w >= 380 ? 3 : 4;
-    int warn_h = warn_lines * dp_font_line_height(DP_FONT_14) + (warn_lines - 1) * 4;
-    y += warn_h + 16;
-    add_stop(L, STOP_QUIT_BACK, -1, COL_LEFT, L->body_x, y, L->body_w, 42);
-    y += 42 + 10;
-    add_stop(L, STOP_QUIT_CONFIRM, -1, COL_LEFT, L->body_x, y, L->body_w, 42);
-    y += 42 + 16;
+    int y = body_pad;
+    int warn_lines = L->body_w >= 340 ? 3 : 4;
+    int lh = dp_font_line_height(DP_FONT_14);
+    L->warn_y = y;
+    L->warn_h = warn_lines * lh + (warn_lines - 1) * 6;
+    y += L->warn_h + 16;
+    add_stop(L, STOP_QUIT_BACK, -1, COL_LEFT, L->body_x, y, L->body_w, 48, 0, 1, 1);
+    y += 48 + 12;
+    add_stop(L, STOP_QUIT_CONFIRM, -1, COL_LEFT, L->body_x, y, L->body_w, 48, 0, 1, 1);
+    y += 48 + body_pad;
     L->content_h = y;
   } else {
-    int col_gap = 20;
+    int col_gap = 24;
     if (L->two_col) {
       L->left_w = (L->body_w - col_gap) / 2;
       L->right_w = L->body_w - col_gap - L->left_w;
@@ -164,69 +238,85 @@ static void compute_layout(const dp_pause_ui *ui, pause_layout *L) {
       L->right_w = L->body_w;
     }
 
-    int ly = 16;
-    add_stop(L, STOP_RESUME, -1, COL_LEFT, L->left_x, ly, L->left_w, 42);
-    ly += 42 + 10;
-    add_stop(L, STOP_OPEN_QUIT, -1, COL_LEFT, L->left_x, ly, L->left_w, 42);
-    ly += 42 + 12;
+    int ly = body_pad;
+    add_stop(L, STOP_RESUME, -1, COL_LEFT, L->left_x, ly, L->left_w, 48, 0, 1, 1);
+    ly += 48 + 12;
+    add_stop(L, STOP_OPEN_QUIT, -1, COL_LEFT, L->left_x, ly, L->left_w, 48, 0, 1, 1);
+    ly += 48 + 14;
 
     if (ui->has_achievements) {
-      add_stop(L, STOP_ACHIEVEMENTS, -1, COL_LEFT, L->left_x, ly, L->left_w, 48);
-      ly += 48 + 10;
+      add_stop(L, STOP_ACHIEVEMENTS, -1, COL_LEFT, L->left_x, ly, L->left_w, 68, 0, 1, 1);
+      ly += 68 + 14;
     }
 
-    int row_h = 44;
-    add_stop(L, STOP_CONTROLS, -1, COL_LEFT, L->left_x, ly, L->left_w, row_h);
-    ly += row_h + 6;
+    int nav_h = 48;
+    int nav_view_h = 56;
+    int nav_count = 3 + (ui->has_viewer ? 1 : 0);
+    L->left_grp_y = ly;
+    int n_idx = 0;
+    add_stop(L, STOP_CONTROLS, -1, COL_LEFT, L->left_x, ly, L->left_w, nav_h, 1, n_idx == 0, n_idx == nav_count - 1);
+    ly += nav_h;
+    n_idx++;
     if (ui->has_viewer) {
-      add_stop(L, STOP_VIEWER, -1, COL_LEFT, L->left_x, ly, L->left_w, row_h);
-      ly += row_h + 6;
+      ly += 2;
+      add_stop(L, STOP_VIEWER, -1, COL_LEFT, L->left_x, ly, L->left_w, nav_view_h, 1, n_idx == 0, n_idx == nav_count - 1);
+      ly += nav_view_h;
+      n_idx++;
     }
-    add_stop(L, STOP_REPORT, -1, COL_LEFT, L->left_x, ly, L->left_w, row_h);
-    ly += row_h + 16;
+    ly += 2;
+    add_stop(L, STOP_REPORT, -1, COL_LEFT, L->left_x, ly, L->left_w, nav_h, 1, n_idx == 0, n_idx == nav_count - 1);
+    ly += nav_h + 2;
+    n_idx++;
+    add_stop(L, STOP_LAUNCHER_SETTINGS, -1, COL_LEFT, L->left_x, ly, L->left_w, nav_h, 1, n_idx == 0, 1);
+    ly += nav_h;
+    L->left_grp_h = ly - L->left_grp_y;
+    ly += body_pad;
 
-    int ry = L->two_col ? 16 : ly;
+    int ry = L->two_col ? body_pad : (ly - body_pad + 16);
     if (ui->extra_count > 0u) {
-      ry += dp_font_line_height(DP_FONT_SM) + 8;
+      L->extras_lbl_y = ry;
+      ry += dp_font_line_height(DP_FONT_13_5) + 8;
+      L->extra_grp_y = ry;
       for (uint32_t i = 0u; i < ui->extra_count; i++) {
-        int eh = ui->extras[i].description[0] ? 52 : 42;
-        add_stop(L, STOP_EXTRA, (int)i, COL_RIGHT, L->right_x, ry, L->right_w, eh);
-        ry += eh + 6;
+        int has_sub = (!ui->extras_implemented || !ui->extras[i].available || ui->extras[i].description[0]) ? 1 : 0;
+        int eh = has_sub ? 54 : 46;
+        add_stop(L, STOP_EXTRA, (int)i, COL_RIGHT, L->right_x, ry, L->right_w, eh, 2, i == 0u, i + 1u == ui->extra_count);
+        ry += eh;
+        if (i + 1u < ui->extra_count) ry += 2;
       }
-      ry += 8;
+      L->extra_grp_h = ry - L->extra_grp_y;
+      ry += 14;
     }
 
-    ry += dp_font_line_height(DP_FONT_SM) + 8;
-    add_stop(L, STOP_SOUND, -1, COL_RIGHT, L->right_x, ry, L->right_w, 42);
-    ry += 42 + 6;
-    add_stop(L, STOP_INT_SCALE, -1, COL_RIGHT, L->right_x, ry, L->right_w, 42);
-    ry += 42 + 6;
+    L->pref_grp_y = ry;
+    add_stop(L, STOP_SOUND, -1, COL_RIGHT, L->right_x, ry, L->right_w, 48, 3, 1, 0);
+    ry += 48 + 2;
+    add_stop(L, STOP_RES_SCALE, -1, COL_RIGHT, L->right_x, ry, L->right_w, 54, 3, 0, 0);
+    ry += 54 + 2;
 
-    int op_h = 48;
-    add_stop(L, STOP_OPACITY, -1, COL_RIGHT, L->right_x, ry, L->right_w, op_h);
-    L->slider_w = 84;
+    int op_h = 54;
+    add_stop(L, STOP_OPACITY, -1, COL_RIGHT, L->right_x, ry, L->right_w, op_h, 3, 0, 1);
+    L->slider_w = 104;
     if (L->slider_w > L->right_w / 3) L->slider_w = L->right_w / 3;
-    L->slider_h = 20;
-    L->slider_x = L->right_x + L->right_w - 12 - L->slider_w;
+    if (L->slider_w < 56) L->slider_w = 56;
+    L->slider_h = 16;
+    L->slider_x = L->right_x + L->right_w - 14 - L->slider_w;
     L->slider_y = ry + (op_h - L->slider_h) / 2;
-    ry += op_h + 6;
+    ry += op_h;
+    L->pref_grp_h = ry - L->pref_grp_y;
 
-    add_stop(L, STOP_LAUNCHER_SETTINGS, -1, COL_RIGHT, L->right_x, ry, L->right_w, 42);
-    ry += 42 + 16;
-
-    if (ui->note[0]) {
-      ry += 24;
-      if (!L->two_col) ly = ry;
-    }
+    if (ui->note[0]) ry += 26;
+    ry += body_pad;
 
     L->content_h = (L->two_col && ly > ry) ? ly : ry;
   }
 
-  int max_sh = L->h - pad_y * 2;
+  int max_sh = L->h - gap * 2 - 4;
   int want_sh = L->head_h + L->content_h + L->foot_h;
   L->sheet_h = want_sh < max_sh ? want_sh : max_sh;
-  if (L->sheet_h < L->head_h + L->foot_h + 80) L->sheet_h = L->head_h + L->foot_h + 80;
-  if (L->sheet_h > L->h - 8) L->sheet_h = L->h - 8;
+  int min_sh = L->head_h + L->foot_h + 90;
+  if (L->sheet_h < min_sh && min_sh <= L->h - 4) L->sheet_h = min_sh;
+  if (L->sheet_h > L->h - 4) L->sheet_h = L->h - 4;
 
   L->sheet_x = (L->w - L->sheet_w) / 2;
   L->sheet_y = (L->h - L->sheet_h) / 2;
@@ -236,16 +326,11 @@ static void compute_layout(const dp_pause_ui *ui, pause_layout *L) {
 
   L->max_scroll = L->content_h > L->body_h ? (L->content_h - L->body_h) : 0;
 
-  int hb_sz = 28;
-  L->back_w = (ui->view == DP_PAUSE_VIEW_QUIT) ? hb_sz : 0;
-  L->back_h = hb_sz;
-  L->back_x = L->sheet_x + 14;
-  L->back_y = L->sheet_y + (L->head_h - hb_sz) / 2;
-
-  L->close_w = hb_sz;
-  L->close_h = hb_sz;
-  L->close_x = L->sheet_x + L->sheet_w - 14 - hb_sz;
-  L->close_y = L->sheet_y + (L->head_h - hb_sz) / 2;
+  int b_sz = 34;
+  L->back_w = (ui->view == DP_PAUSE_VIEW_QUIT) ? b_sz : 0;
+  L->back_h = b_sz;
+  L->back_x = 14;
+  L->back_y = (L->head_h - 2 - b_sz) / 2;
 }
 
 static void ensure_focus_visible(dp_pause_ui *ui, const pause_layout *L) {
@@ -254,13 +339,12 @@ static void ensure_focus_visible(dp_pause_ui *ui, const pause_layout *L) {
     return;
   }
   const pause_stop *s = &L->stops[ui->focus];
-  if (s->y - 8 < ui->scroll_top) {
-    ui->scroll_top = s->y - 8;
-  } else if (s->y + s->h + 8 > ui->scroll_top + L->body_h) {
-    ui->scroll_top = s->y + s->h + 8 - L->body_h;
+  if (s->y - 12 < ui->scroll_top) {
+    ui->scroll_top = s->y - 12;
+  } else if (s->y + s->h + 12 > ui->scroll_top + L->body_h) {
+    ui->scroll_top = s->y + s->h + 12 - L->body_h;
   }
-  if (ui->scroll_top < 0) ui->scroll_top = 0;
-  if (ui->scroll_top > L->max_scroll) ui->scroll_top = L->max_scroll;
+  ui->scroll_top = clamp_int(ui->scroll_top, 0, L->max_scroll);
 }
 
 static int box_blur_rgba(uint32_t *buf, int w, int h, int radius) {
@@ -268,42 +352,70 @@ static int box_blur_rgba(uint32_t *buf, int w, int h, int radius) {
   uint32_t *tmp = (uint32_t *)malloc((size_t)w * (size_t)h * sizeof(uint32_t));
   if (!tmp) return 0;
 
-  /* Horizontal pass */
   for (int y = 0; y < h; y++) {
-    uint32_t *src = buf + (size_t)y * (size_t)w;
+    const uint32_t *src = buf + (size_t)y * (size_t)w;
     uint32_t *dst = tmp + (size_t)y * (size_t)w;
+    uint32_t sr = 0u, sg = 0u, sb = 0u;
+    int init_end = radius < w - 1 ? radius : w - 1;
+    for (int i = 0; i <= init_end; i++) {
+      uint32_t p = src[i];
+      sr += p & 0xFFu;
+      sg += (p >> 8) & 0xFFu;
+      sb += (p >> 16) & 0xFFu;
+    }
     for (int x = 0; x < w; x++) {
       int x0 = x - radius;
       int x1 = x + radius;
-      if (x0 < 0) x0 = 0;
-      if (x1 >= w) x1 = w - 1;
-      uint32_t sr = 0u, sg = 0u, sb = 0u;
-      uint32_t cnt = (uint32_t)(x1 - x0 + 1);
-      for (int sx = x0; sx <= x1; sx++) {
-        uint32_t p = src[sx];
-        sr += p & 0xFFu;
-        sg += (p >> 8) & 0xFFu;
-        sb += (p >> 16) & 0xFFu;
+      if (x > 0) {
+        if (x0 - 1 >= 0) {
+          uint32_t p = src[x0 - 1];
+          sr -= p & 0xFFu;
+          sg -= (p >> 8) & 0xFFu;
+          sb -= (p >> 16) & 0xFFu;
+        }
+        if (x1 < w) {
+          uint32_t p = src[x1];
+          sr += p & 0xFFu;
+          sg += (p >> 8) & 0xFFu;
+          sb += (p >> 16) & 0xFFu;
+        }
       }
+      int lo = x0 < 0 ? 0 : x0;
+      int hi = x1 >= w ? w - 1 : x1;
+      uint32_t cnt = (uint32_t)(hi - lo + 1);
       dst[x] = 0xFF000000u | ((sb / cnt) << 16) | ((sg / cnt) << 8) | (sr / cnt);
     }
   }
 
-  /* Vertical pass */
   for (int x = 0; x < w; x++) {
+    uint32_t sr = 0u, sg = 0u, sb = 0u;
+    int init_end = radius < h - 1 ? radius : h - 1;
+    for (int i = 0; i <= init_end; i++) {
+      uint32_t p = tmp[(size_t)i * (size_t)w + (size_t)x];
+      sr += p & 0xFFu;
+      sg += (p >> 8) & 0xFFu;
+      sb += (p >> 16) & 0xFFu;
+    }
     for (int y = 0; y < h; y++) {
       int y0 = y - radius;
       int y1 = y + radius;
-      if (y0 < 0) y0 = 0;
-      if (y1 >= h) y1 = h - 1;
-      uint32_t sr = 0u, sg = 0u, sb = 0u;
-      uint32_t cnt = (uint32_t)(y1 - y0 + 1);
-      for (int sy = y0; sy <= y1; sy++) {
-        uint32_t p = tmp[(size_t)sy * (size_t)w + (size_t)x];
-        sr += p & 0xFFu;
-        sg += (p >> 8) & 0xFFu;
-        sb += (p >> 16) & 0xFFu;
+      if (y > 0) {
+        if (y0 - 1 >= 0) {
+          uint32_t p = tmp[(size_t)(y0 - 1) * (size_t)w + (size_t)x];
+          sr -= p & 0xFFu;
+          sg -= (p >> 8) & 0xFFu;
+          sb -= (p >> 16) & 0xFFu;
+        }
+        if (y1 < h) {
+          uint32_t p = tmp[(size_t)y1 * (size_t)w + (size_t)x];
+          sr += p & 0xFFu;
+          sg += (p >> 8) & 0xFFu;
+          sb += (p >> 16) & 0xFFu;
+        }
       }
+      int lo = y0 < 0 ? 0 : y0;
+      int hi = y1 >= h ? h - 1 : y1;
+      uint32_t cnt = (uint32_t)(hi - lo + 1);
       buf[(size_t)y * (size_t)w + (size_t)x] =
         0xFF000000u | ((sb / cnt) << 16) | ((sg / cnt) << 8) | (sr / cnt);
     }
@@ -313,62 +425,146 @@ static int box_blur_rgba(uint32_t *buf, int w, int h, int radius) {
   return 1;
 }
 
-static void ensure_backdrop(dp_pause_ui *ui, int w, int h, const dp_theme_palette *pal) {
+static void paint_game_scaled(
+  uint32_t *dst,
+  int w,
+  int h,
+  const uint32_t *game_px,
+  int gw,
+  int gh,
+  int display_scale,
+  int integer_scale,
+  float zoom
+) {
+  for (int i = 0; i < w * h; i++) dst[i] = 0xFF000000u;
+  if (!game_px || gw <= 0 || gh <= 0) return;
+
+  float rx = 0.0f, ry = 0.0f, rw = 0.0f, rh = 0.0f;
+  dp_display_scale_rect(w, h, gw, gh, display_scale, integer_scale, &rx, &ry, &rw, &rh);
+  if (rw <= 0.0f || rh <= 0.0f) return;
+
+  if (zoom != 1.0f) {
+    float cx = rx + rw * 0.5f;
+    float cy = ry + rh * 0.5f;
+    rw *= zoom;
+    rh *= zoom;
+    rx = cx - rw * 0.5f;
+    ry = cy - rh * 0.5f;
+  }
+
+  int x0 = (int)rx;
+  int y0 = (int)ry;
+  int x1 = (int)(rx + rw + 0.5f);
+  int y1 = (int)(ry + rh + 0.5f);
+  if (x0 < 0) x0 = 0;
+  if (y0 < 0) y0 = 0;
+  if (x1 > w) x1 = w;
+  if (y1 > h) y1 = h;
+
+  for (int y = y0; y < y1; y++) {
+    int sy = (int)(((float)y - ry) * (float)gh / rh);
+    sy = clamp_int(sy, 0, gh - 1);
+    const uint32_t *srow = game_px + (size_t)sy * (size_t)gw;
+    uint32_t *drow = dst + (size_t)y * (size_t)w;
+    for (int x = x0; x < x1; x++) {
+      int sx = (int)(((float)x - rx) * (float)gw / rw);
+      sx = clamp_int(sx, 0, gw - 1);
+      drow[x] = srow[sx] | 0xFF000000u;
+    }
+  }
+}
+
+static void ensure_backdrop(dp_pause_ui *ui, int w, int h) {
   int need = w * h;
-  if (ui->bg_valid && ui->bg_cache && ui->bg_w == w && ui->bg_h == h &&
-      ui->bg_mode == (int)ui->theme_mode && ui->bg_int_scale == ui->integer_scale) {
+  if (ui->bg_valid && ui->bg_sharp && ui->bg_blurred &&
+      ui->bg_w == w && ui->bg_h == h &&
+      ui->bg_mode == (int)ui->theme_mode &&
+      ui->bg_scale == ui->display_scale &&
+      ui->bg_int_scale == ui->integer_scale) {
     return;
   }
-  if (!ui->bg_cache || ui->bg_w * ui->bg_h < need) {
-    uint32_t *nbuf = (uint32_t *)realloc(ui->bg_cache, (size_t)need * sizeof(uint32_t));
-    if (!nbuf) return;
-    ui->bg_cache = nbuf;
-  }
+
+  uint32_t *sharp = (uint32_t *)realloc(ui->bg_sharp, (size_t)need * sizeof(uint32_t));
+  if (!sharp) return;
+  ui->bg_sharp = sharp;
+  uint32_t *blurred = (uint32_t *)realloc(ui->bg_blurred, (size_t)need * sizeof(uint32_t));
+  if (!blurred) return;
+  ui->bg_blurred = blurred;
+
   ui->bg_w = w;
   ui->bg_h = h;
   ui->bg_mode = (int)ui->theme_mode;
+  ui->bg_scale = ui->display_scale;
   ui->bg_int_scale = ui->integer_scale;
   ui->bg_valid = 1;
 
-  for (int i = 0; i < need; i++) ui->bg_cache[i] = pal->page;
+  paint_game_scaled(sharp, w, h, ui->game_bg, ui->game_w, ui->game_h,
+                    ui->display_scale, ui->integer_scale, 1.0f);
 
-  if (ui->game_bg && ui->game_w > 0 && ui->game_h > 0) {
-    float sx = (float)w / (float)ui->game_w;
-    float sy = (float)h / (float)ui->game_h;
-    float k = sx < sy ? sx : sy;
-    if (ui->integer_scale && k >= 1.0f) k = (float)(int)k;
-    int dw = (int)((float)ui->game_w * k);
-    int dh = (int)((float)ui->game_h * k);
-    if (dw < 1) dw = 1;
-    if (dh < 1) dh = 1;
-    int dx0 = (w - dw) / 2;
-    int dy0 = (h - dh) / 2;
+  /* Web .stage.sheet-open :is(#screen, .screens): scale(1.04) blur(12px) brightness(.7) saturate(1.1). */
+  paint_game_scaled(blurred, w, h, ui->game_bg, ui->game_w, ui->game_h,
+                    ui->display_scale, ui->integer_scale, 1.04f);
+  (void)box_blur_rgba(blurred, w, h, 5);
+  (void)box_blur_rgba(blurred, w, h, 5);
+  (void)box_blur_rgba(blurred, w, h, 4);
 
-    for (int py = 0; py < h; py++) {
-      for (int px = 0; px < w; px++) {
-        uint32_t p = 0xFF000000u;
-        if (px >= dx0 && px < dx0 + dw && py >= dy0 && py < dy0 + dh) {
-          int gx = (int)(((long long)(px - dx0) * (long long)ui->game_w) / (long long)dw);
-          int gy = (int)(((long long)(py - dy0) * (long long)ui->game_h) / (long long)dh);
-          if (gx < 0) gx = 0;
-          if (gx >= ui->game_w) gx = ui->game_w - 1;
-          if (gy < 0) gy = 0;
-          if (gy >= ui->game_h) gy = ui->game_h - 1;
-          p = ui->game_bg[(size_t)gy * (size_t)ui->game_w + (size_t)gx];
-        }
-        /* Match filter: brightness(.7) before blurring */
-        uint32_t r = ((p & 0xFFu) * 7u) / 10u;
-        uint32_t g = (((p >> 8) & 0xFFu) * 7u) / 10u;
-        uint32_t b = (((p >> 16) & 0xFFu) * 7u) / 10u;
-        ui->bg_cache[(size_t)py * (size_t)w + (size_t)px] = 0xFF000000u | (b << 16) | (g << 8) | r;
+  int dark = (ui->theme_mode == DP_THEME_MODE_DARK);
+  /* CSS .sheet-veil gradients from kit/gba/styles/kit.css lines 486 and 501 */
+  float g_cx = (float)w * 0.5f;
+  float g_cy = dark ? (float)h * -0.10f : 0.0f;
+  float g_rx = dark ? 600.0f : 450.0f;
+  float g_ry = dark ? 300.0f : 280.0f;
+  float g_stop = dark ? 0.60f : 0.80f;
+  float base_a = dark ? 0.42f : 0.18f;
+  float glow_a_max = dark ? 0.50f : 0.55f;
+  float br_r = dark ? 5.0f : 238.0f;
+  float br_g = dark ? 10.0f : 247.0f;
+  float br_b = dark ? 36.0f : 255.0f;
+  float gl_r = dark ? 26.0f : 221.0f;
+  float gl_g = dark ? 60.0f : 239.0f;
+  float gl_b = dark ? 184.0f : 255.0f;
+
+  for (int y = 0; y < h; y++) {
+    float dy = ((float)y - g_cy) / g_ry;
+    float dy2 = dy * dy;
+    uint32_t *row = blurred + (size_t)y * (size_t)w;
+    for (int x = 0; x < w; x++) {
+      uint32_t p = row[x];
+      /* brightness(.7) + saturate(1.1) */
+      int ir = (int)(p & 0xFFu);
+      int ig = (int)((p >> 8) & 0xFFu);
+      int ib = (int)((p >> 16) & 0xFFu);
+      float r = (float)ir * 0.70f;
+      float g = (float)ig * 0.70f;
+      float b = (float)ib * 0.70f;
+      float luma = 0.2126f * r + 0.7152f * g + 0.0722f * b;
+      r = luma + (r - luma) * 1.10f;
+      g = luma + (g - luma) * 1.10f;
+      b = luma + (b - luma) * 1.10f;
+
+      /* Base veil wash */
+      r = br_r * base_a + r * (1.0f - base_a);
+      g = br_g * base_a + g * (1.0f - base_a);
+      b = br_b * base_a + b * (1.0f - base_a);
+
+      /* Radial glow veil */
+      float dx = ((float)x - g_cx) / g_rx;
+      float d2 = dx * dx + dy2;
+      if (d2 < g_stop * g_stop) {
+        float dist = d2 > 0.0f ? (float)(dx * dx + dy2) : 0.0f;
+        /* Cheap monotone falloff (1 - (r/stop)^2) matched closely via sqrt step */
+        float norm = dist / (g_stop * g_stop);
+        float atten = (1.0f - norm);
+        float a = glow_a_max * atten * atten;
+        r = gl_r * a + r * (1.0f - a);
+        g = gl_g * a + g * (1.0f - a);
+        b = gl_b * a + b * (1.0f - a);
       }
-    }
 
-    (void)box_blur_rgba(ui->bg_cache, w, h, 4);
-    (void)box_blur_rgba(ui->bg_cache, w, h, 3);
-    uint8_t veil_a = (ui->theme_mode == DP_THEME_MODE_DARK) ? 105u : 64u;
-    for (int i = 0; i < need; i++) {
-      ui->bg_cache[i] = blend_argb(ui->bg_cache[i], pal->page, veil_a);
+      int or_i = clamp_int((int)(r + 0.5f), 0, 255);
+      int og_i = clamp_int((int)(g + 0.5f), 0, 255);
+      int ob_i = clamp_int((int)(b + 0.5f), 0, 255);
+      row[x] = 0xFF000000u | ((uint32_t)ob_i << 16) | ((uint32_t)og_i << 8) | (uint32_t)or_i;
     }
   }
 }
@@ -376,37 +572,49 @@ static void ensure_backdrop(dp_pause_ui *ui, int w, int h, const dp_theme_palett
 void dp_pause_ui_init(dp_pause_ui *ui) {
   if (!ui) return;
   memset(ui, 0, sizeof *ui);
-  ui->hover_x = -1;
-  ui->hover_y = -1;
+  ui->vp_w = DP_PAUSE_WIDTH;
+  ui->vp_h = DP_PAUSE_HEIGHT;
   ui->sound_on = 1;
+  ui->display_scale = DP_DISPLAY_SCALE_1X;
   ui->touch_opacity = DP_TOUCH_OPACITY_DEFAULT;
+  ui->extras_implemented = 1;
   ui->theme_pref = DP_THEME_SYSTEM;
   ui->theme_mode = DP_THEME_MODE_LIGHT;
   ui->input_mode = DP_UI_INPUT_KEYS;
+  ui->view = DP_PAUSE_VIEW_SETTINGS;
+  ui->motion = DP_MOTION_FULL;
 }
 
 void dp_pause_ui_free(dp_pause_ui *ui) {
   if (!ui) return;
   free(ui->dyn_pixels);
   free(ui->game_bg);
-  free(ui->bg_cache);
+  free(ui->bg_sharp);
+  free(ui->bg_blurred);
+  free(ui->sheet_buf);
+  free(ui->sheet_old);
   ui->dyn_pixels = NULL;
   ui->dyn_cap = 0;
   ui->game_bg = NULL;
-  ui->bg_cache = NULL;
   ui->game_w = 0;
   ui->game_h = 0;
+  ui->bg_sharp = NULL;
+  ui->bg_blurred = NULL;
   ui->bg_w = 0;
   ui->bg_h = 0;
   ui->bg_valid = 0;
+  ui->sheet_buf = NULL;
+  ui->sheet_buf_cap = 0;
+  ui->sheet_old = NULL;
+  ui->sheet_old_cap = 0;
+  ui->sheet_old_w = 0;
+  ui->sheet_old_h = 0;
 }
 
 void dp_pause_ui_set_viewport(dp_pause_ui *ui, int w, int h) {
   if (!ui) return;
-  if (w < 320) w = 320;
-  if (w > 3840) w = 3840;
-  if (h < 240) h = 240;
-  if (h > 2160) h = 2160;
+  w = clamp_int(w, 320, 3840);
+  h = clamp_int(h, 240, 2160);
   if (ui->vp_w != w || ui->vp_h != h) {
     ui->vp_w = w;
     ui->vp_h = h;
@@ -428,6 +636,10 @@ void dp_pause_ui_set_game_frame(dp_pause_ui *ui, const uint32_t *pixels, int wid
            (size_t)width * sizeof(uint32_t));
   }
   ui->bg_valid = 0;
+}
+
+void dp_pause_ui_invalidate_bg(dp_pause_ui *ui) {
+  if (ui) ui->bg_valid = 0;
 }
 
 void dp_pause_ui_set_extras(dp_pause_ui *ui, const dp_module_info *info, const dp_copies_state *copies) {
@@ -483,14 +695,65 @@ void dp_pause_ui_set_mouse(dp_pause_ui *ui, int mouse_x, int mouse_y, int mouse_
   ui->mouse_down = mouse_down ? 1 : 0;
 }
 
+void dp_pause_ui_begin_open(dp_pause_ui *ui, dp_motion_pref motion) {
+  if (!ui) return;
+  ui->motion = motion;
+  ui->close_anim = 0;
+  ui->close_finished = 0;
+  ui->close_ms = 0u;
+  ui->morph_anim = 0;
+  ui->morph_ms = 0u;
+  ui->open_anim = 1;
+  ui->open_ms = 0u;
+  ui->open_dur = (motion == DP_MOTION_CALM) ? 120u : 450u;
+}
+
+void dp_pause_ui_begin_close(dp_pause_ui *ui, dp_motion_pref motion) {
+  if (!ui) return;
+  ui->motion = motion;
+  ui->open_anim = 0;
+  ui->morph_anim = 0;
+  ui->close_anim = 1;
+  ui->close_finished = 0;
+  ui->close_ms = 0u;
+  ui->close_dur = (motion == DP_MOTION_CALM) ? 120u : 240u;
+}
+
+int dp_pause_ui_close_done(const dp_pause_ui *ui) {
+  if (!ui) return 1;
+  return !ui->close_anim || ui->close_finished;
+}
+
 void dp_pause_ui_tick(dp_pause_ui *ui, uint32_t dt_ms) {
   if (!ui) return;
+  ui->blink_ms = (ui->blink_ms + dt_ms) % 2400u;
   if (ui->note[0] && ui->note_ms > 0u) {
     if (dt_ms >= ui->note_ms) {
       ui->note[0] = '\0';
       ui->note_ms = 0u;
     } else {
       ui->note_ms -= dt_ms;
+    }
+  }
+  if (ui->open_anim) {
+    ui->open_ms += dt_ms;
+    if (ui->open_ms >= ui->open_dur) {
+      ui->open_ms = ui->open_dur;
+      ui->open_anim = 0;
+    }
+  }
+  if (ui->morph_anim) {
+    ui->morph_ms += dt_ms;
+    if (ui->morph_ms >= ui->morph_dur) {
+      ui->morph_ms = ui->morph_dur;
+      ui->morph_anim = 0;
+    }
+  }
+  if (ui->close_anim) {
+    ui->close_ms += dt_ms;
+    if (ui->close_ms >= ui->close_dur) {
+      ui->close_ms = ui->close_dur;
+      ui->close_finished = 1;
     }
   }
 }
@@ -500,12 +763,543 @@ int dp_pause_ui_scroll_wheel(dp_pause_ui *ui, int wheel_y) {
   pause_layout L;
   compute_layout(ui, &L);
   if (L.max_scroll <= 0) return 0;
-  int next = ui->scroll_top + (wheel_y < 0 ? 48 : -48);
-  if (next < 0) next = 0;
-  if (next > L.max_scroll) next = L.max_scroll;
+  int next = clamp_int(ui->scroll_top + (wheel_y < 0 ? 48 : -48), 0, L.max_scroll);
   if (next == ui->scroll_top) return 0;
   ui->scroll_top = next;
   return 1;
+}
+
+static void draw_play_triangle(uint32_t *fb, int w, int h, int x, int y, uint32_t rgba) {
+  /* Web 4x7 path scaled 2x cleanly to 8x14 matching resume svg */
+  dp_ui_fill_rect(fb, w, h, x, y, 2, 14, rgba);
+  dp_ui_fill_rect(fb, w, h, x + 2, y + 2, 2, 10, rgba);
+  dp_ui_fill_rect(fb, w, h, x + 4, y + 4, 2, 6, rgba);
+  dp_ui_fill_rect(fb, w, h, x + 6, y + 6, 2, 2, rgba);
+}
+
+static void draw_leave_arrow(uint32_t *fb, int w, int h, int x, int y, uint32_t rgba) {
+  static const uint8_t ROWS[9][9] = {
+    { 0,0,0,0,0,0,0,0,0 },
+    { 0,0,0,0,1,0,0,0,0 },
+    { 0,0,0,1,0,0,0,0,0 },
+    { 0,0,1,0,0,0,0,0,0 },
+    { 0,1,1,1,1,1,1,1,0 },
+    { 0,0,1,0,0,0,0,0,0 },
+    { 0,0,0,1,0,0,0,0,0 },
+    { 0,0,0,0,1,0,0,0,0 },
+    { 0,0,0,0,0,0,0,0,0 }
+  };
+  for (int ry = 0; ry < 9; ry++) {
+    for (int rx = 0; rx < 9; rx++) {
+      if (ROWS[ry][rx]) dp_ui_fill_rect(fb, w, h, x + rx * 2, y + ry * 2, 2, 2, rgba);
+    }
+  }
+}
+
+static void draw_chevron(uint32_t *fb, int w, int h, int x, int y, uint32_t rgba) {
+  dp_ui_fill_rect(fb, w, h, x, y, 2, 2, rgba);
+  dp_ui_fill_rect(fb, w, h, x + 2, y + 2, 2, 2, rgba);
+  dp_ui_fill_rect(fb, w, h, x + 4, y + 4, 2, 2, rgba);
+  dp_ui_fill_rect(fb, w, h, x + 2, y + 6, 2, 2, rgba);
+  dp_ui_fill_rect(fb, w, h, x, y + 8, 2, 2, rgba);
+}
+
+static void draw_paused_badge(
+  uint32_t *fb,
+  int w,
+  int h,
+  int right_x,
+  int head_mid_y,
+  const dp_theme_palette *pal,
+  int bars_bright
+) {
+  const char *lbl = "Paused";
+  int tw = dp_font_measure(DP_FONT_13_5, lbl);
+  int bw = 8 + 7 + 8 + tw + 8;
+  int bh = 26;
+  int bx = right_x - bw;
+  int by = head_mid_y - bh / 2;
+  dp_ui_draw_notched_box(fb, w, h, bx, by, bw, bh, pal->paper, pal->line, 2);
+  /* Web sheet-paused: blue 7x9 bars blinking 1.2s alternate (100% -> 25%) */
+  uint32_t bar_col = bars_bright ? pal->blue : blend_px(pal->paper, pal->blue, 64u);
+  dp_ui_fill_rect(fb, w, h, bx + 8, by + 8, 2, 9, bar_col);
+  dp_ui_fill_rect(fb, w, h, bx + 13, by + 8, 2, 9, bar_col);
+  int ty = by + dp_font_line_top(DP_FONT_13_5, bh);
+  dp_font_draw(fb, w, h, bx + 23, ty, DP_FONT_13_5, pal->dim, lbl);
+}
+
+static uint32_t pad_face_color(const dp_theme_palette *pal, dp_theme_mode mode, const char *k) {
+  int dark = (mode == DP_THEME_MODE_DARK);
+  if (strcmp(k, "A") == 0) return dark ? DP_TOK_RGBA8888(0x6c, 0xc9, 0x5f, 0xff) : DP_TOK_RGBA8888(0x2e, 0x8a, 0x26, 0xff);
+  if (strcmp(k, "B") == 0) return dark ? DP_TOK_RGBA8888(0xff, 0x6b, 0x61, 0xff) : DP_TOK_RGBA8888(0xc8, 0x29, 0x1f, 0xff);
+  return pal->ink;
+}
+
+static void draw_footer(
+  const dp_pause_ui *ui,
+  const pause_layout *L,
+  uint32_t *fb,
+  int fw,
+  int fh,
+  int sx0,
+  int sy0,
+  int sw,
+  int sh,
+  const dp_theme_palette *pal
+) {
+  if (L->foot_h <= 0 || ui->input_mode == DP_UI_INPUT_TOUCH) return;
+  int fy = sy0 + sh - L->foot_h;
+  dp_ui_fill_rect(fb, fw, fh, sx0 + 2, fy, sw - 4, 2, pal->line);
+
+  int use_pad = (ui->pad_connected || ui->input_mode == DP_UI_INPUT_PAD);
+  typedef struct { const char *k; const char *label; int color_face; int deeper_only; } fhint;
+  static const fhint KEY_HINTS[] = {
+    { "Arrows", "Move", 0, 0 }, { "Z", "Pick", 0, 0 }, { "Esc", "Back", 0, 0 }, { "H", "Close", 0, 1 }
+  };
+  static const fhint PAD_HINTS[] = {
+    { "D-pad", "Move", 0, 0 }, { "A", "Pick", 1, 0 }, { "B", "Back", 1, 0 }, { "View+Menu", "Close", 0, 1 }
+  };
+  const fhint *hints = use_pad ? PAD_HINTS : KEY_HINTS;
+  int x = sx0 + 18;
+  int row_mid = fy + 2 + (L->foot_h - 2) / 2;
+  int lh = dp_font_line_height(DP_FONT_SM);
+  int deeper = (ui->view != DP_PAUSE_VIEW_SETTINGS);
+
+  for (int i = 0; i < 4; i++) {
+    if (hints[i].deeper_only && !deeper) continue;
+    int kw = dp_ui_key_width(hints[i].k);
+    int lw = dp_font_measure(DP_FONT_SM, hints[i].label);
+    if (x + kw + 6 + lw > sx0 + sw - 14) break;
+    int ky = row_mid - 11;
+    (void)dp_ui_draw_keycap(fb, fw, fh, x, ky, hints[i].k, pal, 0);
+    if (hints[i].color_face) {
+      uint32_t fc = pad_face_color(pal, ui->theme_mode, hints[i].k);
+      int tx = x + (kw - dp_font_measure(DP_FONT_11, hints[i].k)) / 2;
+      int ty = ky + dp_font_line_top(DP_FONT_11, 20);
+      dp_ui_fill_rect(fb, fw, fh, x + 2, ky + 2, kw - 4, 16, pal->line);
+      dp_font_draw(fb, fw, fh, tx, ty, DP_FONT_11, fc, hints[i].k);
+    }
+    x += kw + 6;
+    dp_font_draw(fb, fw, fh, x, row_mid - lh / 2, DP_FONT_SM, pal->dim, hints[i].label);
+    x += lw + 16;
+  }
+}
+
+static void draw_wrapped_warn(uint32_t *fb, int fw, int fh, int x, int y, int max_w, uint32_t color, const char *text) {
+  char buf[256];
+  snprintf(buf, sizeof buf, "%s", text ? text : "");
+  char *p = buf;
+  int lh = dp_font_line_height(DP_FONT_14) + 6;
+  int cy = y;
+  while (*p) {
+    char line[256] = "";
+    char *best_break = NULL;
+    char *scan = p;
+    while (*scan) {
+      if (*scan == ' ') {
+        size_t len = (size_t)(scan - p);
+        char cand[256];
+        if (len >= sizeof cand) len = sizeof cand - 1u;
+        memcpy(cand, p, len);
+        cand[len] = '\0';
+        if (dp_font_measure(DP_FONT_14, cand) <= max_w) {
+          best_break = scan;
+        } else {
+          break;
+        }
+      }
+      scan++;
+    }
+    if (dp_font_measure(DP_FONT_14, p) <= max_w) {
+      snprintf(line, sizeof line, "%s", p);
+      p += strlen(p);
+    } else if (best_break) {
+      size_t len = (size_t)(best_break - p);
+      if (len >= sizeof line) len = sizeof line - 1u;
+      memcpy(line, p, len);
+      line[len] = '\0';
+      p = best_break + 1;
+    } else {
+      snprintf(line, sizeof line, "%s", p);
+      p += strlen(p);
+    }
+    dp_font_draw(fb, fw, fh, x, cy, DP_FONT_14, color, line);
+    cy += lh;
+  }
+}
+
+static void render_sheet_contents(
+  dp_pause_ui *ui,
+  const pause_layout *L,
+  uint32_t *fb,
+  int fw,
+  int fh,
+  int ox,
+  int oy,
+  int hover_screen_x,
+  int hover_screen_y,
+  const dp_theme_palette *pal
+) {
+  int sw = L->sheet_w;
+  int sh = L->sheet_h;
+  int hx = hover_screen_x - (L->sheet_x - ox);
+  int hy = hover_screen_y - (L->sheet_y - oy);
+
+  /* Sheet surface */
+  dp_ui_draw_notched_box(fb, fw, fh, ox, oy, sw, sh, pal->paper, pal->line, 2);
+
+  /* Header */
+  dp_ui_fill_rect(fb, fw, fh, ox + 2, oy + L->head_h - 2, sw - 4, 2, pal->line);
+  int head_mid = oy + (L->head_h - 2) / 2;
+  int title_x = ox + 18;
+  if (ui->view == DP_PAUSE_VIEW_QUIT) {
+    int bhov = pt_in(hx, hy, ox + L->back_x, oy + L->back_y, L->back_w, L->back_h);
+    dp_ui_draw_notched_box(fb, fw, fh, ox + L->back_x, oy + L->back_y, L->back_w, L->back_h,
+                           bhov ? pal->hover : pal->paper, pal->line, 2);
+    dp_ui_draw_pixel_icon_fit(fb, fw, fh, ox + L->back_x + 10, oy + L->back_y + 10, 14, 14, DP_ICON_BACK, pal->ink);
+    title_x = ox + L->back_x + L->back_w + 12;
+  }
+
+  const char *title = (ui->view == DP_PAUSE_VIEW_QUIT) ? "Are you sure you want to quit?" : "Settings";
+  dp_font_style tstyle = (L->h > 500 && dp_font_measure(DP_FONT_22, title) <= sw - (L->show_paused_badge ? 140 : 48))
+    ? DP_FONT_22 : DP_FONT_16;
+  int right_limit = ox + sw - (L->show_paused_badge ? 120 : 18);
+  dp_font_draw_clipped(fb, fw, fh, title_x, head_mid - dp_font_line_height(tstyle) / 2,
+                       right_limit - title_x, tstyle, pal->ink, title);
+
+  if (L->show_paused_badge) {
+    int bright = (ui->motion == DP_MOTION_CALM) ? 1 : (ui->blink_ms < 1200u);
+    draw_paused_badge(fb, fw, fh, ox + sw - 14, head_mid, pal, bright);
+  }
+
+  /* Body */
+  int body_top = oy + L->head_h;
+  int clip_top = body_top;
+  int clip_bot = body_top + L->body_h;
+  uint32_t navy_ink = DP_TOK_RGBA(DP_TOK_LIGHT_INK);
+
+  if (ui->view == DP_PAUSE_VIEW_QUIT) {
+    int wy = body_top + L->warn_y - ui->scroll_top;
+    if (wy + L->warn_h > clip_top && wy < clip_bot) {
+      draw_wrapped_warn(
+        fb, fw, fh, ox + L->body_x, wy, L->body_w, pal->ink,
+        "We advise saving your progress in the game first, if you haven't already. Anything not saved will be lost."
+      );
+    }
+  } else {
+    if (ui->extra_count > 0u) {
+      int ely = body_top + L->extras_lbl_y - ui->scroll_top;
+      if (ely >= clip_top && ely + dp_font_line_height(DP_FONT_13_5) <= clip_bot) {
+        dp_font_draw(fb, fw, fh, ox + L->right_x + 2, ely, DP_FONT_13_5, pal->dim, "Extras");
+      }
+      int egy = body_top + L->extra_grp_y - ui->scroll_top;
+      if (egy + L->extra_grp_h > clip_top && egy < clip_bot) {
+        dp_ui_draw_notched_box(fb, fw, fh, ox + L->right_x, egy, L->right_w, L->extra_grp_h, pal->paper, pal->line, 2);
+      }
+    }
+    if (L->left_grp_h > 0) {
+      int lgy = body_top + L->left_grp_y - ui->scroll_top;
+      if (lgy + L->left_grp_h > clip_top && lgy < clip_bot) {
+        dp_ui_draw_notched_box(fb, fw, fh, ox + L->left_x, lgy, L->left_w, L->left_grp_h, pal->paper, pal->line, 2);
+      }
+    }
+    if (L->pref_grp_h > 0) {
+      int pgy = body_top + L->pref_grp_y - ui->scroll_top;
+      if (pgy + L->pref_grp_h > clip_top && pgy < clip_bot) {
+        dp_ui_draw_notched_box(fb, fw, fh, ox + L->right_x, pgy, L->right_w, L->pref_grp_h, pal->paper, pal->line, 2);
+      }
+    }
+  }
+
+  for (int i = 0; i < L->stop_count; i++) {
+    const pause_stop *s = &L->stops[i];
+    int sx = ox + s->x;
+    int sy = body_top + s->y - ui->scroll_top;
+    if (sy + s->h <= clip_top || sy >= clip_bot) continue;
+
+    int hov = (hx >= ox && hx < ox + sw && hy >= clip_top && hy < clip_bot && pt_in(hx, hy, sx, sy, s->w, s->h));
+    int focused = (ui->keyed && ui->focus == i);
+
+    if (s->kind == STOP_RESUME || s->kind == STOP_QUIT_BACK) {
+      uint32_t bg = hov ? pal->act : pal->sky;
+      uint32_t ink = hov ? pal->on_act : navy_ink;
+      dp_ui_draw_notched_box(fb, fw, fh, sx, sy, s->w, s->h, bg, bg, 2);
+      const char *lbl = "Back to the game";
+      int tw = dp_font_measure(DP_FONT_15, lbl);
+      int cx = sx + (s->w - (8 + 12 + tw)) / 2;
+      draw_play_triangle(fb, fw, fh, cx, sy + (s->h - 14) / 2, ink);
+      dp_font_draw(fb, fw, fh, cx + 20, sy + dp_font_line_top(DP_FONT_15, s->h), DP_FONT_15, ink, lbl);
+    } else if (s->kind == STOP_OPEN_QUIT || s->kind == STOP_QUIT_CONFIRM) {
+      dp_ui_draw_notched_box(fb, fw, fh, sx, sy, s->w, s->h, hov ? pal->hover : pal->paper, pal->sky, 2);
+      const char *lbl = "Quit the game";
+      int tw = dp_font_measure(DP_FONT_15, lbl);
+      int cx = sx + (s->w - (18 + 12 + tw)) / 2;
+      draw_leave_arrow(fb, fw, fh, cx, sy + (s->h - 18) / 2, pal->ink);
+      dp_font_draw(fb, fw, fh, cx + 30, sy + dp_font_line_top(DP_FONT_15, s->h), DP_FONT_15, pal->ink, lbl);
+    } else if (s->kind == STOP_ACHIEVEMENTS) {
+      dp_ui_draw_notched_box(fb, fw, fh, sx, sy, s->w, s->h, hov ? pal->hover : pal->paper,
+                             hov ? pal->sky : pal->line, 2);
+      dp_ui_draw_trophy(fb, fw, fh, sx + 14, sy + 11, 3, ui->earned_achievements > 0);
+      int tx = sx + 62;
+      char cnt_buf[32];
+      snprintf(cnt_buf, sizeof cnt_buf, "%d / %d", ui->earned_achievements, ui->total_achievements);
+      int cw = dp_font_measure(DP_FONT_15, cnt_buf);
+      dp_font_draw_clipped(fb, fw, fh, tx, sy + 9, sx + s->w - 26 - cw - tx - 6, DP_FONT_15, pal->ink, "Achievements");
+      dp_font_draw(fb, fw, fh, sx + s->w - 24 - cw, sy + 9, DP_FONT_15, pal->blue, cnt_buf);
+      char sub_buf[48];
+      if (ui->ach_mastered) snprintf(sub_buf, sizeof sub_buf, "Mastered");
+      else if (ui->ach_beaten) snprintf(sub_buf, sizeof sub_buf, "Beaten");
+      else if (ui->earned_achievements > 0) snprintf(sub_buf, sizeof sub_buf, "%d earned", ui->earned_achievements);
+      else snprintf(sub_buf, sizeof sub_buf, "None yet");
+      dp_font_draw_clipped(fb, fw, fh, tx, sy + 29, s->w - 86, DP_FONT_13_5, pal->dim, sub_buf);
+      draw_chevron(fb, fw, fh, sx + s->w - 18, sy + 20, pal->faint);
+
+      /* Segmented .cells meter at bottom of achievements tile */
+      int cx = sx + 14;
+      int cy = sy + s->h - 16;
+      int cw_tot = s->w - 28;
+      int segs = ui->total_achievements > 0 ? ui->total_achievements : 1;
+      if (segs > 24) segs = 24;
+      int earned_segs = (ui->total_achievements > 0)
+        ? (ui->earned_achievements * segs + ui->total_achievements - 1) / ui->total_achievements
+        : 0;
+      if (ui->earned_achievements == 0) earned_segs = 0;
+      int gap = 2;
+      int seg_w = (cw_tot - gap * (segs - 1)) / segs;
+      if (seg_w < 2) {
+        segs = cw_tot / 4;
+        if (segs < 1) segs = 1;
+        seg_w = (cw_tot - gap * (segs - 1)) / segs;
+        earned_segs = (ui->total_achievements > 0)
+          ? (ui->earned_achievements * segs + ui->total_achievements - 1) / ui->total_achievements
+          : 0;
+        if (ui->earned_achievements == 0) earned_segs = 0;
+      }
+      for (int k = 0; k < segs; k++) {
+        int seg_x = cx + k * (seg_w + gap);
+        int sw_k = (k == segs - 1) ? (cx + cw_tot - seg_x) : seg_w;
+        dp_ui_fill_rect(fb, fw, fh, seg_x, cy, sw_k, 8, k < earned_segs ? pal->blue : pal->line);
+      }
+    } else if (s->kind == STOP_CONTROLS || s->kind == STOP_VIEWER ||
+               s->kind == STOP_REPORT || s->kind == STOP_LAUNCHER_SETTINGS) {
+      if (hov) {
+        dp_ui_fill_rect(fb, fw, fh, sx + 2, sy + (s->is_first_in_group ? 2 : 0),
+                        s->w - 4, s->h - (s->is_first_in_group ? 2 : 0) - (s->is_last_in_group ? 2 : 0), pal->hover);
+      }
+      if (!s->is_last_in_group) {
+        dp_ui_fill_rect(fb, fw, fh, sx + 2, sy + s->h, s->w - 4, 2, pal->line);
+      }
+      const char *lbl = "Controls";
+      const char *sub = NULL;
+      dp_ui_icon_id icon = DP_ICON_PAD;
+      if (s->kind == STOP_VIEWER) {
+        lbl = "Asset viewer";
+        sub = "Sprites, levels and tables";
+        icon = DP_ICON_SEARCH;
+      } else if (s->kind == STOP_REPORT) {
+        lbl = "Report a problem";
+        icon = DP_ICON_INFO;
+      } else if (s->kind == STOP_LAUNCHER_SETTINGS) {
+        lbl = "Launcher settings";
+        icon = DP_ICON_SETTINGS;
+      }
+      dp_ui_draw_pixel_icon_fit(fb, fw, fh, sx + 14, sy + (s->h - 18) / 2, 18, 18, icon, pal->blue);
+      if (sub) {
+        dp_font_draw_clipped(fb, fw, fh, sx + 44, sy + 9, s->w - 68, DP_FONT_15, pal->ink, lbl);
+        dp_font_draw_clipped(fb, fw, fh, sx + 44, sy + 30, s->w - 68, DP_FONT_13_5, pal->dim, sub);
+      } else {
+        dp_font_draw_clipped(fb, fw, fh, sx + 44, sy + dp_font_line_top(DP_FONT_15, s->h),
+                             s->w - 68, DP_FONT_15, pal->ink, lbl);
+      }
+      draw_chevron(fb, fw, fh, sx + s->w - 18, sy + (s->h - 10) / 2, pal->faint);
+    } else if (s->kind == STOP_EXTRA && s->extra_idx >= 0 && (uint32_t)s->extra_idx < ui->extra_count) {
+      const dp_pause_extra_item *ex = &ui->extras[s->extra_idx];
+      int usable = ui->extras_implemented && ex->available;
+      if (hov && usable) {
+        dp_ui_fill_rect(fb, fw, fh, sx + 2, sy + (s->is_first_in_group ? 2 : 0),
+                        s->w - 4, s->h - (s->is_first_in_group ? 2 : 0) - (s->is_last_in_group ? 2 : 0), pal->hover);
+      }
+      if (!s->is_last_in_group) {
+        dp_ui_fill_rect(fb, fw, fh, sx + 2, sy + s->h, s->w - 4, 2, pal->line);
+      }
+      int sw_x = sx + s->w - 14 - 32;
+      int sw_y = sy + (s->h - 16) / 2;
+      dp_ui_draw_switch(fb, fw, fh, sw_x, sw_y, usable && ex->enabled, pal);
+      int tw_max = sw_x - (sx + 14) - 10;
+      const char *sub = !ui->extras_implemented ? "Not yet in C port"
+        : (!ex->available ? "Requires optional copy" : (ex->description[0] ? ex->description : NULL));
+      uint32_t name_col = usable ? pal->ink : pal->faint;
+      uint32_t sub_col = usable ? pal->dim : pal->faint;
+      if (sub) {
+        dp_font_draw_clipped(fb, fw, fh, sx + 14, sy + 8, tw_max, DP_FONT_15, name_col, ex->name);
+        dp_font_draw_clipped(fb, fw, fh, sx + 14, sy + 29, tw_max, DP_FONT_13_5, sub_col, sub);
+      } else {
+        dp_font_draw_clipped(fb, fw, fh, sx + 14, sy + dp_font_line_top(DP_FONT_15, s->h), tw_max, DP_FONT_15, name_col, ex->name);
+      }
+    } else if (s->kind == STOP_SOUND) {
+      if (hov) dp_ui_fill_rect(fb, fw, fh, sx + 2, sy + 2, s->w - 4, s->h - 2, pal->hover);
+      dp_ui_fill_rect(fb, fw, fh, sx + 2, sy + s->h, s->w - 4, 2, pal->line);
+      int sw_x = sx + s->w - 14 - 32;
+      int sw_y = sy + (s->h - 16) / 2;
+      int kw = (ui->input_mode == DP_UI_INPUT_KEYS) ? dp_ui_key_width("M") : 0;
+      if (kw > 0) (void)dp_ui_draw_keycap(fb, fw, fh, sw_x - 8 - kw, sy + (s->h - 20) / 2, "M", pal, 0);
+      dp_ui_draw_switch(fb, fw, fh, sw_x, sw_y, ui->sound_on, pal);
+      dp_font_draw_clipped(fb, fw, fh, sx + 14, sy + dp_font_line_top(DP_FONT_15, s->h),
+                           sw_x - kw - sx - 26, DP_FONT_15, pal->ink, "Sound");
+    } else if (s->kind == STOP_RES_SCALE) {
+      if (hov) dp_ui_fill_rect(fb, fw, fh, sx + 2, sy, s->w - 4, s->h, pal->hover);
+      dp_ui_fill_rect(fb, fw, fh, sx + 2, sy + s->h, s->w - 4, 2, pal->line);
+      const char *slbl = dp_display_scale_label(ui->display_scale);
+      char pill[24];
+      snprintf(pill, sizeof pill, "< %s >", slbl);
+      int pw = dp_font_measure(DP_FONT_13_5, pill);
+      int px = sx + s->w - 14 - pw;
+      dp_font_draw(fb, fw, fh, px, sy + dp_font_line_top(DP_FONT_13_5, s->h), DP_FONT_13_5, pal->blue, pill);
+
+      char rsub[64];
+      int bw = ui->base_game_w > 0 ? ui->base_game_w : (ui->game_w > 0 ? ui->game_w : 240);
+      int bh = ui->base_game_h > 0 ? ui->base_game_h : (ui->game_h > 0 ? ui->game_h : 160);
+      if (ui->display_scale == DP_DISPLAY_SCALE_AUTO) {
+        snprintf(rsub, sizeof rsub, "Largest square %dx%d", bw, bh);
+      } else if (ui->display_scale == DP_DISPLAY_SCALE_FIT) {
+        snprintf(rsub, sizeof rsub, "Fill window");
+      } else {
+        int mult = (ui->display_scale >= DP_DISPLAY_SCALE_1X && ui->display_scale <= DP_DISPLAY_SCALE_4X)
+          ? ui->display_scale : 1;
+        snprintf(rsub, sizeof rsub, "%dx%d pixels", bw * mult, bh * mult);
+      }
+      int tw_max = px - (sx + 14) - 8;
+      dp_font_draw_clipped(fb, fw, fh, sx + 14, sy + 8, tw_max, DP_FONT_15, pal->ink, "Resolution");
+      dp_font_draw_clipped(fb, fw, fh, sx + 14, sy + 29, tw_max, DP_FONT_13_5, pal->dim, rsub);
+    } else if (s->kind == STOP_OPACITY) {
+      if (hov) dp_ui_fill_rect(fb, fw, fh, sx + 2, sy, s->w - 4, s->h - 2, pal->hover);
+      int tx = ox + L->slider_x;
+      int ty = body_top + L->slider_y - ui->scroll_top;
+      char pct_buf[16];
+      snprintf(pct_buf, sizeof pct_buf, "%d%%", ui->touch_opacity);
+      int pw = dp_font_measure(DP_FONT_13_5, pct_buf);
+      dp_font_draw(fb, fw, fh, tx - pw - 8, sy + dp_font_line_top(DP_FONT_13_5, s->h), DP_FONT_13_5, pal->dim, pct_buf);
+      int tw_max = tx - pw - 16 - (sx + 14);
+      dp_font_draw_clipped(fb, fw, fh, sx + 14, sy + 8, tw_max, DP_FONT_15, pal->ink, "Button opacity");
+      dp_font_draw_clipped(fb, fw, fh, sx + 14, sy + 29, tw_max, DP_FONT_13_5, pal->dim, "Touch overlay");
+      dp_ui_draw_notched_box(fb, fw, fh, tx, ty, L->slider_w, L->slider_h, pal->line, pal->line, 2);
+      int fill_w = ((ui->touch_opacity - DP_TOUCH_OPACITY_MIN) * (L->slider_w - 4)) /
+                   (DP_TOUCH_OPACITY_MAX - DP_TOUCH_OPACITY_MIN);
+      int kx = tx + 2 + fill_w - 6;
+      if (kx < tx + 2) kx = tx + 2;
+      if (kx > tx + L->slider_w - 14) kx = tx + L->slider_w - 14;
+      dp_ui_fill_rect(fb, fw, fh, kx, ty + 2, 12, 12, pal->blue);
+    }
+
+    if (focused) {
+      dp_ui_draw_outline(fb, fw, fh, sx, sy, s->w, s->h, 2, 2, pal->blue);
+    }
+  }
+
+  if (ui->view == DP_PAUSE_VIEW_SETTINGS && ui->note[0]) {
+    int ny = oy + sh - L->foot_h - 24;
+    if (ny >= body_top) {
+      dp_font_draw_clipped(fb, fw, fh, ox + L->body_x, ny, L->body_w, DP_FONT_13_5,
+                           ui->note_is_error ? pal->err : pal->dim, ui->note);
+    }
+  }
+
+  draw_footer(ui, L, fb, fw, fh, ox, oy, sw, sh, pal);
+}
+
+static void draw_sheet_shadow(uint32_t *fb, int w, int h, int sx, int sy, int sw, int sh, int dark, float alpha) {
+  if (alpha <= 0.01f) return;
+  int pad = 28;
+  int off_y = 10;
+  float max_a = (dark ? 0.50f : 0.32f) * alpha;
+  int x0 = clamp_int(sx - pad, 0, w - 1);
+  int y0 = clamp_int(sy - pad + off_y, 0, h - 1);
+  int x1 = clamp_int(sx + sw + pad, 0, w);
+  int y1 = clamp_int(sy + sh + pad + off_y, 0, h);
+  for (int y = y0; y < y1; y++) {
+    int dy = 0;
+    if (y < sy + off_y) dy = (sy + off_y) - y;
+    else if (y >= sy + sh + off_y) dy = y - (sy + sh + off_y - 1);
+    uint32_t *row = fb + (size_t)y * (size_t)w;
+    for (int x = x0; x < x1; x++) {
+      int dx = 0;
+      if (x < sx) dx = sx - x;
+      else if (x >= sx + sw) dx = x - (sx + sw - 1);
+      int d = dx + dy;
+      if (d == 0 || d >= pad) continue;
+      float t = 1.0f - (float)d / (float)pad;
+      uint32_t a = (uint32_t)(t * t * max_a * 255.0f);
+      if (a > 0u) row[x] = blend_px(row[x], 0xFF240A05u, a);
+    }
+  }
+}
+
+static void blit_buf_scaled(
+  uint32_t *fb,
+  int fw,
+  int fh,
+  const uint32_t *src,
+  int sw,
+  int sh,
+  int pad,
+  float dst_cx,
+  float dst_cy,
+  float scale,
+  float alpha
+) {
+  if (!src || sw <= 0 || sh <= 0 || alpha <= 0.01f) return;
+  float dw = (float)sw * scale;
+  float dh = (float)sh * scale;
+  float rx = dst_cx - dw * 0.5f;
+  float ry = dst_cy - dh * 0.5f;
+  int x0 = clamp_int((int)rx, 0, fw);
+  int y0 = clamp_int((int)ry, 0, fh);
+  int x1 = clamp_int((int)(rx + dw + 0.99f), 0, fw);
+  int y1 = clamp_int((int)(ry + dh + 0.99f), 0, fh);
+  int fast_1to1 = (scale > 0.999f && scale < 1.001f);
+  int fast_ix = (int)(rx + 0.5f);
+  int fast_iy = (int)(ry + 0.5f);
+
+  for (int y = y0; y < y1; y++) {
+    int sy = fast_1to1 ? (y - fast_iy) : (int)(((float)y - ry) * (float)sh / dh);
+    if (sy < 0 || sy >= sh) continue;
+    const uint32_t *srow = src + (size_t)sy * (size_t)sw;
+    uint32_t *drow = fb + (size_t)y * (size_t)fw;
+    for (int x = x0; x < x1; x++) {
+      int sx = fast_1to1 ? (x - fast_ix) : (int)(((float)x - rx) * (float)sw / dw);
+      if (sx < 0 || sx >= sw) continue;
+      uint32_t sp = srow[sx];
+      uint32_t sa = (sp >> 24) & 0xFFu;
+      if (sa == 0u) continue;
+      uint32_t a = (uint32_t)((float)sa * alpha + 0.5f);
+      if (a > 255u) a = 255u;
+      drow[x] = blend_px(drow[x], sp, a);
+    }
+  }
+  (void)pad;
+}
+
+static void start_view_morph(dp_pause_ui *ui, dp_pause_view next_view, int next_focus) {
+  pause_layout old_L;
+  compute_layout(ui, &old_L);
+  int buf_w = old_L.sheet_w + 4;
+  int buf_h = old_L.sheet_h + 4;
+  if (ui->open_anim == 0 && ui->close_anim == 0 && buf_w > 0 && buf_h > 0) {
+    const dp_theme_palette *pal = dp_theme_palette_for(ui->theme_mode);
+    uint32_t *old_buf = ensure_buf(&ui->sheet_old, &ui->sheet_old_cap, buf_w * buf_h);
+    if (old_buf) {
+      memset(old_buf, 0, (size_t)(buf_w * buf_h) * sizeof(uint32_t));
+      render_sheet_contents(ui, &old_L, old_buf, buf_w, buf_h, 2, 2, ui->hover_x, ui->hover_y, pal);
+      ui->sheet_old_w = buf_w;
+      ui->sheet_old_h = buf_h;
+      ui->morph_anim = 1;
+      ui->morph_ms = 0u;
+      ui->morph_dur = (ui->motion == DP_MOTION_CALM) ? 240u : 520u;
+    }
+  }
+  ui->view = next_view;
+  ui->focus = next_focus;
+  ui->scroll_top = 0;
 }
 
 static int activate_stop(dp_pause_ui *ui, const pause_stop *s, int *out_extra_idx) {
@@ -513,9 +1307,7 @@ static int activate_stop(dp_pause_ui *ui, const pause_stop *s, int *out_extra_id
     case STOP_RESUME: return DP_PAUSE_ACT_RESUME;
     case STOP_OPEN_QUIT:
       ui->return_focus = ui->focus;
-      ui->view = DP_PAUSE_VIEW_QUIT;
-      ui->focus = 0;
-      ui->scroll_top = 0;
+      start_view_morph(ui, DP_PAUSE_VIEW_QUIT, 0);
       return DP_PAUSE_ACT_NONE;
     case STOP_ACHIEVEMENTS: return DP_PAUSE_ACT_ACHIEVEMENTS;
     case STOP_CONTROLS: return DP_PAUSE_ACT_CONTROLS;
@@ -526,7 +1318,7 @@ static int activate_stop(dp_pause_ui *ui, const pause_stop *s, int *out_extra_id
       if (out_extra_idx) *out_extra_idx = s->extra_idx;
       return DP_PAUSE_ACT_TOGGLE_EXTRA;
     case STOP_SOUND: return DP_PAUSE_ACT_TOGGLE_SOUND;
-    case STOP_INT_SCALE: return DP_PAUSE_ACT_TOGGLE_INT_SCALE;
+    case STOP_RES_SCALE: return DP_PAUSE_ACT_SCALE_NEXT;
     case STOP_QUIT_BACK: return DP_PAUSE_ACT_RESUME;
     case STOP_QUIT_CONFIRM: return DP_PAUSE_ACT_QUIT;
     default: return DP_PAUSE_ACT_NONE;
@@ -561,6 +1353,7 @@ int dp_pause_ui_step_input(
 ) {
   if (out_extra_idx) *out_extra_idx = -1;
   if (!ui) return DP_PAUSE_ACT_NONE;
+  if (ui->close_anim) return DP_PAUSE_ACT_NONE;
 
   if (sheet_toggle) return DP_PAUSE_ACT_RESUME;
 
@@ -574,14 +1367,9 @@ int dp_pause_ui_step_input(
     if (!pt_in(mouse_x, mouse_y, L.sheet_x, L.sheet_y, L.sheet_w, L.sheet_h)) {
       return DP_PAUSE_ACT_RESUME;
     }
-    if (pt_in(mouse_x, mouse_y, L.close_x, L.close_y, L.close_w, L.close_h)) {
-      return DP_PAUSE_ACT_RESUME;
-    }
     if (ui->view == DP_PAUSE_VIEW_QUIT && L.back_w > 0 &&
-        pt_in(mouse_x, mouse_y, L.back_x, L.back_y, L.back_w, L.back_h)) {
-      ui->view = DP_PAUSE_VIEW_SETTINGS;
-      ui->focus = ui->return_focus;
-      ui->scroll_top = 0;
+        pt_in(mouse_x, mouse_y, L.sheet_x + L.back_x, L.sheet_y + L.back_y, L.back_w, L.back_h)) {
+      start_view_morph(ui, DP_PAUSE_VIEW_SETTINGS, ui->return_focus);
       return DP_PAUSE_ACT_NONE;
     }
     if (mouse_x >= L.sheet_x && mouse_x < L.sheet_x + L.sheet_w &&
@@ -608,6 +1396,13 @@ int dp_pause_ui_step_input(
             }
             return DP_PAUSE_ACT_NONE;
           }
+          if (s->kind == STOP_RES_SCALE) {
+            /* Clicking left half of Resolution cycles backward, right half cycles forward */
+            if (rel_x < s->x + s->w - 64 && rel_x >= s->x + s->w - 110) {
+              return DP_PAUSE_ACT_SCALE_PREV;
+            }
+            return DP_PAUSE_ACT_SCALE_NEXT;
+          }
           return activate_stop(ui, s, out_extra_idx);
         }
       }
@@ -619,9 +1414,7 @@ int dp_pause_ui_step_input(
 
   if (ui_keys & DP_UI_BACK) {
     if (ui->view == DP_PAUSE_VIEW_QUIT) {
-      ui->view = DP_PAUSE_VIEW_SETTINGS;
-      ui->focus = ui->return_focus;
-      ui->scroll_top = 0;
+      start_view_morph(ui, DP_PAUSE_VIEW_SETTINGS, ui->return_focus);
       return DP_PAUSE_ACT_NONE;
     }
     return DP_PAUSE_ACT_RESUME;
@@ -651,6 +1444,9 @@ int dp_pause_ui_step_input(
       }
       return DP_PAUSE_ACT_NONE;
     }
+    if (cur->kind == STOP_RES_SCALE) {
+      return (delta < 0) ? DP_PAUSE_ACT_SCALE_PREV : DP_PAUSE_ACT_SCALE_NEXT;
+    }
     if (L.two_col) {
       int want_col = (delta > 0) ? COL_RIGHT : COL_LEFT;
       if (cur->col != want_col) {
@@ -672,83 +1468,6 @@ int dp_pause_ui_step_input(
   return DP_PAUSE_ACT_NONE;
 }
 
-static void draw_play_triangle(uint32_t *fb, int w, int h, int x, int y, uint32_t rgba) {
-  for (int col = 0; col < 5; col++) {
-    int height = 9 - col * 2;
-    if (height < 1) break;
-    dp_ui_fill_rect(fb, w, h, x + col, y + col, 1, height, rgba);
-  }
-}
-
-static void draw_leave_arrow(uint32_t *fb, int w, int h, int x, int y, uint32_t rgba) {
-  static const uint8_t ROWS[9][9] = {
-    { 0,0,0,0,0,0,0,0,0 },
-    { 0,0,0,0,1,0,0,0,0 },
-    { 0,0,0,1,0,0,0,0,0 },
-    { 0,0,1,0,0,0,0,0,0 },
-    { 0,1,1,1,1,1,1,1,0 },
-    { 0,0,1,0,0,0,0,0,0 },
-    { 0,0,0,1,0,0,0,0,0 },
-    { 0,0,0,0,1,0,0,0,0 },
-    { 0,0,0,0,0,0,0,0,0 }
-  };
-  for (int ry = 0; ry < 9; ry++) {
-    for (int rx = 0; rx < 9; rx++) {
-      if (ROWS[ry][rx]) dp_ui_fill_rect(fb, w, h, x + rx * 2, y + ry * 2, 2, 2, rgba);
-    }
-  }
-}
-
-static void draw_chevron(uint32_t *fb, int w, int h, int x, int y, uint32_t rgba) {
-  dp_ui_fill_rect(fb, w, h, x, y, 2, 2, rgba);
-  dp_ui_fill_rect(fb, w, h, x + 2, y + 2, 2, 2, rgba);
-  dp_ui_fill_rect(fb, w, h, x + 4, y + 4, 2, 2, rgba);
-  dp_ui_fill_rect(fb, w, h, x + 2, y + 6, 2, 2, rgba);
-  dp_ui_fill_rect(fb, w, h, x, y + 8, 2, 2, rgba);
-}
-
-static void draw_paused_badge(uint32_t *fb, int w, int h, int right_x, int head_mid_y, const dp_theme_palette *pal) {
-  const char *lbl = "Paused";
-  int tw = dp_font_measure(DP_FONT_SM, lbl);
-  int bw = 10 + 10 + 6 + tw + 10;
-  int bh = 26;
-  int bx = right_x - bw;
-  int by = head_mid_y - bh / 2;
-  dp_ui_draw_notched_box(fb, w, h, bx, by, bw, bh, pal->paper, pal->line, 2);
-  dp_ui_fill_rect(fb, w, h, bx + 10, by + 8, 2, 10, pal->dim);
-  dp_ui_fill_rect(fb, w, h, bx + 15, by + 8, 2, 10, pal->dim);
-  int ty = by + (bh - dp_font_line_height(DP_FONT_SM)) / 2;
-  dp_font_draw(fb, w, h, bx + 23, ty, DP_FONT_SM, pal->dim, lbl);
-}
-
-static void draw_footer(const dp_pause_ui *ui, const pause_layout *L, uint32_t *fb, const dp_theme_palette *pal) {
-  int fy = L->sheet_y + L->sheet_h - L->foot_h;
-  dp_ui_fill_rect(fb, L->w, L->h, L->sheet_x + 2, fy, L->sheet_w - 4, 2, pal->line);
-  if (ui->input_mode == DP_UI_INPUT_TOUCH || L->foot_h < 28) return;
-
-  typedef struct { const char *k; const char *label; } fhint;
-  static const fhint KEY_HINTS[] = {
-    { "Arrows", "Move" }, { "Z", "Pick" }, { "Esc", "Back" }, { "H", "Close" }
-  };
-  static const fhint PAD_HINTS[] = {
-    { "D-pad", "Move" }, { "A", "Pick" }, { "B", "Back" }, { "View+Menu", "Close" }
-  };
-  const fhint *hints = (ui->input_mode == DP_UI_INPUT_PAD) ? PAD_HINTS : KEY_HINTS;
-  int x = L->sheet_x + 16;
-  int row_mid = fy + 2 + (L->foot_h - 2) / 2;
-  int lh = dp_font_line_height(DP_FONT_SM);
-  for (int i = 0; i < 4; i++) {
-    int kw = dp_ui_key_width(hints[i].k);
-    int lw = dp_font_measure(DP_FONT_SM, hints[i].label);
-    if (x + kw + 6 + lw > L->sheet_x + L->sheet_w - 14) break;
-    int ky = row_mid - 11;
-    (void)dp_ui_draw_keycap(fb, L->w, L->h, x, ky, hints[i].k, pal, 0);
-    x += kw + 6;
-    dp_font_draw(fb, L->w, L->h, x, row_mid - lh / 2, DP_FONT_SM, pal->dim, hints[i].label);
-    x += lw + 16;
-  }
-}
-
 void dp_pause_ui_render(dp_pause_ui *ui, dp_frame *out_frame) {
   if (!ui || !out_frame) return;
   int w = 0, h = 0;
@@ -759,198 +1478,104 @@ void dp_pause_ui_render(dp_pause_ui *ui, dp_frame *out_frame) {
   compute_layout(ui, &L);
   if (ui->focus >= L.stop_count) ui->focus = L.stop_count > 0 ? L.stop_count - 1 : 0;
 
-  ensure_backdrop(ui, w, h, pal);
-  if (ui->bg_valid && ui->bg_cache && ui->bg_w == w && ui->bg_h == h) {
-    memcpy(fb, ui->bg_cache, (size_t)w * (size_t)h * sizeof(uint32_t));
-  } else {
-    dp_ui_fill_rect(fb, w, h, 0, 0, w, h, pal->page);
+  ensure_backdrop(ui, w, h);
+
+  float bg_mix = 1.0f;
+  if (ui->open_anim && ui->open_dur > 0u) {
+    double p = (double)ui->open_ms / (double)ui->open_dur;
+    bg_mix = (float)ease_css(p);
+  } else if (ui->close_anim && ui->close_dur > 0u) {
+    double p = (double)ui->close_ms / (double)ui->close_dur;
+    bg_mix = (float)(1.0 - ease_in_css(p));
   }
-
-  /* Sheet container */
-  dp_ui_draw_notched_box(fb, w, h, L.sheet_x, L.sheet_y, L.sheet_w, L.sheet_h, pal->paper, pal->line, 2);
-
-  /* Header */
-  dp_ui_fill_rect(fb, w, h, L.sheet_x + 2, L.sheet_y + L.head_h - 2, L.sheet_w - 4, 2, pal->line);
-  int head_mid = L.sheet_y + (L.head_h - 2) / 2;
-  int title_x = L.sheet_x + 18;
-  if (ui->view == DP_PAUSE_VIEW_QUIT) {
-    int bhov = pt_in(ui->hover_x, ui->hover_y, L.back_x, L.back_y, L.back_w, L.back_h);
-    dp_ui_draw_notched_box(fb, w, h, L.back_x, L.back_y, L.back_w, L.back_h,
-                           bhov ? pal->hover : pal->paper, bhov ? pal->sky : pal->line, 2);
-    dp_ui_draw_pixel_icon_fit(fb, w, h, L.back_x + 7, L.back_y + 7, 14, 14, DP_ICON_BACK, pal->ink);
-    title_x = L.back_x + L.back_w + 12;
-  }
-
-  const char *title = (ui->view == DP_PAUSE_VIEW_QUIT) ? "Are you sure you want to quit?" : "Settings";
-  dp_font_style tstyle = (L.w >= 520 && dp_font_measure(DP_FONT_16, title) <= L.sheet_w - 200) ? DP_FONT_16 : DP_FONT_14;
-  int chov = pt_in(ui->hover_x, ui->hover_y, L.close_x, L.close_y, L.close_w, L.close_h);
-  dp_ui_draw_notched_box(fb, w, h, L.close_x, L.close_y, L.close_w, L.close_h,
-                         chov ? pal->hover : pal->paper, chov ? pal->sky : pal->line, 2);
-  dp_ui_draw_pixel_icon_fit(fb, w, h, L.close_x + 8, L.close_y + 8, 12, 12, DP_ICON_CLOSE, pal->ink);
-
-  draw_paused_badge(fb, w, h, L.close_x - 10, head_mid, pal);
-  int title_max = L.close_x - 105 - title_x;
-  if (title_max > 24) {
-    dp_font_draw_clipped(fb, w, h, title_x, head_mid - dp_font_line_height(tstyle) / 2,
-                         title_max, tstyle, pal->ink, title);
-  }
-
-  /* Body */
-  int clip_top = L.body_y;
-  int clip_bot = L.body_y + L.body_h;
-
-  if (ui->view == DP_PAUSE_VIEW_QUIT) {
-    const char *warn = "We advise saving your progress in the game first, if you haven't already. Anything not saved will be lost.";
-    int wy = L.body_y + 16 - ui->scroll_top;
-    if (wy + 40 >= clip_top && wy < clip_bot) {
-      (void)dp_font_draw_wrapped(fb, w, h, L.sheet_x + L.body_x, wy, L.body_w, 4, 4, DP_FONT_14, pal->dim, warn);
+  uint32_t bg_a = (uint32_t)(bg_mix * 255.0f + 0.5f);
+  if (ui->bg_valid && ui->bg_sharp && ui->bg_blurred && ui->bg_w == w && ui->bg_h == h) {
+    if (bg_a >= 255u) {
+      memcpy(fb, ui->bg_blurred, (size_t)(w * h) * sizeof(uint32_t));
+    } else if (bg_a == 0u) {
+      memcpy(fb, ui->bg_sharp, (size_t)(w * h) * sizeof(uint32_t));
+    } else {
+      for (int i = 0; i < w * h; i++) {
+        fb[i] = blend_px(ui->bg_sharp[i], ui->bg_blurred[i], bg_a);
+      }
     }
   } else {
-    if (ui->extra_count > 0u) {
-      int lx = L.sheet_x + L.right_x;
-      int ly = L.body_y + L.stops[0].y;
-      /* Find first STOP_EXTRA y */
-      for (int i = 0; i < L.stop_count; i++) {
-        if (L.stops[i].kind == STOP_EXTRA) {
-          ly = L.body_y + L.stops[i].y - dp_font_line_height(DP_FONT_SM) - 8 - ui->scroll_top;
-          break;
-        }
-      }
-      if (ly >= clip_top && ly + dp_font_line_height(DP_FONT_SM) <= clip_bot) {
-        dp_font_draw(fb, w, h, lx, ly, DP_FONT_SM, pal->dim, "Extras");
-      }
-    }
-    for (int i = 0; i < L.stop_count; i++) {
-      if (L.stops[i].kind == STOP_SOUND) {
-        int sy = L.body_y + L.stops[i].y - dp_font_line_height(DP_FONT_SM) - 8 - ui->scroll_top;
-        if (sy >= clip_top && sy + dp_font_line_height(DP_FONT_SM) <= clip_bot) {
-          dp_font_draw(fb, w, h, L.sheet_x + L.right_x, sy, DP_FONT_SM, pal->dim, "Display & Sound");
-        }
-        break;
-      }
-    }
+    dp_ui_fill_rect(fb, w, h, 0, 0, w, h, 0xFF000000u);
   }
 
-  for (int i = 0; i < L.stop_count; i++) {
-    const pause_stop *s = &L.stops[i];
-    int sx = L.sheet_x + s->x;
-    int sy = L.body_y + s->y - ui->scroll_top;
-    if (sy + s->h <= clip_top || sy >= clip_bot) continue;
-
-    int hov = pt_in(ui->hover_x, ui->hover_y, sx, sy, s->w, s->h);
-    int focused = (ui->keyed && ui->focus == i);
-
-    if (s->kind == STOP_RESUME || s->kind == STOP_QUIT_BACK) {
-      uint32_t bg = hov ? pal->act : pal->sky;
-      uint32_t ink = hov ? pal->on_act : DP_TOK_RGBA(DP_TOK_LIGHT_INK);
-      dp_ui_draw_notched_box(fb, w, h, sx, sy, s->w, s->h, bg, bg, 2);
-      const char *lbl = "Back to the game";
-      int tw = dp_font_measure(DP_FONT_15, lbl);
-      int cx = sx + (s->w - (6 + 10 + tw)) / 2;
-      draw_play_triangle(fb, w, h, cx, sy + (s->h - 9) / 2, ink);
-      dp_font_draw(fb, w, h, cx + 16, sy + dp_font_line_top(DP_FONT_15, s->h), DP_FONT_15, ink, lbl);
-    } else if (s->kind == STOP_OPEN_QUIT || s->kind == STOP_QUIT_CONFIRM) {
-      dp_ui_draw_notched_box(fb, w, h, sx, sy, s->w, s->h, hov ? pal->hover : pal->paper,
-                             hov ? pal->sky : pal->line, 2);
-      const char *lbl = "Quit the game";
-      int tw = dp_font_measure(DP_FONT_15, lbl);
-      int cx = sx + (s->w - (18 + 10 + tw)) / 2;
-      draw_leave_arrow(fb, w, h, cx, sy + (s->h - 18) / 2, pal->ink);
-      dp_font_draw(fb, w, h, cx + 28, sy + dp_font_line_top(DP_FONT_15, s->h), DP_FONT_15, pal->ink, lbl);
-    } else if (s->kind == STOP_ACHIEVEMENTS) {
-      dp_ui_draw_notched_box(fb, w, h, sx, sy, s->w, s->h, hov ? pal->hover : pal->paper,
-                             hov ? pal->sky : pal->line, 2);
-      dp_ui_draw_trophy(fb, w, h, sx + 12, sy + (s->h - 20) / 2, 2, ui->earned_achievements > 0);
-      dp_font_draw(fb, w, h, sx + 44, sy + dp_font_line_top(DP_FONT_15, s->h), DP_FONT_15, pal->ink, "Achievements");
-      char cnt_buf[32];
-      snprintf(cnt_buf, sizeof cnt_buf, "%d / %d", ui->earned_achievements, ui->total_achievements);
-      int cw = dp_font_measure(DP_FONT_13_5, cnt_buf);
-      dp_font_draw(fb, w, h, sx + s->w - 26 - cw, sy + dp_font_line_top(DP_FONT_13_5, s->h), DP_FONT_13_5, pal->dim, cnt_buf);
-      draw_chevron(fb, w, h, sx + s->w - 18, sy + (s->h - 10) / 2, pal->dim);
-    } else if (s->kind == STOP_CONTROLS || s->kind == STOP_VIEWER ||
-               s->kind == STOP_REPORT || s->kind == STOP_LAUNCHER_SETTINGS) {
-      dp_ui_draw_notched_box(fb, w, h, sx, sy, s->w, s->h, hov ? pal->hover : pal->paper,
-                             hov ? pal->sky : pal->line, 2);
-      const char *lbl = "Controls";
-      dp_ui_icon_id icon = DP_ICON_PAD;
-      if (s->kind == STOP_VIEWER) {
-        lbl = "Asset viewer";
-        icon = DP_ICON_SEARCH;
-      } else if (s->kind == STOP_REPORT) {
-        lbl = "Report a problem";
-        icon = DP_ICON_INFO;
-      } else if (s->kind == STOP_LAUNCHER_SETTINGS) {
-        lbl = "Launcher settings";
-        icon = DP_ICON_SETTINGS;
-      }
-      dp_ui_draw_pixel_icon_fit(fb, w, h, sx + 12, sy + (s->h - 16) / 2, 16, 16, icon, pal->ink);
-      dp_font_draw_clipped(fb, w, h, sx + 38, sy + dp_font_line_top(DP_FONT_15, s->h),
-                           s->w - 62, DP_FONT_15, pal->ink, lbl);
-      draw_chevron(fb, w, h, sx + s->w - 18, sy + (s->h - 10) / 2, pal->dim);
-    } else if (s->kind == STOP_EXTRA && s->extra_idx >= 0 && (uint32_t)s->extra_idx < ui->extra_count) {
-      const dp_pause_extra_item *ex = &ui->extras[s->extra_idx];
-      int avail = ex->available;
-      dp_ui_draw_notched_box(fb, w, h, sx, sy, s->w, s->h,
-                             (hov && avail) ? pal->hover : pal->paper,
-                             (hov && avail) ? pal->sky : pal->line, 2);
-      int sw_x = sx + s->w - 12 - 32;
-      int sw_y = sy + (s->h - 16) / 2;
-      dp_ui_draw_switch(fb, w, h, sw_x, sw_y, avail && ex->enabled, pal);
-      int tw_max = sw_x - (sx + 12) - 8;
-      if (ex->description[0]) {
-        dp_font_draw_clipped(fb, w, h, sx + 12, sy + 7, tw_max, DP_FONT_14, avail ? pal->ink : pal->faint, ex->name);
-        dp_font_draw_clipped(fb, w, h, sx + 12, sy + 27, tw_max, DP_FONT_SM,
-                             avail ? pal->dim : pal->faint,
-                             avail ? ex->description : "Requires optional copy");
-      } else {
-        dp_font_draw_clipped(fb, w, h, sx + 12, sy + dp_font_line_top(DP_FONT_14, s->h),
-                             tw_max, DP_FONT_14, avail ? pal->ink : pal->faint, ex->name);
-      }
-    } else if (s->kind == STOP_SOUND || s->kind == STOP_INT_SCALE) {
-      int on = (s->kind == STOP_SOUND) ? ui->sound_on : ui->integer_scale;
-      const char *lbl = (s->kind == STOP_SOUND) ? "Sound" : "Integer scaling";
-      dp_ui_draw_notched_box(fb, w, h, sx, sy, s->w, s->h, hov ? pal->hover : pal->paper,
-                             hov ? pal->sky : pal->line, 2);
-      int sw_x = sx + s->w - 12 - 32;
-      int sw_y = sy + (s->h - 16) / 2;
-      dp_ui_draw_switch(fb, w, h, sw_x, sw_y, on, pal);
-      dp_font_draw_clipped(fb, w, h, sx + 12, sy + dp_font_line_top(DP_FONT_14, s->h),
-                           sw_x - sx - 20, DP_FONT_14, pal->ink, lbl);
-    } else if (s->kind == STOP_OPACITY) {
-      dp_ui_draw_notched_box(fb, w, h, sx, sy, s->w, s->h, hov ? pal->hover : pal->paper,
-                             hov ? pal->sky : pal->line, 2);
-      int tx = L.sheet_x + L.slider_x;
-      int ty = L.body_y + L.slider_y - ui->scroll_top;
-      char pct_buf[16];
-      snprintf(pct_buf, sizeof pct_buf, "%d%%", ui->touch_opacity);
-      int pw = dp_font_measure(DP_FONT_SM, pct_buf);
-      dp_font_draw(fb, w, h, tx - pw - 8, sy + dp_font_line_top(DP_FONT_SM, s->h), DP_FONT_SM, pal->dim, pct_buf);
-      dp_font_draw_clipped(fb, w, h, sx + 12, sy + dp_font_line_top(DP_FONT_14, s->h),
-                           tx - pw - 16 - (sx + 12), DP_FONT_14, pal->ink, "Button opacity");
-      dp_ui_draw_notched_box(fb, w, h, tx, ty + 6, L.slider_w, 8, pal->hover, pal->line, 2);
-      int fill_w = ((ui->touch_opacity - DP_TOUCH_OPACITY_MIN) * (L.slider_w - 4)) /
-                   (DP_TOUCH_OPACITY_MAX - DP_TOUCH_OPACITY_MIN);
-      if (fill_w > 0) dp_ui_fill_rect(fb, w, h, tx + 2, ty + 8, fill_w, 4, pal->sky);
-      int kx = tx + 2 + fill_w - 5;
-      if (kx < tx) kx = tx;
-      if (kx > tx + L.slider_w - 10) kx = tx + L.slider_w - 10;
-      dp_ui_draw_notched_box(fb, w, h, kx, ty + 2, 10, 16, pal->blue, pal->blue, 2);
-    }
-
-    if (focused) {
-      dp_ui_draw_outline(fb, w, h, sx, sy, s->w, s->h, 2, 2, pal->blue);
-    }
+  int buf_w = L.sheet_w + 4;
+  int buf_h = L.sheet_h + 4;
+  uint32_t *sbuf = ensure_buf(&ui->sheet_buf, &ui->sheet_buf_cap, buf_w * buf_h);
+  if (sbuf) {
+    memset(sbuf, 0, (size_t)(buf_w * buf_h) * sizeof(uint32_t));
+    render_sheet_contents(ui, &L, sbuf, buf_w, buf_h, 2, 2, ui->hover_x, ui->hover_y, pal);
   }
 
-  if (ui->view == DP_PAUSE_VIEW_SETTINGS && ui->note[0]) {
-    int ny = L.sheet_y + L.sheet_h - L.foot_h - 24;
-    if (ny >= L.body_y) {
-      dp_font_draw_clipped(fb, w, h, L.sheet_x + L.body_x, ny, L.body_w, DP_FONT_SM,
-                           ui->note_is_error ? pal->err : pal->dim, ui->note);
-    }
-  }
+  int dark = (ui->theme_mode == DP_THEME_MODE_DARK);
 
-  draw_footer(ui, &L, fb, pal);
+  if (ui->morph_anim && ui->morph_dur > 0u && ui->sheet_old && sbuf) {
+    double p = (double)ui->morph_ms / (double)ui->morph_dur;
+    double g = (ui->motion == DP_MOTION_CALM) ? p : ease_grow(p);
+    int old_in_w = ui->sheet_old_w - 4;
+    int old_in_h = ui->sheet_old_h - 4;
+    int cur_w = (int)((double)old_in_w + (double)(L.sheet_w - old_in_w) * g + 0.5);
+    int cur_h = (int)((double)old_in_h + (double)(L.sheet_h - old_in_h) * g + 0.5);
+    int cur_x = (w - cur_w) / 2;
+    int cur_y = (h - cur_h) / 2;
+    draw_sheet_shadow(fb, w, h, cur_x, cur_y, cur_w, cur_h, dark, 1.0f);
+    dp_ui_draw_notched_box(fb, w, h, cur_x, cur_y, cur_w, cur_h, pal->paper, pal->line, 2);
+
+    if (p < 0.30) {
+      double tp = p / 0.30;
+      float oa = (float)(1.0 - ease_in_css(tp));
+      float os = (ui->motion == DP_MOTION_CALM) ? 1.0f : (float)(1.0 - 0.015 * tp);
+      blit_buf_scaled(fb, w, h, ui->sheet_old, ui->sheet_old_w, ui->sheet_old_h, 2,
+                      (float)cur_x + (float)cur_w * 0.5f, (float)cur_y + (float)cur_h * 0.5f, os, oa);
+    }
+    if (p >= 0.45) {
+      double tp = (p - 0.45) / 0.55;
+      double r = ease_rise(tp);
+      float dy = (ui->motion == DP_MOTION_CALM) ? 0.0f : (float)((1.0 - r) * 10.0);
+      blit_buf_scaled(fb, w, h, sbuf, buf_w, buf_h, 2,
+                      (float)L.sheet_x + (float)L.sheet_w * 0.5f,
+                      (float)L.sheet_y + (float)L.sheet_h * 0.5f + dy,
+                      1.0f, (float)r);
+    }
+  } else if (ui->open_anim && ui->open_dur > 0u && sbuf) {
+    uint32_t rise_dur = (ui->motion == DP_MOTION_CALM) ? 120u : 380u;
+    double rp = (double)ui->open_ms / (double)rise_dur;
+    if (rp > 1.0) rp = 1.0;
+    double r = (ui->motion == DP_MOTION_CALM) ? rp : ease_rise(rp);
+    float s_scale = (ui->motion == DP_MOTION_CALM) ? 1.0f : (float)(0.94 + 0.06 * r);
+    float s_dy = (ui->motion == DP_MOTION_CALM) ? 0.0f : (float)(14.0 * (1.0 - r));
+    float s_alpha = (float)ease_out_css(rp);
+    draw_sheet_shadow(fb, w, h, L.sheet_x, (int)((float)L.sheet_y + s_dy), L.sheet_w, L.sheet_h, dark, s_alpha);
+    blit_buf_scaled(fb, w, h, sbuf, buf_w, buf_h, 2,
+                    (float)L.sheet_x + (float)L.sheet_w * 0.5f,
+                    (float)L.sheet_y + (float)L.sheet_h * 0.5f + s_dy,
+                    s_scale, s_alpha);
+  } else if (ui->close_anim && ui->close_dur > 0u && sbuf) {
+    uint32_t fade_dur = (ui->motion == DP_MOTION_CALM) ? 120u : 180u;
+    double fp = (double)ui->close_ms / (double)fade_dur;
+    if (fp > 1.0) fp = 1.0;
+    float s_alpha = (float)(1.0 - ease_in_css(fp));
+    float s_scale = (ui->motion == DP_MOTION_CALM) ? 1.0f : (float)(1.0 - 0.03 * fp);
+    if (s_alpha > 0.01f) {
+      draw_sheet_shadow(fb, w, h, L.sheet_x, L.sheet_y, L.sheet_w, L.sheet_h, dark, s_alpha);
+      blit_buf_scaled(fb, w, h, sbuf, buf_w, buf_h, 2,
+                      (float)L.sheet_x + (float)L.sheet_w * 0.5f,
+                      (float)L.sheet_y + (float)L.sheet_h * 0.5f,
+                      s_scale, s_alpha);
+    }
+  } else if (sbuf) {
+    draw_sheet_shadow(fb, w, h, L.sheet_x, L.sheet_y, L.sheet_w, L.sheet_h, dark, 1.0f);
+    blit_buf_scaled(fb, w, h, sbuf, buf_w, buf_h, 2,
+                    (float)L.sheet_x + (float)L.sheet_w * 0.5f,
+                    (float)L.sheet_y + (float)L.sheet_h * 0.5f,
+                    1.0f, 1.0f);
+  } else {
+    render_sheet_contents(ui, &L, fb, w, h, L.sheet_x, L.sheet_y, ui->hover_x, ui->hover_y, pal);
+  }
 
   out_frame->pixels = fb;
   out_frame->width = w;

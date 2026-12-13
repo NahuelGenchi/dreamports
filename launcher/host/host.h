@@ -31,6 +31,7 @@ typedef struct dp_host_config {
   int screen_height;
   int window_scale;
   int integer_scale;
+  int display_scale;
   double sound_rate;
   int headless;
   int has_touch;
@@ -159,6 +160,12 @@ void dp_host_window_size(const dp_host *host, int *out_w, int *out_h);
 
 /** Enables (`1`) or disables (`0`) native 1:1 window-resolution UI presentation. */
 void dp_host_set_native_ui(dp_host *host, int enabled);
+
+/** Updates the active pixel display scale mode (`dp_display_scale`) on the host cleanly. */
+void dp_host_set_display_scale(dp_host *host, int display_scale);
+
+/** Returns the active pixel display scale mode (`dp_display_scale`) on the host. */
+int dp_host_display_scale(const dp_host *host);
 
 /** Updates the background/letterbox clear color used by dp_host_present(). */
 void dp_host_set_clear_color(dp_host *host, uint32_t rgba);

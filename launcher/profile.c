@@ -13,6 +13,7 @@
 #endif
 
 #include "profile.h"
+#include "theme.h"
 #include "disc_hash.h"
 
 #include <ctype.h>
@@ -49,6 +50,35 @@ static int clamp_touch_opacity(int pct) {
   return snapped;
 }
 
+static int clamp_display_scale_val(int scale) {
+  if (scale >= DP_DISPLAY_SCALE_1X && scale <= DP_DISPLAY_SCALE_FIT) return scale;
+  return DP_DISPLAY_SCALE_1X;
+}
+
+static const char *display_scale_str(int scale) {
+  switch (clamp_display_scale_val(scale)) {
+    case DP_DISPLAY_SCALE_2X: return "2x";
+    case DP_DISPLAY_SCALE_3X: return "3x";
+    case DP_DISPLAY_SCALE_4X: return "4x";
+    case DP_DISPLAY_SCALE_AUTO: return "auto";
+    case DP_DISPLAY_SCALE_FIT: return "fit";
+    case DP_DISPLAY_SCALE_1X:
+    default: return "1x";
+  }
+}
+
+static int parse_display_scale_str(const char *s, int *out_ok) {
+  if (out_ok) *out_ok = 0;
+  if (!s || !s[0]) return DP_DISPLAY_SCALE_1X;
+  if (strcmp(s, "1x") == 0 || strcmp(s, "1") == 0) { if (out_ok) *out_ok = 1; return DP_DISPLAY_SCALE_1X; }
+  if (strcmp(s, "2x") == 0 || strcmp(s, "2") == 0) { if (out_ok) *out_ok = 1; return DP_DISPLAY_SCALE_2X; }
+  if (strcmp(s, "3x") == 0 || strcmp(s, "3") == 0) { if (out_ok) *out_ok = 1; return DP_DISPLAY_SCALE_3X; }
+  if (strcmp(s, "4x") == 0 || strcmp(s, "4") == 0) { if (out_ok) *out_ok = 1; return DP_DISPLAY_SCALE_4X; }
+  if (strcmp(s, "auto") == 0 || strcmp(s, "integer") == 0) { if (out_ok) *out_ok = 1; return DP_DISPLAY_SCALE_AUTO; }
+  if (strcmp(s, "fit") == 0) { if (out_ok) *out_ok = 1; return DP_DISPLAY_SCALE_FIT; }
+  return DP_DISPLAY_SCALE_1X;
+}
+
 static void defaults_of(dp_profile_settings *s) {
   memset(s, 0, sizeof *s);
   snprintf(s->name, sizeof s->name, "Player");
@@ -56,6 +86,7 @@ static void defaults_of(dp_profile_settings *s) {
   s->muted = 0;
   s->window_scale = 0;
   s->integer_scale = 0;
+  s->display_scale = DP_DISPLAY_SCALE_1X;
   snprintf(s->theme, sizeof s->theme, "system");
   s->menu_sounds = 0;
   snprintf(s->motion, sizeof s->motion, "full");
@@ -796,6 +827,10 @@ static int parse_settings_line(dp_profile_settings *s, char *line) {
     if (sc >= 0 && sc <= 16) s->window_scale = sc;
   } else if (strcmp(key, "integer_scale") == 0) {
     s->integer_scale = atoi(val) ? 1 : 0;
+  } else if (strcmp(key, "display_scale") == 0) {
+    int ok = 0;
+    int parsed = parse_display_scale_str(val, &ok);
+    if (ok) s->display_scale = parsed;
   } else if (strcmp(key, "theme") == 0) {
     if (strcmp(val, "system") == 0 || strcmp(val, "light") == 0 || strcmp(val, "dark") == 0) {
       snprintf(s->theme, sizeof s->theme, "%.15s", val);
@@ -862,6 +897,7 @@ int dp_profile_parse_settings_text(dp_profile_settings *out, const char *text, s
     if (ch < 0x20u && ch != '\t' && ch != '\n' && ch != '\r') return 0;
   }
 
+  out->display_scale = DP_DISPLAY_SCALE_LEGACY;
   size_t pos = 0u;
   while (pos < len) {
     const char *nl = (const char *)memchr(text + pos, '\n', len - pos);
@@ -872,6 +908,9 @@ int dp_profile_parse_settings_text(dp_profile_settings *out, const char *text, s
     line[line_len] = '\0';
     if (!parse_settings_line(out, line)) return 0;
     pos = nl ? (pos + line_len + 1u) : len;
+  }
+  if (out->display_scale == DP_DISPLAY_SCALE_LEGACY) {
+    out->display_scale = out->integer_scale ? DP_DISPLAY_SCALE_AUTO : DP_DISPLAY_SCALE_1X;
   }
   return 1;
 }
@@ -943,9 +982,13 @@ int dp_profile_load_settings(dp_profile *profile, char *err, size_t err_size) {
     return 0;
   }
 
+  profile->settings.display_scale = DP_DISPLAY_SCALE_LEGACY;
   char line[2048];
   while (fgets(line, sizeof line, f)) {
     (void)parse_settings_line(&profile->settings, line);
+  }
+  if (profile->settings.display_scale == DP_DISPLAY_SCALE_LEGACY) {
+    profile->settings.display_scale = profile->settings.integer_scale ? DP_DISPLAY_SCALE_AUTO : DP_DISPLAY_SCALE_1X;
   }
 
   fclose(f);
@@ -977,6 +1020,7 @@ int dp_profile_save_settings(const dp_profile *profile, char *err, size_t err_si
   fprintf(f, "muted\t%d\n", s->muted ? 1 : 0);
   fprintf(f, "window_scale\t%d\n", s->window_scale);
   fprintf(f, "integer_scale\t%d\n", s->integer_scale ? 1 : 0);
+  fprintf(f, "display_scale\t%s\n", display_scale_str(s->display_scale));
   fputs("theme\t", f);
   write_escaped(f, s->theme[0] ? s->theme : "system");
   fputc('\n', f);
