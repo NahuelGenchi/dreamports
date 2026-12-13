@@ -55,11 +55,11 @@ test('gameModuleMeta extracts required/optional copies and extras cleanly withou
   assert.equal(meta.copies[0].required, true);
   assert.equal(meta.copies[0].versions[0].sha1, 'd842afa7dd1e84de08addb94a51506f1bcafd551');
   assert.deepEqual(
-    meta.copies.map(c => ({ id: c.id, required: c.required })),
+    meta.copies.map(c => ({ id: c.id, required: c.required, extensions: c.extensions, maxBytes: c.maxBytes })),
     [
-      { id: 'main', required: true },
-      { id: 'sonic-rush', required: false },
-      { id: 'sonic-advance-2', required: false },
+      { id: 'main', required: true, extensions: '.gba,.agb,.bin', maxBytes: 32 * 1024 * 1024 },
+      { id: 'sonic-rush', required: false, extensions: '.nds,.srl', maxBytes: 512 * 1024 * 1024 },
+      { id: 'sonic-advance-2', required: false, extensions: '.gba,.agb,.bin', maxBytes: 32 * 1024 * 1024 },
     ],
   );
   const boost = meta.extras.find(e => e.id === 'boost-mode');
@@ -74,6 +74,12 @@ test('gameModuleMeta extracts required/optional copies and extras cleanly withou
   assert.ok(header.includes('#define DP_META_IS_GBA 1'));
   assert.ok(header.includes('#define DP_META_COPY_COUNT 3'));
   assert.ok(header.includes('#define DP_META_EXTRA_COUNT 5'));
+
+  const cMeta = await gameModuleMeta(join(REPO, 'games', 'sonic-advance', 'c'));
+  assert.equal(cMeta.copies[0].versions[0]?.sha1, 'd842afa7dd1e84de08addb94a51506f1bcafd551');
+  const cRush = cMeta.copies.find(c => c.id === 'sonic-rush');
+  assert.equal(cRush?.extensions, '.nds,.srl');
+  assert.equal(cRush?.maxBytes, 512 * 1024 * 1024);
 });
 
 test('dp_loader_open enforces DP_MODULE_ABI_VERSION handshake and dp_loader_close cleans up', () => {
@@ -1022,6 +1028,28 @@ test('game catalog, entry.md frontmatter, C-only extras filtering, and multi-gam
     assert.equal(existsSync(join(profDir, 'saves', 'cat-beta.sav')), true);
     assert.equal(existsSync(join(profDir, 'saves', 'cat-sonic.sav')), true);
     assert.ok(readFileSync(join(profDir, 'settings.tsv'), 'utf8').includes('extra.cat-sonic.palette\t1'));
+
+    // 3. Opening Copy Setup via Copies (S) with --no-remember and activating Play (P) launches immediately without redirecting back to catalog.
+    const noRemProf = join(work, 'profile-norem');
+    const noRemModDir = join(work, 'mods-norem');
+    mkdirSync(noRemModDir, { recursive: true });
+    copyFileSync(modA, join(noRemModDir, `alpha${ext}`));
+    const noRemDump = join(work, 'norem-game.bin');
+    const noRemRun = spawnSync(launcher, [
+      '--allow-unsigned',
+      '--headless',
+      '--modules-dir', noRemModDir,
+      '--entries-dir', entriesDir,
+      '--profile', noRemProf,
+      '--no-remember',
+      '--drop', copyAPath,
+      '--dump', noRemDump,
+      '--frames', '2',
+      '--ui-keys', 'ASPBB',
+    ], { encoding: 'utf8', env: envDummy, timeout: 15000 });
+    assert.equal(noRemRun.status, 0, noRemRun.stderr);
+    assert.equal(readFileSync(noRemDump).length, 2 * frameSize);
+    assert.equal(existsSync(join(noRemProf, 'copies.tsv')), false);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
@@ -5023,5 +5051,77 @@ test('the launcher draws its full-size screens with no window, and each matches 
     assert.equal(compare({ width: 640, height: 400, rgba: new Uint8Array(640 * 400 * 4) }, kept).same, false);
   } finally {
     if (!differs) rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test('kit_host_frame coalesces repeated per-frame host_save_write calls into one atomic write per frame', async () => {
+  if (!sdl3Flags()) return;
+  const work = join(LOCAL, 'tmp', `launcher-save-coalesce-${process.pid}`);
+  rmSync(work, { recursive: true, force: true });
+  mkdirSync(work, { recursive: true });
+  try {
+    const launcher = buildLauncher(join(work, process.platform === 'win32' ? 'dreamports-launcher.exe' : 'dreamports-launcher'));
+    const kit = cKit('made-up');
+    const modSrc = join(work, 'coalesce.c');
+    writeFileSync(modSrc, [
+      '#include "console.h"',
+      'static uint32_t g_frame;',
+      'static uint8_t *g_save;',
+      'void game_start(void) { g_frame = 0u; g_save = kit_save(64u); }',
+      'void game_step(uint32_t buttons) {',
+      '  (void)buttons;',
+      '  g_frame++;',
+      '  if (g_frame == 1u) {',
+      '    for (int i = 0; i < 64; i++) {',
+      '      g_save[i] = (uint8_t)(i + 10);',
+      '      kit_save_write();',
+      '    }',
+      '    g_save[0] = 0xA5u;',
+      '    kit_save_write();',
+      '  }',
+      '}',
+      'void game_draw(void) {',
+      '  uint32_t *px = kit_screen(SCREEN_W, SCREEN_H);',
+      '  for (int p = 0; p < SCREEN_W * SCREEN_H; p++) px[p] = 0xFF112233u;',
+      '}',
+      'void game_sound(float *left, float *right, int count) {',
+      '  for (int i = 0; i < count; i++) { left[i] = 0.0f; right[i] = 0.0f; }',
+      '}',
+    ].join('\n'));
+    const meta = {
+      gameId: 'coalesce-test',
+      title: 'Save Coalesce Test',
+      consoleId: 'made-up',
+      consoleName: 'Made-up console',
+      screenWidth: 64,
+      screenHeight: 48,
+      frameTicks: 1,
+      frameClock: 50,
+      soundRate: 44100,
+      hasTouch: false,
+      usesDisc: false,
+      buttons: ['A', 'B', 'START', 'UP', 'DOWN', 'LEFT', 'RIGHT'],
+      copies: [
+        { id: 'main', label: 'Main ROM', kind: 'cartridge', required: true, extensions: '.mu', maxBytes: 1024 * 1024, versions: [] },
+      ],
+      extras: [],
+      hasExtraSet: false,
+    };
+    const modOut = join(work, `coalesce${ext}`);
+    await buildModule([...kit.launcherHost.direct, modSrc], modOut, { folders: kit.folders, meta });
+    const copyPath = join(work, 'game.mu');
+    const savPath = join(work, 'out.sav');
+    writeFileSync(copyPath, Buffer.from([1, 2, 3, 4]));
+    const res = spawnSync(launcher, [
+      modOut, copyPath, '--allow-unsigned', '--headless', '--save', savPath, '--frames', '2',
+    ], { encoding: 'utf8', env: { ...process.env, SDL_VIDEODRIVER: 'dummy', SDL_AUDIODRIVER: 'dummy' }, timeout: 15000 });
+    assert.equal(res.status, 0, res.stderr);
+    assert.ok(res.stdout.includes('saves=1 '), res.stdout);
+    const saved = readFileSync(savPath);
+    assert.equal(saved.length, 64);
+    assert.equal(saved[0], 0xa5);
+    assert.equal(saved[63], 73);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
   }
 });

@@ -100,6 +100,11 @@ static char save_path[PATH_MOST], save_new[PATH_MOST + 8];
 static uint32_t saves, saves_lost;
 static kit_host_save_hook save_hook;
 static void *save_with;
+static int in_frame;
+static uint8_t *pending_save;
+static uint32_t pending_save_size;
+static uint32_t pending_save_cap;
+static int pending_save_dirty;
 
 void kit_host_on_save(kit_host_save_hook hook, void *with) {
   save_hook = hook;
@@ -139,6 +144,7 @@ int kit_host_save_at(const char *path) {
   if (strlen(path) >= sizeof save_path) return went_wrong("The save's path is too long", path, 0);
   strcpy(save_path, path);
   snprintf(save_new, sizeof save_new, "%s.tmp", path);
+  pending_save_dirty = 0;
   return 1;
 }
 uint32_t kit_host_saves(void) { return saves; }
@@ -194,7 +200,7 @@ static int takes_place(const char *from, const char *to) {
 #endif
 }
 
-void host_save_write(const uint8_t *bytes, uint32_t size) {
+static void write_save_now(const uint8_t *bytes, uint32_t size) {
   if (!save_path[0]) return;
   FILE *file = fopen(save_new, "wb");
   int ok = file != NULL, reason = ok ? 0 : errno;
@@ -225,18 +231,57 @@ void host_save_write(const uint8_t *bytes, uint32_t size) {
   went_wrong("Can't keep the save", save_path, reason);
 }
 
+void kit_host_save_flush(void) {
+  if (!pending_save_dirty) return;
+  pending_save_dirty = 0;
+  write_save_now(pending_save, pending_save_size);
+}
+
+void host_save_write(const uint8_t *bytes, uint32_t size) {
+  if (!save_path[0]) return;
+  if (in_frame) {
+    if (size > pending_save_cap) {
+      uint8_t *grown = (uint8_t *)realloc(pending_save, size ? size : 1u);
+      if (!grown) {
+        pending_save_dirty = 0;
+        write_save_now(bytes, size);
+        return;
+      }
+      pending_save = grown;
+      pending_save_cap = size;
+    }
+    if (size && bytes) memcpy(pending_save, bytes, size);
+    pending_save_size = size;
+    pending_save_dirty = 1;
+    return;
+  }
+  pending_save_dirty = 0;
+  write_save_now(bytes, size);
+}
+
 int kit_host_frame(uint32_t buttons, kit_host_answer answer, void *with) {
   int again = 0;
+  in_frame = 1;
   // a frame left paused by an answer that couldn't goes on from there, as the page's next call does
   if (kit_frame_paused()) {
-    if (answer && !answer(with)) return -1;
+    if (answer && !answer(with)) {
+      in_frame = 0;
+      kit_host_save_flush();
+      return -1;
+    }
     again++;
   }
   dp_step(buttons);
   while (kit_frame_paused()) {
-    if (answer && !answer(with)) return -1;
+    if (answer && !answer(with)) {
+      in_frame = 0;
+      kit_host_save_flush();
+      return -1;
+    }
     again++;
     dp_step(buttons);
   }
+  in_frame = 0;
+  kit_host_save_flush();
   return again;
 }

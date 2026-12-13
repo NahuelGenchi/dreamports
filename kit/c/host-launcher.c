@@ -339,6 +339,7 @@ static const char *launcher_last_error(void) { return kit_host_problem(); }
 static void launcher_clear_error(void) { kit_host_forget(); }
 
 static void launcher_shutdown(void) {
+  kit_host_save_flush();
   kit_host_on_save(NULL, NULL);
   kit_host_on_unlock(NULL, NULL);
 #ifdef KIT_DISC

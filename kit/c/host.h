@@ -41,6 +41,8 @@ void kit_host_start_point(const char *words);
  * 0 for a path too long to keep.
  */
 int kit_host_save_at(const char *path);
+/** Flushes any pending save captured during a frame to disk (called automatically at the end of kit_host_frame). */
+void kit_host_save_flush(void);
 /** Called whenever the game writes its save memory (host_save_write), before the next frame runs. */
 typedef void (*kit_host_save_hook)(const uint8_t *bytes, uint32_t size, void *with);
 void kit_host_on_save(kit_host_save_hook hook, void *with);

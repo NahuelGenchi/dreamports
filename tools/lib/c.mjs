@@ -836,8 +836,12 @@ async function readEntryFrontMatter(file) {
 /** Module metadata derived from a Dreamport folder's console, `proof/original.json`, and `entry.md`. */
 export async function gameModuleMeta(folder) {
   const consoleId = consoleOfFolder(folder), machine = CONSOLES[consoleId];
-  const originalFile = findGameFile(folder, join('proof', 'original.json'));
-  const original = originalFile ? JSON.parse(readFileSync(originalFile, 'utf8')) : {};
+  const parentOriginalFile = join(dirname(folder), 'proof', 'original.json');
+  const ownOriginalFile = join(folder, 'proof', 'original.json');
+  const original = {
+    ...(parentOriginalFile !== ownOriginalFile && existsSync(parentOriginalFile) ? JSON.parse(readFileSync(parentOriginalFile, 'utf8')) : {}),
+    ...(existsSync(ownOriginalFile) ? JSON.parse(readFileSync(ownOriginalFile, 'utf8')) : {}),
+  };
   const entryFile = findGameFile(folder, 'entry.md');
   const entry = await readEntryFrontMatter(entryFile);
   const gameId = entryFile ? basename(dirname(entryFile)) : basename(folder);
@@ -862,13 +866,24 @@ export async function gameModuleMeta(folder) {
     const slotId = slugify(extra.needs);
     if (seenCopy.has(slotId)) continue;
     seenCopy.add(slotId);
+    let optConsoleId = consoleId;
+    if (typeof extra.kit === 'string' && CONSOLES[extra.kit]) {
+      optConsoleId = extra.kit;
+    } else {
+      const siblingEntryFile = join(REPO, 'games', slotId, 'entry.md');
+      const siblingEntry = await readEntryFrontMatter(siblingEntryFile);
+      if (typeof siblingEntry.kit === 'string' && CONSOLES[siblingEntry.kit]) {
+        optConsoleId = siblingEntry.kit;
+      }
+    }
+    const optMachine = CONSOLES[optConsoleId];
     copies.push({
       id: slotId,
       label: String(extra.needs),
-      kind: 'cartridge',
+      kind: optMachine.disc ? 'disc' : 'cartridge',
       required: false,
-      extensions: machine.files.join(','),
-      maxBytes: machine.largest,
+      extensions: optMachine.files.join(','),
+      maxBytes: optMachine.largest,
       versions: [],
     });
   }

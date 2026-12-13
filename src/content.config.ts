@@ -40,8 +40,9 @@ const page = {
         name: z.string(),
         icon: z.enum(ICON_NAMES),
         text: z.string(),
-        // another game the extra needs
+        // another game the extra needs, and its console kit when different from the game's
         needs: z.string().optional(),
+        kit: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'a kit’s folder in kit/, such as nds').optional(),
         // the recording the game's picture shows while the extra is picked; without one, the game's own
         screen: z.object({ clip: clipFile, still: mediaFile }).optional(),
       }),
