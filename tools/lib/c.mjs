@@ -836,8 +836,12 @@ async function readEntryFrontMatter(file) {
 /** Module metadata derived from a Dreamport folder's console, `proof/original.json`, and `entry.md`. */
 export async function gameModuleMeta(folder) {
   const consoleId = consoleOfFolder(folder), machine = CONSOLES[consoleId];
-  const originalFile = findGameFile(folder, join('proof', 'original.json'));
-  const original = originalFile ? JSON.parse(readFileSync(originalFile, 'utf8')) : {};
+  const parentOriginalFile = join(dirname(folder), 'proof', 'original.json');
+  const ownOriginalFile = join(folder, 'proof', 'original.json');
+  const original = {
+    ...(parentOriginalFile !== ownOriginalFile && existsSync(parentOriginalFile) ? JSON.parse(readFileSync(parentOriginalFile, 'utf8')) : {}),
+    ...(existsSync(ownOriginalFile) ? JSON.parse(readFileSync(ownOriginalFile, 'utf8')) : {}),
+  };
   const entryFile = findGameFile(folder, 'entry.md');
   const entry = await readEntryFrontMatter(entryFile);
   const gameId = entryFile ? basename(dirname(entryFile)) : basename(folder);
@@ -862,13 +866,24 @@ export async function gameModuleMeta(folder) {
     const slotId = slugify(extra.needs);
     if (seenCopy.has(slotId)) continue;
     seenCopy.add(slotId);
+    let optConsoleId = consoleId;
+    if (typeof extra.kit === 'string' && CONSOLES[extra.kit]) {
+      optConsoleId = extra.kit;
+    } else {
+      const siblingEntryFile = join(REPO, 'games', slotId, 'entry.md');
+      const siblingEntry = await readEntryFrontMatter(siblingEntryFile);
+      if (typeof siblingEntry.kit === 'string' && CONSOLES[siblingEntry.kit]) {
+        optConsoleId = siblingEntry.kit;
+      }
+    }
+    const optMachine = CONSOLES[optConsoleId];
     copies.push({
       id: slotId,
       label: String(extra.needs),
-      kind: 'cartridge',
+      kind: optMachine.disc ? 'disc' : 'cartridge',
       required: false,
-      extensions: machine.files.join(','),
-      maxBytes: machine.largest,
+      extensions: optMachine.files.join(','),
+      maxBytes: optMachine.largest,
       versions: [],
     });
   }
@@ -936,6 +951,7 @@ export function moduleMetaHeader(meta) {
     `#define DP_META_EXTRA_COUNT ${extras.length}`,
     `#define DP_META_ACHIEVEMENT_COUNT ${achievements.length}`,
     `#define DP_META_HAS_EXTRA_SET ${meta.hasExtraSet ? 1 : 0}`,
+    `#define DP_META_HAS_VIEW_SET ${meta.hasViewSet ? 1 : 0}`,
     '',
   ];
   if (buttons.length) {
@@ -1049,7 +1065,8 @@ export async function buildModule(sources, out, { folders, computerFlags = [], m
 export async function buildGameModule(folder, out, { way = null, meta = null, target = null } = {}) {
   const parts = await partsOf(folder), chosen = way ?? (parts.twins || FROM_MODULE.includes(parts.kit.id) ? 'module' : 'direct');
   const hasExtraSet = chosen === 'direct' && parts.own.some(file => /\bdp_extra_set\s*\(/.test(readFileSync(file, 'utf8')));
-  const fullMeta = { ...(await gameModuleMeta(folder)), hasExtraSet, ...(meta ?? {}) };
+  const hasViewSet = chosen === 'direct' && parts.own.some(file => /\bdp_view_set\s*\(/.test(readFileSync(file, 'utf8')));
+  const fullMeta = { ...(await gameModuleMeta(folder)), hasExtraSet, hasViewSet, ...(meta ?? {}) };
   if (chosen === 'module') return buildModule(parts.kit.launcherHost.module, out, { ...parts.kit, module: await buildGame(folder), meta: fullMeta, target });
   const defines = parts.flags.filter(flag => flag.startsWith('-D'));
   return buildModule([...parts.own, ...parts.libraries.flatMap(library => library.files), ...parts.kit.launcherHost.direct], out, { ...parts.kit, folders: parts.folders, computerFlags: [...(parts.kit.computerFlags ?? []), ...defines], meta: fullMeta, target });
@@ -1167,6 +1184,7 @@ export function buildLauncher(out, { extraObjects = [], rpaths = null } = {}) {
     join(LAUNCHER_DIR, 'label_scenes.c'),
     join(LAUNCHER_DIR, 'setup_ui.c'),
     join(LAUNCHER_DIR, 'settings_ui.c'),
+    join(LAUNCHER_DIR, 'pause_ui.c'),
     join(LAUNCHER_DIR, 'about_ui.c'),
     join(LAUNCHER_DIR, 'profile_ui.c'),
     join(LAUNCHER_DIR, 'viewer.c'),

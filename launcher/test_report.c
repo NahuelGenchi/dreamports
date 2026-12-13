@@ -8,6 +8,7 @@
 
 #include "report.h"
 #include "report_ui.h"
+#include "controls.h"
 #include "profile.h"
 #include "profile_archive.h"
 #include "theme.h"
@@ -93,7 +94,7 @@ static int run_self_tests(const char *tmp_dir) {
   memset(&info, 0, sizeof info);
   info.game_id = "sonic-advance";
   info.title = "Sonic Advance";
-  info.console_id = "gba";
+  info.console_id = "made-up";
   info.screen_width = 240;
   info.screen_height = 160;
   info.buttons = BTN_NAMES;
@@ -138,6 +139,33 @@ static int run_self_tests(const char *tmp_dir) {
   CHECK(strcmp(err, DP_REPORT_TOO_SHORT_MSG) == 0, "expected too-short message");
   dp_report_session_free(short_rec);
   free(short_rec);
+
+  /* 3b. GBA hardware KEYINPUT bits map back to CONSOLES.gba button names */
+  uint32_t gba_btn_cnt = 0u;
+  const char *const *gba_btns = dp_controls_console_buttons("gba", &gba_btn_cnt);
+  CHECK(gba_btns != NULL && gba_btn_cnt == 10u, "gba buttons lookup");
+  dp_module_info gba_info;
+  memset(&gba_info, 0, sizeof gba_info);
+  gba_info.game_id = "sonic-advance";
+  gba_info.title = "Sonic Advance";
+  gba_info.console_id = "gba";
+  gba_info.screen_width = 240;
+  gba_info.screen_height = 160;
+  gba_info.buttons = gba_btns;
+  gba_info.button_count = gba_btn_cnt;
+  dp_report_session *gba_rec = (dp_report_session *)calloc(1u, sizeof *gba_rec);
+  CHECK(gba_rec != NULL && dp_report_session_init(gba_rec, &gba_info, ""), "init gba_rec");
+  for (uint32_t f = 0u; f < 30u; f++) {
+    uint32_t raw = (f >= 10u && f < 20u) ? ((1u << 3) | (1u << 5) | (1u << 9)) : 0u;
+    CHECK(dp_report_session_record_frame(gba_rec, raw), "record gba frame");
+  }
+  CHECK(dp_report_pack_held(gba_rec, pbtns, &pbtn_cnt, &held, err, sizeof err), "gba pack_held");
+  CHECK(pbtn_cnt == 3u, "gba 3 pressed buttons");
+  CHECK(strcmp(pbtns[0], "L") == 0 && strcmp(pbtns[1], "LEFT") == 0 && strcmp(pbtns[2], "START") == 0,
+        "gba KEYINPUT bits map to L, LEFT, START");
+  free(held);
+  dp_report_session_free(gba_rec);
+  free(gba_rec);
 
   /* 4. Deflate-raw + base64 checks + oversized/incompressible fallbacks */
   const uint8_t one_byte[1] = { 0x42u };

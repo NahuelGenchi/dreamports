@@ -220,6 +220,64 @@ static int run_self_tests(const char *dir) {
   dp_copies_disabled_extras_summary(&moved_st, "sa2", disabled, sizeof disabled);
   ASSERT_TRUE(strcmp(disabled, "Boost Mode") == 0);
 
+  /* Cross-console optional slots enforce extensions and per-slot max_bytes */
+  char p_opt_nds[4096], p_opt_gba[4096], p_opt_bad[4096];
+  snprintf(p_opt_nds, sizeof p_opt_nds, "%s/opt.nds", dir);
+  snprintf(p_opt_gba, sizeof p_opt_gba, "%s/opt.gba", dir);
+  snprintf(p_opt_bad, sizeof p_opt_bad, "%s/opt.txt", dir);
+  uint8_t nds_bytes[64];
+  memset(nds_bytes, 0x4E, sizeof nds_bytes);
+  uint8_t opt_gba_bytes[16];
+  memset(opt_gba_bytes, 0x47, sizeof opt_gba_bytes);
+  ASSERT_TRUE(write_bytes(p_opt_nds, nds_bytes, sizeof nds_bytes));
+  ASSERT_TRUE(write_bytes(p_opt_gba, opt_gba_bytes, sizeof opt_gba_bytes));
+  ASSERT_TRUE(write_bytes(p_opt_bad, opt_gba_bytes, sizeof opt_gba_bytes));
+
+  dp_copy_slot mixed_slots[3] = {
+    {"main", "Main GBA", DP_COPY_CARTRIDGE, 1, ".gba,.agb,.bin", 32u, main_vers, 1u},
+    {"sonic-rush", "Sonic Rush", DP_COPY_CARTRIDGE, 0, ".nds,.srl", 128u, NULL, 0u},
+    {"sonic-advance-2", "Sonic Advance 2", DP_COPY_CARTRIDGE, 0, ".gba,.agb,.bin", 32u, NULL, 0u},
+  };
+  dp_extra_desc mixed_extras[2] = {
+    {"rush-boost", "Rush boost", "Needs Sonic Rush", "sonic-rush", 0},
+    {"boost-mode", "Boost Mode", "Needs Sonic Advance 2", "sonic-advance-2", 0},
+  };
+  dp_module_info mixed_info;
+  memset(&mixed_info, 0, sizeof mixed_info);
+  mixed_info.game_id = "mixed-sa";
+  mixed_info.title = "Mixed Test";
+  mixed_info.console_id = "gba";
+  mixed_info.console_name = "Game Boy Advance";
+  mixed_info.copy_count = 3u;
+  mixed_info.copies = mixed_slots;
+  mixed_info.extra_count = 2u;
+  mixed_info.extras = mixed_extras;
+
+  dp_copies_state mixed_st;
+  dp_copies_init(&mixed_st, &mixed_info, p_store);
+  /* Wrong extension rejected for .nds slot */
+  ASSERT_TRUE(!dp_copies_verify_slot(&mixed_slots[1], p_opt_bad, &hr, ver, sizeof ver, err, sizeof err));
+  ASSERT_TRUE(strstr(err, "not a supported file type") != NULL);
+  /* 64B .nds (larger than GBA's 32B limit) accepted for .nds slot */
+  ASSERT_TRUE(dp_copies_verify_slot(&mixed_slots[1], p_opt_nds, &hr, ver, sizeof ver, err, sizeof err));
+  /* Dropping a .gba file onto sonic-rush routes it to sonic-advance-2 instead of claiming sonic-rush */
+  const char *drop_gba_on_nds[1] = {p_opt_gba};
+  ASSERT_TRUE(dp_copies_add_files(&mixed_st, drop_gba_on_nds, 1, "sonic-rush", 0, note, sizeof note) == 1);
+  ASSERT_TRUE(!mixed_st.slots[1].ready && mixed_st.slots[2].ready);
+  /* Dropping an unsupported extension onto sonic-rush fails cleanly without attaching */
+  const char *drop_txt_on_nds[1] = {p_opt_bad};
+  ASSERT_TRUE(dp_copies_add_files(&mixed_st, drop_txt_on_nds, 1, "sonic-rush", 0, note, sizeof note) == 0);
+  ASSERT_TRUE(mixed_st.slots[1].status_is_error);
+  /* Batch drop routes .nds -> sonic-rush and .gba -> sonic-advance-2, rejecting oversized .gba */
+  const char *mixed_batch[3] = {p_opt_nds, p_main, p_big};
+  ASSERT_TRUE(dp_copies_add_files(&mixed_st, mixed_batch, 3, NULL, 0, note, sizeof note) == 2);
+  ASSERT_TRUE(mixed_st.slots[0].ready && mixed_st.slots[1].ready && mixed_st.slots[2].ready);
+  dp_copies_state mixed_oversize;
+  dp_copies_init(&mixed_oversize, &mixed_info, p_store);
+  const char *drop_big[1] = {p_big};
+  ASSERT_TRUE(dp_copies_add_files(&mixed_oversize, drop_big, 1, "sonic-advance-2", 0, note, sizeof note) == 0);
+  ASSERT_TRUE(strstr(note, "too large") != NULL);
+
   /* Forget clears sonic-advance while leaving other-game intact */
   ASSERT_TRUE(dp_copies_forget_all(&moved_st, err, sizeof err));
   dp_copies_state after_forget;

@@ -1435,6 +1435,7 @@ void dp_catalog_free(dp_catalog *cat) {
       dp_media_clip_free(&cat->games[i].preview);
       free(cat->games[i].achievements);
       free(cat->games[i].module_achievements);
+      free(cat->games[i].session_copies);
       free(cat->games[i].body);
       for (uint32_t v = 0u; v < cat->games[i].version_count && v < DP_PROOF_MAX_VERSIONS; v++) {
         free(cat->games[i].versions[v].parts);
@@ -1523,6 +1524,28 @@ void dp_catalog_sync_game_from_copies(
 
   dp_copies_disabled_extras_summary(copies, NULL, game->disabled_extras, sizeof game->disabled_extras);
 
+  free(game->session_copies);
+  game->session_copies = NULL;
+  game->session_copy_count = 0u;
+  uint32_t ready_n = 0u;
+  for (uint32_t i = 0u; i < copies->slot_count; i++) {
+    if (copies->slots[i].ready && copies->slots[i].path[0]) ready_n++;
+  }
+  if (ready_n > 0u) {
+    game->session_copies = (dp_session_copy *)calloc(ready_n, sizeof *game->session_copies);
+    if (game->session_copies) {
+      uint32_t out_i = 0u;
+      for (uint32_t i = 0u; i < copies->slot_count && out_i < ready_n; i++) {
+        const dp_copy_slot_state *s = &copies->slots[i];
+        if (!s->ready || !s->path[0]) continue;
+        copy_str(game->session_copies[out_i].slot_id, sizeof game->session_copies[out_i].slot_id, s->id);
+        copy_str(game->session_copies[out_i].path, sizeof game->session_copies[out_i].path, s->path);
+        out_i++;
+      }
+      game->session_copy_count = out_i;
+    }
+  }
+
   uint32_t lim = game->extra_count < copies->extra_count ? game->extra_count : copies->extra_count;
   for (uint32_t i = 0u; i < lim; i++) {
     dp_catalog_extra *ce = &game->extras[i];
@@ -1580,25 +1603,137 @@ int dp_catalog_toggle_extra(
   return 1;
 }
 
+static int pj_bool(const char *p, const char *end, int none) {
+  if (!p) return none;
+  p = pj_ws(p, end);
+  if (p + 4 <= end && memcmp(p, "true", 4) == 0) return 1;
+  if (p + 5 <= end && memcmp(p, "false", 5) == 0) return 0;
+  return none;
+}
+
+static int dp_proof_read_snapshot(const char *path, dp_proof *out) {
+  if (!path || !out) return 0;
+  memset(out, 0, sizeof *out);
+  out->gameplay = -1;
+  size_t len = 0u;
+  char *text = proof_file(path, &len);
+  if (!text) return 0;
+  const char *end = text + len;
+
+  int ver = (int)pj_number(pj_member(text, end, "version"), end, 0.0);
+  if (ver != 1) {
+    free(text);
+    return 0;
+  }
+  out->found = 1;
+  out->ported = (int)pj_number(pj_member(text, end, "ported"), end, 0.0);
+  out->gameplay = (int)pj_number(pj_member(text, end, "gameplay"), end, -1.0);
+  out->proven_parts = (uint32_t)pj_number(pj_member(text, end, "proven_parts"), end, 0.0);
+  out->total_parts = (uint32_t)pj_number(pj_member(text, end, "total_parts"), end, 0.0);
+  out->done = pj_bool(pj_member(text, end, "done"), end, 0);
+
+  const char *vers = pj_member(text, end, "versions");
+  if (vers) {
+    const char *p = pj_ws(vers, end);
+    if (p < end && *p == '[') {
+      p++;
+      while (out->version_count < DP_PROOF_MAX_VERSIONS) {
+        p = pj_ws(p, end);
+        if (p >= end || *p == ']') break;
+        if (*p == ',') { p++; continue; }
+        const char *vobj = p;
+        if (!pj_skip(&p, end)) break;
+        dp_proof_version *v = &out->versions[out->version_count];
+        memset(v, 0, sizeof *v);
+        const char *lp = pj_member(vobj, p, "language");
+        if (lp) (void)pj_string(&lp, p, v->language, sizeof v->language);
+        const char *lbp = pj_member(vobj, p, "label");
+        if (lbp) (void)pj_string(&lbp, p, v->label, sizeof v->label);
+        v->ported = (int)pj_number(pj_member(vobj, p, "ported"), p, -1.0);
+        v->gameplay = (int)pj_number(pj_member(vobj, p, "gameplay"), p, -1.0);
+        v->has_port_map = pj_bool(pj_member(vobj, p, "has_port_map"), p, 0);
+        v->has_recordings = pj_bool(pj_member(vobj, p, "has_recordings"), p, 0);
+        v->proven_parts = (uint32_t)pj_number(pj_member(vobj, p, "proven_parts"), p, 0.0);
+        v->total_parts = (uint32_t)pj_number(pj_member(vobj, p, "total_parts"), p, 0.0);
+
+        const char *parts_arr = pj_member(vobj, p, "parts");
+        if (parts_arr) {
+          const char *pa = pj_ws(parts_arr, p);
+          if (pa < p && *pa == '[') {
+            uint32_t cap = 0u;
+            const char *cnt_p = pa + 1;
+            while (cnt_p < p) {
+              cnt_p = pj_ws(cnt_p, p);
+              if (cnt_p >= p || *cnt_p == ']') break;
+              if (*cnt_p == ',') { cnt_p++; continue; }
+              if (!pj_skip(&cnt_p, p)) break;
+              cap++;
+            }
+            if (cap > 0u) {
+              v->parts = (dp_proof_part *)calloc(cap, sizeof *v->parts);
+              if (v->parts) {
+                const char *pp2 = pa + 1;
+                while (v->part_count < cap) {
+                  pp2 = pj_ws(pp2, p);
+                  if (pp2 >= p || *pp2 == ']') break;
+                  if (*pp2 == ',') { pp2++; continue; }
+                  const char *pobj = pp2;
+                  if (!pj_skip(&pp2, p)) break;
+                  dp_proof_part *pt = &v->parts[v->part_count++];
+                  const char *np = pj_member(pobj, pp2, "name");
+                  if (np) (void)pj_string(&np, pp2, pt->name, sizeof pt->name);
+                  const char *rp = pj_member(pobj, pp2, "recording");
+                  if (rp) (void)pj_string(&rp, pp2, pt->recording, sizeof pt->recording);
+                  const char *ntp = pj_member(pobj, pp2, "note");
+                  if (ntp) (void)pj_string(&ntp, pp2, pt->note, sizeof pt->note);
+                  pt->proven = pj_bool(pj_member(pobj, pp2, "proven"), pp2, 0);
+                  pt->from_frame = (int)pj_number(pj_member(pobj, pp2, "from_frame"), pp2, -1.0);
+                  pt->to_frame = (int)pj_number(pj_member(pobj, pp2, "to_frame"), pp2, -1.0);
+                }
+              }
+            }
+          }
+        }
+        out->version_count++;
+      }
+    }
+  }
+
+  free(text);
+  return 1;
+}
+
 /* Under this much of its code ported, in hundredths of a percent, a Dreamport is early (PORTED_ENOUGH, #2038). */
 #define DP_PORTED_ENOUGH 5000
 
-/* What a game's proof says of it, where its entry is in the game's own folder, games/<game>/entry.md: early until
- * half its code is ported in the version a player plays first, and being made, with a place in Make, from its first
- * real capture until nothing is left to do. A game with no proof to read, as one whose entry came beside its built
- * file, is early only if its entry says so, and is not in Make. */
+/* What a game's proof says of it, where its entry is in the game's own folder, games/<game>/entry.md, or a
+ * compact snapshot <game>.proof.json kept beside <game>.entry.md in a downloaded modules folder. */
 static void apply_proof(dp_catalog_game *g, const dp_entry_meta *entry, const char *entry_path) {
   g->ported = -1;
   g->gameplay = -1;
   if (!entry_path) return;
   size_t len = strlen(entry_path);
-  if (len < 9u || (strcmp(entry_path + len - 9u, "/entry.md") != 0 && strcmp(entry_path + len - 9u, "\\entry.md") != 0)) return;
-  char *dir = (char *)malloc(len + 1u);
-  if (!dir) return;
-  memcpy(dir, entry_path, len - 9u);
-  dir[len - 9u] = '\0';
   dp_proof proof;
-  if (dp_proof_read(dir, &proof)) {
+  int have = 0;
+  if (len >= 9u && (strcmp(entry_path + len - 9u, "/entry.md") == 0 || strcmp(entry_path + len - 9u, "\\entry.md") == 0)) {
+    char *dir = (char *)malloc(len + 1u);
+    if (!dir) return;
+    memcpy(dir, entry_path, len - 9u);
+    dir[len - 9u] = '\0';
+    have = dp_proof_read(dir, &proof);
+    free(dir);
+  } else if (len > 9u && strcmp(entry_path + len - 9u, ".entry.md") == 0) {
+    size_t stem = len - 9u;
+    char *snap = (char *)malloc(stem + 16u);
+    if (!snap) return;
+    memcpy(snap, entry_path, stem);
+    memcpy(snap + stem, ".proof.json", 12u);
+    if (is_regular_file(snap)) {
+      have = dp_proof_read_snapshot(snap, &proof);
+    }
+    free(snap);
+  }
+  if (have) {
     g->has_proof = 1;
     g->ported = proof.ported;
     g->gameplay = proof.gameplay;
@@ -1613,7 +1748,6 @@ static void apply_proof(dp_catalog_game *g, const dp_entry_meta *entry, const ch
     }
     dp_proof_free(&proof);
   }
-  free(dir);
 }
 
 static void inspect_module_file(

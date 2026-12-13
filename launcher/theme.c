@@ -162,3 +162,164 @@ void dp_theme_rgba_to_rgb(uint32_t rgba, uint8_t *r, uint8_t *g, uint8_t *b) {
   if (g) *g = (uint8_t)((rgba >> 8) & 0xFFu);
   if (b) *b = (uint8_t)((rgba >> 16) & 0xFFu);
 }
+
+static int clamp_display_scale(int scale) {
+  if (scale >= DP_DISPLAY_SCALE_1X && scale <= DP_DISPLAY_SCALE_FIT) return scale;
+  return DP_DISPLAY_SCALE_1X;
+}
+
+const char *dp_display_scale_id(int scale) {
+  switch (clamp_display_scale(scale)) {
+    case DP_DISPLAY_SCALE_2X: return "2x";
+    case DP_DISPLAY_SCALE_3X: return "3x";
+    case DP_DISPLAY_SCALE_4X: return "4x";
+    case DP_DISPLAY_SCALE_AUTO: return "auto";
+    case DP_DISPLAY_SCALE_FIT: return "fit";
+    case DP_DISPLAY_SCALE_1X:
+    default: return "1x";
+  }
+}
+
+const char *dp_display_scale_label(int scale) {
+  switch (clamp_display_scale(scale)) {
+    case DP_DISPLAY_SCALE_2X: return "2x";
+    case DP_DISPLAY_SCALE_3X: return "3x";
+    case DP_DISPLAY_SCALE_4X: return "4x";
+    case DP_DISPLAY_SCALE_AUTO: return "Auto";
+    case DP_DISPLAY_SCALE_FIT: return "Fit";
+    case DP_DISPLAY_SCALE_1X:
+    default: return "1x";
+  }
+}
+
+int dp_display_scale_parse(const char *s, int *out_ok) {
+  if (out_ok) *out_ok = 0;
+  if (!s || !s[0]) return DP_DISPLAY_SCALE_1X;
+  if (eq_nocase(s, "1x") || eq_nocase(s, "1") || eq_nocase(s, "original")) {
+    if (out_ok) *out_ok = 1;
+    return DP_DISPLAY_SCALE_1X;
+  }
+  if (eq_nocase(s, "2x") || eq_nocase(s, "2")) {
+    if (out_ok) *out_ok = 1;
+    return DP_DISPLAY_SCALE_2X;
+  }
+  if (eq_nocase(s, "3x") || eq_nocase(s, "3")) {
+    if (out_ok) *out_ok = 1;
+    return DP_DISPLAY_SCALE_3X;
+  }
+  if (eq_nocase(s, "4x") || eq_nocase(s, "4")) {
+    if (out_ok) *out_ok = 1;
+    return DP_DISPLAY_SCALE_4X;
+  }
+  if (eq_nocase(s, "auto") || eq_nocase(s, "integer")) {
+    if (out_ok) *out_ok = 1;
+    return DP_DISPLAY_SCALE_AUTO;
+  }
+  if (eq_nocase(s, "fit")) {
+    if (out_ok) *out_ok = 1;
+    return DP_DISPLAY_SCALE_FIT;
+  }
+  return DP_DISPLAY_SCALE_1X;
+}
+
+int dp_display_scale_next(int scale) {
+  int cur = clamp_display_scale(scale);
+  return (cur >= DP_DISPLAY_SCALE_FIT) ? DP_DISPLAY_SCALE_1X : (cur + 1);
+}
+
+int dp_display_scale_prev(int scale) {
+  int cur = clamp_display_scale(scale);
+  return (cur <= DP_DISPLAY_SCALE_1X) ? DP_DISPLAY_SCALE_FIT : (cur - 1);
+}
+
+static float scale_factor_for(int win_w, int win_h, int game_w, int game_h, int display_scale, int integer_scale, int *out_eff) {
+  int eff = display_scale;
+  if (eff == DP_DISPLAY_SCALE_LEGACY) {
+    eff = integer_scale ? DP_DISPLAY_SCALE_AUTO : DP_DISPLAY_SCALE_FIT;
+  } else {
+    eff = clamp_display_scale(eff);
+  }
+  if (out_eff) *out_eff = eff;
+
+  float sx = (float)win_w / (float)game_w;
+  float sy = (float)win_h / (float)game_h;
+  float fit = sx < sy ? sx : sy;
+  if (eff == DP_DISPLAY_SCALE_FIT) return fit;
+
+  float max_int = (fit >= 1.0f) ? (float)(int)fit : fit;
+  if (eff == DP_DISPLAY_SCALE_AUTO) return max_int;
+
+  float want = (float)eff;
+  return (want <= max_int) ? want : max_int;
+}
+
+void dp_display_scale_rect(
+  int win_w,
+  int win_h,
+  int game_w,
+  int game_h,
+  int display_scale,
+  int integer_scale,
+  float *out_x,
+  float *out_y,
+  float *out_w,
+  float *out_h
+) {
+  if (win_w <= 0 || win_h <= 0 || game_w <= 0 || game_h <= 0) {
+    if (out_x) *out_x = 0.0f;
+    if (out_y) *out_y = 0.0f;
+    if (out_w) *out_w = win_w > 0 ? (float)win_w : 0.0f;
+    if (out_h) *out_h = win_h > 0 ? (float)win_h : 0.0f;
+    return;
+  }
+  int eff = DP_DISPLAY_SCALE_1X;
+  float k = scale_factor_for(win_w, win_h, game_w, game_h, display_scale, integer_scale, &eff);
+  float rw = (float)game_w * k;
+  float rh = (float)game_h * k;
+  float rx = ((float)win_w - rw) * 0.5f;
+  float ry = ((float)win_h - rh) * 0.5f;
+  if (eff != DP_DISPLAY_SCALE_FIT) {
+    rx = (float)(int)(rx >= 0.0f ? rx : 0.0f);
+    ry = (float)(int)(ry >= 0.0f ? ry : 0.0f);
+  }
+  if (out_x) *out_x = rx;
+  if (out_y) *out_y = ry;
+  if (out_w) *out_w = rw;
+  if (out_h) *out_h = rh;
+}
+
+void dp_display_wideview_size(
+  int win_w,
+  int win_h,
+  int base_w,
+  int base_h,
+  int max_w,
+  int max_h,
+  int display_scale,
+  int integer_scale,
+  int *out_w,
+  int *out_h
+) {
+  if (base_w <= 0 || base_h <= 0) {
+    if (out_w) *out_w = base_w;
+    if (out_h) *out_h = base_h;
+    return;
+  }
+  if (max_w < base_w) max_w = base_w;
+  if (max_h < base_h) max_h = base_h;
+  if (win_w <= 0 || win_h <= 0) {
+    if (out_w) *out_w = base_w;
+    if (out_h) *out_h = base_h;
+    return;
+  }
+  float k = scale_factor_for(win_w, win_h, base_w, base_h, display_scale, integer_scale, NULL);
+  if (k <= 0.0f) k = 1.0f;
+  int w = ((int)((float)win_w / k)) & ~1;
+  int h = ((int)((float)win_h / k)) & ~1;
+  if (w < base_w) w = base_w;
+  if (w > max_w) w = max_w;
+  if (h < base_h) h = base_h;
+  if (h > max_h) h = max_h;
+  if (out_w) *out_w = w;
+  if (out_h) *out_h = h;
+}

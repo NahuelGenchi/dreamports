@@ -24,6 +24,8 @@ typedef struct dp_loaded_module {
   const dp_module_api *api;
   dp_module_assets_fn assets_fn;
   dp_module_draw_list_fn draw_list_fn;
+  dp_module_set_view_fn set_view_fn;
+  dp_module_extras_supported_fn extras_supported_fn;
   uint32_t module_abi_version;
 } dp_loaded_module;
 

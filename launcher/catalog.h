@@ -124,6 +124,11 @@ typedef struct dp_catalog_achievement {
   int64_t timestamp_ms;
 } dp_catalog_achievement;
 
+typedef struct dp_session_copy {
+  char slot_id[128];
+  char path[DP_COPIES_PATH_MAX];
+} dp_session_copy;
+
 typedef struct dp_catalog_game {
   char game_id[128];
   char title[256];
@@ -158,6 +163,8 @@ typedef struct dp_catalog_game {
   int screen_height;
   uint32_t copy_count;
   int copies_ready;
+  dp_session_copy *session_copies;
+  uint32_t session_copy_count;
   char missing_copies[256];
   char disabled_extras[256];
   dp_catalog_extra extras[DP_CATALOG_MAX_EXTRAS];

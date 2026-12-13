@@ -18,12 +18,24 @@ extern "C" {
 #endif
 
 #define DP_DOWNLOADS_MAX 128u
+#define DP_VERIFY_MAX_ENTRY_BYTES (256u * 1024u)
+#define DP_VERIFY_MAX_PREVIEW_BYTES (4u * 1024u * 1024u)
+#define DP_VERIFY_MAX_PROOF_BYTES (256u * 1024u)
 
 typedef enum dp_dl_state {
   DP_DL_STATE_AVAILABLE = 0,
   DP_DL_STATE_INSTALLED = 1,
   DP_DL_STATE_UPDATE = 2
 } dp_dl_state;
+
+typedef struct dp_download_asset {
+  int present;
+  char filename[128];
+  char url[512];
+  char alt_url[512];
+  uint64_t size_bytes;
+  char sha256[65];
+} dp_download_asset;
 
 typedef struct dp_download_item {
   char game_id[80];
@@ -44,6 +56,9 @@ typedef struct dp_download_item {
   char alt_sig_url[512];
   uint64_t size_bytes;
   char sha256[65];
+  dp_download_asset entry_asset;
+  dp_download_asset preview_asset;
+  dp_download_asset proof_asset;
   dp_dl_state state;
 } dp_download_item;
 
@@ -67,6 +82,9 @@ typedef struct dp_download_list {
   dp_download_item items[DP_DOWNLOADS_MAX];
   uint32_t count;
   dp_launcher_release launcher;
+  uint64_t manifest_serial;
+  char generated_at[40];
+  uint32_t skipped_older_sources;
   /* the source that served the list: a web address or a folder */
   char source_url[512];
   /* a source passed over on the way, and why; empty when none was */
@@ -114,6 +132,12 @@ int dp_downloads_valid_version(const char *s);
 
 /** Compares two validated version strings like `0.1.0` and `0.2.0`. Returns -1, 0, or 1. */
 int dp_downloads_compare_versions(const char *a, const char *b);
+
+/**
+ * Compares freshness of two verified manifest lists (`serial` first, then UTC `generated_at`).
+ * Returns > 0 when `a` is newer than `b`, < 0 when `a` is older than `b`, or 0 on tie.
+ */
+int dp_downloads_compare_manifests(const dp_download_list *a, const dp_download_list *b);
 
 /** Validates a launcher binary/package filename (`[A-Za-z0-9._-]`, no path traversal, no shared lib suffix). */
 int dp_downloads_valid_launcher_filename(const char *s);

@@ -223,6 +223,16 @@ static void test_catalog_scan_and_ui(
   dp_catalog_ui_render(ui, &cat, &frame);
   CHECK(frame.width == DP_CATALOG_WIDTH && frame.height == DP_CATALOG_HEIGHT && frame.pixels != NULL, "rendered 640x400 frame");
 
+  /* Error notes stay visible longer than routine status notes */
+  dp_catalog_ui_set_note(ui, "Menu sounds: On", 0);
+  CHECK(ui->note_is_error == 0 && ui->note_ms == 3200u, "info note keeps 3.2s lifetime");
+  dp_catalog_ui_set_note(ui, "The game called CreatePauseMenu, which has no code in it yet", 1);
+  CHECK(ui->note_is_error == 1 && ui->note_ms == 8000u, "error note uses 8s lifetime");
+  dp_catalog_ui_tick(ui, &cat, 4000u);
+  CHECK(ui->note[0] != '\0' && ui->note_ms == 4000u, "error note stays visible past 4s");
+  dp_catalog_ui_tick(ui, &cat, 4000u);
+  CHECK(ui->note[0] == '\0' && ui->note_ms == 0u, "error note clears after 8s");
+
   /* Re-scan fresh catalog from disk -> saved palette=1 preference restored */
   dp_catalog cat2;
   dp_catalog_init(&cat2);

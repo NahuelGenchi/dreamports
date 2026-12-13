@@ -31,6 +31,7 @@ typedef struct dp_host_config {
   int screen_height;
   int window_scale;
   int integer_scale;
+  int display_scale;
   double sound_rate;
   int headless;
   int has_touch;
@@ -56,6 +57,7 @@ typedef struct dp_host_events {
   int quit;
   int escape_pressed;
   int menu_pressed;
+  int sheet_toggle;
   int background_requested;
   int report_pressed;
   int viewer_pressed;
@@ -159,6 +161,12 @@ void dp_host_window_size(const dp_host *host, int *out_w, int *out_h);
 /** Enables (`1`) or disables (`0`) native 1:1 window-resolution UI presentation. */
 void dp_host_set_native_ui(dp_host *host, int enabled);
 
+/** Updates the active pixel display scale mode (`dp_display_scale`) on the host cleanly. */
+void dp_host_set_display_scale(dp_host *host, int display_scale);
+
+/** Returns the active pixel display scale mode (`dp_display_scale`) on the host. */
+int dp_host_display_scale(const dp_host *host);
+
 /** Updates the background/letterbox clear color used by dp_host_present(). */
 void dp_host_set_clear_color(dp_host *host, uint32_t rgba);
 
@@ -194,6 +202,12 @@ int dp_host_open_file_dialog(
   int allow_many,
   int tag
 );
+
+/**
+ * Opens an asynchronous native folder-picker dialog (suppressed cleanly in headless mode,
+ * returning 0 immediately without opening an OS dialog). Returns 1 if launched.
+ */
+int dp_host_open_folder_dialog(dp_host *host, int tag);
 
 /**
  * Opens an asynchronous native file-save dialog (suppressed cleanly in headless mode,

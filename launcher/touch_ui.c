@@ -491,7 +491,8 @@ int dp_touch_ui_step_input(
       for (uint32_t i = 0u; i < count && i < 31u; i++) {
         dp_pad_code p = controls->buttons[i].pad;
         if (p != DP_PAD_NONE && (eff & pad_bit(p))) {
-          out_input->buttons |= (1u << i);
+          uint32_t bit = dp_controls_button_bit(controls->console_id, controls->buttons[i].name, i);
+          if (bit < 32u) out_input->buttons |= (1u << bit);
         }
       }
     }

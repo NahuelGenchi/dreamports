@@ -55,11 +55,11 @@ test('gameModuleMeta extracts required/optional copies and extras cleanly withou
   assert.equal(meta.copies[0].required, true);
   assert.equal(meta.copies[0].versions[0].sha1, 'd842afa7dd1e84de08addb94a51506f1bcafd551');
   assert.deepEqual(
-    meta.copies.map(c => ({ id: c.id, required: c.required })),
+    meta.copies.map(c => ({ id: c.id, required: c.required, extensions: c.extensions, maxBytes: c.maxBytes })),
     [
-      { id: 'main', required: true },
-      { id: 'sonic-rush', required: false },
-      { id: 'sonic-advance-2', required: false },
+      { id: 'main', required: true, extensions: '.gba,.agb,.bin', maxBytes: 32 * 1024 * 1024 },
+      { id: 'sonic-rush', required: false, extensions: '.nds,.srl', maxBytes: 512 * 1024 * 1024 },
+      { id: 'sonic-advance-2', required: false, extensions: '.gba,.agb,.bin', maxBytes: 32 * 1024 * 1024 },
     ],
   );
   const boost = meta.extras.find(e => e.id === 'boost-mode');
@@ -74,6 +74,12 @@ test('gameModuleMeta extracts required/optional copies and extras cleanly withou
   assert.ok(header.includes('#define DP_META_IS_GBA 1'));
   assert.ok(header.includes('#define DP_META_COPY_COUNT 3'));
   assert.ok(header.includes('#define DP_META_EXTRA_COUNT 5'));
+
+  const cMeta = await gameModuleMeta(join(REPO, 'games', 'sonic-advance', 'c'));
+  assert.equal(cMeta.copies[0].versions[0]?.sha1, 'd842afa7dd1e84de08addb94a51506f1bcafd551');
+  const cRush = cMeta.copies.find(c => c.id === 'sonic-rush');
+  assert.equal(cRush?.extensions, '.nds,.srl');
+  assert.equal(cRush?.maxBytes, 512 * 1024 * 1024);
 });
 
 test('dp_loader_open enforces DP_MODULE_ABI_VERSION handshake and dp_loader_close cleans up', () => {
@@ -1022,6 +1028,139 @@ test('game catalog, entry.md frontmatter, C-only extras filtering, and multi-gam
     assert.equal(existsSync(join(profDir, 'saves', 'cat-beta.sav')), true);
     assert.equal(existsSync(join(profDir, 'saves', 'cat-sonic.sav')), true);
     assert.ok(readFileSync(join(profDir, 'settings.tsv'), 'utf8').includes('extra.cat-sonic.palette\t1'));
+
+    // 3. Opening Copy Setup via Copies (S) with --no-remember and activating Play (P) launches immediately without redirecting back to catalog.
+    const noRemProf = join(work, 'profile-norem');
+    const noRemModDir = join(work, 'mods-norem');
+    mkdirSync(noRemModDir, { recursive: true });
+    copyFileSync(modA, join(noRemModDir, `alpha${ext}`));
+    const noRemDump = join(work, 'norem-game.bin');
+    const noRemRun = spawnSync(launcher, [
+      '--allow-unsigned',
+      '--headless',
+      '--modules-dir', noRemModDir,
+      '--entries-dir', entriesDir,
+      '--profile', noRemProf,
+      '--no-remember',
+      '--drop', copyAPath,
+      '--dump', noRemDump,
+      '--frames', '2',
+      '--ui-keys', 'ASPBB',
+    ], { encoding: 'utf8', env: envDummy, timeout: 15000 });
+    assert.equal(noRemRun.status, 0, noRemRun.stderr);
+    assert.equal(readFileSync(noRemDump).length, 2 * frameSize);
+    assert.equal(existsSync(join(noRemProf, 'copies.tsv')), false);
+
+    // 4. Stopping with an in-game error returns cleanly to the catalog with a visible red error note instead of closing.
+    const errProf = join(work, 'profile-err');
+    const errModDir = join(work, 'mods-err');
+    mkdirSync(errModDir, { recursive: true });
+    const errSrc = join(work, 'err_stop.c');
+    writeFileSync(errSrc, `
+      #include <stdint.h>
+      #include <string.h>
+      #include "module.h"
+      static const char *BTNS[] = { "A", "B", "START", "UP", "DOWN", "LEFT", "RIGHT" };
+      static const dp_copy_version VER[] = { { "v1", "${shaA}", "ErrStop", "ES", 4 } };
+      static const dp_copy_slot COPIES[] = { { "main", "Game", DP_COPY_CARTRIDGE, 1, ".mu", 1024, VER, 1 } };
+      static const dp_module_info INFO = {
+        "err-stop", "Error Stop Game", "made-up", "Made-up console", "direct",
+        64, 48, 1, 50, 44100.0, 0, 0, BTNS, 7, COPIES, 1, NULL, 0, NULL, 0
+      };
+      static uint32_t fb[64 * 48];
+      static int steps;
+      static const char *err_msg;
+      static const dp_module_info *m_info(void) { return &INFO; }
+      static int m_save_path(const char *p) { (void)p; return 1; }
+      static void m_save_notify(dp_save_notify_fn fn, void *u) { (void)fn; (void)u; }
+      static void m_unlock_notify(dp_unlock_notify_fn fn, void *u) { (void)fn; (void)u; }
+      static uint32_t m_sw(void) { return 0u; }
+      static uint32_t m_sf(void) { return 0u; }
+      static void m_sp(const char *w) { (void)w; }
+      static int m_attach(const char *id, const char *p) { (void)id; (void)p; return 1; }
+      static int m_attached(const char *id) { return id && strcmp(id, "main") == 0; }
+      static int m_eavail(const char *id) { (void)id; return 0; }
+      static int m_eget(const char *id) { (void)id; return 0; }
+      static int m_eset(const char *id, int on) { (void)id; (void)on; return 0; }
+      static void m_srate(int r, int raw) { (void)r; (void)raw; }
+      static int m_start(void) { steps = 0; err_msg = NULL; return 1; }
+      static int m_step(const dp_input *in) {
+        (void)in;
+        steps++;
+        if (steps >= 2) { err_msg = "The game called CreatePauseMenu, which has no code in it yet"; return 0; }
+        return 1;
+      }
+      static int m_draw(dp_frame *out) {
+        for (int i = 0; i < 64 * 48; i++) fb[i] = 0xFF00FF00u;
+        out->pixels = fb; out->width = 64; out->height = 48; out->stride_pixels = 64;
+        return 1;
+      }
+      static int m_sound(float *l, float *r, int n) { for (int i = 0; i < n; i++) l[i] = r[i] = 0.0f; return 1; }
+      static int m_stop(void) { return err_msg != NULL; }
+      static const char *m_err(void) { return err_msg; }
+      static void m_clr(void) { err_msg = NULL; }
+      static void m_shut(void) {}
+      static const dp_module_api API = {
+        DP_MODULE_ABI_VERSION, sizeof(dp_module_api),
+        m_info, m_save_path, m_save_notify, m_unlock_notify, m_sw, m_sf, m_sp, m_attach, m_attached,
+        m_eavail, m_eget, m_eset, m_srate, m_start, m_step, m_draw, m_sound, m_stop, m_err, m_clr, m_shut
+      };
+      DP_MODULE_API int dp_module_describe(uint32_t hv, uint32_t *mv, const dp_module_api **oa) {
+        if (mv) *mv = DP_MODULE_ABI_VERSION;
+        if (hv != DP_MODULE_ABI_VERSION) { if (oa) *oa = NULL; return 0; }
+        if (oa) *oa = &API;
+        return 1;
+      }
+    `);
+    const modErr = join(errModDir, `err-stop${ext}`);
+    runCompile(['-std=c11', '-O2', ...sharedFlags, '-I', LAUNCHER_DIR, '-DDP_MODULE_BUILDING', '-include', 'string.h', errSrc, '-o', modErr]);
+
+    // Direct CLI run still fails non-zero and prints the error.
+    const directErrRun = spawnSync(launcher, [modErr, copyAPath, '--allow-unsigned', '--headless', '--profile', errProf, '--frames', '10'], { encoding: 'utf8', env: envDummy });
+    assert.notEqual(directErrRun.status, 0);
+    assert.ok(directErrRun.stderr.includes('The game called CreatePauseMenu, which has no code in it yet'), directErrRun.stderr);
+
+    // Catalog run returns cleanly to inspect screen, shows error note, and keeps running until user backs out (BBB).
+    const errCatDump = join(work, 'cat-err.bin');
+    const errGameDump = join(work, 'err-game.bin');
+    const errCatRun = spawnSync(launcher, [
+      '--allow-unsigned',
+      '--headless',
+      '--modules-dir', errModDir,
+      '--profile', errProf,
+      '--dump-catalog', errCatDump,
+      '--dump', errGameDump,
+      '--ui-keys', 'AADA.BBB',
+    ], { encoding: 'utf8', env: envDummy });
+    assert.equal(errCatRun.status, 0, errCatRun.stderr);
+    assert.ok(errCatRun.stderr.includes('The game called CreatePauseMenu, which has no code in it yet'), errCatRun.stderr);
+    assert.equal(readFileSync(errGameDump).length, 1 * frameSize);
+
+    const errCatRaw = readFileSync(errCatDump);
+    const uiFrameBytes = 8 + 640 * 400 * 4;
+    assert.ok(errCatRaw.length >= 8 * uiFrameBytes);
+    const beforeErrFrame = errCatRaw.subarray(3 * uiFrameBytes + 8, 4 * uiFrameBytes);
+    const afterErrFrame = errCatRaw.subarray(4 * uiFrameBytes + 8, 5 * uiFrameBytes);
+    assert.equal(Buffer.compare(beforeErrFrame, afterErrFrame) !== 0, true, 'catalog inspect frame updates to render error note');
+
+    // Desktop 1280x760 inspect page also returns cleanly from error and renders wrapped error note under Play.
+    const wideCatDump = join(work, 'cat-err-wide.bin');
+    const wideRun = spawnSync(launcher, [
+      '--allow-unsigned',
+      '--headless',
+      '--ui-size', '1280x760',
+      '--modules-dir', errModDir,
+      '--profile', errProf,
+      '--dump-catalog', wideCatDump,
+      '--ui-keys', 'AADA.BBB',
+    ], { encoding: 'utf8', env: envDummy });
+    assert.equal(wideRun.status, 0, wideRun.stderr);
+    const wideRaw = readFileSync(wideCatDump);
+    const wideFrameBytes = 8 + 1280 * 760 * 4;
+    assert.ok(wideRaw.length >= 8 * wideFrameBytes);
+    const beforeWide = wideRaw.subarray(3 * wideFrameBytes + 8, 4 * wideFrameBytes);
+    const afterWide = wideRaw.subarray(4 * wideFrameBytes + 8, 5 * wideFrameBytes);
+    assert.equal(Buffer.compare(beforeWide, afterWide) !== 0, true, 'desktop 1280x760 inspect frame updates to render error note');
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
@@ -1103,6 +1242,7 @@ test('remappable keyboard and controller bindings persist in profile and drive i
       static int m_draw(dp_frame *out) {
         uint32_t col = (held_btns & 1u) ? 0xFF00FF00u : 0xFF0000FFu;
         for (int i = 0; i < 64 * 48; i++) fb[i] = col;
+        fb[1] = 0xFF000000u | (held_btns & 0x00FFFFFFu);
         out->pixels = fb; out->width = 64; out->height = 48; out->stride_pixels = 64;
         return 1;
       }
@@ -1176,6 +1316,43 @@ test('remappable keyboard and controller bindings persist in profile and drive i
     const runY = spawnSync(launcher, [modPath, '--allow-unsigned', '--headless', '--profile', profDir, '--hold-pad', 'Y', '--frames', '2', '--dump', dumpY], { encoding: 'utf8', env: envDummy });
     assert.equal(runY.status, 0, runY.stderr);
     assert.equal(readFileSync(dumpY).readUInt32LE(8), 0xFF00FF00);
+
+    // 4. Default GBA bindings map all 10 Xbox controller and keyboard inputs to hardware KEYINPUT bits (not BTNS_GBA index)
+    const defaultProf = join(work, 'default-profile');
+    const seedDefault = spawnSync(launcher, [modPath, romPath, '--allow-unsigned', '--headless', '--profile', defaultProf, '--frames', '1'], { encoding: 'utf8', env: envDummy });
+    assert.equal(seedDefault.status, 0, seedDefault.stderr);
+
+    const gbaPadExpect = [
+      ['A', 0x001],
+      ['B', 0x002],
+      ['BACK', 0x004],
+      ['START', 0x008],
+      ['DPAD_RIGHT', 0x010],
+      ['DPAD_LEFT', 0x020],
+      ['DPAD_UP', 0x040],
+      ['DPAD_DOWN', 0x080],
+      ['RB', 0x100],
+      ['LB', 0x200],
+    ];
+    for (const [padBtn, expectedMask] of gbaPadExpect) {
+      const dumpPad = join(work, `hold-pad-${padBtn}.bin`);
+      const res = spawnSync(launcher, [modPath, '--allow-unsigned', '--headless', '--profile', defaultProf, '--hold-pad', padBtn, '--frames', '2', '--dump', dumpPad], { encoding: 'utf8', env: envDummy });
+      assert.equal(res.status, 0, res.stderr);
+      const gotMask = readFileSync(dumpPad).readUInt32LE(12) & 0x00FFFFFF;
+      assert.equal(gotMask, expectedMask, `GBA pad ${padBtn} expected 0x${expectedMask.toString(16)}, got 0x${gotMask.toString(16)}`);
+    }
+
+    const gbaKeyExpect = [
+      ['RIGHT', 0x010],
+      ['ENTER', 0x008],
+    ];
+    for (const [keyCode, expectedMask] of gbaKeyExpect) {
+      const dumpKey = join(work, `hold-key-${keyCode}.bin`);
+      const res = spawnSync(launcher, [modPath, '--allow-unsigned', '--headless', '--profile', defaultProf, '--hold-key', keyCode, '--frames', '2', '--dump', dumpKey], { encoding: 'utf8', env: envDummy });
+      assert.equal(res.status, 0, res.stderr);
+      const gotMask = readFileSync(dumpKey).readUInt32LE(12) & 0x00FFFFFF;
+      assert.equal(gotMask, expectedMask, `GBA key ${keyCode} expected 0x${expectedMask.toString(16)}, got 0x${gotMask.toString(16)}`);
+    }
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
@@ -3668,6 +3845,251 @@ __attribute__((constructor)) static void on_load(void) {
   }
 });
 
+test('signed release bundles carry full entry.md, preview stills, proof snapshots, manifest freshness, and in-app Sources UI', async () => {
+  const work = join(LOCAL, 'tmp', `launcher-bundles-${process.pid}`);
+  rmSync(work, { recursive: true, force: true });
+  mkdirSync(work, { recursive: true });
+  try {
+    const runLauncher = (bin, args) => spawnSync(bin, args, {
+      encoding: 'utf8',
+      timeout: 30_000,
+      env: { ...process.env, SDL_VIDEODRIVER: 'dummy', SDL_AUDIODRIVER: 'dummy' },
+    });
+    const targetTriple = process.platform === 'win32'
+      ? (process.arch === 'arm64' ? 'windows-arm64' : 'windows-x64')
+      : process.platform === 'darwin'
+        ? (process.arch === 'arm64' ? 'macos-arm64' : 'macos-x64')
+        : (process.arch === 'arm64' ? 'linux-arm64' : 'linux-x64');
+    const shared = process.platform === 'win32'
+      ? ['-shared']
+      : process.platform === 'darwin'
+        ? ['-dynamiclib', '-fPIC', '-fvisibility=hidden']
+        : ['-shared', '-fPIC', '-fvisibility=hidden'];
+    const signTool = join(LAUNCHER_DIR, 'sign.mjs');
+    const keyDir = join(work, 'keys');
+    assert.equal(spawnSync(process.execPath, [signTool, '--keygen', keyDir], { encoding: 'utf8' }).status, 0);
+    const privKeyPath = join(keyDir, 'dreamports-release.key');
+    const pubKeyHex = readFileSync(join(keyDir, 'dreamports-release.pub'), 'utf8').trim();
+
+    // Build a stub module named ghosts-n-goblins so signManifestDir picks up real entry.md, proof/, and public/media/
+    const gngSrc = join(work, 'ghosts_stub.c');
+    writeFileSync(gngSrc, `
+#include "module.h"
+#include <stdint.h>
+#include <string.h>
+static uint32_t fb[16 * 16];
+static dp_frame cur = { fb, 16, 16, 16 };
+static const char *BTNS[] = { "A" };
+static const dp_module_info INFO = {
+  "ghosts-n-goblins", "Ghosts 'n Goblins", "nes", "NES", "direct",
+  16, 16, 1, 60, 44100.0, 0, 0, BTNS, 1u, NULL, 0u, NULL, 0u, NULL, 0u
+};
+static const dp_module_info *fn_info(void) { return &INFO; }
+static int fn_save_path(const char *p) { (void)p; return 1; }
+static void fn_save_notify(dp_save_notify_fn f, void *u) { (void)f; (void)u; }
+static void fn_unlock_notify(dp_unlock_notify_fn f, void *u) { (void)f; (void)u; }
+static uint32_t fn_saves_w(void) { return 0u; }
+static uint32_t fn_saves_f(void) { return 0u; }
+static void fn_sp(const char *w) { (void)w; }
+static int fn_attach(const char *s, const char *p) { (void)s; (void)p; return 1; }
+static int fn_attached(const char *s) { (void)s; return 1; }
+static int fn_ex_avail(const char *s) { (void)s; return 0; }
+static int fn_ex_get(const char *s) { (void)s; return 0; }
+static int fn_ex_set(const char *s, int e) { (void)s; (void)e; return 0; }
+static void fn_rate(int r, int raw) { (void)r; (void)raw; }
+static int fn_start(void) { return 1; }
+static int fn_step(const dp_input *in) { (void)in; return 1; }
+static int fn_draw(dp_frame *out) { *out = cur; return 1; }
+static int fn_snd(float *l, float *r, int n) { memset(l, 0, (size_t)n * 4u); memset(r, 0, (size_t)n * 4u); return 1; }
+static int fn_stop(void) { return 0; }
+static const char *fn_err(void) { return NULL; }
+static void fn_clr(void) {}
+static void fn_shut(void) {}
+static const dp_module_api API = {
+  DP_MODULE_ABI_VERSION, sizeof(dp_module_api), fn_info,
+  fn_save_path, fn_save_notify, fn_unlock_notify, fn_saves_w, fn_saves_f,
+  fn_sp, fn_attach, fn_attached, fn_ex_avail, fn_ex_get, fn_ex_set,
+  fn_rate, fn_start, fn_step, fn_draw, fn_snd, fn_stop, fn_err, fn_clr, fn_shut
+};
+DP_MODULE_API int dp_module_describe(uint32_t host, uint32_t *mod, const dp_module_api **api) {
+  if (mod) *mod = DP_MODULE_ABI_VERSION;
+  if (api) *api = &API;
+  return host == DP_MODULE_ABI_VERSION ? 1 : 0;
+}
+`);
+    const gngFilename = `ghosts-n-goblins${ext}`;
+    const olderDir = join(work, 'rel-older');
+    const newerDir = join(work, 'rel-newer');
+    mkdirSync(olderDir, { recursive: true });
+    mkdirSync(newerDir, { recursive: true });
+
+    runCompile([
+      '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
+      '-DDP_MODULE_BUILDING', ...shared, '-I', LAUNCHER_DIR, '-o', join(olderDir, gngFilename), gngSrc,
+    ]);
+    writeFileSync(join(newerDir, gngFilename), readFileSync(join(olderDir, gngFilename)));
+    assert.equal(spawnSync(process.execPath, [
+      signTool, '--module', join(olderDir, gngFilename), '--target', targetTriple, '--key', privKeyPath,
+    ], { encoding: 'utf8' }).status, 0);
+    assert.equal(spawnSync(process.execPath, [
+      signTool, '--module', join(newerDir, gngFilename), '--target', targetTriple, '--key', privKeyPath,
+    ], { encoding: 'utf8' }).status, 0);
+
+    // 1. Sign older manifest (serial 3) and newer manifest (serial 8) with entries-dir + media-dir.
+    assert.equal(spawnSync(process.execPath, [
+      signTool, '--manifest', olderDir, '--base-url', 'https://example.org/old',
+      '--entries-dir', join(REPO, 'games'), '--media-dir', join(REPO, 'public', 'media'),
+      '--serial', '3', '--target', targetTriple, '--key', privKeyPath,
+    ], { encoding: 'utf8' }).status, 0);
+    assert.equal(spawnSync(process.execPath, [
+      signTool, '--manifest', newerDir, '--base-url', 'https://example.org/new',
+      '--entries-dir', join(REPO, 'games'), '--media-dir', join(REPO, 'public', 'media'),
+      '--serial', '8', '--target', targetTriple, '--key', privKeyPath,
+    ], { encoding: 'utf8' }).status, 0);
+
+    const newerManifest = JSON.parse(readFileSync(join(newerDir, 'modules-manifest.json'), 'utf8'));
+    assert.equal(newerManifest.serial, 8);
+    assert.equal(newerManifest.modules.length, 1);
+    const modMeta = newerManifest.modules[0];
+    assert.equal(modMeta.entry_filename, 'ghosts-n-goblins.entry.md');
+    assert.equal(modMeta.preview_filename, 'ghosts-n-goblins.webp');
+    assert.equal(modMeta.proof_filename, 'ghosts-n-goblins.proof.json');
+    assert.equal(existsSync(join(newerDir, 'ghosts-n-goblins.entry.md')), true);
+    assert.equal(existsSync(join(newerDir, 'ghosts-n-goblins.webp')), true);
+    assert.equal(existsSync(join(newerDir, 'ghosts-n-goblins.proof.json')), true);
+
+    if (!sdl3Flags()) return;
+    const launcher = buildLauncher(join(work, process.platform === 'win32' ? 'dreamports-launcher.exe' : 'dreamports-launcher'));
+
+    // 2. Freshness preference: olderDir listed first, newerDir second -> launcher selects newerDir (serial 8 > 3).
+    const profFresh = join(work, 'prof-fresh');
+    mkdirSync(profFresh, { recursive: true });
+    const freshInstall = runLauncher(launcher, [
+      '--headless', '--profile', profFresh,
+      '--source', olderDir, '--source', newerDir,
+      '--trust-pubkey', pubKeyHex, '--install-game', 'ghosts-n-goblins',
+    ]);
+    assert.equal(freshInstall.status, 0, freshInstall.stderr || freshInstall.stdout);
+    assert.ok(freshInstall.stdout.includes(`from ${newerDir}`), freshInstall.stdout);
+    assert.equal(existsSync(join(profFresh, 'modules', gngFilename)), true);
+    assert.equal(existsSync(join(profFresh, 'modules', 'ghosts-n-goblins.entry.md')), true);
+    assert.equal(existsSync(join(profFresh, 'modules', 'ghosts-n-goblins.webp')), true);
+    assert.equal(existsSync(join(profFresh, 'modules', 'ghosts-n-goblins.proof.json')), true);
+
+    // Verify catalog reads full entry.md, preview clip frames, and proof snapshot WITHOUT --entries-dir or --media-dir.
+    const catProbeBin = join(work, process.platform === 'win32' ? 'cat_probe.exe' : 'cat_probe');
+    const catProbeSrc = join(work, 'cat_probe.c');
+    writeFileSync(catProbeSrc, `
+#include "catalog.h"
+#include "verify.h"
+#include <stdio.h>
+#include <string.h>
+int main(int argc, char **argv) {
+  if (argc < 3) return 2;
+  dp_verify_policy pol;
+  dp_verify_policy_default(&pol);
+  if (!dp_verify_policy_set_hex_pubkey(&pol, argv[2], NULL, 0u)) return 3;
+  dp_verify_set_global_policy(&pol);
+  dp_catalog cat;
+  dp_catalog_init(&cat);
+  dp_catalog_scan(&cat, argv[1], NULL, NULL, NULL);
+  if (cat.count != 1u) { fprintf(stderr, "count=%u\\n", cat.count); return 4; }
+  const dp_catalog_game *g = &cat.games[0];
+  size_t blen = g->body ? strlen(g->body) : 0u;
+  printf("has_entry=%d has_proof=%d ported=%d gameplay=%d parts=%u/%u preview=%u lead=%s pub=%s issue=%d body=%zu\\n",
+         g->has_entry, g->has_proof, g->ported, g->gameplay, g->proven_parts, g->total_parts,
+         g->preview.frame_count, g->lead, g->publisher, g->issue, blen);
+  int ok = g->has_entry && g->has_proof && g->ported > 0 && g->total_parts > 0u &&
+           g->preview.frame_count > 0u && strcmp(g->lead, "klaudito70") == 0 &&
+           strcmp(g->publisher, "Capcom") == 0 && g->issue == 977;
+  dp_catalog_free(&cat);
+  return ok ? 0 : 5;
+}
+`);
+    runCompile([
+      '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
+      '-I', LAUNCHER_DIR, '-o', catProbeBin, catProbeSrc,
+      join(LAUNCHER_DIR, 'catalog.c'),
+      join(LAUNCHER_DIR, 'achievements.c'),
+      join(LAUNCHER_DIR, 'loader.c'),
+      join(LAUNCHER_DIR, 'verify.c'),
+      join(LAUNCHER_DIR, 'ed25519.c'),
+      join(LAUNCHER_DIR, 'media.c'),
+      join(LAUNCHER_DIR, 'copies.c'),
+      join(LAUNCHER_DIR, 'disc_hash.c'),
+      join(LAUNCHER_DIR, 'profile.c'),
+      '-lm',
+      ...(process.platform === 'win32' ? [] : ['-ldl']),
+    ]);
+    const probeRes = spawnSync(catProbeBin, [join(profFresh, 'modules'), pubKeyHex], { cwd: work, encoding: 'utf8' });
+    assert.equal(probeRes.status, 0, probeRes.stderr || probeRes.stdout);
+
+    // 2b. Freshness tie-break: equal serial and generated_at keeps earlier source in player's order.
+    const tieDir = join(work, 'rel-tie');
+    mkdirSync(tieDir, { recursive: true });
+    for (const f of [
+      'modules-manifest.json', 'modules-manifest.json.sig',
+      gngFilename, `${gngFilename}.sig`,
+      'ghosts-n-goblins.entry.md', 'ghosts-n-goblins.webp', 'ghosts-n-goblins.proof.json',
+    ]) {
+      writeFileSync(join(tieDir, f), readFileSync(join(newerDir, f)));
+    }
+    const profTie = join(work, 'prof-tie');
+    mkdirSync(profTie, { recursive: true });
+    const tieInstall = runLauncher(launcher, [
+      '--headless', '--profile', profTie,
+      '--source', tieDir, '--source', newerDir,
+      '--trust-pubkey', pubKeyHex, '--install-game', 'ghosts-n-goblins',
+    ]);
+    assert.equal(tieInstall.status, 0, tieInstall.stderr || tieInstall.stdout);
+    assert.ok(tieInstall.stdout.includes(`from ${tieDir}`), tieInstall.stdout);
+
+    // 3. Tampered companion asset (.proof.json) fails SHA-256 check, cleans staging, and installs nothing.
+    const tamperDir = join(work, 'rel-tamper');
+    mkdirSync(tamperDir, { recursive: true });
+    for (const f of [
+      'modules-manifest.json', 'modules-manifest.json.sig',
+      gngFilename, `${gngFilename}.sig`,
+      'ghosts-n-goblins.entry.md', 'ghosts-n-goblins.webp', 'ghosts-n-goblins.proof.json',
+    ]) {
+      writeFileSync(join(tamperDir, f), readFileSync(join(newerDir, f)));
+    }
+    writeFileSync(join(tamperDir, 'ghosts-n-goblins.proof.json'), '{"version":1,"ported":9999}\n');
+    const profTamper = join(work, 'prof-tamper');
+    mkdirSync(profTamper, { recursive: true });
+    const tamperRes = runLauncher(launcher, [
+      '--headless', '--profile', profTamper,
+      '--source', tamperDir, '--trust-pubkey', pubKeyHex, '--install-game', 'ghosts-n-goblins',
+    ]);
+    assert.notEqual(tamperRes.status, 0, 'tampered proof companion must fail install');
+    assert.equal(existsSync(join(profTamper, 'modules', gngFilename)), false);
+    assert.equal(existsSync(join(profTamper, 'modules', 'ghosts-n-goblins.proof.json')), false);
+
+    // 4. Headless Get Dreamports Sources UI flow: press S -> Enter -> type folder path -> Enter -> Escape -> Enter -> Escape.
+    const profUi = join(work, 'prof-sources-ui');
+    mkdirSync(profUi, { recursive: true });
+    const scriptPath = join(work, 'sources-script.txt');
+    const steps = ['key s', 'key Enter'];
+    for (let i = 0; i < newerDir.length; i += 12) {
+      steps.push(`text ${newerDir.slice(i, i + 12)}`);
+    }
+    steps.push('key Enter', 'key Escape', 'key Enter', 'key Escape');
+    writeFileSync(scriptPath, `${steps.join('\n')}\n`);
+    const uiRes = runLauncher(launcher, [
+      '--headless', '--get-games', '--profile', profUi,
+      '--source', olderDir, '--trust-pubkey', pubKeyHex, '--ui-script', scriptPath,
+    ]);
+    assert.equal(uiRes.status, 0, uiRes.stderr || uiRes.stdout);
+    const savedSources = readFileSync(join(profUi, 'sources.tsv'), 'utf8');
+    assert.ok(savedSources.includes(olderDir), savedSources);
+    assert.ok(savedSources.includes(newerDir), savedSources);
+    assert.equal(existsSync(join(profUi, 'modules', gngFilename)), true, 'installed game after adding source in UI');
+    assert.equal(existsSync(join(profUi, 'modules', 'ghosts-n-goblins.webp')), true, 'installed preview after adding source in UI');
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
 test('Step 30 3D GPU pipeline unit tests (PS2 GS decoder, software rasterizer, GLES2 mock, SDL3 GPU)', () => {
   const sdl = sdl3Flags();
   const work = join(LOCAL, 'tmp', `launcher-gpu-unit-${process.pid}`);
@@ -4745,9 +5167,297 @@ test('launcher overlay UIs and Inspect ViewBar render at native 1280x760 with Mo
       }
     }
 
-    for (const f of ['settings_ui.c', 'about_ui.c', 'profile_ui.c', 'setup_ui.c', 'controls_ui.c', 'achievements_ui.c', 'downloads_ui.c', 'viewer_ui.c', 'report_ui.c']) {
+    for (const f of ['settings_ui.c', 'about_ui.c', 'profile_ui.c', 'setup_ui.c', 'controls_ui.c', 'achievements_ui.c', 'downloads_ui.c', 'viewer_ui.c', 'report_ui.c', 'pause_ui.c']) {
       const s = readFileSync(join(LAUNCHER_DIR, f), 'utf8');
       assert.equal(s.includes('FONT5X7'), false, `${f} must not use legacy 5x7 font`);
+    }
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test('in-game Settings sheet pauses cleanly on H or View+Menu, toggles settings, confirms quit, and leaves A+B+Select+Start soft reset untouched', async () => {
+  const work = join(LOCAL, 'tmp', `launcher-pause-${process.pid}`);
+  rmSync(work, { recursive: true, force: true });
+  mkdirSync(work, { recursive: true });
+  try {
+    const stackFlag = (process.platform !== 'darwin' && (/gcc/i.test(cc) || (process.platform === 'linux' && cc === 'cc')))
+      ? ['-Wstack-usage=32768']
+      : [];
+    const libs = [
+      '-lm',
+      ...(process.platform === 'linux' ? ['-ldl'] : []),
+      ...(process.platform === 'win32' ? ['-lbcrypt'] : []),
+    ];
+    const unitSrcs = [
+      join(LAUNCHER_DIR, 'test_pause.c'),
+      join(LAUNCHER_DIR, 'pause_ui.c'),
+      join(LAUNCHER_DIR, 'font.c'),
+      join(LAUNCHER_DIR, 'ui_draw.c'),
+      join(LAUNCHER_DIR, 'mark.c'),
+      join(LAUNCHER_DIR, 'media.c'),
+      join(LAUNCHER_DIR, 'copies.c'),
+      join(LAUNCHER_DIR, 'disc_hash.c'),
+      join(LAUNCHER_DIR, 'touch_ui.c'),
+      join(LAUNCHER_DIR, 'controls.c'),
+      join(LAUNCHER_DIR, 'theme.c'),
+    ];
+    const unitBin = join(work, process.platform === 'win32' ? 'test_pause.exe' : 'test_pause');
+    runCompile([
+      '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
+      ...stackFlag,
+      '-I', LAUNCHER_DIR,
+      '-o', unitBin,
+      ...unitSrcs,
+      ...libs,
+    ]);
+    const unitRun = spawnSync(unitBin, [], { encoding: 'utf8' });
+    assert.equal(unitRun.status, 0, `${unitBin} failed:\n${unitRun.stdout}\n${unitRun.stderr}`);
+    assert.ok(unitRun.stdout.includes('test_pause ok'), unitRun.stdout);
+
+    if (process.platform !== 'win32') {
+      const clangChk = spawnSync('clang', ['--version'], { encoding: 'utf8' });
+      if (clangChk.status === 0) {
+        const sanBin = join(work, 'test_pause_san');
+        const sanBuild = spawnSync('clang', [
+          '-std=c11', '-O1', '-g', '-fsanitize=address,undefined', '-fno-omit-frame-pointer',
+          '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
+          '-I', LAUNCHER_DIR,
+          '-o', sanBin,
+          ...unitSrcs,
+          ...libs,
+        ], { encoding: 'utf8' });
+        assert.equal(sanBuild.status, 0, `clang ASan+UBSan build failed:\n${sanBuild.stderr}`);
+        const sanRun = spawnSync(sanBin, [], { encoding: 'utf8' });
+        assert.equal(sanRun.status, 0, `clang ASan+UBSan run failed:\n${sanRun.stdout}\n${sanRun.stderr}`);
+        assert.ok(sanRun.stdout.includes('test_pause ok'), sanRun.stdout);
+      }
+    }
+
+    if (!sdl3Flags()) return;
+
+    const launcher = buildLauncher(join(work, process.platform === 'win32' ? 'dreamports-launcher.exe' : 'dreamports-launcher'));
+    const kit = cKit('made-up');
+    const gameSrc = join(work, 'pause_game.c');
+    writeFileSync(gameSrc, `
+#include "console.h"
+#include <stdint.h>
+
+static uint32_t frame_no;
+static uint32_t last_buttons;
+static int palette_on;
+static int view_w = SCREEN_W;
+static int view_h = SCREEN_H;
+
+void dp_vblank_keys(uint32_t keys) { (void)keys; }
+void dp_sound_output(int rate, int raw) { (void)rate; (void)raw; }
+
+void dp_extra_set(uint32_t index, int32_t enabled) {
+  if (index == 0) palette_on = enabled ? 1 : 0;
+}
+
+int dp_view_set(int width, int height) {
+  if (width > 0 && height > 0) {
+    view_w = width;
+    view_h = height;
+    return 1;
+  }
+  return 0;
+}
+
+void game_start(void) {
+  frame_no = 0;
+  last_buttons = 0;
+  view_w = SCREEN_W;
+  view_h = SCREEN_H;
+}
+
+void game_step(uint32_t buttons) {
+  frame_no++;
+  last_buttons = buttons;
+}
+
+void game_draw(void) {
+  uint32_t *px = kit_screen(view_w, view_h);
+  uint32_t bg = palette_on ? 0xFF205030u : 0xFF102030u;
+  for (int i = 0; i < view_w * view_h; i++) px[i] = bg;
+  px[0] = 0xFF000000u | (frame_no & 0x00FFFFFFu);
+  px[1] = 0xFF000000u | (last_buttons & 0x00FFFFFFu);
+}
+
+void game_sound(float *left, float *right, int count) {
+  for (int i = 0; i < count; i++) {
+    left[i] = 0.0f;
+    right[i] = 0.0f;
+  }
+}
+`);
+    const copyBytes = Buffer.from('PAUSE-TEST-GBA-ROM');
+    const copySha1 = createHash('sha1').update(copyBytes).digest('hex');
+    const copyPath = join(work, 'pause-test.gba');
+    writeFileSync(copyPath, copyBytes);
+
+    const meta = {
+      gameId: 'pause-test-gba',
+      title: 'Pause Test Game',
+      consoleId: 'gba',
+      consoleName: 'Game Boy Advance',
+      screenWidth: 64,
+      screenHeight: 48,
+      frameTicks: 1,
+      frameClock: 60,
+      soundRate: 48000,
+      hasTouch: false,
+      usesDisc: false,
+      buttons: ['A', 'B', 'L', 'R', 'SELECT', 'START', 'UP', 'DOWN', 'LEFT', 'RIGHT'],
+      copies: [
+        {
+          id: 'main',
+          label: 'Game Cartridge',
+          kind: 'cartridge',
+          required: true,
+          extensions: '.gba',
+          maxBytes: 1024 * 1024,
+          versions: [{ name: 'Test', sha1: copySha1, title: 'PAUSETEST', code: 'PT', sizeBytes: copyBytes.length }],
+        },
+      ],
+      extras: [
+        { id: 'palette', name: 'Alt Palette', description: 'Live extra toggle.', needsCopy: null, defaultOn: false },
+        { id: 'widescreen', name: 'Widescreen', description: 'Wider viewport.', needsCopy: null, defaultOn: false },
+      ],
+      hasExtraSet: true,
+      hasViewSet: true,
+    };
+
+    const modDir = join(work, 'mods');
+    const entriesDir = join(work, 'entries');
+    const profDir = join(work, 'profile');
+    mkdirSync(modDir, { recursive: true });
+    mkdirSync(join(entriesDir, 'pause-test-gba'), { recursive: true });
+    const modPath = join(modDir, `pause-test-gba${ext}`);
+    await buildModule([...kit.launcherHost.direct, gameSrc], modPath, { folders: kit.folders, meta });
+
+    writeFileSync(join(entriesDir, 'pause-test-gba', 'entry.md'), [
+      '---',
+      'title: Pause Test Game',
+      'platform: Game Boy Advance',
+      'needs: GBA ROM',
+      'ownCopy:',
+      '  confirm: I own Pause Test Game',
+      '---',
+    ].join('\n'));
+
+    const envDummy = { ...process.env, SDL_VIDEODRIVER: 'dummy', SDL_AUDIODRIVER: 'dummy' };
+    const uiFrameBytes = 8 + 640 * 400 * 4;
+    const gameFrameBytes = 8 + 64 * 48 * 4;
+
+    // (a) Direct launch with --hold-key H opens the in-game Settings sheet, dumps it, and resumes cleanly for 3 frames.
+    const hPauseDump = join(work, 'pause-h.bin');
+    const hGameDump = join(work, 'game-h.bin');
+    const hRun = spawnSync(launcher, [
+      modPath, copyPath,
+      '--allow-unsigned', '--headless', '--profile', profDir,
+      '--hold-key', 'H', '--dump-pause', hPauseDump, '--ui-keys', 'A',
+      '--dump', hGameDump, '--frames', '3',
+    ], { encoding: 'utf8', env: envDummy, timeout: 15000 });
+    assert.equal(hRun.status, 0, hRun.stderr);
+    const hPauseRaw = readFileSync(hPauseDump);
+    assert.equal(hPauseRaw.readUInt32LE(0), 640);
+    assert.equal(hPauseRaw.readUInt32LE(4), 400);
+    assert.ok(hPauseRaw.length >= uiFrameBytes);
+    const hGameRaw = readFileSync(hGameDump);
+    assert.equal(hGameRaw.length, 3 * gameFrameBytes);
+    assert.equal(hGameRaw.readUInt32LE(2 * gameFrameBytes + 8), 0xFF000003);
+
+    // (b) Catalog launch + View+Menu (BACK+START): pauses without leaking BACK/START, confirms Quit back to catalog, exits cleanly.
+    const catPauseDump = join(work, 'pause-pad.bin');
+    const catGameDump = join(work, 'game-pad.bin');
+    const catRun = spawnSync(launcher, [
+      '--allow-unsigned', '--headless',
+      '--modules-dir', modDir, '--entries-dir', entriesDir, '--profile', profDir,
+      '--hold-pad', 'BACK', '--hold-pad', 'START',
+      '--dump-pause', catPauseDump, '--dump', catGameDump, '--frames', '3',
+      '--ui-keys', 'APDADABB',
+    ], { encoding: 'utf8', env: envDummy, timeout: 15000 });
+    assert.equal(catRun.status, 0, catRun.stderr);
+    const catPauseRaw = readFileSync(catPauseDump);
+    assert.equal(catPauseRaw.readUInt32LE(0), 640);
+    assert.equal(catPauseRaw.readUInt32LE(4), 400);
+    assert.ok(catPauseRaw.length >= 4 * uiFrameBytes, `expected Settings+Quit frames, got ${catPauseRaw.length} bytes`);
+    assert.equal(existsSync(catGameDump) ? readFileSync(catGameDump).length : 0, 0, 'BACK+START must pause immediately before stepping the game');
+
+    // (c) A+B+View+Menu (BACK+START) preserves GBA soft reset and delivers all 4 buttons (0x001 | 0x002 | 0x004 | 0x008 = 0x00F).
+    const softDump = join(work, 'game-softreset.bin');
+    const softRun = spawnSync(launcher, [
+      modPath, copyPath,
+      '--allow-unsigned', '--headless', '--profile', profDir, '--no-remember',
+      '--hold-pad', 'A', '--hold-pad', 'B', '--hold-pad', 'BACK', '--hold-pad', 'START',
+      '--dump', softDump, '--frames', '2',
+    ], { encoding: 'utf8', env: envDummy, timeout: 15000 });
+    assert.equal(softRun.status, 0, softRun.stderr);
+    const softRaw = readFileSync(softDump);
+    assert.equal(softRaw.length, 2 * gameFrameBytes);
+    assert.equal(softRaw.readUInt32LE(8), 0xFF000001);
+    assert.equal(softRaw.readUInt32LE(12), 0xFF00000F);
+
+    // (d) Wideview module support + literal 1x default: --extra widescreen=1 resizes the module viewport to 368x208 in a 1280x760 window.
+    const wideDump = join(work, 'game-wide.bin');
+    const wideRun = spawnSync(launcher, [
+      modPath, copyPath,
+      '--allow-unsigned', '--headless', '--profile', profDir, '--no-remember',
+      '--window-size', '1280x760', '--extra', 'widescreen=1',
+      '--dump', wideDump, '--frames', '2',
+    ], { encoding: 'utf8', env: envDummy, timeout: 15000 });
+    assert.equal(wideRun.status, 0, wideRun.stderr);
+    const wideRaw = readFileSync(wideDump);
+    const wideFrameBytes = 8 + 368 * 208 * 4;
+    assert.equal(wideRaw.length, 2 * wideFrameBytes);
+    assert.equal(wideRaw.readUInt32LE(0), 368);
+    assert.equal(wideRaw.readUInt32LE(4), 208);
+
+    // (e) Extras-support symbol accurately distinguishes modules implementing dp_extra_set from unfinished C ports.
+    if (process.platform !== 'win32') {
+      const noExtSrc = join(work, 'noext_game.c');
+      writeFileSync(noExtSrc, `
+#include "console.h"
+void dp_vblank_keys(uint32_t keys) { (void)keys; }
+void dp_sound_output(int rate, int raw) { (void)rate; (void)raw; }
+void game_start(void) {}
+void game_step(uint32_t buttons) { (void)buttons; }
+void game_draw(void) { kit_screen(SCREEN_W, SCREEN_H); }
+void game_sound(float *left, float *right, int count) { (void)left; (void)right; (void)count; }
+`);
+      const noExtMeta = { ...meta, gameId: 'noext-test', hasExtraSet: false, hasViewSet: false };
+      const noExtMod = join(work, `noext${ext}`);
+      await buildModule([...kit.launcherHost.direct, noExtSrc], noExtMod, { folders: kit.folders, meta: noExtMeta });
+
+      const probeSrc = join(work, 'probe_syms.c');
+      const probeBin = join(work, 'probe_syms');
+      writeFileSync(probeSrc, `
+#include <dlfcn.h>
+#include <stdio.h>
+static int query(const char *path, const char *sym) {
+  void *h = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+  if (!h) return -1;
+  int (*fn)(void) = (int (*)(void))dlsym(h, sym);
+  int r = fn ? fn() : -2;
+  dlclose(h);
+  return r;
+}
+int main(int argc, char **argv) {
+  if (argc < 3) return 2;
+  int sup1 = query(argv[1], "dp_module_extras_supported");
+  int sup0 = query(argv[2], "dp_module_extras_supported");
+  if (sup1 != 1 || sup0 != 0) {
+    fprintf(stderr, "unexpected extras support: %d vs %d\\n", sup1, sup0);
+    return 1;
+  }
+  return 0;
+}
+`);
+      runCompile(['-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-o', probeBin, probeSrc, ...(process.platform === 'linux' ? ['-ldl'] : [])]);
+      const probeRun = spawnSync(probeBin, [modPath, noExtMod], { encoding: 'utf8' });
+      assert.equal(probeRun.status, 0, probeRun.stderr || probeRun.stdout);
     }
   } finally {
     rmSync(work, { recursive: true, force: true });
@@ -4778,5 +5488,77 @@ test('the launcher draws its full-size screens with no window, and each matches 
     assert.equal(compare({ width: 640, height: 400, rgba: new Uint8Array(640 * 400 * 4) }, kept).same, false);
   } finally {
     if (!differs) rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test('kit_host_frame coalesces repeated per-frame host_save_write calls into one atomic write per frame', async () => {
+  if (!sdl3Flags()) return;
+  const work = join(LOCAL, 'tmp', `launcher-save-coalesce-${process.pid}`);
+  rmSync(work, { recursive: true, force: true });
+  mkdirSync(work, { recursive: true });
+  try {
+    const launcher = buildLauncher(join(work, process.platform === 'win32' ? 'dreamports-launcher.exe' : 'dreamports-launcher'));
+    const kit = cKit('made-up');
+    const modSrc = join(work, 'coalesce.c');
+    writeFileSync(modSrc, [
+      '#include "console.h"',
+      'static uint32_t g_frame;',
+      'static uint8_t *g_save;',
+      'void game_start(void) { g_frame = 0u; g_save = kit_save(64u); }',
+      'void game_step(uint32_t buttons) {',
+      '  (void)buttons;',
+      '  g_frame++;',
+      '  if (g_frame == 1u) {',
+      '    for (int i = 0; i < 64; i++) {',
+      '      g_save[i] = (uint8_t)(i + 10);',
+      '      kit_save_write();',
+      '    }',
+      '    g_save[0] = 0xA5u;',
+      '    kit_save_write();',
+      '  }',
+      '}',
+      'void game_draw(void) {',
+      '  uint32_t *px = kit_screen(SCREEN_W, SCREEN_H);',
+      '  for (int p = 0; p < SCREEN_W * SCREEN_H; p++) px[p] = 0xFF112233u;',
+      '}',
+      'void game_sound(float *left, float *right, int count) {',
+      '  for (int i = 0; i < count; i++) { left[i] = 0.0f; right[i] = 0.0f; }',
+      '}',
+    ].join('\n'));
+    const meta = {
+      gameId: 'coalesce-test',
+      title: 'Save Coalesce Test',
+      consoleId: 'made-up',
+      consoleName: 'Made-up console',
+      screenWidth: 64,
+      screenHeight: 48,
+      frameTicks: 1,
+      frameClock: 50,
+      soundRate: 44100,
+      hasTouch: false,
+      usesDisc: false,
+      buttons: ['A', 'B', 'START', 'UP', 'DOWN', 'LEFT', 'RIGHT'],
+      copies: [
+        { id: 'main', label: 'Main ROM', kind: 'cartridge', required: true, extensions: '.mu', maxBytes: 1024 * 1024, versions: [] },
+      ],
+      extras: [],
+      hasExtraSet: false,
+    };
+    const modOut = join(work, `coalesce${ext}`);
+    await buildModule([...kit.launcherHost.direct, modSrc], modOut, { folders: kit.folders, meta });
+    const copyPath = join(work, 'game.mu');
+    const savPath = join(work, 'out.sav');
+    writeFileSync(copyPath, Buffer.from([1, 2, 3, 4]));
+    const res = spawnSync(launcher, [
+      modOut, copyPath, '--allow-unsigned', '--headless', '--save', savPath, '--frames', '2',
+    ], { encoding: 'utf8', env: { ...process.env, SDL_VIDEODRIVER: 'dummy', SDL_AUDIODRIVER: 'dummy' }, timeout: 15000 });
+    assert.equal(res.status, 0, res.stderr);
+    assert.ok(res.stdout.includes('saves=1 '), res.stdout);
+    const saved = readFileSync(savPath);
+    assert.equal(saved.length, 64);
+    assert.equal(saved[0], 0xa5);
+    assert.equal(saved[63], 73);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
   }
 });
