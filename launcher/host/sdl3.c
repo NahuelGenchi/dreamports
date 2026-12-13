@@ -1940,6 +1940,25 @@ int dp_host_open_file_dialog(dp_host *host, const char *title, const char *exten
   return 1;
 }
 
+int dp_host_open_folder_dialog(dp_host *host, int tag) {
+  if (!host || host->headless || !host->dialog_handoff) return 0;
+
+  dp_dialog_handoff *dh = host->dialog_handoff;
+  SDL_LockMutex(dh->mu);
+  if (dh->pending) {
+    SDL_UnlockMutex(dh->mu);
+    return 0;
+  }
+  dh->pending = 1;
+  dh->ready = 0;
+  dh->canceled = 0;
+  dh->tag = tag;
+  SDL_UnlockMutex(dh->mu);
+
+  SDL_ShowOpenFolderDialog(sdl3_dialog_callback, dh, host->window, NULL, false);
+  return 1;
+}
+
 int dp_host_save_file_dialog(dp_host *host, const char *title, const char *default_name, const char *extensions, int tag) {
   if (!host || host->headless || !host->dialog_handoff) return 0;
 

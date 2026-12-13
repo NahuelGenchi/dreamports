@@ -10,6 +10,7 @@
 
 #include "downloads_ui.h"
 #include "font.h"
+#include "profile.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -31,7 +32,13 @@ typedef struct dl_layout {
   int list_x, list_w;
   int title_y;
   int sub_y;
+  int src_x, src_y, src_w, src_h;
   int ref_x, ref_y, ref_w, ref_h;
+  int reset_x, reset_y, reset_w, reset_h;
+  int add_y, add_h;
+  int in_x, in_y, in_w, in_h;
+  int add_bx, add_by, add_bw, add_bh;
+  int fld_bx, fld_by, fld_bw, fld_bh;
   int list_y;
   int row_pad;
   int row_h;
@@ -110,17 +117,51 @@ static void compute_layout(const dp_downloads_ui *ui, const dp_download_list *li
   lay->title_y = compact ? 14 : (phone ? 22 : 30);
   lay->sub_y = lay->title_y + TITLE_LINE + 6;
   lay->ref_h = compact ? 30 : 32;
-  lay->ref_w = dp_font_measure(DP_FONT_13_5, "Refresh (R)") + 28;
-  lay->ref_x = lay->list_x + lay->list_w - lay->ref_w;
-  lay->ref_y = lay->title_y + (TITLE_LINE - lay->ref_h) / 2;
-
-  lay->list_y = lay->sub_y + SUB_LINE + (compact ? 14 : 20);
   lay->row_pad = compact ? 8 : ((w >= 700 && h <= 820) ? 10 : 12);
   lay->row_h = lay->row_pad * 2 + LABEL_LINE + DESC_GAP + DESC_LINE;
 
-  int cnt = dl_row_count(list);
-  lay->list_h = (cnt > 0) ? (cnt * lay->row_h + (cnt - 1) * 2) : (lay->row_pad * 2 + LABEL_LINE + DESC_GAP + DESC_LINE);
-  lay->note_y = lay->list_y + lay->list_h + 14;
+  if (ui && ui->view_mode == DP_DOWNLOADS_VIEW_SOURCES) {
+    lay->reset_w = dp_font_measure(DP_FONT_13_5, "Reset defaults") + 24;
+    lay->reset_h = lay->ref_h;
+    lay->reset_x = lay->list_x + lay->list_w - lay->reset_w;
+    lay->reset_y = lay->title_y + (TITLE_LINE - lay->reset_h) / 2;
+
+    lay->add_y = lay->sub_y + SUB_LINE + (compact ? 12 : 16);
+    lay->add_h = 34 + 24 + 20;
+    int btn_h = 34;
+    lay->fld_bw = dp_font_measure(DP_FONT_13_5, "Folder") + 22;
+    lay->add_bw = dp_font_measure(DP_FONT_13_5, "Add") + 24;
+    lay->fld_bx = lay->list_x + lay->list_w - 14 - lay->fld_bw;
+    lay->add_bx = lay->fld_bx - 8 - lay->add_bw;
+    lay->in_x = lay->list_x + 14;
+    lay->in_w = lay->add_bx - 8 - lay->in_x;
+    if (lay->in_w < 120) lay->in_w = 120;
+    lay->in_y = lay->add_y + 12;
+    lay->in_h = btn_h;
+    lay->add_by = lay->in_y;
+    lay->add_bh = btn_h;
+    lay->fld_by = lay->in_y;
+    lay->fld_bh = btn_h;
+
+    lay->list_y = lay->add_y + lay->add_h + 12;
+    int cnt = ui->source_count;
+    lay->list_h = (cnt > 0) ? (cnt * lay->row_h + (cnt - 1) * 2) : (lay->row_pad * 2 + LABEL_LINE + DESC_GAP + DESC_LINE);
+    lay->note_y = lay->list_y + lay->list_h + 14;
+  } else {
+    lay->ref_w = dp_font_measure(DP_FONT_13_5, "Refresh (R)") + 24;
+    lay->ref_x = lay->list_x + lay->list_w - lay->ref_w;
+    lay->ref_y = lay->title_y + (TITLE_LINE - lay->ref_h) / 2;
+
+    lay->src_h = lay->ref_h;
+    lay->src_w = dp_font_measure(DP_FONT_13_5, "Sources (S)") + 24;
+    lay->src_x = lay->ref_x - 10 - lay->src_w;
+    lay->src_y = lay->ref_y;
+
+    lay->list_y = lay->sub_y + SUB_LINE + (compact ? 14 : 20);
+    int cnt = dl_row_count(list);
+    lay->list_h = (cnt > 0) ? (cnt * lay->row_h + (cnt - 1) * 2) : (lay->row_pad * 2 + LABEL_LINE + DESC_GAP + DESC_LINE);
+    lay->note_y = lay->list_y + lay->list_h + 14;
+  }
 
   int pad_bottom = (w >= 700) ? 16 : 24;
   lay->content_h = lay->note_y + NOTE_LINE + pad_bottom;
@@ -136,8 +177,22 @@ static void compute_layout(const dp_downloads_ui *ui, const dp_download_list *li
 }
 
 static void clamp_state(dp_downloads_ui *ui, const dp_download_list *list, const dl_layout *lay) {
-  int cnt = dl_row_count(list);
   ui->max_scroll = lay->max_scroll;
+  if (ui->scroll < 0) ui->scroll = 0;
+  if (ui->scroll > lay->max_scroll) ui->scroll = lay->max_scroll;
+
+  if (ui->view_mode == DP_DOWNLOADS_VIEW_SOURCES) {
+    int min_sel = ui->sources_are_default ? -2 : -3;
+    int max_sel = ui->source_count > 0 ? (ui->source_count - 1) : -2;
+    if (ui->source_selected < min_sel) ui->source_selected = min_sel;
+    if (ui->source_selected == -1) ui->source_selected = -2;
+    if (ui->source_selected > max_sel) ui->source_selected = max_sel;
+    if (ui->source_subbtn < 0) ui->source_subbtn = 0;
+    if (ui->source_subbtn > 2) ui->source_subbtn = 2;
+    return;
+  }
+
+  int cnt = dl_row_count(list);
   if (cnt <= 0) {
     ui->selected = 0;
     ui->scroll = 0;
@@ -145,12 +200,22 @@ static void clamp_state(dp_downloads_ui *ui, const dp_download_list *list, const
   }
   if (ui->selected < 0) ui->selected = 0;
   if (ui->selected >= cnt) ui->selected = cnt - 1;
-  if (ui->scroll < 0) ui->scroll = 0;
-  if (ui->scroll > lay->max_scroll) ui->scroll = lay->max_scroll;
 }
 
 static void show_selected(dp_downloads_ui *ui, const dl_layout *lay) {
   if (!ui) return;
+  if (ui->view_mode == DP_DOWNLOADS_VIEW_SOURCES) {
+    if (ui->source_selected < 0) {
+      ui->scroll = 0;
+      return;
+    }
+    int ry = lay->list_y + ui->source_selected * (lay->row_h + 2);
+    if (ry - 8 < ui->scroll) ui->scroll = ry - 8;
+    if (ry + lay->row_h + 12 > ui->scroll + lay->band_h) ui->scroll = ry + lay->row_h + 12 - lay->band_h;
+    if (ui->scroll < 0) ui->scroll = 0;
+    if (ui->scroll > lay->max_scroll) ui->scroll = lay->max_scroll;
+    return;
+  }
   if (ui->selected == 0) {
     ui->scroll = 0;
     return;
@@ -167,6 +232,7 @@ void dp_downloads_ui_init(dp_downloads_ui *ui) {
   memset(ui, 0, sizeof *ui);
   ui->hover_x = -1;
   ui->hover_y = -1;
+  ui->source_selected = -2;
   ui->theme_pref = DP_THEME_SYSTEM;
   ui->theme_mode = DP_THEME_MODE_LIGHT;
   ui->logo_pose = DP_LOGO_POSE_LEAP;
@@ -246,6 +312,45 @@ void dp_downloads_ui_set_mouse_down(dp_downloads_ui *ui, int mouse_down) {
   ui->mouse_down = mouse_down ? 1 : 0;
 }
 
+void dp_downloads_ui_set_sources(dp_downloads_ui *ui, const char *sources_spec, int using_defaults) {
+  if (!ui) return;
+  ui->source_count = 0;
+  ui->sources_are_default = using_defaults ? 1 : 0;
+  const char *spec = (sources_spec && sources_spec[0]) ? sources_spec : DP_DOWNLOADS_DEFAULT_SOURCES;
+  for (const char *p = spec; *p && ui->source_count < (int)DP_DOWNLOADS_MAX_SOURCES;) {
+    const char *nl = strchr(p, '\n');
+    size_t len = nl ? (size_t)(nl - p) : strlen(p);
+    if (len > 0u) {
+      size_t cp = len < sizeof ui->sources[0] - 1u ? len : sizeof ui->sources[0] - 1u;
+      memcpy(ui->sources[ui->source_count], p, cp);
+      ui->sources[ui->source_count][cp] = '\0';
+      ui->source_count++;
+    }
+    p = nl ? nl + 1 : p + len;
+  }
+}
+
+void dp_downloads_ui_text_input(dp_downloads_ui *ui, const char *utf8, int backspace) {
+  if (!ui || !ui->source_editing) return;
+  size_t len = strlen(ui->source_input);
+  if (backspace && len > 0u) {
+    ui->source_input[--len] = '\0';
+  }
+  if (utf8) {
+    for (const char *p = utf8; *p && len + 1u < sizeof ui->source_input; p++) {
+      unsigned char ch = (unsigned char)*p;
+      if (ch >= 32u && ch <= 126u) ui->source_input[len++] = (char)ch;
+    }
+    ui->source_input[len] = '\0';
+  }
+}
+
+void dp_downloads_ui_clear_source_input(dp_downloads_ui *ui) {
+  if (!ui) return;
+  ui->source_input[0] = '\0';
+  ui->source_editing = 0;
+}
+
 void dp_downloads_ui_begin_open(
   dp_downloads_ui *ui,
   const uint32_t *underlay,
@@ -271,6 +376,212 @@ int dp_downloads_ui_close_done(const dp_downloads_ui *ui) {
   return ui ? dp_ui_view_anim_close_done(&ui->view_anim) : 1;
 }
 
+static void src_row_buttons(
+  const dl_layout *lay,
+  int ry,
+  int *up_x, int *up_w,
+  int *dn_x, int *dn_w,
+  int *rm_x, int *rm_w,
+  int *btn_y, int *btn_h
+) {
+  int bh = 28;
+  int by = ry + (lay->row_h - bh) / 2;
+  int rw = dp_font_measure(DP_FONT_12_5, "Del") + 16;
+  int dw = dp_font_measure(DP_FONT_12_5, "Dn") + 16;
+  int uw = dp_font_measure(DP_FONT_12_5, "Up") + 16;
+  int rx = lay->list_x + lay->list_w - 14 - rw;
+  int dx = rx - 6 - dw;
+  int ux = dx - 6 - uw;
+  *up_x = ux; *up_w = uw;
+  *dn_x = dx; *dn_w = dw;
+  *rm_x = rx; *rm_w = rw;
+  *btn_y = by; *btn_h = bh;
+}
+
+static void draw_small_btn(
+  uint32_t *band, int W, int BH,
+  int x, int y, int w, int h,
+  const char *label,
+  dp_font_style font,
+  int enabled, int hovered, int focused, int mouse_down,
+  uint32_t active_bg, uint32_t active_fg,
+  const dp_theme_palette *pal
+) {
+  int dy = (enabled && hovered && mouse_down) ? 2 : 0;
+  uint32_t bg = !enabled ? pal->hollow : (active_bg ? active_bg : (hovered ? pal->hover : pal->paper));
+  uint32_t br = !enabled ? pal->line : (hovered ? pal->blue : pal->line);
+  uint32_t fg = !enabled ? pal->dim : (active_fg ? active_fg : pal->ink);
+  dp_ui_draw_notched_box(band, W, BH, x, y + dy, w, h, bg, br, 2);
+  if (focused) {
+    dp_ui_draw_outline(band, W, BH, x, y + dy, w, h, 4, 2, pal->blue);
+  }
+  int lw = dp_font_measure(font, label);
+  dp_font_draw(band, W, BH, x + (w - lw) / 2, text_y(y + dy, h, font), font, fg, label);
+}
+
+static dp_downloads_action step_sources_input(
+  dp_downloads_ui *ui,
+  const dl_layout *lay,
+  uint32_t ui_keys,
+  int mouse_x,
+  int mouse_y,
+  int mouse_clicked,
+  int *out_index
+) {
+  if (!ui->source_editing) {
+    if (ui_keys & DP_UI_THEME) return DP_DOWNLOADS_ACT_THEME;
+    if (ui_keys & DP_UI_SOUND) return DP_DOWNLOADS_ACT_SOUND;
+  }
+  if (ui_keys & DP_UI_BACK) {
+    if (ui->source_editing) {
+      ui->source_editing = 0;
+      return DP_DOWNLOADS_ACT_NONE;
+    }
+    ui->view_mode = DP_DOWNLOADS_VIEW_GAMES;
+    ui->scroll = 0;
+    return DP_DOWNLOADS_ACT_CLOSE_SOURCES;
+  }
+
+  int in_band = (mouse_x >= 0 && mouse_y >= lay->band_y && mouse_y < lay->band_y + lay->band_h);
+  int py = in_band ? (mouse_y - lay->band_y + ui->scroll) : -100000;
+  ui->focus_back = (mouse_x >= 0 && mouse_y >= 0 &&
+                    point_in_box(mouse_x, mouse_y, lay->back_x, lay->corner_y, lay->back_w, lay->corner_h));
+
+  if (mouse_clicked && mouse_x >= 0 && mouse_y >= 0) {
+    if (point_in_box(mouse_x, mouse_y, lay->status.x, lay->status.y, lay->status.w, lay->status.h)) {
+      return DP_DOWNLOADS_ACT_SOUND;
+    }
+    if (point_in_box(mouse_x, mouse_y, lay->back_x, lay->corner_y, lay->back_w, lay->corner_h)) {
+      ui->source_editing = 0;
+      ui->view_mode = DP_DOWNLOADS_VIEW_GAMES;
+      ui->scroll = 0;
+      return DP_DOWNLOADS_ACT_CLOSE_SOURCES;
+    }
+    if (in_band && !ui->sources_are_default &&
+        point_in_box(mouse_x, py, lay->reset_x, lay->reset_y, lay->reset_w, lay->reset_h)) {
+      ui->source_editing = 0;
+      ui->source_selected = -3;
+      return DP_DOWNLOADS_ACT_SOURCE_RESET;
+    }
+    if (in_band && point_in_box(mouse_x, py, lay->in_x, lay->in_y, lay->in_w, lay->in_h)) {
+      ui->source_selected = -2;
+      ui->source_subbtn = 0;
+      ui->source_editing = 1;
+      return DP_DOWNLOADS_ACT_NONE;
+    }
+    ui->source_editing = 0;
+    if (in_band && point_in_box(mouse_x, py, lay->add_bx, lay->add_by, lay->add_bw, lay->add_bh)) {
+      ui->source_selected = -2;
+      ui->source_subbtn = 1;
+      return DP_DOWNLOADS_ACT_SOURCE_ADD;
+    }
+    if (in_band && point_in_box(mouse_x, py, lay->fld_bx, lay->fld_by, lay->fld_bw, lay->fld_bh)) {
+      ui->source_selected = -2;
+      ui->source_subbtn = 2;
+      return DP_DOWNLOADS_ACT_SOURCE_BROWSE_FOLDER;
+    }
+    if (in_band) {
+      for (int row = 0; row < ui->source_count; row++) {
+        int ry = lay->list_y + row * (lay->row_h + 2);
+        if (!point_in_box(mouse_x, py, lay->list_x, ry, lay->list_w, lay->row_h)) continue;
+        ui->source_selected = row;
+        int ux, uw, dx, dw, rx, rw, by, bh;
+        src_row_buttons(lay, ry, &ux, &uw, &dx, &dw, &rx, &rw, &by, &bh);
+        if (point_in_box(mouse_x, py, ux, by, uw, bh)) {
+          ui->source_subbtn = 0;
+          if (row > 0) {
+            if (out_index) *out_index = row;
+            return DP_DOWNLOADS_ACT_SOURCE_MOVE_UP;
+          }
+          return DP_DOWNLOADS_ACT_NONE;
+        }
+        if (point_in_box(mouse_x, py, dx, by, dw, bh)) {
+          ui->source_subbtn = 1;
+          if (row + 1 < ui->source_count) {
+            if (out_index) *out_index = row;
+            return DP_DOWNLOADS_ACT_SOURCE_MOVE_DOWN;
+          }
+          return DP_DOWNLOADS_ACT_NONE;
+        }
+        if (point_in_box(mouse_x, py, rx, by, rw, bh)) {
+          ui->source_subbtn = 2;
+          if (out_index) *out_index = row;
+          return DP_DOWNLOADS_ACT_SOURCE_REMOVE;
+        }
+        return DP_DOWNLOADS_ACT_NONE;
+      }
+    }
+  }
+
+  if (ui->source_editing) {
+    if (ui_keys & DP_UI_ACTIVATE) {
+      ui->source_editing = 0;
+      if (ui->source_input[0]) return DP_DOWNLOADS_ACT_SOURCE_ADD;
+      return DP_DOWNLOADS_ACT_NONE;
+    }
+    if (ui_keys & (DP_UI_UP | DP_UI_DOWN)) {
+      ui->source_editing = 0;
+    } else {
+      return DP_DOWNLOADS_ACT_NONE;
+    }
+  }
+
+  int min_sel = ui->sources_are_default ? -2 : -3;
+  int max_sel = ui->source_count > 0 ? (ui->source_count - 1) : -2;
+  if (ui_keys & DP_UI_UP) {
+    if (ui->source_selected <= min_sel) ui->source_selected = max_sel;
+    else if (ui->source_selected == 0) ui->source_selected = -2;
+    else ui->source_selected--;
+    show_selected(ui, lay);
+  } else if (ui_keys & DP_UI_DOWN) {
+    if (ui->source_selected >= max_sel) ui->source_selected = min_sel;
+    else if (ui->source_selected == -2) ui->source_selected = (ui->source_count > 0) ? 0 : min_sel;
+    else ui->source_selected++;
+    show_selected(ui, lay);
+  } else if (ui_keys & DP_UI_LEFT) {
+    if (ui->source_selected == -2 || ui->source_selected >= 0) {
+      ui->source_subbtn = (ui->source_subbtn + 2) % 3;
+    }
+  } else if (ui_keys & DP_UI_RIGHT) {
+    if (ui->source_selected == -2 || ui->source_selected >= 0) {
+      ui->source_subbtn = (ui->source_subbtn + 1) % 3;
+    }
+  } else if (ui_keys & DP_UI_HOME) {
+    ui->source_selected = min_sel;
+    ui->scroll = 0;
+  } else if (ui_keys & DP_UI_END) {
+    ui->source_selected = max_sel;
+    show_selected(ui, lay);
+  } else if (ui_keys & (DP_UI_ACTIVATE | DP_UI_PLAY)) {
+    if (ui->source_selected == -3 && !ui->sources_are_default) {
+      return DP_DOWNLOADS_ACT_SOURCE_RESET;
+    }
+    if (ui->source_selected == -2) {
+      if (ui->source_subbtn == 0) {
+        ui->source_editing = 1;
+        return DP_DOWNLOADS_ACT_NONE;
+      }
+      if (ui->source_subbtn == 1) return DP_DOWNLOADS_ACT_SOURCE_ADD;
+      return DP_DOWNLOADS_ACT_SOURCE_BROWSE_FOLDER;
+    }
+    if (ui->source_selected >= 0 && ui->source_selected < ui->source_count) {
+      if (ui->source_subbtn == 0 && ui->source_selected > 0) {
+        if (out_index) *out_index = ui->source_selected;
+        return DP_DOWNLOADS_ACT_SOURCE_MOVE_UP;
+      }
+      if (ui->source_subbtn == 1 && ui->source_selected + 1 < ui->source_count) {
+        if (out_index) *out_index = ui->source_selected;
+        return DP_DOWNLOADS_ACT_SOURCE_MOVE_DOWN;
+      }
+      if (ui->source_subbtn == 2) {
+        if (out_index) *out_index = ui->source_selected;
+        return DP_DOWNLOADS_ACT_SOURCE_REMOVE;
+      }
+    }
+  }
+  return DP_DOWNLOADS_ACT_NONE;
+}
+
 dp_downloads_action dp_downloads_ui_step_input(
   dp_downloads_ui *ui,
   const dp_download_list *list,
@@ -293,9 +604,24 @@ dp_downloads_action dp_downloads_ui_step_input(
   compute_layout(ui, list, &lay);
   clamp_state(ui, list, &lay);
 
+  if (ui->view_mode == DP_DOWNLOADS_VIEW_SOURCES) {
+    return step_sources_input(ui, &lay, ui_keys, mouse_x, mouse_y, mouse_clicked, out_index);
+  }
+
   if (ui_keys & DP_UI_THEME) return DP_DOWNLOADS_ACT_THEME;
   if (ui_keys & DP_UI_SOUND) return DP_DOWNLOADS_ACT_SOUND;
   if (ui_keys & DP_UI_BACK) return DP_DOWNLOADS_ACT_BACK;
+  if (ui_keys & DP_UI_SETTINGS) {
+    ui->view_mode = DP_DOWNLOADS_VIEW_SOURCES;
+    ui->source_selected = -2;
+    ui->source_subbtn = 0;
+    ui->source_editing = 0;
+    ui->scroll = 0;
+    ui->focus_sources = 0;
+    ui->focus_refresh = 0;
+    ui->focus_back = 0;
+    return DP_DOWNLOADS_ACT_OPEN_SOURCES;
+  }
   if (ui_keys & (DP_UI_REPORT | DP_UI_TAB_NEXT)) return DP_DOWNLOADS_ACT_REFRESH;
 
   int in_band = (mouse_x >= 0 && mouse_y >= lay.band_y && mouse_y < lay.band_y + lay.band_h);
@@ -303,6 +629,7 @@ dp_downloads_action dp_downloads_ui_step_input(
 
   ui->focus_back = (mouse_x >= 0 && mouse_y >= 0 &&
                     point_in_box(mouse_x, mouse_y, lay.back_x, lay.corner_y, lay.back_w, lay.corner_h));
+  ui->focus_sources = (in_band && point_in_box(mouse_x, py, lay.src_x, lay.src_y, lay.src_w, lay.src_h));
   ui->focus_refresh = (in_band && point_in_box(mouse_x, py, lay.ref_x, lay.ref_y, lay.ref_w, lay.ref_h));
 
   int has_launcher = dl_has_launcher(list);
@@ -313,6 +640,17 @@ dp_downloads_action dp_downloads_ui_step_input(
     }
     if (point_in_box(mouse_x, mouse_y, lay.back_x, lay.corner_y, lay.back_w, lay.corner_h)) {
       return DP_DOWNLOADS_ACT_BACK;
+    }
+    if (in_band && point_in_box(mouse_x, py, lay.src_x, lay.src_y, lay.src_w, lay.src_h)) {
+      ui->view_mode = DP_DOWNLOADS_VIEW_SOURCES;
+      ui->source_selected = -2;
+      ui->source_subbtn = 0;
+      ui->source_editing = 0;
+      ui->scroll = 0;
+      ui->focus_sources = 0;
+      ui->focus_refresh = 0;
+      ui->focus_back = 0;
+      return DP_DOWNLOADS_ACT_OPEN_SOURCES;
     }
     if (in_band && point_in_box(mouse_x, py, lay.ref_x, lay.ref_y, lay.ref_w, lay.ref_h)) {
       return DP_DOWNLOADS_ACT_REFRESH;
@@ -375,6 +713,125 @@ static void dl_chip_style(
   }
 }
 
+static const char *source_kind_label(const char *src) {
+  if (!src || !src[0]) return "Source";
+  if (dp_profile_source_is_radicle(src)) return "Radicle repository";
+  if (dp_profile_source_is_web(src)) return "Web address";
+  return "Local folder";
+}
+
+static void render_sources_band(
+  const dp_downloads_ui *ui,
+  const dp_download_list *list,
+  const dl_layout *lay,
+  uint32_t *band, int W, int BH,
+  int oy, int hx, int hy,
+  const dp_theme_palette *pal
+) {
+  dp_font_draw(band, W, BH, lay->x0, text_y(lay->title_y + oy, TITLE_LINE, DP_FONT_24),
+               DP_FONT_24, pal->ink, "Release sources");
+  const char *sub = ui->sources_are_default
+    ? "Built-in order (newest signed list wins)"
+    : "Custom order (newest signed list wins)";
+  dp_font_draw_clipped(band, W, BH, lay->x0, text_y(lay->sub_y + oy, SUB_LINE, DP_FONT_13_5),
+                       lay->cw, DP_FONT_13_5, pal->dim, sub);
+
+  if (!ui->sources_are_default) {
+    int rst_hov = point_in_box(hx, hy, lay->reset_x, lay->reset_y, lay->reset_w, lay->reset_h);
+    int rst_foc = ui->keyed && ui->source_selected == -3;
+    draw_small_btn(band, W, BH, lay->reset_x, lay->reset_y + oy, lay->reset_w, lay->reset_h,
+                   "Reset defaults", DP_FONT_13_5, 1, rst_hov, rst_foc, ui->mouse_down, 0u, 0u, pal);
+  }
+
+  dp_ui_draw_notched_box(band, W, BH, lay->list_x, lay->add_y + oy, lay->list_w, lay->add_h,
+                         pal->paper, pal->line, 2);
+  int in_hov = point_in_box(hx, hy, lay->in_x, lay->in_y, lay->in_w, lay->in_h);
+  int in_foc = ui->keyed && ui->source_selected == -2 && ui->source_subbtn == 0;
+  uint32_t in_br = ui->source_editing ? pal->blue : (in_hov ? pal->sky : pal->line);
+  dp_ui_draw_notched_box(band, W, BH, lay->in_x, lay->in_y + oy, lay->in_w, lay->in_h,
+                         pal->hollow, in_br, 2);
+  if (in_foc && !ui->source_editing) {
+    dp_ui_draw_outline(band, W, BH, lay->in_x, lay->in_y + oy, lay->in_w, lay->in_h, 4, 2, pal->blue);
+  }
+  const char *shown = ui->source_input[0]
+    ? ui->source_input
+    : (ui->source_editing ? "_" : "https://..., rad:..., or /path/to/folder");
+  /* Show trailing tail if typed text exceeds input box width */
+  int max_in_w = lay->in_w - 20;
+  while (ui->source_input[0] && dp_font_measure(DP_FONT_13_5, shown) > max_in_w && shown[1]) {
+    shown++;
+  }
+  dp_font_draw_clipped(band, W, BH, lay->in_x + 10, text_y(lay->in_y + oy, lay->in_h, DP_FONT_13_5),
+                       max_in_w, DP_FONT_13_5, ui->source_input[0] ? pal->ink : pal->dim, shown);
+
+  int add_hov = point_in_box(hx, hy, lay->add_bx, lay->add_by, lay->add_bw, lay->add_bh);
+  int add_foc = ui->keyed && ui->source_selected == -2 && ui->source_subbtn == 1;
+  uint32_t add_bg = ui->source_input[0] ? pal->sky : 0u;
+  uint32_t add_fg = ui->source_input[0] ? 0xFF38170Au : 0u;
+  draw_small_btn(band, W, BH, lay->add_bx, lay->add_by + oy, lay->add_bw, lay->add_bh,
+                 "Add", DP_FONT_13_5, 1, add_hov, add_foc, ui->mouse_down, add_bg, add_fg, pal);
+
+  int fld_hov = point_in_box(hx, hy, lay->fld_bx, lay->fld_by, lay->fld_bw, lay->fld_bh);
+  int fld_foc = ui->keyed && ui->source_selected == -2 && ui->source_subbtn == 2;
+  draw_small_btn(band, W, BH, lay->fld_bx, lay->fld_by + oy, lay->fld_bw, lay->fld_bh,
+                 "Folder", DP_FONT_13_5, 1, fld_hov, fld_foc, ui->mouse_down, 0u, 0u, pal);
+
+  dp_font_draw_clipped(band, W, BH, lay->in_x, text_y(lay->in_y + lay->in_h + 6 + oy, 20, DP_FONT_12_5),
+                       lay->list_w - 28, DP_FONT_12_5, pal->dim,
+                       "Enter to type or add, or drop a release folder onto the window.");
+
+  dp_ui_draw_notched_box(band, W, BH, lay->list_x, lay->list_y + oy, lay->list_w, lay->list_h,
+                         pal->paper, pal->line, 2);
+  if (ui->source_count == 0) {
+    int ty = lay->list_y + lay->row_pad + oy;
+    dp_font_draw_clipped(band, W, BH, lay->list_x + 16, text_y(ty, LABEL_LINE, DP_FONT_15),
+                         lay->list_w - 32, DP_FONT_15, pal->ink, "No sources configured.");
+    dp_font_draw_clipped(band, W, BH, lay->list_x + 16, text_y(ty + LABEL_LINE + DESC_GAP, DESC_LINE, DP_FONT_13_5),
+                         lay->list_w - 32, DP_FONT_13_5, pal->dim, "Add a web address, Radicle link, or local folder above.");
+    return;
+  }
+
+  for (int row = 0; row < ui->source_count; row++) {
+    int ry = lay->list_y + row * (lay->row_h + 2);
+    if (row > 0) dp_ui_fill_rect(band, W, BH, lay->list_x, ry - 2 + oy, lay->list_w, 2, pal->line);
+    if (ry + lay->row_h + oy < 0 || ry + oy >= BH) continue;
+
+    int foc = (ui->keyed && row == ui->source_selected);
+    int hov = point_in_box(hx, hy, lay->list_x, ry, lay->list_w, lay->row_h);
+    if (hov) {
+      dp_ui_fill_rect(band, W, BH, lay->list_x, ry + oy, lay->list_w, lay->row_h, pal->hover);
+    }
+    if (foc) {
+      dp_ui_draw_outline(band, W, BH, lay->list_x + 2, ry + oy + 2, lay->list_w - 4, lay->row_h - 4, 0, 2, pal->blue);
+    }
+
+    int ux, uw, dx, dw, rx, rw, by, bh;
+    src_row_buttons(lay, ry, &ux, &uw, &dx, &dw, &rx, &rw, &by, &bh);
+    int max_tw = ux - (lay->list_x + 28);
+    int ty = ry + lay->row_pad + oy;
+    char title[540];
+    snprintf(title, sizeof title, "%d. %s", row + 1, ui->sources[row]);
+    dp_font_draw_clipped(band, W, BH, lay->list_x + 16, text_y(ty, LABEL_LINE, DP_FONT_15),
+                         max_tw, DP_FONT_15, pal->ink, title);
+
+    int active = (list && list->source_url[0] && strcmp(ui->sources[row], list->source_url) == 0);
+    char desc[96];
+    snprintf(desc, sizeof desc, "%s%s", source_kind_label(ui->sources[row]), active ? "  \xC2\xB7  Active" : "");
+    dp_font_draw_clipped(band, W, BH, lay->list_x + 16, text_y(ty + LABEL_LINE + DESC_GAP, DESC_LINE, DP_FONT_13_5),
+                         max_tw, DP_FONT_13_5, active ? pal->ok : pal->dim, desc);
+
+    draw_small_btn(band, W, BH, ux, by + oy, uw, bh, "Up", DP_FONT_12_5,
+                   row > 0, point_in_box(hx, hy, ux, by, uw, bh),
+                   foc && ui->source_subbtn == 0, ui->mouse_down, 0u, 0u, pal);
+    draw_small_btn(band, W, BH, dx, by + oy, dw, bh, "Dn", DP_FONT_12_5,
+                   row + 1 < ui->source_count, point_in_box(hx, hy, dx, by, dw, bh),
+                   foc && ui->source_subbtn == 1, ui->mouse_down, 0u, 0u, pal);
+    draw_small_btn(band, W, BH, rx, by + oy, rw, bh, "Del", DP_FONT_12_5,
+                   1, point_in_box(hx, hy, rx, by, rw, bh),
+                   foc && ui->source_subbtn == 2, ui->mouse_down, 0u, 0u, pal);
+  }
+}
+
 void dp_downloads_ui_render(
   dp_downloads_ui *ui,
   const dp_download_list *list,
@@ -405,99 +862,105 @@ void dp_downloads_ui_render(
     int hy = (ui->hover_y >= lay.band_y && ui->hover_y < lay.band_y + BH)
       ? (ui->hover_y - lay.band_y - oy) : -100000;
 
-    dp_font_draw(band, W, BH, lay.x0, text_y(lay.title_y + oy, TITLE_LINE, DP_FONT_24),
-                 DP_FONT_24, pal->ink, "Get Dreamports");
-    if (target_triple && target_triple[0]) {
-      char tbuf[96];
-      snprintf(tbuf, sizeof tbuf, "Ed25519 verified (%s)", target_triple);
-      dp_font_draw_clipped(band, W, BH, lay.x0, text_y(lay.sub_y + oy, SUB_LINE, DP_FONT_13_5),
-                           lay.cw, DP_FONT_13_5, pal->dim, tbuf);
-    }
-
-    int ref_hov = point_in_box(hx, hy, lay.ref_x, lay.ref_y, lay.ref_w, lay.ref_h);
-    int ref_dy = (ref_hov && ui->mouse_down) ? 2 : 0;
-    dp_ui_draw_notched_box(band, W, BH, lay.ref_x, lay.ref_y + oy + ref_dy, lay.ref_w, lay.ref_h,
-                           ref_hov ? pal->hover : pal->paper,
-                           ref_hov ? pal->blue : pal->line, 2);
-    if (ui->keyed && ui->focus_refresh) {
-      dp_ui_draw_outline(band, W, BH, lay.ref_x, lay.ref_y + oy + ref_dy, lay.ref_w, lay.ref_h, 4, 2, pal->blue);
-    }
-    const char *rlbl = "Refresh (R)";
-    int rlw = dp_font_measure(DP_FONT_13_5, rlbl);
-    dp_font_draw(band, W, BH, lay.ref_x + (lay.ref_w - rlw) / 2,
-                 text_y(lay.ref_y + oy + ref_dy, lay.ref_h, DP_FONT_13_5), DP_FONT_13_5, pal->ink, rlbl);
-
-    int has_launcher = dl_has_launcher(list);
-    int cnt = dl_row_count(list);
-    dp_ui_draw_notched_box(band, W, BH, lay.list_x, lay.list_y + oy, lay.list_w, lay.list_h,
-                           pal->paper, pal->line, 2);
-
-    if (cnt == 0) {
-      int ty = lay.list_y + lay.row_pad + oy;
-      const char *head = ui->loading ? "Checking release sources..." : "No verified release modules loaded.";
-      const char *sub = ui->loading
-        ? "Looking for signed Dreamports without an account."
-        : "Press R or Refresh to check releases again (no account needed).";
-      dp_font_draw_clipped(band, W, BH, lay.list_x + 16, text_y(ty, LABEL_LINE, DP_FONT_15),
-                           lay.list_w - 32, DP_FONT_15, pal->ink, head);
-      dp_font_draw_clipped(band, W, BH, lay.list_x + 16, text_y(ty + LABEL_LINE + DESC_GAP, DESC_LINE, DP_FONT_13_5),
-                           lay.list_w - 32, DP_FONT_13_5, pal->dim, sub);
+    if (ui->view_mode == DP_DOWNLOADS_VIEW_SOURCES) {
+      render_sources_band(ui, list, &lay, band, W, BH, oy, hx, hy, pal);
     } else {
-      for (int row = 0; row < cnt; row++) {
-        int ry = lay.list_y + row * (lay.row_h + 2);
-        if (row > 0) dp_ui_fill_rect(band, W, BH, lay.list_x, ry - 2 + oy, lay.list_w, 2, pal->line);
-        if (ry + lay.row_h + oy < 0 || ry + oy >= BH) continue;
-
-        int foc = (row == ui->selected);
-        int hov = point_in_box(hx, hy, lay.list_x, ry, lay.list_w, lay.row_h);
-        if (hov) {
-          dp_ui_fill_rect(band, W, BH, lay.list_x, ry + oy, lay.list_w, lay.row_h, pal->hover);
-        }
-        if (ui->keyed && foc) {
-          dp_ui_draw_outline(band, W, BH, lay.list_x + 2, ry + oy + 2, lay.list_w - 4, lay.row_h - 4, 0, 2, pal->blue);
-        }
-
-        const char *row_title = NULL;
-        char sub[192];
-        const char *chip_lbl = "Get";
-        uint32_t chip_bg = pal->sky;
-        uint32_t chip_fg = 0xFF38170Au;
-        if (has_launcher && row == 0) {
-          const dp_launcher_release *lr = &list->launcher;
-          unsigned kb = (unsigned)((lr->size_bytes + 1023u) / 1024u);
-          row_title = "Dreamports Launcher";
-          if (lr->state == DP_DL_STATE_UPDATE) {
-            snprintf(sub, sizeof sub, "Version %s (current %s)  \xC2\xB7  %u KiB  \xC2\xB7  Ed25519 verified",
-                     lr->version, DP_LAUNCHER_VERSION, kb);
-          } else {
-            snprintf(sub, sizeof sub, "Version %s  \xC2\xB7  %u KiB  \xC2\xB7  Ed25519 verified",
-                     lr->version, kb);
-          }
-          dl_chip_style(lr->state, 1, pal, &chip_lbl, &chip_bg, &chip_fg);
+      dp_font_draw(band, W, BH, lay.x0, text_y(lay.title_y + oy, TITLE_LINE, DP_FONT_24),
+                   DP_FONT_24, pal->ink, "Get Dreamports");
+      if (target_triple && target_triple[0]) {
+        char tbuf[128];
+        if (list && list->manifest_serial > 0u) {
+          snprintf(tbuf, sizeof tbuf, "Ed25519 verified (%s) \xC2\xB7 list #%llu",
+                   target_triple, (unsigned long long)list->manifest_serial);
         } else {
-          const dp_download_item *it = &list->items[row - has_launcher];
-          unsigned kb = (unsigned)((it->size_bytes + 1023u) / 1024u);
-          row_title = it->title[0] ? it->title : it->game_id;
-          snprintf(sub, sizeof sub, "%s  \xC2\xB7  %u KiB  \xC2\xB7  Ed25519 verified",
-                   it->platform[0] ? it->platform : it->game_id, kb);
-          dl_chip_style(it->state, 0, pal, &chip_lbl, &chip_bg, &chip_fg);
+          snprintf(tbuf, sizeof tbuf, "Ed25519 verified (%s)", target_triple);
         }
+        dp_font_draw_clipped(band, W, BH, lay.x0, text_y(lay.sub_y + oy, SUB_LINE, DP_FONT_13_5),
+                             lay.src_x - lay.x0 - 12, DP_FONT_13_5, pal->dim, tbuf);
+      }
 
-        int clw = dp_font_measure(DP_FONT_13_5, chip_lbl);
-        int cw = (clw + 24 > 104) ? (clw + 24) : 104;
-        int ch = 32;
-        int cx = lay.list_x + lay.list_w - 16 - cw;
-        int cy = ry + (lay.row_h - ch) / 2 + oy + ((hov && ui->mouse_down) ? 2 : 0);
-        int max_tw = cx - (lay.list_x + 28);
-        int ty = ry + lay.row_pad + oy;
+      int src_hov = point_in_box(hx, hy, lay.src_x, lay.src_y, lay.src_w, lay.src_h);
+      draw_small_btn(band, W, BH, lay.src_x, lay.src_y + oy, lay.src_w, lay.src_h,
+                     "Sources (S)", DP_FONT_13_5, 1, src_hov, ui->keyed && ui->focus_sources,
+                     ui->mouse_down, 0u, 0u, pal);
+
+      int ref_hov = point_in_box(hx, hy, lay.ref_x, lay.ref_y, lay.ref_w, lay.ref_h);
+      draw_small_btn(band, W, BH, lay.ref_x, lay.ref_y + oy, lay.ref_w, lay.ref_h,
+                     "Refresh (R)", DP_FONT_13_5, 1, ref_hov, ui->keyed && ui->focus_refresh,
+                     ui->mouse_down, 0u, 0u, pal);
+
+      int has_launcher = dl_has_launcher(list);
+      int cnt = dl_row_count(list);
+      dp_ui_draw_notched_box(band, W, BH, lay.list_x, lay.list_y + oy, lay.list_w, lay.list_h,
+                             pal->paper, pal->line, 2);
+
+      if (cnt == 0) {
+        int ty = lay.list_y + lay.row_pad + oy;
+        const char *head = ui->loading ? "Checking release sources..." : "No verified release modules loaded.";
+        const char *sub = ui->loading
+          ? "Looking for signed Dreamports without an account."
+          : "Press R or Refresh to check releases again, or S for Sources.";
         dp_font_draw_clipped(band, W, BH, lay.list_x + 16, text_y(ty, LABEL_LINE, DP_FONT_15),
-                             max_tw, DP_FONT_15, pal->ink, row_title);
+                             lay.list_w - 32, DP_FONT_15, pal->ink, head);
         dp_font_draw_clipped(band, W, BH, lay.list_x + 16, text_y(ty + LABEL_LINE + DESC_GAP, DESC_LINE, DP_FONT_13_5),
-                             max_tw, DP_FONT_13_5, pal->dim, sub);
+                             lay.list_w - 32, DP_FONT_13_5, pal->dim, sub);
+      } else {
+        for (int row = 0; row < cnt; row++) {
+          int ry = lay.list_y + row * (lay.row_h + 2);
+          if (row > 0) dp_ui_fill_rect(band, W, BH, lay.list_x, ry - 2 + oy, lay.list_w, 2, pal->line);
+          if (ry + lay.row_h + oy < 0 || ry + oy >= BH) continue;
 
-        dp_ui_draw_notched_box(band, W, BH, cx, cy, cw, ch, chip_bg, chip_bg, 2);
-        dp_font_draw(band, W, BH, cx + (cw - clw) / 2, text_y(cy, ch, DP_FONT_13_5),
-                     DP_FONT_13_5, chip_fg, chip_lbl);
+          int foc = (row == ui->selected);
+          int hov = point_in_box(hx, hy, lay.list_x, ry, lay.list_w, lay.row_h);
+          if (hov) {
+            dp_ui_fill_rect(band, W, BH, lay.list_x, ry + oy, lay.list_w, lay.row_h, pal->hover);
+          }
+          if (ui->keyed && foc) {
+            dp_ui_draw_outline(band, W, BH, lay.list_x + 2, ry + oy + 2, lay.list_w - 4, lay.row_h - 4, 0, 2, pal->blue);
+          }
+
+          const char *row_title = NULL;
+          char sub[192];
+          const char *chip_lbl = "Get";
+          uint32_t chip_bg = pal->sky;
+          uint32_t chip_fg = 0xFF38170Au;
+          if (has_launcher && row == 0) {
+            const dp_launcher_release *lr = &list->launcher;
+            unsigned kb = (unsigned)((lr->size_bytes + 1023u) / 1024u);
+            row_title = "Dreamports Launcher";
+            if (lr->state == DP_DL_STATE_UPDATE) {
+              snprintf(sub, sizeof sub, "Version %s (current %s)  \xC2\xB7  %u KiB  \xC2\xB7  Ed25519 verified",
+                       lr->version, DP_LAUNCHER_VERSION, kb);
+            } else {
+              snprintf(sub, sizeof sub, "Version %s  \xC2\xB7  %u KiB  \xC2\xB7  Ed25519 verified",
+                       lr->version, kb);
+            }
+            dl_chip_style(lr->state, 1, pal, &chip_lbl, &chip_bg, &chip_fg);
+          } else {
+            const dp_download_item *it = &list->items[row - has_launcher];
+            unsigned kb = (unsigned)((it->size_bytes + 1023u) / 1024u);
+            row_title = it->title[0] ? it->title : it->game_id;
+            snprintf(sub, sizeof sub, "%s  \xC2\xB7  %u KiB  \xC2\xB7  Ed25519 verified",
+                     it->platform[0] ? it->platform : it->game_id, kb);
+            dl_chip_style(it->state, 0, pal, &chip_lbl, &chip_bg, &chip_fg);
+          }
+
+          int clw = dp_font_measure(DP_FONT_13_5, chip_lbl);
+          int cw = (clw + 24 > 104) ? (clw + 24) : 104;
+          int ch = 32;
+          int cx = lay.list_x + lay.list_w - 16 - cw;
+          int cy = ry + (lay.row_h - ch) / 2 + oy + ((hov && ui->mouse_down) ? 2 : 0);
+          int max_tw = cx - (lay.list_x + 28);
+          int ty = ry + lay.row_pad + oy;
+          dp_font_draw_clipped(band, W, BH, lay.list_x + 16, text_y(ty, LABEL_LINE, DP_FONT_15),
+                               max_tw, DP_FONT_15, pal->ink, row_title);
+          dp_font_draw_clipped(band, W, BH, lay.list_x + 16, text_y(ty + LABEL_LINE + DESC_GAP, DESC_LINE, DP_FONT_13_5),
+                               max_tw, DP_FONT_13_5, pal->dim, sub);
+
+          dp_ui_draw_notched_box(band, W, BH, cx, cy, cw, ch, chip_bg, chip_bg, 2);
+          dp_font_draw(band, W, BH, cx + (cw - clw) / 2, text_y(cy, ch, DP_FONT_13_5),
+                       DP_FONT_13_5, chip_fg, chip_lbl);
+        }
       }
     }
 

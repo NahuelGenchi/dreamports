@@ -4,9 +4,10 @@
 // SPDX-License-Identifier: MIT
 
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign as cryptoSign, verify as cryptoVerify } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { basename, join, relative, resolve, sep } from 'node:path';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { leftToDo, proofOf } from '../src/lib/entries.mjs';
 import { LOCAL, REPO } from '../tools/lib/paths.mjs';
 
 const VALID_TARGETS = new Set([
@@ -162,21 +163,166 @@ function parseEntryFrontmatter(entryPath) {
   return meta;
 }
 
+function isValidPreviewBytes(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 16) return null;
+  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47 &&
+      buf[4] === 0x0d && buf[5] === 0x0a && buf[6] === 0x1a && buf[7] === 0x0a) {
+    return 'png';
+  }
+  if (buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+      buf.subarray(8, 16).toString('ascii') === 'WEBPVP8L') {
+    return 'webp';
+  }
+  return null;
+}
+
+function findRealPreviewFile(gameId, mediaDir, absDir) {
+  const candidates = [];
+  if (mediaDir) {
+    candidates.push(
+      join(mediaDir, `${gameId}-dreamport-still.webp`),
+      join(mediaDir, `${gameId}-still.webp`),
+      join(mediaDir, `${gameId}-dreamport-share.png`),
+    );
+  }
+  candidates.push(
+    join(absDir, `${gameId}.webp`),
+    join(absDir, `${gameId}.png`),
+  );
+  for (const p of candidates) {
+    if (!existsSync(p) || !statSync(p).isFile()) continue;
+    const bytes = readFileSync(p);
+    const ext = isValidPreviewBytes(bytes);
+    if (ext) return { path: p, ext, bytes };
+  }
+  return null;
+}
+
+function readJsonOptional(filePath) {
+  if (!existsSync(filePath) || !statSync(filePath).isFile()) return undefined;
+  return JSON.parse(readFileSync(filePath, 'utf8'));
+}
+
+function formatSnapshotPart(part) {
+  let note = '';
+  if (part.proven) {
+    if (part.fromStart) note = 'Proven from a start point, not yet from power-on';
+  } else if (part.recording && part.frames) {
+    const [from, to] = part.frames;
+    if (part.difference !== null && part.difference !== undefined) {
+      note = `Frames ${from} to ${to} of ${part.recording}, frame ${part.difference} differs`;
+    } else if (part.gap !== null && part.gap !== undefined) {
+      note = `Frames ${from} to ${to} of ${part.recording}, the Dreamport lacks frames before ${part.gap}`;
+    } else if (part.unreached !== null && part.unreached !== undefined) {
+      note = `Frames ${from} to ${to} of ${part.recording}, where the original doesn't get to ${part.unreached}`;
+    }
+  }
+  return {
+    name: part.name || '',
+    recording: part.recording || '',
+    note,
+    proven: Boolean(part.proven),
+    from_frame: part.frames ? part.frames[0] : -1,
+    to_frame: part.frames ? part.frames[1] : -1,
+  };
+}
+
+function buildProofSnapshot(gameDir, gameId) {
+  const sharedProofDir = join(gameDir, 'proof');
+  const original = readJsonOptional(join(sharedProofDir, 'original.json'));
+  if (!original) return null;
+
+  const map = readJsonOptional(join(sharedProofDir, 'code-map.json'));
+  const parts = readJsonOptional(join(sharedProofDir, 'parts.json'));
+  const recDir = join(sharedProofDir, 'recordings');
+  const recordings = {};
+  if (existsSync(recDir)) {
+    for (const file of readdirSync(recDir).sort()) {
+      if (!file.endsWith('.json')) continue;
+      recordings[file.replace(/\.json$/, '')] = readJsonOptional(join(recDir, file));
+    }
+  }
+
+  const cDir = join(gameDir, 'c', 'proof');
+  const hasC = existsSync(join(cDir, 'progress.json')) || existsSync(join(cDir, 'port-map.json'));
+  const hasJs = existsSync(join(sharedProofDir, 'progress.json')) || existsSync(join(sharedProofDir, 'port-map.json'));
+
+  const evalList = [];
+  if (hasC || !hasJs) {
+    const portMap = readJsonOptional(join(cDir, 'port-map.json'));
+    const progress = readJsonOptional(join(cDir, 'progress.json'));
+    const proofs = readJsonOptional(join(cDir, 'proofs.json'));
+    const proof = proofOf(`${gameId}/c`, { original, map, progress, portMap, parts, proofs, recordings });
+    evalList.push({ language: 'c', label: 'C', portMap, parts, proof });
+  }
+  if (hasJs) {
+    const portMap = readJsonOptional(join(sharedProofDir, 'port-map.json'));
+    const progress = readJsonOptional(join(sharedProofDir, 'progress.json'));
+    const proofs = readJsonOptional(join(sharedProofDir, 'proofs.json'));
+    const proof = proofOf(gameId, { original, map, progress, portMap, parts, proofs, recordings });
+    evalList.push({ language: 'js', label: 'JavaScript', portMap, parts, proof });
+  }
+
+  const versions = evalList.map(({ language, label, portMap, parts: hasParts, proof }) => {
+    const ported = proof?.ported ? Math.round(proof.ported.percent * 100) : -1;
+    const gameplay = proof?.gameplay ? Math.round(proof.gameplay.percent * 100) : -1;
+    const outParts = (proof?.gameplay?.parts ?? []).map(formatSnapshotPart);
+    return {
+      language,
+      label,
+      ported,
+      gameplay,
+      has_port_map: Boolean(portMap),
+      has_recordings: Boolean(hasParts),
+      proven_parts: proof?.gameplay?.proven ?? 0,
+      total_parts: proof?.gameplay?.total ?? 0,
+      parts: outParts,
+    };
+  });
+
+  const first = versions[0] || { ported: -1, gameplay: -1, proven_parts: 0, total_parts: 0 };
+  const mainEval = evalList[evalList.length - 1];
+  const done = Boolean(mainEval?.proof && leftToDo(mainEval.proof).length === 0);
+
+  return {
+    version: 1,
+    ported: first.ported >= 0 ? first.ported : 0,
+    gameplay: first.gameplay,
+    proven_parts: first.proven_parts,
+    total_parts: first.total_parts,
+    done,
+    versions,
+  };
+}
+
 export function signManifestDir({
   modulesDir,
   baseUrl,
   keyPath,
   entriesDir = null,
+  mediaDir = null,
   target = null,
   outDir = null,
   launchers = [],
+  serial = null,
 }) {
+  if (serial !== null && serial !== undefined) {
+    if (!Number.isSafeInteger(serial) || serial < 1) {
+      throw new Error(`Invalid manifest serial "${serial}". Expected a positive integer.`);
+    }
+  }
   const key = loadPrivateKey(keyPath);
   const pubKey = createPublicKey(key);
   const absDir = resolve(modulesDir);
   const absOut = outDir ? resolve(outDir) : absDir;
   mkdirSync(absOut, { recursive: true });
   const baseClean = baseUrl.replace(/\/+$/, '');
+  const absEntries = entriesDir ? resolve(entriesDir) : null;
+  let absMedia = mediaDir ? resolve(mediaDir) : null;
+  if (!absMedia && absEntries) {
+    const fallbackMedia = resolve(absEntries, '..', 'public', 'media');
+    if (existsSync(fallbackMedia)) absMedia = fallbackMedia;
+  }
 
   const files = readdirSync(absDir).sort();
   const entries = [];
@@ -198,14 +344,22 @@ export function signManifestDir({
 
     const gameId = name.replace(/\.(so|dylib|dll)$/, '');
     let meta = {};
-    if (entriesDir) {
-      const p1 = join(resolve(entriesDir), gameId, 'entry.md');
-      const p2 = join(resolve(entriesDir), `${gameId}.entry.md`);
-      if (existsSync(p1)) meta = parseEntryFrontmatter(p1);
-      else if (existsSync(p2)) meta = parseEntryFrontmatter(p2);
+    let entrySourcePath = null;
+    let gameDir = null;
+    if (absEntries) {
+      const p1 = join(absEntries, gameId, 'entry.md');
+      const p2 = join(absEntries, `${gameId}.entry.md`);
+      if (existsSync(p1)) {
+        entrySourcePath = p1;
+        gameDir = dirname(p1);
+        meta = parseEntryFrontmatter(p1);
+      } else if (existsSync(p2)) {
+        entrySourcePath = p2;
+        meta = parseEntryFrontmatter(p2);
+      }
     }
 
-    entries.push({
+    const itemObj = {
       game_id: gameId,
       title: meta.title || gameId,
       platform: meta.platform || '',
@@ -220,7 +374,50 @@ export function signManifestDir({
       sig_url: `${baseClean}/${name}.sig`,
       size_bytes: modBytes.length,
       sha256: createHash('sha256').update(modBytes).digest('hex'),
-    });
+    };
+
+    if (entrySourcePath) {
+      const entryFilename = `${gameId}.entry.md`;
+      const entryDst = join(absOut, entryFilename);
+      if (resolve(entrySourcePath) !== resolve(entryDst)) {
+        copyFileSync(entrySourcePath, entryDst);
+      }
+      const entryBytes = readFileSync(entryDst);
+      itemObj.entry_filename = entryFilename;
+      itemObj.entry_url = `${baseClean}/${entryFilename}`;
+      itemObj.entry_size_bytes = entryBytes.length;
+      itemObj.entry_sha256 = createHash('sha256').update(entryBytes).digest('hex');
+    }
+
+    const preview = findRealPreviewFile(gameId, absMedia, absDir);
+    if (preview) {
+      const previewFilename = `${gameId}.${preview.ext}`;
+      const previewDst = join(absOut, previewFilename);
+      if (resolve(preview.path) !== resolve(previewDst)) {
+        copyFileSync(preview.path, previewDst);
+      }
+      itemObj.preview_filename = previewFilename;
+      itemObj.preview_url = `${baseClean}/${previewFilename}`;
+      itemObj.preview_size_bytes = preview.bytes.length;
+      itemObj.preview_sha256 = createHash('sha256').update(preview.bytes).digest('hex');
+    }
+
+    if (gameDir) {
+      const snapshot = buildProofSnapshot(gameDir, gameId);
+      if (snapshot) {
+        const proofFilename = `${gameId}.proof.json`;
+        const proofDst = join(absOut, proofFilename);
+        const proofText = `${JSON.stringify(snapshot)}\n`;
+        writeFileSync(proofDst, proofText);
+        const proofBytes = Buffer.from(proofText, 'utf8');
+        itemObj.proof_filename = proofFilename;
+        itemObj.proof_url = `${baseClean}/${proofFilename}`;
+        itemObj.proof_size_bytes = proofBytes.length;
+        itemObj.proof_sha256 = createHash('sha256').update(proofBytes).digest('hex');
+      }
+    }
+
+    entries.push(itemObj);
   }
 
   const launcherEntries = [];
@@ -258,6 +455,7 @@ export function signManifestDir({
 
   const manifestObj = {
     version: 1,
+    ...(serial !== null && serial !== undefined ? { serial } : {}),
     generated_at: new Date().toISOString(),
     modules: entries,
     ...(launcherEntries.length > 0 ? { launchers: launcherEntries } : {}),
@@ -277,7 +475,7 @@ function usage() {
     '  node launcher/sign.mjs --keygen <dir-outside-repo>',
     '  node launcher/sign.mjs --module <file> --target <triple> --key <keyfile>',
     '  node launcher/sign.mjs --launcher <file> --target <triple> --version <ver> --key <keyfile>',
-    '  node launcher/sign.mjs --manifest <dir> --base-url <url> --key <keyfile> [--entries-dir <dir>] [--target <triple>] [--out <dir>] [--include-launcher <target>:<version>:<file>]...',
+    '  node launcher/sign.mjs --manifest <dir> --base-url <url> --key <keyfile> [--entries-dir <dir>] [--media-dir <dir>] [--target <triple>] [--out <dir>] [--serial <n>] [--include-launcher <target>:<version>:<file>]...',
   ].join('\n'));
 }
 
@@ -340,14 +538,24 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import
         }
         return { target: defaultTarget, version: defaultVer, file: spec };
       });
+      const serialArg = get('--serial');
+      let serialNum = null;
+      if (serialArg !== null) {
+        if (!/^[1-9][0-9]*$/.test(serialArg)) {
+          throw new Error(`Invalid --serial "${serialArg}". Expected a positive integer.`);
+        }
+        serialNum = Number(serialArg);
+      }
       const res = signManifestDir({
         modulesDir: manifestDir,
         baseUrl,
         keyPath: key,
         entriesDir: get('--entries-dir'),
+        mediaDir: get('--media-dir'),
         target: defaultTarget,
         outDir: get('--out'),
         launchers,
+        serial: serialNum,
       });
       console.log(`Wrote signed manifest (${res.entries.length} modules, ${res.launchers.length} launchers): ${res.manifestPath}`);
     } else {
