@@ -126,6 +126,24 @@ void StageInit_Zone4Act2(void) {
   TIME(0x0803DE40, 0x0803DE44, BACK);
 }
 
+/** StageInit_Zone5Act1, 0x0803DE54: Angel Island act 1's own start: its background animation, and its song. */
+void StageInit_Zone5Act1(void) {
+  TIME(0x0803DE54, 0x0803DE62, 0x0800CF05);
+  sub_800CF04(0x2000, 0x337, 0, NULL);
+  TIME(0x0803DE64, 0x0803DE68, 0x080977E5);
+  m4aSongNumStart(20);
+  TIME(0x0803DE6A, 0x0803DE6C, BACK);
+}
+
+/** StageInit_Zone5Act2, 0x0803DE74: Angel Island act 2's own start: its background animation, and its song. */
+void StageInit_Zone5Act2(void) {
+  TIME(0x0803DE74, 0x0803DE82, 0x0800CF05);
+  sub_800CF04(0x2000, 0x337, 0, NULL);
+  TIME(0x0803DE84, 0x0803DE88, 0x080977E5);
+  m4aSongNumStart(21);
+  TIME(0x0803DE8A, 0x0803DE8C, BACK);
+}
+
 /** StageSetTimeLimit, 0x0804CFF8: sets time-limit / demo mode configuration registers at 0x030060E0. */
 void StageSetTimeLimit(u32 param0) {
   u16 *ptr = gUnknown_030060E0;
