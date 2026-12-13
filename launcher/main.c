@@ -3771,14 +3771,201 @@ static void downloads_ready_note(const dp_download_list *list, const dp_verify_p
   if (list->warning[0]) {
     snprintf(note, note_size, "%s", list->warning);
   } else if (refreshed) {
-    snprintf(note, note_size, "Refreshed (%u available)", (unsigned)list->count);
+    if (list->manifest_serial > 0u) {
+      snprintf(note, note_size, "Refreshed (%u available, list #%llu)",
+               (unsigned)list->count, (unsigned long long)list->manifest_serial);
+    } else {
+      snprintf(note, note_size, "Refreshed (%u available)", (unsigned)list->count);
+    }
   } else if (list->launcher.present && list->launcher.state == DP_DL_STATE_UPDATE) {
     snprintf(note, note_size, "Launcher %s available, %u Dreamport%s ready for %s",
              list->launcher.version, (unsigned)list->count, list->count == 1u ? "" : "s", pol->target_triple);
+  } else if (list->skipped_older_sources > 0u) {
+    snprintf(note, note_size, "%u signed Dreamport%s ready for %s (skipped %u older mirror%s)",
+             (unsigned)list->count, list->count == 1u ? "" : "s", pol->target_triple,
+             (unsigned)list->skipped_older_sources, list->skipped_older_sources == 1u ? "" : "s");
   } else {
     snprintf(note, note_size, "%u signed Dreamport%s ready for %s",
              (unsigned)list->count, list->count == 1u ? "" : "s", pol->target_triple);
   }
+}
+
+static void downloads_sync_sources_ui(
+  dp_downloads_ui *ui,
+  const char *active_sources,
+  const dp_profile *profile,
+  int use_profile
+) {
+  int using_defaults = 1;
+  if (use_profile && profile && profile->settings.source_count > 0u) {
+    using_defaults = 0;
+  } else if (active_sources && active_sources[0] && strcmp(active_sources, DP_PROFILE_DEFAULT_RELEASES) != 0) {
+    using_defaults = 0;
+  }
+  dp_downloads_ui_set_sources(ui, using_defaults ? DP_DOWNLOADS_DEFAULT_SOURCES : active_sources, using_defaults);
+}
+
+static void downloads_rebuild_active_sources(const dp_profile *profile, char *out, size_t out_sz) {
+  if (!out || out_sz == 0u) return;
+  if (!profile || profile->settings.source_count == 0u) {
+    snprintf(out, out_sz, "%s", DP_PROFILE_DEFAULT_RELEASES);
+    return;
+  }
+  size_t used = 0u;
+  out[0] = '\0';
+  for (uint32_t i = 0u; i < profile->settings.source_count && i < DP_PROFILE_MAX_SOURCES; i++) {
+    int n = snprintf(out + used, out_sz - used, "%s%s", used ? "\n" : "", profile->settings.sources[i]);
+    if (n <= 0 || (size_t)n >= out_sz - used) break;
+    used += (size_t)n;
+  }
+}
+
+static void downloads_materialize_defaults(dp_profile *profile) {
+  if (!profile || profile->settings.source_count > 0u) return;
+  for (const char *p = DP_DOWNLOADS_DEFAULT_SOURCES;
+       *p && profile->settings.source_count < DP_PROFILE_MAX_SOURCES;) {
+    const char *nl = strchr(p, '\n');
+    size_t len = nl ? (size_t)(nl - p) : strlen(p);
+    if (len > 0u && len < DP_PROFILE_SOURCE_MAX) {
+      char *dst = profile->settings.sources[profile->settings.source_count];
+      memcpy(dst, p, len);
+      dst[len] = '\0';
+      profile->settings.source_count++;
+    }
+    p = nl ? nl + 1 : p + len;
+  }
+}
+
+static int downloads_add_source(
+  dp_profile *profile,
+  int use_profile,
+  const char *raw,
+  char *active_sources,
+  size_t active_sz,
+  char *note,
+  size_t note_sz
+) {
+  if (!use_profile || !profile) {
+    snprintf(note, note_sz, "Custom sources require a profile folder.");
+    return 0;
+  }
+  if (!raw || !raw[0]) {
+    snprintf(note, note_sz, "Type a https://, rad:..., or folder path first.");
+    return 0;
+  }
+  char norm[DP_PROFILE_SOURCE_MAX];
+  if (!dp_profile_normalize_source(raw, norm, sizeof norm)) {
+    snprintf(note, note_sz, "Use https://..., http://127.0.0.1, rad:..., or a full folder path.");
+    return 0;
+  }
+  downloads_materialize_defaults(profile);
+  for (uint32_t i = 0u; i < profile->settings.source_count; i++) {
+    if (strcmp(profile->settings.sources[i], norm) == 0) {
+      snprintf(note, note_sz, "That source is already in your list.");
+      return 0;
+    }
+  }
+  if (profile->settings.source_count >= DP_PROFILE_MAX_SOURCES) {
+    snprintf(note, note_sz, "Maximum of %d sources reached.", DP_PROFILE_MAX_SOURCES);
+    return 0;
+  }
+  snprintf(profile->settings.sources[profile->settings.source_count], DP_PROFILE_SOURCE_MAX, "%s", norm);
+  profile->settings.source_count++;
+  char serr[256];
+  if (!dp_profile_save_sources(profile, serr, sizeof serr)) {
+    snprintf(note, note_sz, "%s", serr[0] ? serr : "Could not save sources.");
+    return 0;
+  }
+  downloads_rebuild_active_sources(profile, active_sources, active_sz);
+  snprintf(note, note_sz, "Added source.");
+  return 1;
+}
+
+static int downloads_move_source(
+  dp_profile *profile,
+  int use_profile,
+  int idx,
+  int delta,
+  char *active_sources,
+  size_t active_sz,
+  char *note,
+  size_t note_sz
+) {
+  if (!use_profile || !profile) {
+    snprintf(note, note_sz, "Custom sources require a profile folder.");
+    return 0;
+  }
+  downloads_materialize_defaults(profile);
+  int dst = idx + delta;
+  if (idx < 0 || dst < 0 || (uint32_t)idx >= profile->settings.source_count ||
+      (uint32_t)dst >= profile->settings.source_count) {
+    return 0;
+  }
+  char tmp[DP_PROFILE_SOURCE_MAX];
+  memcpy(tmp, profile->settings.sources[idx], sizeof tmp);
+  memcpy(profile->settings.sources[idx], profile->settings.sources[dst], sizeof tmp);
+  memcpy(profile->settings.sources[dst], tmp, sizeof tmp);
+  char serr[256];
+  if (!dp_profile_save_sources(profile, serr, sizeof serr)) {
+    snprintf(note, note_sz, "%s", serr[0] ? serr : "Could not save sources.");
+    return 0;
+  }
+  downloads_rebuild_active_sources(profile, active_sources, active_sz);
+  snprintf(note, note_sz, "Moved source.");
+  return 1;
+}
+
+static int downloads_remove_source(
+  dp_profile *profile,
+  int use_profile,
+  int idx,
+  char *active_sources,
+  size_t active_sz,
+  char *note,
+  size_t note_sz
+) {
+  if (!use_profile || !profile) {
+    snprintf(note, note_sz, "Custom sources require a profile folder.");
+    return 0;
+  }
+  downloads_materialize_defaults(profile);
+  if (idx < 0 || (uint32_t)idx >= profile->settings.source_count) return 0;
+  for (uint32_t i = (uint32_t)idx; i + 1u < profile->settings.source_count; i++) {
+    memcpy(profile->settings.sources[i], profile->settings.sources[i + 1u], DP_PROFILE_SOURCE_MAX);
+  }
+  profile->settings.source_count--;
+  profile->settings.sources[profile->settings.source_count][0] = '\0';
+  char serr[256];
+  if (!dp_profile_save_sources(profile, serr, sizeof serr)) {
+    snprintf(note, note_sz, "%s", serr[0] ? serr : "Could not save sources.");
+    return 0;
+  }
+  downloads_rebuild_active_sources(profile, active_sources, active_sz);
+  snprintf(note, note_sz, profile->settings.source_count == 0u ? "Restored built-in sources." : "Removed source.");
+  return 1;
+}
+
+static int downloads_reset_sources(
+  dp_profile *profile,
+  int use_profile,
+  char *active_sources,
+  size_t active_sz,
+  char *note,
+  size_t note_sz
+) {
+  if (!use_profile || !profile) {
+    snprintf(note, note_sz, "Custom sources require a profile folder.");
+    return 0;
+  }
+  profile->settings.source_count = 0u;
+  char serr[256];
+  if (!dp_profile_save_sources(profile, serr, sizeof serr)) {
+    snprintf(note, note_sz, "%s", serr[0] ? serr : "Could not reset sources.");
+    return 0;
+  }
+  downloads_rebuild_active_sources(profile, active_sources, active_sz);
+  snprintf(note, note_sz, "Restored built-in sources.");
+  return 1;
 }
 
 typedef struct dl_fetch_job {
@@ -3909,6 +4096,8 @@ static int run_downloads_screen(
   dp_host *host,
   const char *releases_url,
   const char *modules_dir,
+  dp_profile *profile,
+  int use_profile,
   launcher_theme_state *theme,
   const launcher_opts *opts,
   size_t *io_script_pos,
@@ -3929,30 +4118,36 @@ static int run_downloads_screen(
     return -1;
   }
 
+  size_t active_sz = DP_PROFILE_MAX_SOURCES * DP_PROFILE_SOURCE_MAX;
+  char *active_sources = (char *)calloc(1u, active_sz);
   dp_downloads_ui *ui = (dp_downloads_ui *)malloc(sizeof *ui);
   dp_download_list *list = (dp_download_list *)calloc(1u, sizeof *list);
-  if (!ui || !list) {
+  if (!active_sources || !ui || !list) {
+    free(active_sources);
     free(ui);
     free(list);
     return -1;
   }
+  snprintf(active_sources, active_sz, "%s",
+           (releases_url && releases_url[0]) ? releases_url : DP_PROFILE_DEFAULT_RELEASES);
   dp_downloads_ui_init(ui);
+  downloads_sync_sources_ui(ui, active_sources, profile, use_profile);
   theme_state_sync_from_host(theme, host, NULL);
   if (theme) dp_downloads_ui_set_theme(ui, theme->pref, theme->mode);
 
-  int animate_view = (underlay && underlay->pixels && !opts->ui_keys_script && !opts->headless) ? 1 : 0;
+  int animate_view = (underlay && underlay->pixels && !opts_script_active(opts) && !opts->headless) ? 1 : 0;
   if (animate_view) {
     dp_downloads_ui_begin_open(ui, underlay->pixels, underlay->width, underlay->height, current_ui_motion());
   }
 
   const dp_verify_policy *pol = dp_verify_global_policy();
   int async_fetch = (!opts->headless && !opts->ui_keys_script && !opts_script_active(opts)) ? 1 : 0;
-  dl_fetch_job *fetch_job = async_fetch ? dl_fetch_start(releases_url, modules_dir, opts->self_exe_path, pol, 0) : NULL;
+  dl_fetch_job *fetch_job = async_fetch ? dl_fetch_start(active_sources, modules_dir, opts->self_exe_path, pol, 0) : NULL;
   if (fetch_job) {
     dp_downloads_ui_set_loading(ui, 1);
     dp_downloads_ui_set_note(ui, "Checking release sources...", 0);
   } else {
-    if (dp_downloads_fetch_manifest(releases_url, pol, list, err, sizeof err)) {
+    if (dp_downloads_fetch_manifest(active_sources, pol, list, err, sizeof err)) {
       dp_downloads_compare_installed(list, modules_dir);
       dp_downloads_compare_launcher(list, DP_LAUNCHER_VERSION, opts->self_exe_path);
       char note[256];
@@ -3967,6 +4162,8 @@ static int run_downloads_screen(
   uint64_t last_frame_ns = 0ULL;
   uint32_t dt_ms = 16u;
   int result = 0;
+  int was_src_editing = 0;
+  int sources_dirty = 0;
 
   for (;;) {
     if (fetch_job) {
@@ -4007,7 +4204,57 @@ static int run_downloads_screen(
       break;
     }
 
+    if (dp_host_dialog_count(host) > 0) {
+      const char *picked = dp_host_dialog_path(host, 0);
+      if (picked && picked[0] && ui->view_mode == DP_DOWNLOADS_VIEW_SOURCES) {
+        char note[256];
+        if (downloads_add_source(profile, use_profile, picked, active_sources, active_sz, note, sizeof note)) {
+          downloads_sync_sources_ui(ui, active_sources, profile, use_profile);
+          sources_dirty = 1;
+          dp_downloads_ui_set_note(ui, note, 0);
+          play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_ON);
+        } else {
+          dp_downloads_ui_set_note(ui, note, 1);
+          play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_EMPTY);
+        }
+      }
+      dp_host_clear_dialog(host);
+    }
+
+    int ndrops = dp_host_dropped_count(host);
+    if (ndrops > 0) {
+      if (ui->view_mode == DP_DOWNLOADS_VIEW_SOURCES) {
+        int added_any = 0;
+        char note[256];
+        note[0] = '\0';
+        for (int di = 0; di < ndrops; di++) {
+          const char *dp = dp_host_dropped_path(host, di);
+          if (dp && dp[0]) {
+            if (downloads_add_source(profile, use_profile, dp, active_sources, active_sz, note, sizeof note)) {
+              added_any = 1;
+            }
+          }
+        }
+        if (added_any) {
+          downloads_sync_sources_ui(ui, active_sources, profile, use_profile);
+          sources_dirty = 1;
+          dp_downloads_ui_set_note(ui, note, 0);
+          play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_ON);
+        } else if (note[0]) {
+          dp_downloads_ui_set_note(ui, note, 1);
+          play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_EMPTY);
+        }
+      }
+      dp_host_clear_drops(host);
+    }
+
     uint32_t keys = ev.ui_keys;
+    if (ui->view_mode == DP_DOWNLOADS_VIEW_SOURCES && ui->source_editing) {
+      if (ev.text_input[0] || ev.text_backspace) {
+        dp_downloads_ui_text_input(ui, ev.text_input, ev.text_backspace);
+        keys &= DP_UI_BACK;
+      }
+    }
     if (script_len > 0u && io_script_pos) {
       if (*io_script_pos < script_len) {
         keys |= parse_script_key(opts->ui_keys_script[(*io_script_pos)++]);
@@ -4025,11 +4272,18 @@ static int run_downloads_screen(
     if (ev.mouse_wheel_y != 0) (void)dp_downloads_ui_scroll_wheel(ui, list, ev.mouse_wheel_y);
     if (ev.pad_scroll_y != 0) (void)dp_downloads_ui_scroll_wheel(ui, list, ev.pad_scroll_y > 0 ? -1 : 1);
 
-    int prev_sel = ui->selected, prev_fb = ui->focus_back, prev_fr = ui->focus_refresh;
+    int prev_sel = ui->selected, prev_fb = ui->focus_back, prev_fr = ui->focus_refresh, prev_fs = ui->focus_sources;
+    int prev_ssel = ui->source_selected, prev_ssub = ui->source_subbtn;
     int idx = -1;
     dp_downloads_action act = dp_downloads_ui_step_input(
       ui, list, keys, ev.mouse_x, ev.mouse_y, ev.mouse_clicked, &idx
     );
+    int now_editing = (ui->view_mode == DP_DOWNLOADS_VIEW_SOURCES && ui->source_editing) ? 1 : 0;
+    if (now_editing != was_src_editing) {
+      dp_host_set_text_input(host, now_editing);
+      was_src_editing = now_editing;
+    }
+
     if (act == DP_DOWNLOADS_ACT_THEME && theme) {
       char tnote[128];
       theme_state_cycle(theme, host, tnote, sizeof tnote);
@@ -4039,16 +4293,102 @@ static int run_downloads_screen(
     } else if (act == DP_DOWNLOADS_ACT_SOUND) {
       toggle_ui_menu_sounds(host, opts);
       dp_downloads_ui_set_note(ui, s_menu_sounds ? "Menu sounds: On" : "Menu sounds: Off", 0);
-    } else if (act == DP_DOWNLOADS_ACT_REFRESH) {
-      if (!fetch_job) {
+    } else if (act == DP_DOWNLOADS_ACT_OPEN_SOURCES) {
+      downloads_sync_sources_ui(ui, active_sources, profile, use_profile);
+      dp_downloads_ui_set_note(ui, "", 0);
+      play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_OPEN);
+    } else if (act == DP_DOWNLOADS_ACT_SOURCE_ADD) {
+      char note[256];
+      if (downloads_add_source(profile, use_profile, ui->source_input, active_sources, active_sz, note, sizeof note)) {
+        dp_downloads_ui_clear_source_input(ui);
+        downloads_sync_sources_ui(ui, active_sources, profile, use_profile);
+        sources_dirty = 1;
+        dp_downloads_ui_set_note(ui, note, 0);
+        play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_ON);
+      } else {
+        dp_downloads_ui_set_note(ui, note, 1);
+        play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_EMPTY);
+      }
+    } else if (act == DP_DOWNLOADS_ACT_SOURCE_BROWSE_FOLDER) {
+      if (dp_host_open_folder_dialog(host, 1)) {
+        dp_downloads_ui_set_note(ui, "Choose a release folder...", 0);
         play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_TICK);
-        fetch_job = async_fetch ? dl_fetch_start(releases_url, modules_dir, opts->self_exe_path, pol, 1) : NULL;
+      } else {
+        dp_downloads_ui_set_note(ui, "Type a folder path above or drop a folder onto the window.", 0);
+      }
+    } else if (act == DP_DOWNLOADS_ACT_SOURCE_MOVE_UP) {
+      char note[256];
+      if (downloads_move_source(profile, use_profile, idx, -1, active_sources, active_sz, note, sizeof note)) {
+        downloads_sync_sources_ui(ui, active_sources, profile, use_profile);
+        if (ui->source_selected > 0) ui->source_selected--;
+        sources_dirty = 1;
+        dp_downloads_ui_set_note(ui, note, 0);
+        play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_TICK);
+      }
+    } else if (act == DP_DOWNLOADS_ACT_SOURCE_MOVE_DOWN) {
+      char note[256];
+      if (downloads_move_source(profile, use_profile, idx, 1, active_sources, active_sz, note, sizeof note)) {
+        downloads_sync_sources_ui(ui, active_sources, profile, use_profile);
+        if (ui->source_selected + 1 < ui->source_count) ui->source_selected++;
+        sources_dirty = 1;
+        dp_downloads_ui_set_note(ui, note, 0);
+        play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_TICK);
+      }
+    } else if (act == DP_DOWNLOADS_ACT_SOURCE_REMOVE) {
+      char note[256];
+      if (downloads_remove_source(profile, use_profile, idx, active_sources, active_sz, note, sizeof note)) {
+        downloads_sync_sources_ui(ui, active_sources, profile, use_profile);
+        sources_dirty = 1;
+        dp_downloads_ui_set_note(ui, note, 0);
+        play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_TICK);
+      } else {
+        dp_downloads_ui_set_note(ui, note, 1);
+      }
+    } else if (act == DP_DOWNLOADS_ACT_SOURCE_RESET) {
+      char note[256];
+      if (downloads_reset_sources(profile, use_profile, active_sources, active_sz, note, sizeof note)) {
+        downloads_sync_sources_ui(ui, active_sources, profile, use_profile);
+        ui->source_selected = -2;
+        sources_dirty = 1;
+        dp_downloads_ui_set_note(ui, note, 0);
+        play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_TICK);
+      } else {
+        dp_downloads_ui_set_note(ui, note, 1);
+      }
+    } else if (act == DP_DOWNLOADS_ACT_CLOSE_SOURCES) {
+      play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_CLOSE);
+      if (sources_dirty && !fetch_job) {
+        sources_dirty = 0;
+        fetch_job = async_fetch ? dl_fetch_start(active_sources, modules_dir, opts->self_exe_path, pol, 1) : NULL;
         if (fetch_job) {
           list->count = 0u;
           memset(&list->launcher, 0, sizeof list->launcher);
           dp_downloads_ui_set_loading(ui, 1);
           dp_downloads_ui_set_note(ui, "Refreshing release sources...", 0);
-        } else if (dp_downloads_fetch_manifest(releases_url, pol, list, err, sizeof err)) {
+        } else if (dp_downloads_fetch_manifest(active_sources, pol, list, err, sizeof err)) {
+          dp_downloads_compare_installed(list, modules_dir);
+          dp_downloads_compare_launcher(list, DP_LAUNCHER_VERSION, opts->self_exe_path);
+          char note[256];
+          downloads_ready_note(list, pol, 1, note, sizeof note);
+          dp_downloads_ui_set_note(ui, note, list->warning[0] ? 1 : 0);
+        } else {
+          list->count = 0u;
+          memset(&list->launcher, 0, sizeof list->launcher);
+          dp_downloads_ui_set_note(ui, err[0] ? err : "Refresh failed.", 1);
+        }
+      } else {
+        dp_downloads_ui_set_note(ui, "", 0);
+      }
+    } else if (act == DP_DOWNLOADS_ACT_REFRESH) {
+      if (!fetch_job) {
+        play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_TICK);
+        fetch_job = async_fetch ? dl_fetch_start(active_sources, modules_dir, opts->self_exe_path, pol, 1) : NULL;
+        if (fetch_job) {
+          list->count = 0u;
+          memset(&list->launcher, 0, sizeof list->launcher);
+          dp_downloads_ui_set_loading(ui, 1);
+          dp_downloads_ui_set_note(ui, "Refreshing release sources...", 0);
+        } else if (dp_downloads_fetch_manifest(active_sources, pol, list, err, sizeof err)) {
           dp_downloads_compare_installed(list, modules_dir);
           dp_downloads_compare_launcher(list, DP_LAUNCHER_VERSION, opts->self_exe_path);
           char note[256];
@@ -4090,7 +4430,9 @@ static int run_downloads_screen(
     } else if (act == DP_DOWNLOADS_ACT_BACK) {
       play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_CLOSE);
       if (animate_view) dp_downloads_ui_begin_close(ui, current_ui_motion());
-    } else if ((ui->selected != prev_sel || ui->focus_back != prev_fb || ui->focus_refresh != prev_fr) && keys != 0u) {
+    } else if ((ui->selected != prev_sel || ui->focus_back != prev_fb || ui->focus_refresh != prev_fr ||
+                ui->focus_sources != prev_fs || ui->source_selected != prev_ssel || ui->source_subbtn != prev_ssub) &&
+               keys != 0u) {
       play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_MOVE);
     }
 
@@ -4111,6 +4453,7 @@ static int run_downloads_screen(
     if (!opts_script_active(opts)) dp_host_pace_ui_frame(host, &last_frame_ns, &dt_ms);
   }
 
+  if (was_src_editing) dp_host_set_text_input(host, 0);
   if (fetch_job) {
     dl_job_lock(fetch_job);
     int free_here = fetch_job->done;
@@ -4118,6 +4461,7 @@ static int run_downloads_screen(
     dl_job_unlock(fetch_job);
     if (free_here) dl_job_destroy(fetch_job);
   }
+  free(active_sources);
   free(list);
   dp_downloads_ui_free(ui);
   free(ui);
@@ -4764,7 +5108,7 @@ static int run_profile_screen(
         s_next_underlay = &uframe;
       }
       int dres = run_downloads_screen(
-        host, rurl, mod_target_dir, theme, opts, io_script_pos, dump_dl_file, &inst, &closed
+        host, rurl, mod_target_dir, profile, use_profile, theme, opts, io_script_pos, dump_dl_file, &inst, &closed
       );
       if (inst && out_installed_any) *out_installed_any = 1;
       if (closed || dres < 0) {
@@ -5257,7 +5601,7 @@ static int run_catalog_mode(
       int installed_any = 0;
       s_next_underlay = &frame;
       int dres = run_downloads_screen(
-        host, rurl, mod_target_dir, theme, opts, &script_pos, dl_dump, &installed_any, &closed
+        host, rurl, mod_target_dir, profile, use_profile, theme, opts, &script_pos, dl_dump, &installed_any, &closed
       );
       if (closed || dres < 0) {
         if (dres < 0) exit_code = 1;
@@ -6241,11 +6585,25 @@ static int dp_launcher_main(int argc, char **argv) {
     if (opts->input_mode_set) dp_host_set_input_mode(host, opts->input_mode);
     theme_state_sync_from_host(&theme, host, NULL);
     size_t spos = 0u;
+    ui_script_state local_script;
+    int has_local_script = (opts->ui_script_path || opts->trace_ui_path) ? 1 : 0;
+    if (has_local_script) {
+      if (!ui_script_load(opts->ui_script_path, opts->trace_ui_path, &local_script)) {
+        dp_host_close(host);
+        rc = 1;
+        goto done;
+      }
+      s_ui_script = &local_script;
+    }
     FILE *ddump = opts->dump_downloads_path ? fopen(opts->dump_downloads_path, "wb") : NULL;
     int installed_any = 0, closed = 0;
     int dres = run_downloads_screen(
-      host, rurl, mod_target_dir, &theme, opts, &spos, ddump, &installed_any, &closed
+      host, rurl, mod_target_dir, profile, use_profile, &theme, opts, &spos, ddump, &installed_any, &closed
     );
+    if (has_local_script) {
+      ui_script_free(&local_script);
+      s_ui_script = NULL;
+    }
     if (ddump) fclose(ddump);
     dp_host_close(host);
     rc = dres < 0 ? 1 : 0;

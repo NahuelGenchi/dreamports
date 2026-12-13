@@ -200,6 +200,88 @@ int dp_downloads_valid_launcher_filename(const char *s) {
   return 1;
 }
 
+static int parse_iso8601_utc(const char *s, uint64_t *out_ms) {
+  if (!s || !out_ms) return 0;
+  /* Strict YYYY-MM-DDTHH:MM:SS[.fff]Z */
+  if (strlen(s) < 20u) return 0;
+  for (int i = 0; i < 19; i++) {
+    if (i == 4 || i == 7) {
+      if (s[i] != '-') return 0;
+    } else if (i == 10) {
+      if (s[i] != 'T' && s[i] != 't') return 0;
+    } else if (i == 13 || i == 16) {
+      if (s[i] != ':') return 0;
+    } else if (!isdigit((unsigned char)s[i])) {
+      return 0;
+    }
+  }
+  int yr = (s[0] - '0') * 1000 + (s[1] - '0') * 100 + (s[2] - '0') * 10 + (s[3] - '0');
+  int mo = (s[5] - '0') * 10 + (s[6] - '0');
+  int dy = (s[8] - '0') * 10 + (s[9] - '0');
+  int hr = (s[11] - '0') * 10 + (s[12] - '0');
+  int mn = (s[14] - '0') * 10 + (s[15] - '0');
+  int sc = (s[17] - '0') * 10 + (s[18] - '0');
+  if (yr < 1970 || mo < 1 || mo > 12 || hr > 23 || mn > 59 || sc > 59) return 0;
+  static const int mdays[12] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+  int leap = (yr % 4 == 0 && (yr % 100 != 0 || yr % 400 == 0)) ? 1 : 0;
+  int maxd = mdays[mo - 1] + (mo == 2 ? leap : 0);
+  if (dy < 1 || dy > maxd) return 0;
+
+  const char *p = s + 19;
+  uint64_t ms = 0u;
+  if (*p == '.') {
+    p++;
+    if (!isdigit((unsigned char)*p)) return 0;
+    int mult = 100;
+    while (isdigit((unsigned char)*p)) {
+      if (mult >= 1) {
+        ms += (uint64_t)((*p - '0') * mult);
+        mult /= 10;
+      }
+      p++;
+    }
+  }
+  if ((*p != 'Z' && *p != 'z') || p[1] != '\0') return 0;
+
+  /* Howard Hinnant days-from-civil algorithm (pure integer UTC epoch seconds). */
+  int64_t y = (int64_t)yr - (mo <= 2 ? 1 : 0);
+  int64_t era = (y >= 0 ? y : y - 399) / 400;
+  int64_t yoe = y - era * 400;
+  int64_t doy = (153 * (mo + (mo > 2 ? -3 : 9)) + 2) / 5 + dy - 1;
+  int64_t doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+  int64_t days = era * 146097 + doe - 719468;
+  if (days < 0) return 0;
+  uint64_t secs = (uint64_t)days * 86400u + (uint64_t)hr * 3600u + (uint64_t)mn * 60u + (uint64_t)sc;
+  *out_ms = secs * 1000u + ms;
+  return 1;
+}
+
+int dp_downloads_compare_manifests(const dp_download_list *a, const dp_download_list *b) {
+  if (!a && !b) return 0;
+  if (!a) return -1;
+  if (!b) return 1;
+  if (a->manifest_serial > 0u && b->manifest_serial > 0u) {
+    if (a->manifest_serial != b->manifest_serial) {
+      return (a->manifest_serial > b->manifest_serial) ? 1 : -1;
+    }
+  } else if (a->manifest_serial > 0u) {
+    return 1;
+  } else if (b->manifest_serial > 0u) {
+    return -1;
+  }
+  uint64_t ams = 0u, bms = 0u;
+  int aok = parse_iso8601_utc(a->generated_at, &ams);
+  int bok = parse_iso8601_utc(b->generated_at, &bms);
+  if (aok && bok) {
+    if (ams != bms) return (ams > bms) ? 1 : -1;
+  } else if (aok) {
+    return 1;
+  } else if (bok) {
+    return -1;
+  }
+  return 0;
+}
+
 static int valid_sha256_hex(const char *s, char out[65]) {
   if (!s) return 0;
   for (size_t i = 0u; i < 64u; i++) {
@@ -397,6 +479,38 @@ static void sanitize_single_line(char *s) {
   }
 }
 
+static int validate_companion_asset(
+  const dp_download_asset *asset,
+  const char *expected_a,
+  const char *expected_b,
+  size_t max_bytes,
+  const char *base_hint,
+  int *out_present,
+  char *err,
+  size_t err_size
+) {
+  *out_present = 0;
+  int any = asset->filename[0] || asset->url[0] || asset->size_bytes != 0u || asset->sha256[0];
+  if (!any) return 1;
+  int name_ok = (expected_a && strcmp(asset->filename, expected_a) == 0) ||
+                (expected_b && strcmp(asset->filename, expected_b) == 0);
+  if (!name_ok || asset->size_bytes == 0u || asset->size_bytes > max_bytes || !asset->sha256[0]) {
+    set_err(err, err_size, "Release manifest rejected: unsafe companion asset metadata.");
+    return 0;
+  }
+  char orig[256];
+  char *path_buf = (char *)malloc(1024u);
+  if (!path_buf) return 0;
+  int url_ok = split_url_checked(asset->url, base_hint, orig, sizeof orig, path_buf, 1024u);
+  free(path_buf);
+  if (!url_ok) {
+    set_err(err, err_size, "Release manifest rejected: unsafe companion asset URL.");
+    return 0;
+  }
+  *out_present = 1;
+  return 1;
+}
+
 static int parse_module_object(
   const char **pp,
   const char *end,
@@ -458,6 +572,45 @@ static int parse_module_object(
         set_err(err, err_size, "Release manifest contains invalid module sha256.");
         return 0;
       }
+    } else if (strcmp(key, "entry_filename") == 0) {
+      if (!parse_json_string(&p, end, out->entry_asset.filename, sizeof out->entry_asset.filename)) return 0;
+    } else if (strcmp(key, "entry_url") == 0) {
+      if (!parse_json_string(&p, end, out->entry_asset.url, sizeof out->entry_asset.url)) return 0;
+    } else if (strcmp(key, "entry_size_bytes") == 0) {
+      if (!parse_json_u64(&p, end, &out->entry_asset.size_bytes)) return 0;
+    } else if (strcmp(key, "entry_sha256") == 0) {
+      char raw_hex[80];
+      if (!parse_json_string(&p, end, raw_hex, sizeof raw_hex)) return 0;
+      if (!valid_sha256_hex(raw_hex, out->entry_asset.sha256)) {
+        set_err(err, err_size, "Release manifest contains invalid entry sha256.");
+        return 0;
+      }
+    } else if (strcmp(key, "preview_filename") == 0) {
+      if (!parse_json_string(&p, end, out->preview_asset.filename, sizeof out->preview_asset.filename)) return 0;
+    } else if (strcmp(key, "preview_url") == 0) {
+      if (!parse_json_string(&p, end, out->preview_asset.url, sizeof out->preview_asset.url)) return 0;
+    } else if (strcmp(key, "preview_size_bytes") == 0) {
+      if (!parse_json_u64(&p, end, &out->preview_asset.size_bytes)) return 0;
+    } else if (strcmp(key, "preview_sha256") == 0) {
+      char raw_hex[80];
+      if (!parse_json_string(&p, end, raw_hex, sizeof raw_hex)) return 0;
+      if (!valid_sha256_hex(raw_hex, out->preview_asset.sha256)) {
+        set_err(err, err_size, "Release manifest contains invalid preview sha256.");
+        return 0;
+      }
+    } else if (strcmp(key, "proof_filename") == 0) {
+      if (!parse_json_string(&p, end, out->proof_asset.filename, sizeof out->proof_asset.filename)) return 0;
+    } else if (strcmp(key, "proof_url") == 0) {
+      if (!parse_json_string(&p, end, out->proof_asset.url, sizeof out->proof_asset.url)) return 0;
+    } else if (strcmp(key, "proof_size_bytes") == 0) {
+      if (!parse_json_u64(&p, end, &out->proof_asset.size_bytes)) return 0;
+    } else if (strcmp(key, "proof_sha256") == 0) {
+      char raw_hex[80];
+      if (!parse_json_string(&p, end, raw_hex, sizeof raw_hex)) return 0;
+      if (!valid_sha256_hex(raw_hex, out->proof_asset.sha256)) {
+        set_err(err, err_size, "Release manifest contains invalid proof sha256.");
+        return 0;
+      }
     } else {
       if (!skip_json_value(&p, end)) return 0;
     }
@@ -482,6 +635,24 @@ static int parse_module_object(
   free(path_buf);
   if (!urls_ok) {
     set_err(err, err_size, "Release manifest rejected: unsafe asset download URL.");
+    return 0;
+  }
+
+  char exp_a[128], exp_b[128];
+  snprintf(exp_a, sizeof exp_a, "%s.entry.md", out->game_id);
+  if (!validate_companion_asset(&out->entry_asset, exp_a, NULL, DP_VERIFY_MAX_ENTRY_BYTES,
+                                base_hint, &out->entry_asset.present, err, err_size)) {
+    return 0;
+  }
+  snprintf(exp_a, sizeof exp_a, "%s.webp", out->game_id);
+  snprintf(exp_b, sizeof exp_b, "%s.png", out->game_id);
+  if (!validate_companion_asset(&out->preview_asset, exp_a, exp_b, DP_VERIFY_MAX_PREVIEW_BYTES,
+                                base_hint, &out->preview_asset.present, err, err_size)) {
+    return 0;
+  }
+  snprintf(exp_a, sizeof exp_a, "%s.proof.json", out->game_id);
+  if (!validate_companion_asset(&out->proof_asset, exp_a, NULL, DP_VERIFY_MAX_PROOF_BYTES,
+                                base_hint, &out->proof_asset.present, err, err_size)) {
     return 0;
   }
 
@@ -616,6 +787,13 @@ static int parse_manifest_json(
 
     if (strcmp(key, "version") == 0) {
       if (!parse_json_u64(&p, end, &version)) { free(tmp_item); free(tmp_launcher); return 0; }
+    } else if (strcmp(key, "serial") == 0) {
+      if (!parse_json_u64(&p, end, &out->manifest_serial)) { free(tmp_item); free(tmp_launcher); return 0; }
+    } else if (strcmp(key, "generated_at") == 0) {
+      if (!parse_json_string(&p, end, out->generated_at, sizeof out->generated_at)) {
+        free(tmp_item); free(tmp_launcher); return 0;
+      }
+      sanitize_single_line(out->generated_at);
     } else if (strcmp(key, "modules") == 0) {
       saw_modules = 1;
       if (p >= end || *p != '[') { free(tmp_item); free(tmp_launcher); return 0; }
@@ -1142,6 +1320,18 @@ int dp_downloads_resolve_radicle_base(
   return 1;
 }
 
+static void rewrite_asset_url(
+  const char *base_url,
+  dp_download_asset *asset
+) {
+  if (!asset || !asset->present) return;
+  snprintf(asset->alt_url, sizeof asset->alt_url, "%s", asset->url);
+  int n = snprintf(asset->url, sizeof asset->url, "%s/%s", base_url, asset->filename);
+  if (n <= 0 || (size_t)n >= sizeof asset->url) {
+    snprintf(asset->url, sizeof asset->url, "%s", asset->alt_url);
+  }
+}
+
 static void rewrite_release_urls(
   const char *base_url,
   const char *filename,
@@ -1251,6 +1441,9 @@ static int try_fetch_from_base(
       base_url, it->filename, it->url, sizeof it->url, it->sig_url, sizeof it->sig_url,
       it->alt_url, sizeof it->alt_url, it->alt_sig_url, sizeof it->alt_sig_url
     );
+    rewrite_asset_url(base_url, &it->entry_asset);
+    rewrite_asset_url(base_url, &it->preview_asset);
+    rewrite_asset_url(base_url, &it->proof_asset);
   }
   if (out->launcher.present) {
     dp_launcher_release *lr = &out->launcher;
@@ -1373,26 +1566,48 @@ int dp_downloads_fetch_manifest(
   }
 
   /*
-   * No source counts for more than another. One whose list is not signed by the release key is passed over
-   * and named, never trusted and never quietly hidden: if none has a good list, that is what is reported.
+   * No source counts for more than another. Check all configured sources, pass over and name any whose
+   * list is not signed by the release key, and keep the newest signed manifest (serial, then generated_at;
+   * ties keep the earlier source in the player's order).
    */
+  dp_download_list *best = (dp_download_list *)calloc(1u, sizeof *best);
+  dp_download_list *cand = (dp_download_list *)calloc(1u, sizeof *cand);
+  if (!best || !cand) {
+    free(best);
+    free(cand);
+    free(cands);
+    set_err(err, err_size, "Out of memory reading release manifests.");
+    return 0;
+  }
+
   char sig_err[256];
   char warning[sizeof out->warning];
   sig_err[0] = '\0';
   warning[0] = '\0';
-  int found = 0;
+  int have_best = 0;
+  uint32_t skipped_older = 0u;
   int any_missing = 0;
   int any_transport_fail = 0;
-  for (int i = 0; i < n_cands && !found; i++) {
+  for (int i = 0; i < n_cands; i++) {
     int sig_fail = 0;
     int cand_missing = 0;
-    out->count = 0u;
-    memset(&out->launcher, 0, sizeof out->launcher);
+    memset(cand, 0, sizeof *cand);
     int ok = dp_profile_source_is_radicle(cands[i])
-      ? try_fetch_from_radicle(cands[i], pol, out, &sig_fail, &cand_missing, err, err_size)
-      : try_fetch_from_base(cands[i], pol, out, &sig_fail, &cand_missing, err, err_size);
+      ? try_fetch_from_radicle(cands[i], pol, cand, &sig_fail, &cand_missing, err, err_size)
+      : try_fetch_from_base(cands[i], pol, cand, &sig_fail, &cand_missing, err, err_size);
     if (ok) {
-      found = 1;
+      if (!have_best) {
+        *best = *cand;
+        have_best = 1;
+      } else {
+        int cmp = dp_downloads_compare_manifests(cand, best);
+        if (cmp > 0) {
+          *best = *cand;
+          skipped_older++;
+        } else if (cmp < 0) {
+          skipped_older++;
+        }
+      }
     } else if (sig_fail && !warning[0]) {
       snprintf(sig_err, sizeof sig_err, "%s", (err && err[0]) ? err : "Its list is not signed by the release key.");
       snprintf(warning, sizeof warning, "Passed over %.150s: its list of games is not signed by the release key.",
@@ -1402,11 +1617,16 @@ int dp_downloads_fetch_manifest(
       else any_transport_fail = 1;
     }
   }
+  free(cand);
   free(cands);
-  if (found) {
+  if (have_best) {
+    *out = *best;
+    free(best);
+    out->skipped_older_sources = skipped_older;
     snprintf(out->warning, sizeof out->warning, "%s", warning);
     return 1;
   }
+  free(best);
   out->count = 0u;
   if (sig_err[0]) {
     set_err(err, err_size, sig_err);
@@ -1437,6 +1657,15 @@ static int file_sha256_hex(const char *path, char out[65]) {
   return 1;
 }
 
+static int companion_matches_disk(const dp_download_asset *asset, const char *modules_dir, char *path_buf, size_t buf_sz) {
+  if (!asset || !asset->present) return 1;
+  if (!asset->filename[0] || !asset->sha256[0]) return 0;
+  snprintf(path_buf, buf_sz, "%s/%s", modules_dir, asset->filename);
+  char hex[65];
+  if (!file_sha256_hex(path_buf, hex)) return 0;
+  return strcmp(hex, asset->sha256) == 0;
+}
+
 void dp_downloads_compare_installed(dp_download_list *list, const char *modules_dir) {
   if (!list) return;
   for (uint32_t i = 0u; i < list->count; i++) {
@@ -1454,7 +1683,10 @@ void dp_downloads_compare_installed(dp_download_list *list, const char *modules_
     char hex[65];
     if (!file_sha256_hex(path, hex)) {
       it->state = DP_DL_STATE_AVAILABLE;
-    } else if (strcmp(hex, it->sha256) == 0) {
+    } else if (strcmp(hex, it->sha256) == 0 &&
+               companion_matches_disk(&it->entry_asset, modules_dir, path, 2048u) &&
+               companion_matches_disk(&it->preview_asset, modules_dir, path, 2048u) &&
+               companion_matches_disk(&it->proof_asset, modules_dir, path, 2048u)) {
       it->state = DP_DL_STATE_INSTALLED;
     } else {
       it->state = DP_DL_STATE_UPDATE;
@@ -1558,6 +1790,26 @@ static int fetch_verified_asset_and_sig(
   return 1;
 }
 
+static int fetch_verified_companion(
+  const char *label,
+  const dp_download_asset *asset,
+  size_t max_bytes,
+  dp_http_res *out_res,
+  char *err,
+  size_t err_size
+) {
+  int got = fetch_asset_checked(label, asset->filename, asset->size_bytes, asset->sha256,
+                                max_bytes, asset->url, out_res, err, err_size);
+  if (!got && asset->alt_url[0] && dp_profile_source_is_web(asset->url) &&
+      strcmp(asset->alt_url, asset->url) != 0) {
+    dp_http_res_free(out_res);
+    memset(out_res, 0, sizeof *out_res);
+    got = fetch_asset_checked(label, asset->filename, asset->size_bytes, asset->sha256,
+                              max_bytes, asset->alt_url, out_res, err, err_size);
+  }
+  return got;
+}
+
 int dp_downloads_install_game(
   const dp_download_item *item,
   const char *modules_dir,
@@ -1582,20 +1834,25 @@ int dp_downloads_install_game(
   char *st_bin = (char *)malloc(2048u);
   char *st_sig = (char *)malloc(2048u);
   char *st_ent = (char *)malloc(2048u);
+  char *st_prev = (char *)malloc(2048u);
+  char *st_proof = (char *)malloc(2048u);
   char *dst_bin = (char *)malloc(2048u);
   char *dst_sig = (char *)malloc(2048u);
   char *dst_ent = (char *)malloc(2048u);
-  if (!staging_dir || !st_bin || !st_sig || !st_ent || !dst_bin || !dst_sig || !dst_ent) {
-    free(staging_dir); free(st_bin); free(st_sig); free(st_ent);
-    free(dst_bin); free(dst_sig); free(dst_ent);
+  char *dst_prev = (char *)malloc(2048u);
+  char *dst_proof = (char *)malloc(2048u);
+  if (!staging_dir || !st_bin || !st_sig || !st_ent || !st_prev || !st_proof ||
+      !dst_bin || !dst_sig || !dst_ent || !dst_prev || !dst_proof) {
+    free(staging_dir); free(st_bin); free(st_sig); free(st_ent); free(st_prev); free(st_proof);
+    free(dst_bin); free(dst_sig); free(dst_ent); free(dst_prev); free(dst_proof);
     set_err(err, err_size, "Out of memory preparing module install.");
     return 0;
   }
 
   snprintf(staging_dir, 2048u, "%s/.staging", modules_dir);
   if (!ensure_dir_private(modules_dir) || !ensure_dir_private(staging_dir)) {
-    free(staging_dir); free(st_bin); free(st_sig); free(st_ent);
-    free(dst_bin); free(dst_sig); free(dst_ent);
+    free(staging_dir); free(st_bin); free(st_sig); free(st_ent); free(st_prev); free(st_proof);
+    free(dst_bin); free(dst_sig); free(dst_ent); free(dst_prev); free(dst_proof);
     set_err(err, err_size, "Could not create modules staging folder.");
     return 0;
   }
@@ -1606,13 +1863,28 @@ int dp_downloads_install_game(
   snprintf(dst_bin, 2048u, "%s/%s", modules_dir, item->filename);
   snprintf(dst_sig, 2048u, "%s/%s.sig", modules_dir, item->filename);
   snprintf(dst_ent, 2048u, "%s/%s.entry.md", modules_dir, item->game_id);
+  st_prev[0] = '\0'; dst_prev[0] = '\0';
+  st_proof[0] = '\0'; dst_proof[0] = '\0';
+  if (item->preview_asset.present) {
+    snprintf(st_prev, 2048u, "%s/%s", staging_dir, item->preview_asset.filename);
+    snprintf(dst_prev, 2048u, "%s/%s", modules_dir, item->preview_asset.filename);
+    remove(st_prev);
+  }
+  if (item->proof_asset.present) {
+    snprintf(st_proof, 2048u, "%s/%s", staging_dir, item->proof_asset.filename);
+    snprintf(dst_proof, 2048u, "%s/%s", modules_dir, item->proof_asset.filename);
+    remove(st_proof);
+  }
   remove(st_bin);
   remove(st_sig);
   remove(st_ent);
 
-  dp_http_res bin_res, sig_res;
+  dp_http_res bin_res, sig_res, ent_res, prev_res, proof_res;
   memset(&bin_res, 0, sizeof bin_res);
   memset(&sig_res, 0, sizeof sig_res);
+  memset(&ent_res, 0, sizeof ent_res);
+  memset(&prev_res, 0, sizeof prev_res);
+  memset(&proof_res, 0, sizeof proof_res);
   int ok = 0;
 
   if (!fetch_verified_asset_and_sig(
@@ -1633,7 +1905,18 @@ int dp_downloads_install_game(
     goto cleanup;
   }
 
-  if (item->title[0] || item->platform[0] || item->glow[0]) {
+  int have_entry = 0;
+  if (item->entry_asset.present) {
+    if (!fetch_verified_companion("entry", &item->entry_asset, DP_VERIFY_MAX_ENTRY_BYTES,
+                                  &ent_res, err, err_size)) {
+      goto cleanup;
+    }
+    if (!write_exact_file(st_ent, ent_res.body, ent_res.body_len)) {
+      set_err(err, err_size, "Failed writing game entry to staging folder.");
+      goto cleanup;
+    }
+    have_entry = 1;
+  } else if (item->title[0] || item->platform[0] || item->glow[0]) {
     FILE *ef = fopen(st_ent, "wb");
     if (ef) {
       fputs("---\n", ef);
@@ -1645,6 +1928,29 @@ int dp_downloads_install_game(
       if (item->glow[0]) fprintf(ef, "glow: \"%s\"\n", item->glow);
       fputs("---\n", ef);
       fclose(ef);
+      have_entry = 1;
+    }
+  }
+
+  if (item->preview_asset.present) {
+    if (!fetch_verified_companion("preview", &item->preview_asset, DP_VERIFY_MAX_PREVIEW_BYTES,
+                                  &prev_res, err, err_size)) {
+      goto cleanup;
+    }
+    if (!write_exact_file(st_prev, prev_res.body, prev_res.body_len)) {
+      set_err(err, err_size, "Failed writing game preview to staging folder.");
+      goto cleanup;
+    }
+  }
+
+  if (item->proof_asset.present) {
+    if (!fetch_verified_companion("proof", &item->proof_asset, DP_VERIFY_MAX_PROOF_BYTES,
+                                  &proof_res, err, err_size)) {
+      goto cleanup;
+    }
+    if (!write_exact_file(st_proof, proof_res.body, proof_res.body_len)) {
+      set_err(err, err_size, "Failed writing game proof snapshot to staging folder.");
+      goto cleanup;
     }
   }
 
@@ -1652,8 +1958,24 @@ int dp_downloads_install_game(
     set_err(err, err_size, "Failed moving verified module into modules directory.");
     goto cleanup;
   }
-  if (item->title[0] || item->platform[0] || item->glow[0]) {
+  if (have_entry) {
     (void)atomic_move_file(st_ent, dst_ent);
+  }
+  if (item->preview_asset.present) {
+    if (atomic_move_file(st_prev, dst_prev)) {
+      size_t plen = strlen(item->preview_asset.filename);
+      if (plen > 5u && strcmp(item->preview_asset.filename + plen - 5u, ".webp") == 0) {
+        snprintf(st_prev, 2048u, "%s/%s.png", modules_dir, item->game_id);
+        remove(st_prev);
+      } else {
+        snprintf(st_prev, 2048u, "%s/%s.webp", modules_dir, item->game_id);
+        remove(st_prev);
+      }
+      st_prev[0] = '\0';
+    }
+  }
+  if (item->proof_asset.present) {
+    (void)atomic_move_file(st_proof, dst_proof);
   }
   ok = 1;
 
@@ -1661,6 +1983,8 @@ cleanup:
   remove(st_bin);
   remove(st_sig);
   remove(st_ent);
+  if (st_prev[0]) remove(st_prev);
+  if (st_proof[0]) remove(st_proof);
 #ifdef _WIN32
   _rmdir(staging_dir);
 #else
@@ -1668,8 +1992,11 @@ cleanup:
 #endif
   dp_http_res_free(&bin_res);
   dp_http_res_free(&sig_res);
-  free(staging_dir); free(st_bin); free(st_sig); free(st_ent);
-  free(dst_bin); free(dst_sig); free(dst_ent);
+  dp_http_res_free(&ent_res);
+  dp_http_res_free(&prev_res);
+  dp_http_res_free(&proof_res);
+  free(staging_dir); free(st_bin); free(st_sig); free(st_ent); free(st_prev); free(st_proof);
+  free(dst_bin); free(dst_sig); free(dst_ent); free(dst_prev); free(dst_proof);
   return ok;
 }
 

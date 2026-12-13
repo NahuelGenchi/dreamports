@@ -267,6 +267,46 @@ static int test_validation_and_redirects(void) {
   return 0;
 }
 
+static int test_manifest_freshness(void) {
+  dp_download_list *a = (dp_download_list *)calloc(1u, sizeof *a);
+  dp_download_list *b = (dp_download_list *)calloc(1u, sizeof *b);
+  CHECK(a != NULL && b != NULL, "alloc manifest comparison structs");
+
+  /* Higher serial wins even if timestamp is older */
+  a->manifest_serial = 2u;
+  snprintf(a->generated_at, sizeof a->generated_at, "2026-12-01T00:00:00Z");
+  b->manifest_serial = 1u;
+  snprintf(b->generated_at, sizeof b->generated_at, "2026-12-12T23:59:59Z");
+  CHECK(dp_downloads_compare_manifests(a, b) > 0, "serial 2 > serial 1");
+  CHECK(dp_downloads_compare_manifests(b, a) < 0, "serial 1 < serial 2");
+
+  /* Equal serial falls back to generated_at */
+  b->manifest_serial = 2u;
+  CHECK(dp_downloads_compare_manifests(a, b) < 0, "equal serial compares generated_at");
+
+  /* Non-zero serial wins over missing serial */
+  b->manifest_serial = 0u;
+  CHECK(dp_downloads_compare_manifests(a, b) > 0, "present serial beats absent serial");
+
+  /* Both missing serial compares UTC timestamps (including fractional ms) */
+  a->manifest_serial = 0u;
+  snprintf(a->generated_at, sizeof a->generated_at, "2026-12-12T10:00:00.500Z");
+  snprintf(b->generated_at, sizeof b->generated_at, "2026-12-12T10:00:00.100Z");
+  CHECK(dp_downloads_compare_manifests(a, b) > 0, "later fractional ms timestamp wins");
+
+  /* Equal timestamps tie */
+  snprintf(b->generated_at, sizeof b->generated_at, "2026-12-12T10:00:00.500Z");
+  CHECK(dp_downloads_compare_manifests(a, b) == 0, "identical serial/timestamp ties");
+
+  /* Valid timestamp beats invalid/empty timestamp */
+  snprintf(b->generated_at, sizeof b->generated_at, "not-a-timestamp");
+  CHECK(dp_downloads_compare_manifests(a, b) > 0, "valid timestamp beats malformed timestamp");
+
+  free(a);
+  free(b);
+  return 0;
+}
+
 static int test_signed_artifacts(
   const char *pubkey_hex,
   const char *mod_path,
@@ -457,6 +497,44 @@ static int test_downloads_ui_render(void) {
   CHECK(dp_downloads_ui_step_input(ui, list, DP_UI_ACTIVATE, 0, 0, 0, &idx) == DP_DOWNLOADS_ACT_INSTALL && idx == 0,
         "row 1 installs game index 0 when launcher row is present");
 
+  /* Sources sub-view: open, edit input, add, browse folder, reorder, remove, reset, and return */
+  CHECK(dp_downloads_ui_step_input(ui, list, DP_UI_SETTINGS, 0, 0, 0, &idx) == DP_DOWNLOADS_ACT_OPEN_SOURCES,
+        "S opens Release sources sub-view");
+  CHECK(ui->view_mode == DP_DOWNLOADS_VIEW_SOURCES, "view_mode switched to sources");
+  dp_downloads_ui_set_sources(ui, "https://example.org/rel\n/tmp/dreamports-rel", 0);
+  CHECK(ui->source_count == 2 && !ui->sources_are_default, "custom sources populated");
+  dp_downloads_ui_render(ui, list, "linux-x64", &frame_dark);
+  uint32_t src_sum = 0u;
+  for (int i = 0; i < 640 * 400; i++) src_sum ^= ui->pixels[i] * (uint32_t)(i + 1);
+  CHECK(src_sum != l_sum, "Sources view renders distinct screen");
+
+  CHECK(dp_downloads_ui_step_input(ui, list, DP_UI_ACTIVATE, 0, 0, 0, &idx) == DP_DOWNLOADS_ACT_NONE,
+        "Enter on source input begins typing");
+  CHECK(ui->source_editing == 1, "source_editing active");
+  dp_downloads_ui_text_input(ui, "rad:z4RM3Dzp3YbfKwRXg2Y98cVrXn13P", 0);
+  CHECK(dp_downloads_ui_step_input(ui, list, DP_UI_ACTIVATE, 0, 0, 0, &idx) == DP_DOWNLOADS_ACT_SOURCE_ADD,
+        "Enter while editing submits source");
+  dp_downloads_ui_clear_source_input(ui);
+  CHECK(ui->source_input[0] == '\0' && ui->source_editing == 0, "cleared source input");
+
+  CHECK(dp_downloads_ui_step_input(ui, list, DP_UI_RIGHT, 0, 0, 0, &idx) == DP_DOWNLOADS_ACT_NONE, "Right selects Add");
+  CHECK(dp_downloads_ui_step_input(ui, list, DP_UI_RIGHT, 0, 0, 0, &idx) == DP_DOWNLOADS_ACT_NONE, "Right selects Folder");
+  CHECK(dp_downloads_ui_step_input(ui, list, DP_UI_ACTIVATE, 0, 0, 0, &idx) == DP_DOWNLOADS_ACT_SOURCE_BROWSE_FOLDER,
+        "Activate on Folder triggers folder picker");
+
+  CHECK(dp_downloads_ui_step_input(ui, list, DP_UI_DOWN, 0, 0, 0, &idx) == DP_DOWNLOADS_ACT_NONE, "Down to source row 0");
+  CHECK(dp_downloads_ui_step_input(ui, list, DP_UI_DOWN, 0, 0, 0, &idx) == DP_DOWNLOADS_ACT_NONE, "Down to source row 1");
+  CHECK(dp_downloads_ui_step_input(ui, list, DP_UI_LEFT, 0, 0, 0, &idx) == DP_DOWNLOADS_ACT_NONE, "Left to Dn");
+  CHECK(dp_downloads_ui_step_input(ui, list, DP_UI_LEFT, 0, 0, 0, &idx) == DP_DOWNLOADS_ACT_NONE, "Left to Up");
+  CHECK(dp_downloads_ui_step_input(ui, list, DP_UI_ACTIVATE, 0, 0, 0, &idx) == DP_DOWNLOADS_ACT_SOURCE_MOVE_UP && idx == 1,
+        "Activate on Up emits move up for row 1");
+  CHECK(dp_downloads_ui_step_input(ui, list, DP_UI_HOME, 0, 0, 0, &idx) == DP_DOWNLOADS_ACT_NONE, "Home selects Reset defaults");
+  CHECK(dp_downloads_ui_step_input(ui, list, DP_UI_ACTIVATE, 0, 0, 0, &idx) == DP_DOWNLOADS_ACT_SOURCE_RESET,
+        "Activate on Reset defaults emits reset");
+  CHECK(dp_downloads_ui_step_input(ui, list, DP_UI_BACK, 0, 0, 0, &idx) == DP_DOWNLOADS_ACT_CLOSE_SOURCES,
+        "Back in Sources returns to Games view");
+  CHECK(ui->view_mode == DP_DOWNLOADS_VIEW_GAMES, "view_mode restored to games");
+
   free(ui);
   free(list);
   return 0;
@@ -528,6 +606,7 @@ int main(int argc, char **argv) {
   if (test_sha512_vectors() != 0) return 1;
   if (test_rfc8032_ed25519() != 0) return 1;
   if (test_validation_and_redirects() != 0) return 1;
+  if (test_manifest_freshness() != 0) return 1;
   if (test_downloads_ui_render() != 0) return 1;
   if (argc >= 6) {
     const char *lpath = argc >= 8 ? argv[6] : NULL;

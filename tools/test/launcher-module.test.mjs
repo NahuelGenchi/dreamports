@@ -3668,6 +3668,249 @@ __attribute__((constructor)) static void on_load(void) {
   }
 });
 
+test('signed release bundles carry full entry.md, preview stills, proof snapshots, manifest freshness, and in-app Sources UI', async () => {
+  const work = join(LOCAL, 'tmp', `launcher-bundles-${process.pid}`);
+  rmSync(work, { recursive: true, force: true });
+  mkdirSync(work, { recursive: true });
+  try {
+    const launcher = buildLauncher(join(work, process.platform === 'win32' ? 'dreamports-launcher.exe' : 'dreamports-launcher'));
+    const runLauncher = (bin, args) => spawnSync(bin, args, {
+      encoding: 'utf8',
+      timeout: 30_000,
+      env: { ...process.env, SDL_VIDEODRIVER: 'dummy', SDL_AUDIODRIVER: 'dummy' },
+    });
+    const targetTriple = process.platform === 'win32'
+      ? (process.arch === 'arm64' ? 'windows-arm64' : 'windows-x64')
+      : process.platform === 'darwin'
+        ? (process.arch === 'arm64' ? 'macos-arm64' : 'macos-x64')
+        : (process.arch === 'arm64' ? 'linux-arm64' : 'linux-x64');
+    const shared = process.platform === 'win32'
+      ? ['-shared']
+      : process.platform === 'darwin'
+        ? ['-dynamiclib', '-fPIC', '-fvisibility=hidden']
+        : ['-shared', '-fPIC', '-fvisibility=hidden'];
+    const signTool = join(LAUNCHER_DIR, 'sign.mjs');
+    const keyDir = join(work, 'keys');
+    assert.equal(spawnSync(process.execPath, [signTool, '--keygen', keyDir], { encoding: 'utf8' }).status, 0);
+    const privKeyPath = join(keyDir, 'dreamports-release.key');
+    const pubKeyHex = readFileSync(join(keyDir, 'dreamports-release.pub'), 'utf8').trim();
+
+    // Build a stub module named ghosts-n-goblins so signManifestDir picks up real entry.md, proof/, and public/media/
+    const gngSrc = join(work, 'ghosts_stub.c');
+    writeFileSync(gngSrc, `
+#include "module.h"
+#include <stdint.h>
+#include <string.h>
+static uint32_t fb[16 * 16];
+static dp_frame cur = { fb, 16, 16, 16 };
+static const char *BTNS[] = { "A" };
+static const dp_module_info INFO = {
+  "ghosts-n-goblins", "Ghosts 'n Goblins", "nes", "NES", "direct",
+  16, 16, 1, 60, 44100.0, 0, 0, BTNS, 1u, NULL, 0u, NULL, 0u, NULL, 0u
+};
+static const dp_module_info *fn_info(void) { return &INFO; }
+static int fn_save_path(const char *p) { (void)p; return 1; }
+static void fn_save_notify(dp_save_notify_fn f, void *u) { (void)f; (void)u; }
+static void fn_unlock_notify(dp_unlock_notify_fn f, void *u) { (void)f; (void)u; }
+static uint32_t fn_saves_w(void) { return 0u; }
+static uint32_t fn_saves_f(void) { return 0u; }
+static void fn_sp(const char *w) { (void)w; }
+static int fn_attach(const char *s, const char *p) { (void)s; (void)p; return 1; }
+static int fn_attached(const char *s) { (void)s; return 1; }
+static int fn_ex_avail(const char *s) { (void)s; return 0; }
+static int fn_ex_get(const char *s) { (void)s; return 0; }
+static int fn_ex_set(const char *s, int e) { (void)s; (void)e; return 0; }
+static void fn_rate(int r, int raw) { (void)r; (void)raw; }
+static int fn_start(void) { return 1; }
+static int fn_step(const dp_input *in) { (void)in; return 1; }
+static int fn_draw(dp_frame *out) { *out = cur; return 1; }
+static int fn_snd(float *l, float *r, int n) { memset(l, 0, (size_t)n * 4u); memset(r, 0, (size_t)n * 4u); return 1; }
+static int fn_stop(void) { return 0; }
+static const char *fn_err(void) { return NULL; }
+static void fn_clr(void) {}
+static void fn_shut(void) {}
+static const dp_module_api API = {
+  DP_MODULE_ABI_VERSION, sizeof(dp_module_api), fn_info,
+  fn_save_path, fn_save_notify, fn_unlock_notify, fn_saves_w, fn_saves_f,
+  fn_sp, fn_attach, fn_attached, fn_ex_avail, fn_ex_get, fn_ex_set,
+  fn_rate, fn_start, fn_step, fn_draw, fn_snd, fn_stop, fn_err, fn_clr, fn_shut
+};
+DP_MODULE_API int dp_module_describe(uint32_t host, uint32_t *mod, const dp_module_api **api) {
+  if (mod) *mod = DP_MODULE_ABI_VERSION;
+  if (api) *api = &API;
+  return host == DP_MODULE_ABI_VERSION ? 1 : 0;
+}
+`);
+    const gngFilename = `ghosts-n-goblins${ext}`;
+    const olderDir = join(work, 'rel-older');
+    const newerDir = join(work, 'rel-newer');
+    mkdirSync(olderDir, { recursive: true });
+    mkdirSync(newerDir, { recursive: true });
+
+    runCompile([
+      '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
+      '-DDP_MODULE_BUILDING', ...shared, '-I', LAUNCHER_DIR, '-o', join(olderDir, gngFilename), gngSrc,
+    ]);
+    writeFileSync(join(newerDir, gngFilename), readFileSync(join(olderDir, gngFilename)));
+    assert.equal(spawnSync(process.execPath, [
+      signTool, '--module', join(olderDir, gngFilename), '--target', targetTriple, '--key', privKeyPath,
+    ], { encoding: 'utf8' }).status, 0);
+    assert.equal(spawnSync(process.execPath, [
+      signTool, '--module', join(newerDir, gngFilename), '--target', targetTriple, '--key', privKeyPath,
+    ], { encoding: 'utf8' }).status, 0);
+
+    // 1. Sign older manifest (serial 3) and newer manifest (serial 8) with entries-dir + media-dir.
+    assert.equal(spawnSync(process.execPath, [
+      signTool, '--manifest', olderDir, '--base-url', 'https://example.org/old',
+      '--entries-dir', join(REPO, 'games'), '--media-dir', join(REPO, 'public', 'media'),
+      '--serial', '3', '--target', targetTriple, '--key', privKeyPath,
+    ], { encoding: 'utf8' }).status, 0);
+    assert.equal(spawnSync(process.execPath, [
+      signTool, '--manifest', newerDir, '--base-url', 'https://example.org/new',
+      '--entries-dir', join(REPO, 'games'), '--media-dir', join(REPO, 'public', 'media'),
+      '--serial', '8', '--target', targetTriple, '--key', privKeyPath,
+    ], { encoding: 'utf8' }).status, 0);
+
+    const newerManifest = JSON.parse(readFileSync(join(newerDir, 'modules-manifest.json'), 'utf8'));
+    assert.equal(newerManifest.serial, 8);
+    assert.equal(newerManifest.modules.length, 1);
+    const modMeta = newerManifest.modules[0];
+    assert.equal(modMeta.entry_filename, 'ghosts-n-goblins.entry.md');
+    assert.equal(modMeta.preview_filename, 'ghosts-n-goblins.webp');
+    assert.equal(modMeta.proof_filename, 'ghosts-n-goblins.proof.json');
+    assert.equal(existsSync(join(newerDir, 'ghosts-n-goblins.entry.md')), true);
+    assert.equal(existsSync(join(newerDir, 'ghosts-n-goblins.webp')), true);
+    assert.equal(existsSync(join(newerDir, 'ghosts-n-goblins.proof.json')), true);
+
+    // 2. Freshness preference: olderDir listed first, newerDir second -> launcher selects newerDir (serial 8 > 3).
+    const profFresh = join(work, 'prof-fresh');
+    mkdirSync(profFresh, { recursive: true });
+    const freshInstall = runLauncher(launcher, [
+      '--headless', '--profile', profFresh,
+      '--source', olderDir, '--source', newerDir,
+      '--trust-pubkey', pubKeyHex, '--install-game', 'ghosts-n-goblins',
+    ]);
+    assert.equal(freshInstall.status, 0, freshInstall.stderr || freshInstall.stdout);
+    assert.ok(freshInstall.stdout.includes(`from ${newerDir}`), freshInstall.stdout);
+    assert.equal(existsSync(join(profFresh, 'modules', gngFilename)), true);
+    assert.equal(existsSync(join(profFresh, 'modules', 'ghosts-n-goblins.entry.md')), true);
+    assert.equal(existsSync(join(profFresh, 'modules', 'ghosts-n-goblins.webp')), true);
+    assert.equal(existsSync(join(profFresh, 'modules', 'ghosts-n-goblins.proof.json')), true);
+
+    // Verify catalog reads full entry.md, preview clip frames, and proof snapshot WITHOUT --entries-dir or --media-dir.
+    const catProbeBin = join(work, process.platform === 'win32' ? 'cat_probe.exe' : 'cat_probe');
+    const catProbeSrc = join(work, 'cat_probe.c');
+    writeFileSync(catProbeSrc, `
+#include "catalog.h"
+#include "verify.h"
+#include <stdio.h>
+#include <string.h>
+int main(int argc, char **argv) {
+  if (argc < 3) return 2;
+  dp_verify_policy pol;
+  dp_verify_policy_default(&pol);
+  if (!dp_verify_policy_set_hex_pubkey(&pol, argv[2], NULL, 0u)) return 3;
+  dp_verify_set_global_policy(&pol);
+  dp_catalog cat;
+  dp_catalog_init(&cat);
+  dp_catalog_scan(&cat, argv[1], NULL, NULL, NULL);
+  if (cat.count != 1u) { fprintf(stderr, "count=%u\\n", cat.count); return 4; }
+  const dp_catalog_game *g = &cat.games[0];
+  size_t blen = g->body ? strlen(g->body) : 0u;
+  printf("has_entry=%d has_proof=%d ported=%d gameplay=%d parts=%u/%u preview=%u lead=%s pub=%s issue=%d body=%zu\\n",
+         g->has_entry, g->has_proof, g->ported, g->gameplay, g->proven_parts, g->total_parts,
+         g->preview.frame_count, g->lead, g->publisher, g->issue, blen);
+  int ok = g->has_entry && g->has_proof && g->ported > 0 && g->total_parts > 0u &&
+           g->preview.frame_count > 0u && strcmp(g->lead, "klaudito70") == 0 &&
+           strcmp(g->publisher, "Capcom") == 0 && g->issue == 977;
+  dp_catalog_free(&cat);
+  return ok ? 0 : 5;
+}
+`);
+    runCompile([
+      '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
+      '-I', LAUNCHER_DIR, '-o', catProbeBin, catProbeSrc,
+      join(LAUNCHER_DIR, 'catalog.c'),
+      join(LAUNCHER_DIR, 'achievements.c'),
+      join(LAUNCHER_DIR, 'loader.c'),
+      join(LAUNCHER_DIR, 'verify.c'),
+      join(LAUNCHER_DIR, 'ed25519.c'),
+      join(LAUNCHER_DIR, 'media.c'),
+      join(LAUNCHER_DIR, 'copies.c'),
+      join(LAUNCHER_DIR, 'disc_hash.c'),
+      join(LAUNCHER_DIR, 'profile.c'),
+      '-lm',
+      ...(process.platform === 'win32' ? [] : ['-ldl']),
+    ]);
+    const probeRes = spawnSync(catProbeBin, [join(profFresh, 'modules'), pubKeyHex], { cwd: work, encoding: 'utf8' });
+    assert.equal(probeRes.status, 0, probeRes.stderr || probeRes.stdout);
+
+    // 2b. Freshness tie-break: equal serial and generated_at keeps earlier source in player's order.
+    const tieDir = join(work, 'rel-tie');
+    mkdirSync(tieDir, { recursive: true });
+    for (const f of [
+      'modules-manifest.json', 'modules-manifest.json.sig',
+      gngFilename, `${gngFilename}.sig`,
+      'ghosts-n-goblins.entry.md', 'ghosts-n-goblins.webp', 'ghosts-n-goblins.proof.json',
+    ]) {
+      writeFileSync(join(tieDir, f), readFileSync(join(newerDir, f)));
+    }
+    const profTie = join(work, 'prof-tie');
+    mkdirSync(profTie, { recursive: true });
+    const tieInstall = runLauncher(launcher, [
+      '--headless', '--profile', profTie,
+      '--source', tieDir, '--source', newerDir,
+      '--trust-pubkey', pubKeyHex, '--install-game', 'ghosts-n-goblins',
+    ]);
+    assert.equal(tieInstall.status, 0, tieInstall.stderr || tieInstall.stdout);
+    assert.ok(tieInstall.stdout.includes(`from ${tieDir}`), tieInstall.stdout);
+
+    // 3. Tampered companion asset (.proof.json) fails SHA-256 check, cleans staging, and installs nothing.
+    const tamperDir = join(work, 'rel-tamper');
+    mkdirSync(tamperDir, { recursive: true });
+    for (const f of [
+      'modules-manifest.json', 'modules-manifest.json.sig',
+      gngFilename, `${gngFilename}.sig`,
+      'ghosts-n-goblins.entry.md', 'ghosts-n-goblins.webp', 'ghosts-n-goblins.proof.json',
+    ]) {
+      writeFileSync(join(tamperDir, f), readFileSync(join(newerDir, f)));
+    }
+    writeFileSync(join(tamperDir, 'ghosts-n-goblins.proof.json'), '{"version":1,"ported":9999}\n');
+    const profTamper = join(work, 'prof-tamper');
+    mkdirSync(profTamper, { recursive: true });
+    const tamperRes = runLauncher(launcher, [
+      '--headless', '--profile', profTamper,
+      '--source', tamperDir, '--trust-pubkey', pubKeyHex, '--install-game', 'ghosts-n-goblins',
+    ]);
+    assert.notEqual(tamperRes.status, 0, 'tampered proof companion must fail install');
+    assert.equal(existsSync(join(profTamper, 'modules', gngFilename)), false);
+    assert.equal(existsSync(join(profTamper, 'modules', 'ghosts-n-goblins.proof.json')), false);
+
+    // 4. Headless Get Dreamports Sources UI flow: press S -> Enter -> type folder path -> Enter -> Escape -> Enter -> Escape.
+    const profUi = join(work, 'prof-sources-ui');
+    mkdirSync(profUi, { recursive: true });
+    const scriptPath = join(work, 'sources-script.txt');
+    const steps = ['key s', 'key Enter'];
+    for (let i = 0; i < newerDir.length; i += 12) {
+      steps.push(`text ${newerDir.slice(i, i + 12)}`);
+    }
+    steps.push('key Enter', 'key Escape', 'key Enter', 'key Escape');
+    writeFileSync(scriptPath, `${steps.join('\n')}\n`);
+    const uiRes = runLauncher(launcher, [
+      '--headless', '--get-games', '--profile', profUi,
+      '--source', olderDir, '--trust-pubkey', pubKeyHex, '--ui-script', scriptPath,
+    ]);
+    assert.equal(uiRes.status, 0, uiRes.stderr || uiRes.stdout);
+    const savedSources = readFileSync(join(profUi, 'sources.tsv'), 'utf8');
+    assert.ok(savedSources.includes(olderDir), savedSources);
+    assert.ok(savedSources.includes(newerDir), savedSources);
+    assert.equal(existsSync(join(profUi, 'modules', gngFilename)), true, 'installed game after adding source in UI');
+    assert.equal(existsSync(join(profUi, 'modules', 'ghosts-n-goblins.webp')), true, 'installed preview after adding source in UI');
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
 test('Step 30 3D GPU pipeline unit tests (PS2 GS decoder, software rasterizer, GLES2 mock, SDL3 GPU)', () => {
   const sdl = sdl3Flags();
   const work = join(LOCAL, 'tmp', `launcher-gpu-unit-${process.pid}`);

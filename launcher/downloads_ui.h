@@ -23,6 +23,11 @@ extern "C" {
 #define DP_DOWNLOADS_UI_WIDTH DP_SETUP_WIDTH
 #define DP_DOWNLOADS_UI_HEIGHT DP_SETUP_HEIGHT
 
+typedef enum dp_downloads_view {
+  DP_DOWNLOADS_VIEW_GAMES = 0,
+  DP_DOWNLOADS_VIEW_SOURCES = 1
+} dp_downloads_view;
+
 typedef enum dp_downloads_action {
   DP_DOWNLOADS_ACT_NONE = 0,
   DP_DOWNLOADS_ACT_BACK = 1,
@@ -30,7 +35,15 @@ typedef enum dp_downloads_action {
   DP_DOWNLOADS_ACT_REFRESH = 3,
   DP_DOWNLOADS_ACT_THEME = 4,
   DP_DOWNLOADS_ACT_SOUND = 5,
-  DP_DOWNLOADS_ACT_UPDATE_LAUNCHER = 6
+  DP_DOWNLOADS_ACT_UPDATE_LAUNCHER = 6,
+  DP_DOWNLOADS_ACT_OPEN_SOURCES = 7,
+  DP_DOWNLOADS_ACT_CLOSE_SOURCES = 8,
+  DP_DOWNLOADS_ACT_SOURCE_ADD = 9,
+  DP_DOWNLOADS_ACT_SOURCE_BROWSE_FOLDER = 10,
+  DP_DOWNLOADS_ACT_SOURCE_MOVE_UP = 11,
+  DP_DOWNLOADS_ACT_SOURCE_MOVE_DOWN = 12,
+  DP_DOWNLOADS_ACT_SOURCE_REMOVE = 13,
+  DP_DOWNLOADS_ACT_SOURCE_RESET = 14
 } dp_downloads_action;
 
 typedef struct dp_downloads_ui {
@@ -40,17 +53,26 @@ typedef struct dp_downloads_ui {
   uint32_t *dyn_pixels;
   int dyn_cap;
   dp_ui_bg_cache bg_cache;
+  dp_downloads_view view_mode;
   int selected;
   int scroll;
   int max_scroll;
   int focus_back;
   int focus_refresh;
+  int focus_sources;
   int loading;
   int keyed;
   int hover_x;
   int hover_y;
   char note[256];
   int note_is_error;
+  char sources[DP_DOWNLOADS_MAX_SOURCES][512];
+  int source_count;
+  int sources_are_default;
+  int source_selected; /* -3 = reset, -2 = input, -1 = add/folder, >=0 = row */
+  int source_subbtn;   /* for input row: 0=box, 1=Add, 2=Folder; for source row: 0=Up, 1=Down, 2=Remove */
+  int source_editing;
+  char source_input[512];
   dp_theme_pref theme_pref;
   dp_theme_mode theme_mode;
   dp_ui_input_mode input_mode;
@@ -98,6 +120,15 @@ void dp_downloads_ui_set_loading(dp_downloads_ui *ui, int loading);
 
 /** Sets whether the primary mouse button is currently held down (for 2px :active press feel). */
 void dp_downloads_ui_set_mouse_down(dp_downloads_ui *ui, int mouse_down);
+
+/** Populates the release sources displayed in the Release sources sub-view. */
+void dp_downloads_ui_set_sources(dp_downloads_ui *ui, const char *sources_spec, int using_defaults);
+
+/** Handles UTF-8 text input and backspace while typing a new release source. */
+void dp_downloads_ui_text_input(dp_downloads_ui *ui, const char *utf8, int backspace);
+
+/** Clears the Add source text box and stops editing. */
+void dp_downloads_ui_clear_source_input(dp_downloads_ui *ui);
 
 /** Starts the site-matching open transition from an optional `w x h` menu underlay snapshot. */
 void dp_downloads_ui_begin_open(

@@ -196,6 +196,12 @@ int dp_host_open_file_dialog(
 );
 
 /**
+ * Opens an asynchronous native folder-picker dialog (suppressed cleanly in headless mode,
+ * returning 0 immediately without opening an OS dialog). Returns 1 if launched.
+ */
+int dp_host_open_folder_dialog(dp_host *host, int tag);
+
+/**
  * Opens an asynchronous native file-save dialog (suppressed cleanly in headless mode,
  * returning 0 immediately without opening an OS dialog). Returns 1 if launched.
  */
