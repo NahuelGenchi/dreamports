@@ -1537,6 +1537,16 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
     if (down && m->bit < 32u) mask |= (1u << m->bit);
   }
   out->input.buttons = mask;
+  {
+    int boost = 0;
+    if (keys && ((SDL_SCANCODE_LSHIFT < numkeys && keys[SDL_SCANCODE_LSHIFT]) ||
+                 (SDL_SCANCODE_RSHIFT < numkeys && keys[SDL_SCANCODE_RSHIFT]))) {
+      boost = 1;
+    }
+    if (host->inj_keys[DP_KEY_LSHIFT] || host->inj_keys[DP_KEY_RSHIFT]) boost = 1;
+    if (cur_pad_mask & (1u << (uint32_t)DP_PAD_X)) boost = 1;
+    out->extra_boost_held = boost;
+  }
 
   refresh_touch_layout(host);
   out->touch_controls_visible = host->touch_controls_visible;

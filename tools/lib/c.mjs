@@ -778,15 +778,18 @@ export function moduleNames(header, { paused = 'dp_paused' } = {}) {
   for (const [name, symbol] of exports) if (name !== 'memory' && /^[A-Za-z_]\w*$/.test(name)) out.push(`#define MODULE_${name} ${symbol}`);
   if (exports.has(paused)) out.push(`#define MODULE_PAUSED ${exports.get(paused)}`);
   out.splice(1, 0, '#include <stdio.h>');
-  out.push('', 'void kit_module_save_read(uint32_t at, uint32_t size);', 'void kit_module_save_write(uint32_t at, uint32_t size);', 'void kit_module_unlock(uint32_t at, uint32_t size);', 'void kit_module_missing(const char *name);', '');
-  const unknown = imports.filter(each => each.module !== 'env' && !(each.module === 'dreamports' && ['save_read', 'save_write', 'unlock'].includes(each.name)));
+  out.push('', 'void kit_module_save_read(uint32_t at, uint32_t size);', 'void kit_module_save_write(uint32_t at, uint32_t size);', 'void kit_module_unlock(uint32_t at, uint32_t size);', 'uint32_t kit_module_optional_size(uint32_t slot);', 'uint32_t kit_module_optional_read(uint32_t slot, uint32_t offset, uint32_t at, uint32_t size);', 'void kit_module_missing(const char *name);', '');
+  const unknown = imports.filter(each => each.module !== 'env' && !(each.module === 'dreamports' && ['save_read', 'save_write', 'unlock', 'optional_size', 'optional_read'].includes(each.name)));
   if (unknown.length) throw new Error(`The game's module asks the page for ${unknown.map(each => `${each.module}.${each.name}`).join(', ')}, which a computer doesn't give.`);
   for (const each of imports) {
     const params = each.params.map((type, n) => (n ? `${type} a${n}` : `${type} with`));
     const unused = params.map((_, n) => (n ? `(void)a${n};` : '(void)with;')).join(' ');
+    const argList = params.slice(1).map((_, n) => `a${n + 1}`).join(', ');
     // an address with no twin is named by its number, as the page names it
     const missing = each.name === NO_TWIN ? '{ char name[16]; snprintf(name, sizeof name, "0x%08X", (unsigned)a1); kit_module_missing(name); }' : `kit_module_missing(${JSON.stringify(each.name)});`;
-    const body = each.module === 'dreamports' ? `kit_module_${each.name}(a1, a2);` : `${missing}${each.type === 'void' ? '' : ' return 0;'}`;
+    const body = each.module === 'dreamports'
+      ? `${each.type === 'void' ? '' : 'return '}kit_module_${each.name}(${argList});`
+      : `${missing}${each.type === 'void' ? '' : ' return 0;'}`;
     out.push(`${each.type} ${each.symbol}(${params.join(', ')}) { ${each.module === 'dreamports' ? '(void)with;' : unused} ${body} }`);
   }
   return `${out.join('\n')}\n`;
@@ -1065,7 +1068,7 @@ export async function buildModule(sources, out, { folders, computerFlags = [], m
 export async function buildGameModule(folder, out, { way = null, meta = null, target = null } = {}) {
   const parts = await partsOf(folder), chosen = way ?? (parts.twins || FROM_MODULE.includes(parts.kit.id) ? 'module' : 'direct');
   const hasExtraSet = chosen === 'direct' && parts.own.some(file => /\bdp_extra_set\s*\(/.test(readFileSync(file, 'utf8')));
-  const hasViewSet = chosen === 'direct' && parts.own.some(file => /\bdp_view_set\s*\(/.test(readFileSync(file, 'utf8')));
+  const hasViewSet = chosen === 'direct' && parts.sources.some(file => /\bdp_view_set\s*\(/.test(readFileSync(file, 'utf8')));
   const fullMeta = { ...(await gameModuleMeta(folder)), hasExtraSet, hasViewSet, ...(meta ?? {}) };
   if (chosen === 'module') return buildModule(parts.kit.launcherHost.module, out, { ...parts.kit, module: await buildGame(folder), meta: fullMeta, target });
   const defines = parts.flags.filter(flag => flag.startsWith('-D'));

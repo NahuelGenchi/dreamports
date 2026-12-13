@@ -92,6 +92,13 @@ void kit_unlock(const char *id) {
   if (size == 0u || size > 64u) return;
   host_unlock(id, size);
 }
+uint32_t kit_optional_size(uint32_t slot) {
+  return host_optional_size(slot);
+}
+uint32_t kit_optional_read(uint32_t slot, uint32_t offset, uint8_t *dst, uint32_t size) {
+  if (!dst || !size) return 0u;
+  return host_optional_read(slot, offset, dst, size);
+}
 
 // the picture, made again only when it needs more room than it has
 static uint32_t *screen;

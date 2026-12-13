@@ -23,6 +23,10 @@ uint32_t *dp_draw(void);
 void host_save_read(uint8_t *bytes, uint32_t size) { (void)bytes; (void)size; }
 void host_save_write(const uint8_t *bytes, uint32_t size) { (void)bytes; (void)size; }
 void host_unlock(const char *id, uint32_t size) { (void)id; (void)size; }
+uint32_t host_optional_size(uint32_t slot) { (void)slot; return 0u; }
+uint32_t host_optional_read(uint32_t slot, uint32_t offset, uint8_t *dst, uint32_t size) {
+  (void)slot; (void)offset; (void)dst; (void)size; return 0u;
+}
 
 // the dump's version and the size of the GS's state in it, all of it 0 here but its version and Q, as the GS starts
 #define DUMP_VERSION 9

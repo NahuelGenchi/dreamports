@@ -22,6 +22,10 @@ uint8_t *kit_save(uint32_t size);
 void kit_save_write(void);
 /** Unlocks an achievement by id (`^[a-z0-9][a-z0-9-]{0,63}$`) on the page or native launcher. */
 void kit_unlock(const char *id);
+/** Byte size of optional copy slot `slot` (1..7), or 0 when no optional copy is attached there. */
+uint32_t kit_optional_size(uint32_t slot);
+/** Reads up to `size` bytes at `offset` from optional copy slot `slot` into `dst`; returns bytes read. */
+uint32_t kit_optional_read(uint32_t slot, uint32_t offset, uint8_t *dst, uint32_t size);
 
 /**
  * The words the page's address gives the game, such as unlocked=1 in ?proof&unlocked=1, which is how the proof tools

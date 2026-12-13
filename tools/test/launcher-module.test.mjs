@@ -5562,3 +5562,84 @@ test('kit_host_frame coalesces repeated per-frame host_save_write calls into one
     rmSync(work, { recursive: true, force: true });
   }
 });
+
+test('optional copy streaming reads slot size and bounded slices in direct C and wasm2c modules', async () => {
+  if (!sdl3Flags()) return;
+  const work = join(LOCAL, 'tmp', `launcher-opt-stream-${process.pid}`);
+  rmSync(work, { recursive: true, force: true });
+  mkdirSync(work, { recursive: true });
+  try {
+    const launcher = buildLauncher(join(work, process.platform === 'win32' ? 'dreamports-launcher.exe' : 'dreamports-launcher'));
+    const kit = cKit('made-up');
+    const modSrc = join(work, 'optstream.c');
+    writeFileSync(modSrc, [
+      '#include "console.h"',
+      'static uint8_t *g_save;',
+      'void game_start(void) {',
+      '  g_save = kit_save(16u);',
+      '  uint32_t sz = kit_optional_size(1u);',
+      '  g_save[0] = (uint8_t)(sz & 0xFFu);',
+      '  g_save[1] = (uint8_t)((sz >> 8) & 0xFFu);',
+      '  uint32_t got1 = kit_optional_read(1u, 5u, g_save + 4, 4u);',
+      '  uint32_t got2 = kit_optional_read(1u, 14u, g_save + 8, 8u);',
+      '  uint32_t got3 = kit_optional_read(2u, 0u, g_save + 15, 1u);',
+      '  g_save[2] = (uint8_t)got1;',
+      '  g_save[3] = (uint8_t)got2;',
+      '  g_save[14] = (uint8_t)got3;',
+      '  kit_save_write();',
+      '}',
+      'void game_step(uint32_t buttons) { (void)buttons; }',
+      'void game_draw(void) { uint32_t *px = kit_screen(SCREEN_W, SCREEN_H); for (int p = 0; p < SCREEN_W * SCREEN_H; p++) px[p] = 0xFF000000u; }',
+      'void game_sound(float *left, float *right, int count) { for (int i = 0; i < count; i++) { left[i] = 0.0f; right[i] = 0.0f; } }',
+    ].join('\n'));
+    const meta = {
+      gameId: 'optstream-test',
+      title: 'Optional Stream Test',
+      consoleId: 'made-up',
+      consoleName: 'Made-up console',
+      screenWidth: 64,
+      screenHeight: 48,
+      frameTicks: 1,
+      frameClock: 50,
+      soundRate: 44100,
+      hasTouch: false,
+      usesDisc: false,
+      buttons: ['A', 'B', 'START', 'UP', 'DOWN', 'LEFT', 'RIGHT'],
+      copies: [
+        { id: 'main', label: 'Main ROM', kind: 'cartridge', required: true, extensions: '.mu', maxBytes: 1024 * 1024, versions: [] },
+        { id: 'bonus', label: 'Bonus ROM', kind: 'cartridge', required: false, extensions: '.bin', maxBytes: 1024 * 1024, versions: [] },
+      ],
+      extras: [
+        { id: 'bonus-fx', name: 'Bonus FX', description: 'Reads optional copy.', needsCopy: 'bonus', defaultOn: false },
+      ],
+      hasExtraSet: false,
+    };
+    const copyPath = join(work, 'main.mu');
+    const bonusPath = join(work, 'bonus.bin');
+    writeFileSync(copyPath, Buffer.from([1, 2, 3, 4]));
+    writeFileSync(bonusPath, Buffer.from('01234ABCD56789XYZ', 'ascii')); // 17 bytes
+
+    const directOut = join(work, `opt-direct${ext}`);
+    await buildModule([...kit.launcherHost.direct, modSrc], directOut, { folders: kit.folders, meta });
+    const wasm = await buildWasm([modSrc, ...kit.sources], join(work, 'opt.wasm'), { ...kit, folders: kit.folders });
+    const wasmOut = join(work, `opt-wasm${ext}`);
+    await buildModule(kit.launcherHost.module, wasmOut, { folders: kit.folders, module: wasm, meta });
+
+    for (const [label, modPath] of [['direct', directOut], ['wasm2c', wasmOut]]) {
+      const savPath = join(work, `${label}.sav`);
+      const res = spawnSync(launcher, [
+        modPath, copyPath, '--optional', `bonus=${bonusPath}`, '--allow-unsigned', '--headless', '--save', savPath, '--frames', '1',
+      ], { encoding: 'utf8', env: { ...process.env, SDL_VIDEODRIVER: 'dummy', SDL_AUDIODRIVER: 'dummy' }, timeout: 15000 });
+      assert.equal(res.status, 0, `${label}: ${res.stderr}`);
+      const saved = readFileSync(savPath);
+      assert.equal(saved[0] | (saved[1] << 8), 17, `${label}: size`);
+      assert.equal(saved[2], 4, `${label}: got1`);
+      assert.equal(saved[3], 3, `${label}: got2 (clamped at EOF)`);
+      assert.equal(saved.subarray(4, 8).toString('ascii'), 'ABCD', `${label}: slice 1`);
+      assert.equal(saved.subarray(8, 11).toString('ascii'), 'XYZ', `${label}: slice 2`);
+      assert.equal(saved[14], 0, `${label}: unattached slot 2`);
+    }
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});

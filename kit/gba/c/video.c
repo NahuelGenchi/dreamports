@@ -113,9 +113,26 @@ static int sprite_ctl(const Window *w) { return w->outside ? outside_ctl : w->ct
 static void (*hblank_fn)(int y);
 void gba_on_hblank(void (*hblank)(int y)) { hblank_fn = hblank; }
 
-void gba_write(unsigned reg, uint16_t value) {
+// widescreen state while a frame is drawn (NULL for the original screen): `ox` columns left of the original screen
+static const GbaWideView *active_wide;
+static const GbaWideView *view;
+static int ox, line_w = SCREEN_W, margin_line;
+static int32_t io_true[GBA_IO_HALFWORDS];
+static int io_true_ready;
+static uint16_t line_io[SCREEN_H][GBA_IO_HALFWORDS];
+static int32_t line_true[SCREEN_H][GBA_IO_HALFWORDS];
+
+static void ensure_io_true(void) {
+  if (io_true_ready) return;
+  for (int i = 0; i < GBA_IO_HALFWORDS; i++) io_true[i] = GBA_NO_TRUE_SCROLL;
+  io_true_ready = 1;
+}
+
+static void write_reg(unsigned reg, uint16_t value, int32_t true_value) {
+  ensure_io_true();
   value &= mask_of(reg);
   gba_io[reg >> 1] = value;
+  io_true[reg >> 1] = true_value;
   if (reg >= 0x28 && reg < 0x40 && (reg & 0xF) >= 8) {
     // BGxX and BGxY: a write sets the reference point and restarts it from there
     int bg = reg >= 0x38 ? 1 : 0, axis = (reg & 4) >> 2, hi = reg & 2;
@@ -123,6 +140,14 @@ void gba_write(unsigned reg, uint16_t value) {
     v = hi ? ((v & 0xFFFF) | ((uint32_t)value << 16)) : ((v & ~0xFFFFu) | value);
     ref[bg][axis] = cur[bg][axis] = sbits(v, 28);
   }
+}
+
+void gba_write(unsigned reg, uint16_t value) {
+  write_reg(reg, value, GBA_NO_TRUE_SCROLL);
+}
+
+void gba_write_true(unsigned reg, uint16_t value, int32_t true_value) {
+  write_reg(reg, value, true_value);
 }
 
 void gba_update_colors(void) {
@@ -195,6 +220,64 @@ static void break_window(int n, int y) {
   else break_window_inner(hs, he, ctl);
 }
 
+// widescreen margins: whether window n covers (x, y) there (kit/gba/video.js)
+static int in_window(int n, int x, int y) {
+  if (view && view->win_left[n] && view->win_right[n]) {
+    int left = view->win_left[n](y, view->win_ctx[n]);
+    int right = view->win_right[n](y, view->win_ctx[n]);
+    return x >= left && x < right;
+  }
+  int cy = y < 0 ? 0 : y >= SCREEN_H ? SCREEN_H - 1 : y;
+  int vs, ve;
+  window_rows(REG_WIN0V + n * 2, &vs, &ve);
+  if (ve >= vs) { if (cy >= ve || cy < vs) return 0; }
+  else if (cy >= ve && cy < vs) return 0;
+  int cx = x < 0 ? 0 : x >= SCREEN_W ? SCREEN_W - 1 : x;
+  int hs, he;
+  window_span(REG_WIN0H + n * 2, &hs, &he);
+  return he < hs ? (cx < he || cx >= hs) : (cx >= hs && cx < he);
+}
+static int margin_ctl(int x, int y) {
+  uint16_t dispcnt_now = gba_io[0];
+  if (!(dispcnt_now & 0xE000)) return 0xFF;
+  for (int n = 0; n < 2; n++) {
+    if ((dispcnt_now & (0x2000 << n)) && in_window(n, x, y)) return (gba_io[REG_WININ >> 1] >> (n * 8)) & 0x3F;
+  }
+  return gba_io[REG_WINOUT >> 1] & 0x3F;
+}
+static void wide_windows_margin(Window *runs, int *n_runs, int from, int to, int y) {
+  int prev_ctl = -1;
+  for (int x = from; x < to; x++) {
+    int c = margin_ctl(x, y);
+    if (c == prev_ctl) runs[*n_runs - 1].end_x = x + ox + 1;
+    else {
+      if (*n_runs >= MAX_W) break;
+      runs[(*n_runs)++] = (Window){ x + ox + 1, c, 0, 0, 0 };
+      prev_ctl = c;
+    }
+  }
+}
+static void wide_windows(int y) {
+  static Window runs[MAX_W];
+  int n_runs = 0;
+  if (margin_line) {
+    wide_windows_margin(runs, &n_runs, -ox, SCREEN_W + ox, y);
+  } else {
+    wide_windows_margin(runs, &n_runs, -ox, 0, y);
+    for (int i = 0; i < n_windows && n_runs < MAX_W; i++) {
+      Window w = windows[i];
+      w.end_x += ox;
+      runs[n_runs++] = w;
+    }
+    wide_windows_margin(runs, &n_runs, SCREEN_W, SCREEN_W + ox, y);
+  }
+  n_windows = n_runs;
+  for (int i = 0; i < n_runs; i++) windows[i] = runs[i];
+}
+static int in_screen(int start, int end) {
+  return !margin_line && start >= ox && end <= ox + SCREEN_W;
+}
+
 // the sprites that can show this frame, in OAM order: each one's attributes, top line, bottom line and draw time
 typedef struct { uint16_t a, b, c; int y, end_y, cycles; } Sprite;
 static Sprite sprites[128];
@@ -243,11 +326,13 @@ static int put_pal_base;
 static int objwin_pass;
 static uint8_t objwin_mask[MAX_W];
 static void put(int out_x, int pixel) {
-  if (objwin_pass) { if (pixel) objwin_mask[out_x] = 1; return; }
-  uint32_t current = sprite_layer[out_x];
+  if (objwin_pass) { if ((unsigned)out_x < SCREEN_W && pixel) objwin_mask[out_x] = 1; return; }
+  int at = out_x + ox;
+  if ((unsigned)at >= MAX_W) return;
+  uint32_t current = sprite_layer[at];
   if ((current & ORDER) <= put_flags) return;
-  if (pixel) sprite_layer[out_x] = put_colors[put_pal_base + pixel] | put_flags;
-  else if (current != UNWRITTEN) sprite_layer[out_x] = (current & ~(ORDER | REBLEND | TARGET_1)) | (put_flags & (ORDER | REBLEND | TARGET_1));
+  if (pixel) sprite_layer[at] = put_colors[put_pal_base + pixel] | put_flags;
+  else if (current != UNWRITTEN) sprite_layer[at] = (current & ~(ORDER | REBLEND | TARGET_1)) | (put_flags & (ORDER | REBLEND | TARGET_1));
 }
 // one of a sprite's texels
 static int fetch_is256, fetch_stride, fetch_char_base, fetch_mask_lo, fetch_mask_hi;
@@ -264,14 +349,14 @@ static int fetch(int local_x, int local_y) {
 }
 
 // one sprite across the run [start, end) of line y, into the sprite layer; returns whether it drew there
-static int draw_sprite(const Sprite *s, int y, int start, int end, int ctl) {
+static int draw_sprite(const Sprite *s, int y, int start, int end, int ctl, int real, int true_x, int true_y) {
   uint16_t a = s->a, b = s->b, c = s->c;
   int width = OBJ_SIZES[((a >> 14) * 4) + (b >> 14)][0], height = OBJ_SIZES[((a >> 14) * 4) + (b >> 14)][1];
   int obj_mode = (a >> 10) & 3, blend_on = (ctl & 0x20) != 0;
   uint32_t flags = (uint32_t)((c >> 10) & 3) << PRIORITY_SHIFT;
   if ((blend_on && target_1_obj && effect == ALPHA) || obj_mode == 1) flags |= TARGET_1;
   if ((obj_mode == 2) != objwin_pass) return 0;   // an OBJ window sprite marks the window and is never drawn
-  int x = sbits(b, 9);
+  int x = real ? true_x : sbits(b, 9);
   int map1d = (dispcnt & 0x40) != 0, is256 = (a & 0x2000) != 0;
   int char_base = ((c & 0x3FF) & ~(is256 && !map1d ? 1 : 0)) * 0x20;
   int mask_lo = map1d ? 0x7FFE : 0x3FE, mask_hi = map1d ? 0 : char_base & 0x7C00;
@@ -286,7 +371,7 @@ static int draw_sprite(const Sprite *s, int y, int start, int end, int ctl) {
   put_flags = flags;
   put_colors = use_variant ? variant : normal;
   put_pal_base = 256 + (is256 ? 0 : (c >> 12) << 4);
-  int in_y = y - (a & 0xFF);
+  int in_y = y - (real ? true_y : (a & 0xFF));
   fetch_is256 = is256;
   fetch_stride = map1d ? (width >> (is256 ? 0 : 1)) : 0x80;
   fetch_char_base = char_base; fetch_mask_lo = mask_lo; fetch_mask_hi = mask_hi;
@@ -295,7 +380,7 @@ static int draw_sprite(const Sprite *s, int y, int start, int end, int ctl) {
     int dbl = (a >> 9) & 1, total_width = width << dbl, total_height = height << dbl;
     int m = ((b >> 9) & 0x1F) * 16;
     int32_t pa = s16(gba_oam[m + 3]), pb = s16(gba_oam[m + 7]), pc = s16(gba_oam[m + 11]), pd = s16(gba_oam[m + 15]);
-    if (in_y < 0) in_y += 256;
+    if (in_y < 0 && !real) in_y += 256;
     int out_x = x >= start ? x : start, condition = x + total_width, in_x = out_x - x;
     if (end < condition) condition = end;
     int32_t x_accum = pa * (in_x - 1 - (total_width >> 1)) + pb * (in_y - (total_height >> 1)) + (width << 7);
@@ -322,7 +407,7 @@ static int draw_sprite(const Sprite *s, int y, int start, int end, int ctl) {
   }
 
   int out_x = x >= start ? x : start, condition = x + width;
-  if ((a & 0xFF) + height - 256 >= 0) in_y += 256;
+  if (!real && (a & 0xFF) + height - 256 >= 0) in_y += 256;
   if (b & 0x2000) in_y = height - in_y - 1;
   if (end < condition) condition = end;
   int in_x = out_x - x, step = 1;
@@ -420,9 +505,106 @@ static void draw_text(const Bg *bg, int y, int start, int end, int run_start, in
       if (!pixel) continue;
       color = colors[((map >> 12) << 4) | pixel];
     }
-    if (!(row[x] & WRITABLE)) continue;
-    if (blend) blend_into(x, color | flags);
-    else lay_into(x, color | flags);
+    if (!(row[x + ox] & WRITABLE)) continue;
+    if (blend) blend_into(x + ox, color | flags);
+    else lay_into(x + ox, color | flags);
+  }
+}
+
+static int wrap_mod(int p, int n) {
+  int m = p % n;
+  return m < 0 ? m + n : m;
+}
+static int floor_div8(int p) {
+  return p >= 0 ? (p >> 3) : -((-p + 7) >> 3);
+}
+static int wide_scroll(unsigned reg_idx, int n, int once) {
+  if (!once) return (int)gba_io[reg_idx];
+  if (io_true[reg_idx] != GBA_NO_TRUE_SCROLL) return (int)io_true[reg_idx];
+  int v = (int)(gba_io[reg_idx] & (unsigned)(n - 1));
+  return v >= (n >> 1) ? v - n : v;
+}
+static int wide_along(int p, int n, const GbaWideAxis *w) {
+  if (!w || !w->once) return wrap_mod(p, n);
+  int from = w->has_box ? w->box_from : 0;
+  int to = w->has_box ? w->box_to : n;
+  if (p >= from && p < to) return p;
+  if (!w->edge) return -1;
+  return p < from ? from : to - 1;
+}
+
+// a text background over the row indices [start, end) of line y in the widescreen view's margins
+static void draw_text_wide(const Bg *bg, int y, int start, int end, int ctl) {
+  if (!(ctl & (1 << bg->index))) return;
+  const uint32_t *colors;
+  uint32_t flags = bg_flags(bg, ctl, &colors);
+  int blend = (flags & TARGET_2) != 0;
+  int cnt = bg->cnt, size = cnt >> 14, is256 = (cnt & 0x80) != 0;
+  int char_base = ((cnt >> 2) & 3) << 14, screen_base = ((cnt >> 8) & 0x1F) << 11;
+  int map_w = (size & 1) ? 512 : 256, map_h = (size & 2) ? 512 : 256;
+  const GbaWideLayer *way = view ? &view->layers[bg->index] : NULL;
+  const GbaWideAxis *wx = way ? &way->x : NULL;
+  const GbaWideAxis *wy = way ? &way->y : NULL;
+  int r = (REG_BG0HOFS >> 1) + bg->index * 2;
+  if (way && way->tile_at) {
+    int hofs = way->use_world_scroll ? way->world_scroll_x : wide_scroll((unsigned)r, map_w, wx->once);
+    int vofs = way->use_world_scroll ? way->world_scroll_y : wide_scroll((unsigned)(r + 1), map_h, wy->once);
+    int world_y = y + vofs;
+    int map_ty = floor_div8(world_y);
+    int base_ty = world_y - map_ty * 8;
+    for (int at = start; at < end; at++) {
+      int world_x = (at - ox) + hofs;
+      int map_tx = floor_div8(world_x);
+      int valid = 0;
+      uint16_t map = way->tile_at(bg->index, map_tx, map_ty, &valid, way->tile_ctx);
+      if (!valid) continue;
+      int ty = (map & 0x800) ? (7 - base_ty) : base_ty;
+      int tx = world_x - map_tx * 8;
+      if (map & 0x400) tx = 7 - tx;
+      int pixel;
+      uint32_t color;
+      if (is256) {
+        pixel = gba_vram[(uint32_t)(char_base + ((map & 0x3FF) << 6) + (ty << 3) + tx) % 0x18000];
+        if (!pixel) continue;
+        color = colors[pixel];
+      } else {
+        int byte = gba_vram[(uint32_t)(char_base + ((map & 0x3FF) << 5) + (ty << 2) + (tx >> 1)) % 0x18000];
+        pixel = (tx & 1) ? (byte >> 4) : (byte & 0xF);
+        if (!pixel) continue;
+        color = colors[((map >> 12) << 4) | pixel];
+      }
+      if (!(row[at] & WRITABLE)) continue;
+      if (blend) blend_into(at, color | flags);
+      else lay_into(at, color | flags);
+    }
+    return;
+  }
+  int in_y = wide_along(y + wide_scroll((unsigned)(r + 1), map_h, wy ? wy->once : 0), map_h, wy);
+  if (in_y < 0) return;
+  int hofs = wide_scroll((unsigned)r, map_w, wx ? wx->once : 0);
+  int row_base = (screen_base >> 1) + (in_y >= 256 ? (size == 3 ? 2048 : 1024) : 0) + ((in_y & 0xF8) << 2);
+  for (int at = start; at < end; at++) {
+    int in_x = wide_along(at - ox + hofs, map_w, wx);
+    if (in_x < 0) continue;
+    uint16_t map = vram16((uint32_t)(row_base + (in_x >= 256 ? 1024 : 0) + ((in_x & 0xF8) >> 3)) & 0xFFFF);
+    int ty = in_y & 7, tx = in_x & 7;
+    if (map & 0x800) ty = 7 - ty;
+    if (map & 0x400) tx = 7 - tx;
+    int pixel;
+    uint32_t color;
+    if (is256) {
+      pixel = gba_vram[(uint32_t)(char_base + ((map & 0x3FF) << 6) + (ty << 3) + tx) % 0x18000];
+      if (!pixel) continue;
+      color = colors[pixel];
+    } else {
+      int byte = gba_vram[(uint32_t)(char_base + ((map & 0x3FF) << 5) + (ty << 2) + (tx >> 1)) % 0x18000];
+      pixel = (tx & 1) ? (byte >> 4) : (byte & 0xF);
+      if (!pixel) continue;
+      color = colors[((map >> 12) << 4) | pixel];
+    }
+    if (!(row[at] & WRITABLE)) continue;
+    if (blend) blend_into(at, color | flags);
+    else lay_into(at, color | flags);
   }
 }
 
@@ -445,9 +627,10 @@ static void draw_affine(const Bg *bg, int start, int end, int ctl) {
     else if ((x | y) & ~(span - 1)) continue;
     int map = gba_vram[screen_base + (lx >> 11) + (((ly >> 7) & 0x7F0) << size)];
     int pixel = gba_vram[char_base + (map << 6) + ((ly & 0x700) >> 5) + ((lx & 0x700) >> 8)];
-    if (!pixel || !(row[out_x] & WRITABLE)) continue;
-    if (blend) blend_into(out_x, colors[pixel] | flags);
-    else lay_into(out_x, colors[pixel] | flags);
+    int at = out_x + ox;
+    if (!pixel || !(row[at] & WRITABLE)) continue;
+    if (blend) blend_into(at, colors[pixel] | flags);
+    else lay_into(at, colors[pixel] | flags);
   }
 }
 
@@ -465,9 +648,10 @@ static void draw_bitmap(const Bg *bg, int start, int end, int ctl) {
     int32_t lx = x >> 8, ly = y >> 8;
     if (lx < 0 || ly < 0 || lx >= SCREEN_W || ly >= SCREEN_H) continue;
     int pixel = gba_vram[page + ly * SCREEN_W + lx];
-    if (!pixel || !(row[out_x] & WRITABLE)) continue;
-    if (blend) blend_into(out_x, colors[pixel] | flags);
-    else lay_into(out_x, colors[pixel] | flags);
+    int at = out_x + ox;
+    if (!pixel || !(row[at] & WRITABLE)) continue;
+    if (blend) blend_into(at, colors[pixel] | flags);
+    else lay_into(at, colors[pixel] | flags);
   }
 }
 
@@ -484,7 +668,7 @@ static void break_obj_window(int y) {
   for (int i = 0; i < n_sprites; i++) {
     const Sprite *s = &sprites[i];
     if (!on_line(s, y)) continue;
-    draw_sprite(s, y, 0, SCREEN_W, 0);
+    draw_sprite(s, y, 0, SCREEN_W, 0, 0, 0, 0);
     cycles -= s->cycles;
     if (cycles <= 0) break;
   }
@@ -505,7 +689,7 @@ static void break_obj_window(int y) {
 
 static void draw_line(int y, uint32_t *out) {
   dispcnt = gba_io[0];
-  if (dispcnt & 0x80) { for (int i = 0; i < SCREEN_W; i++) out[i] = 0xFFFFFFFF; return; }
+  if (dispcnt & 0x80) { for (int i = 0; i < line_w; i++) out[i] = 0xFFFFFFFF; return; }
   mode = dispcnt & 7;
   uint16_t bldcnt = gba_io[REG_BLDCNT >> 1], alpha = gba_io[REG_BLDALPHA >> 1];
   effect = (bldcnt >> 6) & 3;
@@ -539,7 +723,8 @@ static void draw_line(int y, uint32_t *out) {
     windows[w].run_start = start;
     windows[w].run_end = windows[w].end_x;
   }
-  if ((dispcnt & 0x9000) == 0x9000) break_obj_window(y);
+  if ((dispcnt & 0x9000) == 0x9000 && !margin_line) break_obj_window(y);
+  if (ox || margin_line) wide_windows(y);
   force_target_1 = 0;
 
   // the backdrop
@@ -550,22 +735,42 @@ static void draw_line(int y, uint32_t *out) {
     for (; x < windows[w].end_x; x++) row[x] = backdrop;
   }
 
-  // the sprites into their own layer, each drawing for as long as the line's time lasts
+  // the sprites into their own layer, each drawing for as long as the line's time lasts; in the widescreen
+  // view's margins, the view's extra sprites where they really are, all of them
   int sprite_layers = 0;
   if (dispcnt & 0x1000) {
-    int cycles = dispcnt & 0x20 ? OBJ_CYCLES_HBLANK_FREE : OBJ_CYCLES;
-    for (int i = 0; i < n_sprites; i++) {
-      const Sprite *s = &sprites[i];
-      if (!on_line(s, y)) continue;
-      int end = 0;
-      for (int w = 0; w < n_windows; w++) {
-        int start = end;
-        end = windows[w].end_x;
-        if (!(windows[w].ctl & 0x10)) continue;
-        sprite_layers |= draw_sprite(s, y, start, end, sprite_ctl(&windows[w])) << ((s->c >> 10) & 3);
+    if (!margin_line) {
+      int cycles = dispcnt & 0x20 ? OBJ_CYCLES_HBLANK_FREE : OBJ_CYCLES;
+      for (int i = 0; i < n_sprites; i++) {
+        const Sprite *s = &sprites[i];
+        if (!on_line(s, y)) continue;
+        int end = 0;
+        for (int w = 0; w < n_windows; w++) {
+          int start = end;
+          end = windows[w].end_x;
+          if (!(windows[w].ctl & 0x10) || (ox && !in_screen(start, end))) continue;
+          sprite_layers |= draw_sprite(s, y, start - ox, end - ox, sprite_ctl(&windows[w]), 0, 0, 0) << ((s->c >> 10) & 3);
+        }
+        cycles -= s->cycles;
+        if (cycles <= 0) break;
       }
-      cycles -= s->cycles;
-      if (cycles <= 0) break;
+    }
+    if (view && (ox || margin_line) && view->sprites) {
+      for (int i = 0; i < view->sprite_count; i++) {
+        const GbaWideSprite *ws = &view->sprites[i];
+        int affine = ws->a & 0x100;
+        if (!affine && (ws->a & 0x200)) continue;
+        int height = OBJ_SIZES[((ws->a >> 14) * 4) + (ws->b >> 14)][1] << (affine ? ((ws->a >> 9) & 1) : 0);
+        if (y < ws->true_y || y >= ws->true_y + height) continue;
+        Sprite tmp = { ws->a, ws->b, ws->c, ws->true_y, ws->true_y + height, 0 };
+        int end = 0;
+        for (int w = 0; w < n_windows; w++) {
+          int start = end;
+          end = windows[w].end_x;
+          if (!(windows[w].ctl & 0x10) || in_screen(start, end)) continue;
+          sprite_layers |= draw_sprite(&tmp, y, start - ox, end - ox, sprite_ctl(&windows[w]), 1, ws->true_x, ws->true_y) << ((ws->c >> 10) & 3);
+        }
+      }
     }
   }
 
@@ -573,6 +778,7 @@ static void draw_line(int y, uint32_t *out) {
   for (int w = 0; w < n_windows; w++) {
     int start = end, ctl = windows[w].ctl;
     end = windows[w].end_x;
+    int margin = (ox || margin_line) && !in_screen(start, end);
     for (int p = 0; p < 4; p++) {
       if (sprite_layers & (1 << p)) composite_sprites(p, start, end, ctl);
       for (int i = 0; i < 4; i++) {
@@ -580,11 +786,14 @@ static void draw_line(int y, uint32_t *out) {
         if (!bg->enabled || bg->priority != p) continue;
         int text = i < 2 ? mode < 2 : mode == 0;
         int affine = i == 2 ? mode == 1 || mode == 2 : i == 3 && mode == 2;
-        if (text) draw_text(bg, y, start, end, windows[w].run_start, windows[w].run_end, ctl);
-        else if (affine) draw_affine(bg, start, end, ctl);
-        else if (i == 2 && mode == 4) draw_bitmap(bg, start, end, ctl);
+        if (text) {
+          if (margin) draw_text_wide(bg, y, start, end, ctl);
+          else draw_text(bg, y, start - ox, end - ox, windows[w].run_start, windows[w].run_end, ctl);
+        }
+        else if (affine && !margin_line) draw_affine(bg, start - ox, end - ox, ctl);
+        else if (i == 2 && mode == 4 && !margin_line) draw_bitmap(bg, start - ox, end - ox, ctl);
       }
-      if (p == 3 && gba_underlay) draw_underlay(bldcnt, y, start, end, ctl);
+      if (p == 3 && gba_underlay && !margin && !margin_line && !ox) draw_underlay(bldcnt, y, start, end, ctl);
     }
   }
 
@@ -609,7 +818,7 @@ static void draw_line(int y, uint32_t *out) {
     }
   }
 
-  if (mode != 0) {
+  if (mode != 0 && !margin_line) {
     for (int k = 0; k < 2; k++) {
       if (!bgs[k + 2].enabled) continue;
       int r = (REG_BG2PA >> 1) + k * 8;
@@ -617,13 +826,42 @@ static void draw_line(int y, uint32_t *out) {
       cur[k][1] += s16(gba_io[r + 3]);
     }
   }
-  for (int i = 0; i < SCREEN_W; i++) out[i] = (row[i] & 0xFFFFFF) | 0xFF000000u;
+  for (int i = 0; i < line_w; i++) out[i] = (row[i] & 0xFFFFFF) | 0xFF000000u;
+}
+
+static void margin_regs(int y) {
+  int edge = y < 0 ? 0 : SCREEN_H - 1;
+  int next = y < 0 ? 1 : SCREEN_H - 2;
+  int by = y < 0 ? -y : y - SCREEN_H + 1;
+  __builtin_memcpy(gba_io, line_io[edge], sizeof gba_io);
+  __builtin_memcpy(io_true, line_true[edge], sizeof io_true);
+  for (int k = REG_BG0HOFS >> 1; k < (REG_BG0HOFS >> 1) + 8; k++) {
+    int32_t a = line_true[edge][k], b = line_true[next][k];
+    if (a != GBA_NO_TRUE_SCROLL && b != GBA_NO_TRUE_SCROLL) {
+      int32_t tv = a + (a - b) * by;
+      io_true[k] = tv;
+      gba_io[k] = (uint16_t)(tv & 0x1FF);
+    } else {
+      int d = sbits((uint32_t)line_io[edge][k] - (uint32_t)line_io[next][k], 9);
+      gba_io[k] = (uint16_t)((gba_io[k] + d * by) & 0x1FF);
+      io_true[k] = GBA_NO_TRUE_SCROLL;
+    }
+  }
+}
+
+static int is_wide_view(const GbaWideView *w) {
+  return w && (w->w > SCREEN_W || w->h > SCREEN_H);
+}
+
+void gba_set_wide(const GbaWideView *wide) {
+  active_wide = is_wide_view(wide) ? wide : NULL;
 }
 
 // the frame's lines drawn already, each when the console's time reached it (gba_draw_lines_to)
 static int lines_drawn;
 
 void gba_draw_lines_to(int y, uint32_t *out) {
+  ensure_io_true();
   if (y < lines_drawn) {
     // a new frame's first line, the last frame's left unshown: its rotating layers start from their reference points
     lines_drawn = 0;
@@ -632,23 +870,68 @@ void gba_draw_lines_to(int y, uint32_t *out) {
   if (y >= SCREEN_H || y < lines_drawn) return;
   gba_update_colors();
   clean_oam();
-  for (; lines_drawn <= y; lines_drawn++) {
-    draw_line(lines_drawn, out + lines_drawn * SCREEN_W);
-    if (hblank_fn) hblank_fn(lines_drawn);
+  if (is_wide_view(active_wide)) {
+    view = active_wide;
+    line_w = view->w < MAX_W ? view->w : MAX_W;
+    if (line_w < SCREEN_W) line_w = SCREEN_W;
+    ox = (line_w - SCREEN_W) >> 1;
+    int oy = (view->h > SCREEN_H ? view->h - SCREEN_H : 0) >> 1;
+    margin_line = 0;
+    for (; lines_drawn <= y; lines_drawn++) {
+      __builtin_memcpy(line_io[lines_drawn], gba_io, sizeof gba_io);
+      __builtin_memcpy(line_true[lines_drawn], io_true, sizeof io_true);
+      draw_line(lines_drawn, out + (lines_drawn + oy) * line_w);
+      if (hblank_fn) hblank_fn(lines_drawn);
+    }
+    view = NULL; line_w = SCREEN_W; ox = 0;
+  } else {
+    line_w = SCREEN_W; ox = 0; margin_line = 0; view = NULL;
+    for (; lines_drawn <= y; lines_drawn++) {
+      draw_line(lines_drawn, out + lines_drawn * SCREEN_W);
+      if (hblank_fn) hblank_fn(lines_drawn);
+    }
   }
 }
 
-void gba_draw_frame(uint32_t *out) {
+void gba_draw_frame_wide(uint32_t *out, const GbaWideView *wide) {
+  ensure_io_true();
   uint16_t before[GBA_IO_HALFWORDS];
+  int32_t before_true[GBA_IO_HALFWORDS];
   int32_t before_ref[2][2];
-  for (int i = 0; i < GBA_IO_HALFWORDS; i++) before[i] = gba_io[i];
+  for (int i = 0; i < GBA_IO_HALFWORDS; i++) { before[i] = gba_io[i]; before_true[i] = io_true[i]; }
   for (int k = 0; k < 2; k++) { before_ref[k][0] = ref[k][0]; before_ref[k][1] = ref[k][1]; }
   gba_update_colors();
   clean_oam();
-  // the lines not drawn already as the console's time reached them
-  for (int y = lines_drawn; y < SCREEN_H; y++) {
-    draw_line(y, out + y * SCREEN_W);
-    if (hblank_fn) hblank_fn(y);
+  if (!is_wide_view(wide)) {
+    view = NULL; line_w = SCREEN_W; ox = 0; margin_line = 0;
+    // the lines not drawn already as the console's time reached them
+    for (int y = lines_drawn; y < SCREEN_H; y++) {
+      draw_line(y, out + y * SCREEN_W);
+      if (hblank_fn) hblank_fn(y);
+    }
+  } else {
+    view = wide;
+    line_w = wide->w < MAX_W ? wide->w : MAX_W;
+    if (line_w < SCREEN_W) line_w = SCREEN_W;
+    int vh = wide->h > GBA_MAX_H ? GBA_MAX_H : wide->h;
+    if (vh < SCREEN_H) vh = SCREEN_H;
+    ox = (line_w - SCREEN_W) >> 1;
+    int oy = (vh - SCREEN_H) >> 1;
+    margin_line = 0;
+    for (int y = lines_drawn; y < SCREEN_H; y++) {
+      __builtin_memcpy(line_io[y], gba_io, sizeof gba_io);
+      __builtin_memcpy(line_true[y], io_true, sizeof io_true);
+      draw_line(y, out + (y + oy) * line_w);
+      if (hblank_fn) hblank_fn(y);
+    }
+    margin_line = 1;
+    for (int y = -oy; y < vh - oy; y++) {
+      if (y == 0) y = SCREEN_H;
+      if (y >= vh - oy) break;
+      margin_regs(y);
+      draw_line(y, out + (y + oy) * line_w);
+    }
+    margin_line = 0; view = NULL; line_w = SCREEN_W; ox = 0;
   }
   lines_drawn = 0;
   for (int i = 0; i < GBA_IO_HALFWORDS; i++) {
@@ -657,8 +940,13 @@ void gba_draw_frame(uint32_t *out) {
     if (i == 0x006 >> 1) continue;
 #endif
     gba_io[i] = before[i];
+    io_true[i] = before_true[i];
   }
   for (int k = 0; k < 2; k++) { ref[k][0] = before_ref[k][0]; ref[k][1] = before_ref[k][1]; }
   // the V-blank starts the rotating layers from their reference points again
   for (int k = 0; k < 2; k++) { cur[k][0] = ref[k][0]; cur[k][1] = ref[k][1]; }
+}
+
+void gba_draw_frame(uint32_t *out) {
+  gba_draw_frame_wide(out, active_wide);
 }
