@@ -1,5 +1,6 @@
 // The player's own task each frame: its buttons, its moves by character, its sprites and its item timers, in C.
 #include "stage_init.h"
+#include "extra_hooks.h"
 
 struct MP2KPlayerState;
 extern struct MP2KPlayerState gMPlayInfo_BGM;
@@ -70,6 +71,9 @@ void Task_PlayerMain(void) {
   } else {
     PlayerHandleInputs(p);
     PlayerWaterUpdate(p);
+#ifndef MATCHING
+    sa_boost_state(p);
+#endif
 
     if (!(p->moveState & 0x400000)) {
       switch (p->character) {

@@ -3,6 +3,7 @@
 #include "bouncers.h"
 #include "stage_objects.h"
 #include "task.h"
+#include "extra_hooks.h"
 
 /** The booster's task: its entity, its sprite, and whether it points left. */
 struct Booster {
@@ -200,6 +201,9 @@ void Task_Booster(void) {
 
             PLAYER_AT(i).unk3E = 0;
           }
+#ifndef MATCHING
+          sa_boost_enter(&PLAYER_AT(i));
+#endif
         }
       }
     }

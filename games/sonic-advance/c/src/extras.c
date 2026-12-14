@@ -9,6 +9,8 @@
 #include "stage.h"
 #include "stage_init.h"
 #include "wide.h"
+#include "extra_hooks.h"
+#include "animation.h"
 
 extern u8 gOamMallocCopiedOrder[128];
 #include "page.h"
@@ -58,19 +60,28 @@ static uint32_t rd32(const uint8_t *p) {
 static uint32_t iabs32(int32_t v) { return v < 0 ? (uint32_t)(-v) : (uint32_t)v; }
 
 // Optional ROM streaming helpers
+// bytes of one of the player's copies: an optional one by its slot, or the game's own (MAIN_SLOT)
+#define MAIN_SLOT 0xFFFFFFFFu
+static uint32_t rom_read(uint32_t slot, uint32_t off, uint8_t *dst, uint32_t size) {
+  if (slot != MAIN_SLOT) return kit_optional_read(slot, off, dst, size);
+  if (off > kit_copy_size || size > kit_copy_size - off) return 0;
+  for (uint32_t i = 0; i < size; i++) dst[i] = kit_copy[off + i];
+  return size;
+}
+
 static uint32_t opt_u32(uint32_t slot, uint32_t off, int *ok) {
   uint8_t b[4];
-  if (kit_optional_read(slot, off, b, 4) != 4) { *ok = 0; return 0; }
+  if (rom_read(slot, off, b, 4) != 4) { *ok = 0; return 0; }
   return rd32(b);
 }
 static uint16_t opt_u16(uint32_t slot, uint32_t off, int *ok) {
   uint8_t b[2];
-  if (kit_optional_read(slot, off, b, 2) != 2) { *ok = 0; return 0; }
+  if (rom_read(slot, off, b, 2) != 2) { *ok = 0; return 0; }
   return rd16(b);
 }
 static uint8_t opt_u8(uint32_t slot, uint32_t off, int *ok) {
   uint8_t b = 0;
-  if (kit_optional_read(slot, off, &b, 1) != 1) { *ok = 0; return 0; }
+  if (rom_read(slot, off, &b, 1) != 1) { *ok = 0; return 0; }
   return b;
 }
 
@@ -97,15 +108,24 @@ static void put_rgba(uint32_t *out, int w, int h, int x, int y, uint32_t rgba) {
 
 // -----------------------------------------------------------------------------------------------------------------
 // Sprite frame storage (for SA2 tricks & particles)
+// one of the sprites a frame is made of: where it is in the frame, and its own pixels
+typedef struct {
+  int16_t x, y, w, h;
+  uint32_t *rgba;
+} SaPiece;
+
 typedef struct {
   int w, h;
   int anchor_x, anchor_y;
   uint32_t *rgba;
+  int n_pieces;
+  SaPiece *pieces;
 } SaSpriteFrame;
 
 typedef struct {
   int count;
   int loop;
+  int oneshot;
   SaSpriteFrame *frames;
   uint8_t *delays;
 } SaAnim;
@@ -190,6 +210,84 @@ static uint16_t oam_before[512];
 static int oam_kept;
 static int sa_trick_should_hide_sonic(void);
 
+// Whether the view is wider or taller than the original's screen in a stage, and its size
+static int sa_wide_size(int *w, int *h) {
+  if (!extras_initialized || !extra_on[EXTRA_WIDESCREEN] || !gGameStageTask || gGameMode > 1) return 0;
+  int vw = gba_view_width(), vh = gba_view_height();
+  if (vw <= SCREEN_W && vh <= SCREEN_H) return 0;
+  if (vw > 368) vw = 368;
+  if (vh > 208) vh = 208;
+  if (vw < SCREEN_W) vw = SCREEN_W;
+  if (vh < SCREEN_H) vh = SCREEN_H;
+  *w = vw & ~1;
+  *h = vh & ~1;
+  return 1;
+}
+
+// where the view's left column and top line are in the act, with the original screen at (cx, cy): the screen in
+// its middle, or nearer an edge of the view where the view would show past an edge of the act (camera.js viewOf)
+static void sa_wide_view_at(int w, int h, int cx, int cy, int *vx, int *vy) {
+  int wider = w - SCREEN_W, taller = h - SCREEN_H;
+  int x = cx - (wider >> 1), y = cy - (taller >> 1);
+  if (x > gStageCamera.maxX - w) x = gStageCamera.maxX - w;
+  if (x < gStageCamera.minX) x = gStageCamera.minX;
+  if (y > gStageCamera.maxY - h) y = gStageCamera.maxY - h;
+  if (y < gStageCamera.minY) y = gStageCamera.minY;
+  // the original screen is always in the view
+  if (x > cx) x = cx;
+  if (x < cx - wider) x = cx - wider;
+  if (y > cy) y = cy;
+  if (y < cy - taller) y = cy - taller;
+  *vx = x;
+  *vy = y;
+}
+
+static void boost_snap_now(void);
+void StageBgUpdate_Zone1Acts12(s32 x, s32 y);
+
+// What a zone's background scrolls by, kept as its update had it: the frame shown is the one before the one the
+// tasks are making, so what the update makes waits a frame (`bg_made` to `bg_shown`, sa_extras_after_step)
+typedef struct { void (*update)(s32, s32); s32 x, tick; } WideBg;
+// (`bg_drawn` is the one the frame being drawn started with: the lines above and below the original screen are
+// drawn once the step is over, when the next one is already here)
+static WideBg bg_made, bg_shown, bg_drawn;
+
+void sa_wide_bg_camera(void (*update)(s32, s32), s32 *x, s32 *y) {
+  int w, h, vx, vy;
+  bg_made.update = NULL;
+  if (!sa_wide_size(&w, &h)) return;
+  sa_wide_view_at(w, h, *x, *y, &vx, &vy);
+  *x = vx + ((w - SCREEN_W) >> 1);
+  *y = vy + ((h - SCREEN_H) >> 1);
+  bg_made.update = update;
+  bg_made.x = *x - gStageCamera.unk10;
+  bg_made.tick = (s32)gUnknown_03005120;
+}
+
+// Neo Green Hill's background a line at a time (StageBgUpdate_Zone1Acts12, and backgroundOffset in renderer.js): three
+// bands of clouds drift with the clock, the big clouds and the islands stay still, and the sea goes faster toward
+// the bottom, on below the original screen as it does on it. The still lines don't repeat cleanly past the map's
+// 256 columns, where a big cloud is cut, so they carry on turned round. Above the screen its top line repeats.
+static int sa_bg_line_zone1(int bg_index, int line, int *hofs, int *vofs, void *ctx) {
+  (void)bg_index;
+  *vofs = 0;
+  // below the screen the map's own lines go on, scrolled as the sea is; past its last, that one repeats
+  int last = ((const struct Background *)ctx)->yTiles * 8 - 1;
+  if (line > last) line = last;
+  if (line < 8) *hofs = (bg_drawn.tick >> 4) & 0xFF;
+  else if (line < 24) *hofs = (bg_drawn.tick >> 5) & 0xFF;
+  else if (line < 40) *hofs = (bg_drawn.tick >> 6) & 0xFF;
+  else if (line < 88) { *hofs = 0; return GBA_WIDE_LINE_MIRROR; }
+  else *hofs = ((line - 86) * bg_drawn.x) >> 8;
+  return 0;
+}
+
+// any other zone's: as the hardware has it on the line, which its update set by the same camera
+static int sa_bg_line_hardware(int bg_index, int line, int *hofs, int *vofs, void *ctx) {
+  (void)bg_index; (void)line; (void)hofs; (void)vofs; (void)ctx;
+  return 0;
+}
+
 static void sa_wide_prepare(GbaWideView *view) {
   // the list as the game left it, put back once the frame is drawn (sa_post_draw)
   for (int i = 0; i < 512; i++) oam_before[i] = gba_oam[i];
@@ -215,16 +313,13 @@ static void sa_wide_prepare(GbaWideView *view) {
     }
   }
 
+  bg_drawn = bg_shown;
+  boost_snap_now();
   gWideSprites.left = gWideSprites.top = gWideSprites.right = gWideSprites.bottom = 0;
-  if (!extra_on[EXTRA_WIDESCREEN] || !gGameStageTask || gGameMode > 1) return;
-  int w = gba_view_width(), h = gba_view_height();
-  if (w <= SCREEN_W && h <= SCREEN_H) return;
-  if (w > 368) w = 368;
-  if (h > 208) h = 208;
-  if (w < SCREEN_W) w = SCREEN_W;
-  if (h < SCREEN_H) h = SCREEN_H;
-  view->w = w & ~1;
-  view->h = h & ~1;
+  int w, h;
+  if (!sa_wide_size(&w, &h)) return;
+  view->w = w;
+  view->h = h;
   int wider = view->w - SCREEN_W, taller = view->h - SCREEN_H;
 
   // where the original screen is in the view: in its middle, or nearer an edge of the view where the view would
@@ -239,17 +334,8 @@ static void sa_wide_prepare(GbaWideView *view) {
       view->layers[i].world_scroll_x = bg->scrollX;
       view->layers[i].world_scroll_y = bg->scrollY;
       if (!have_map) {
-        int cx = bg->scrollX, cy = bg->scrollY;
-        int x = cx - (wider >> 1), y = cy - (taller >> 1);
-        if (x > gStageCamera.maxX - view->w) x = gStageCamera.maxX - view->w;
-        if (x < gStageCamera.minX) x = gStageCamera.minX;
-        if (y > gStageCamera.maxY - view->h) y = gStageCamera.maxY - view->h;
-        if (y < gStageCamera.minY) y = gStageCamera.minY;
-        // the original screen is always in the view
-        if (x > cx) x = cx;
-        if (x < cx - wider) x = cx - wider;
-        if (y > cy) y = cy;
-        if (y < cy - taller) y = cy - taller;
+        int cx = bg->scrollX, cy = bg->scrollY, x, y;
+        sa_wide_view_at(view->w, view->h, cx, cy, &x, &y);
         sx = cx - x;
         sy = cy - y;
         have_map = 1;
@@ -260,8 +346,13 @@ static void sa_wide_prepare(GbaWideView *view) {
       view->layers[3].y.edge = 1;
       view->layers[3].y.has_box = 1;
       view->layers[3].y.box_from = 0;
-      int mh = ((gBgCntRegs[3] >> 14) & 2) ? 512 : (bg->yTiles * 8 >= 200 ? 256 : SCREEN_H);
+      int mh = ((gBgCntRegs[3] >> 14) & 2) ? 512 : 256;
+      if (bg->yTiles * 8 >= SCREEN_H && bg->yTiles * 8 < mh) mh = bg->yTiles * 8;
       view->layers[3].y.box_to = mh;
+      if (bg_drawn.update) {
+        view->layers[3].line_ctx = (void *)bg;
+        view->layers[3].line_scroll = bg_drawn.update == StageBgUpdate_Zone1Acts12 ? sa_bg_line_zone1 : sa_bg_line_hardware;
+      }
     }
   }
   view->placed = 1;
@@ -295,10 +386,21 @@ static void sa_wide_prepare(GbaWideView *view) {
     if (ui == 2) { if (zone_first < 0) zone_first = i; zone_at[zone_count++] = (uint8_t)i; }
   }
 
+  // the name's seven letters in turn, kept from a frame that has them all for the frames in which it leaves
+  static uint16_t zone_cycle[7];
+  static int zone_cycle_known;
+  if (!card) zone_cycle_known = 0;
+  if (zone_count >= 7) {
+    for (int k = 0; k < 7; k++) zone_cycle[k] = gba_oam[zone_at[zone_count - 7 + k] * 4 + 2];
+    zone_cycle_known = 1;
+  }
+
   int sc = 0, spare = 127;
   int shift_bar = 0, shift_zone = 0;
+  // (from the list's last entry to its first, so that what an earlier entry adds is in front of what a later one
+  // adds, as the entries themselves are)
   for (int pass = 0; pass < 2; pass++) {
-    for (int i = 0; i < 128; i++) {
+    for (int i = 127; i >= 0; i--) {
       uint16_t a = gba_oam[i * 4], b = gba_oam[i * 4 + 1], c = gba_oam[i * 4 + 2];
       int affine = a & 0x100;
       if (!affine && (a & 0x200)) continue;
@@ -314,6 +416,9 @@ static void sa_wide_prepare(GbaWideView *view) {
       if (gWideSprites.known[i] && order != 0xFF) {
         tx = gWideSprites.x[i];
         ty = gWideSprites.y[i];
+        // (the card's parts work with their height as a 9-bit signed number: the name drops in from above the
+        // screen, from 422 and up)
+        if (is_card) ty = ((ty & 0x1FF) ^ 0x100) - 0x100;
       } else if (is_card) {
         tx = rx >= (ui == 6 ? 256 : ui == 2 || ui == 8 ? 464 : 512) ? rx - 512 : rx;
         ty = ry >= (ui == 7 ? 192 : 224) ? ry - 256 : ry;
@@ -344,7 +449,7 @@ static void sa_wide_prepare(GbaWideView *view) {
           // come round again every seven
           fx = tx - left + (ui == 8 ? shift_bar : shift_zone);
           fy = ty + bottom;
-          if (ui == 8 ? i == bar_last : zone_count >= 7 && i == zone_at[zone_count - 1]) {
+          if (ui == 8 ? i == bar_last : zone_cycle_known && i == zone_at[zone_count - 1]) {
             copies = (wider + 31) / 32;
             step_x = 32;
           }
@@ -370,9 +475,11 @@ static void sa_wide_prepare(GbaWideView *view) {
         }
         uint16_t ka = a, kb = b, kc = c;
         if (k > 0 && ui == 2) {
-          // the name's letter seven back is the one that comes next
-          int from = zone_at[zone_count - 1 - 7 + (k > 7 ? 7 : k)] * 4;
-          ka = oam_before[from]; kb = oam_before[from + 1]; kc = oam_before[from + 2];
+          // the name's next letter, of its seven that come round again
+          int at = 0;
+          while (at < 7 && zone_cycle[at] != c) at++;
+          if (at == 7) break;
+          kc = zone_cycle[(at + k) % 7];
         }
         if (k > 0 && on_screen) {
           // what of a part the view adds is on the original screen goes in an entry of the list nothing uses
@@ -387,6 +494,11 @@ static void sa_wide_prepare(GbaWideView *view) {
         if (in_view && !all_on_screen && sc < WIDE_SPRITES_MAX) wide_sprites_buf[sc++] = (GbaWideSprite){ ka, kb, kc, px, py };
       }
     }
+  }
+  for (int lo = 0, hi = sc - 1; lo < hi; lo++, hi--) {
+    GbaWideSprite t = wide_sprites_buf[lo];
+    wide_sprites_buf[lo] = wide_sprites_buf[hi];
+    wide_sprites_buf[hi] = t;
   }
   view->sprites = wide_sprites_buf;
   view->sprite_count = sc;
@@ -1031,49 +1143,58 @@ static int find_sa2_tables(uint32_t rom_size) {
   return 0;
 }
 
-static int sa2_decode_anim(uint32_t rom_size, int anim_id, int variant_id, const uint32_t *base_pal, SaAnim *out) {
+// An animation of the sprite engine both games share, from a copy's tables (its animations, frames' sizes, frames'
+// sprites, colours and tiles): its frames as pictures in `base_pal`'s colours and the ones its commands load. `whole`
+// keeps each frame's sprites apart too, for a frame drawn turned, and the colours as given.
+static int sa_decode_anim(uint32_t slot, const uint32_t *tables, uint32_t rom_size, int anim_id, int variant_id,
+                          const uint32_t *base_pal, int whole, SaAnim *out) {
   int ok = 1;
-  uint32_t variants = opt_gba_ptr(SA2_SLOT, sa2_tables[0] + (uint32_t)anim_id * 4u, rom_size, &ok);
-  uint32_t script = opt_gba_ptr(SA2_SLOT, variants + (uint32_t)variant_id * 4u, rom_size, &ok);
+  uint32_t variants = opt_gba_ptr(slot, tables[0] + (uint32_t)anim_id * 4u, rom_size, &ok);
+  uint32_t script = opt_gba_ptr(slot, variants + (uint32_t)variant_id * 4u, rom_size, &ok);
   if (!ok) return 0;
 
   uint32_t cur_pal[256];
   if (base_pal) for (int i = 0; i < 256; i++) cur_pal[i] = base_pal[i];
   else zero_mem(cur_pal, sizeof cur_pal);
 
-  uint32_t tiles_at = sa2_tables[4];
+  uint32_t tiles_at = tables[4];
   int eight_bpp = 0;
   SaSpriteFrame tmp_f[48];
   uint8_t tmp_d[48];
-  int fc = 0, loop_idx = 0;
+  uint32_t tmp_cur[48];
+  int fc = 0, loop_idx = 0, oneshot = 0;
   uint32_t cur = 0;
 
   for (int guard = 0; guard < 256; guard++) {
     uint32_t at = script + cur * 4u;
-    int32_t id = (int32_t)opt_u32(SA2_SLOT, at, &ok);
+    int32_t id = (int32_t)opt_u32(slot, at, &ok);
     if (!ok) return 0;
     if (id >= 0) {
-      int32_t frame_id = (int32_t)opt_u32(SA2_SLOT, at + 4u, &ok);
+      int32_t frame_id = (int32_t)opt_u32(slot, at + 4u, &ok);
       if (!ok) return 0;
       if (fc < 48) {
         tmp_d[fc] = (uint8_t)(id > 255 ? 255 : id);
+        tmp_cur[fc] = cur;
+        SaPiece *kept = NULL;
+        int n_kept = 0;
         if (frame_id < 0) {
-          tmp_f[fc] = (SaSpriteFrame){ 0, 0, 0, 0, NULL };
+          tmp_f[fc] = (SaSpriteFrame){ 0, 0, 0, 0, NULL, 0, NULL };
         } else {
-          uint32_t dims_base = opt_gba_ptr(SA2_SLOT, sa2_tables[1] + (uint32_t)anim_id * 4u, rom_size, &ok);
-          uint32_t oam_base = opt_gba_ptr(SA2_SLOT, sa2_tables[2] + (uint32_t)anim_id * 4u, rom_size, &ok);
+          uint32_t dims_base = opt_gba_ptr(slot, tables[1] + (uint32_t)anim_id * 4u, rom_size, &ok);
+          uint32_t oam_base = opt_gba_ptr(slot, tables[2] + (uint32_t)anim_id * 4u, rom_size, &ok);
           if (!ok) return 0;
           uint8_t dbytes[12];
-          if (kit_optional_read(SA2_SLOT, dims_base + (uint32_t)frame_id * 12u, dbytes, 12) != 12) return 0;
+          if (rom_read(slot, dims_base + (uint32_t)frame_id * 12u, dbytes, 12) != 12) return 0;
           uint8_t flip = dbytes[0], oam_idx = dbytes[1];
           uint16_t pieces = rd16(dbytes + 2), fw = rd16(dbytes + 4), fh = rd16(dbytes + 6);
           int16_t ax = rds16(dbytes + 8), ay = rds16(dbytes + 10);
           if (fw == 0) fw = 1;
           if (fh == 0) fh = 1;
           uint32_t *rgba = (uint32_t *)kit_alloc((size_t)fw * (size_t)fh * sizeof(uint32_t));
+          if (whole && pieces) kept = (SaPiece *)kit_alloc((size_t)pieces * sizeof(SaPiece));
           for (uint16_t pi = 0; pi < pieces; pi++) {
             uint8_t ob[6];
-            if (kit_optional_read(SA2_SLOT, oam_base + (uint32_t)(oam_idx + pi) * 6u, ob, 6) != 6) break;
+            if (rom_read(slot, oam_base + (uint32_t)(oam_idx + pi) * 6u, ob, 6) != 6) break;
             uint16_t a0 = rd16(ob), a1 = rd16(ob + 2), a2 = rd16(ob + 4);
             int sh = ((a0 >> 14) & 3) * 4 + ((a1 >> 14) & 3);
             int pw = OBJ_DIM[sh][0], ph = OBJ_DIM[sh][1];
@@ -1086,6 +1207,12 @@ static int sa2_decode_anim(uint32_t rom_size, int anim_id, int variant_id, const
             if (a0 & 0x100) { hflip = 0; vflip = 0; } else { hflip = (a1 >> 12) & 1; vflip = (a1 >> 13) & 1; }
             if (flip & 2) { vflip ^= 1; py0 = (int)fh - ph - py0; }
             if (flip & 1) { hflip ^= 1; px0 = (int)fw - pw - px0; }
+            uint32_t *own = NULL;
+            if (kept) {
+              own = (uint32_t *)kit_alloc((size_t)pw * (size_t)ph * sizeof(uint32_t));
+              for (int k = 0; k < pw * ph; k++) own[k] = 0;
+              kept[n_kept++] = (SaPiece){ (int16_t)px0, (int16_t)py0, (int16_t)pw, (int16_t)ph, own };
+            }
             for (int py = 0; py < ph; py++) {
               int dy = py0 + (vflip ? (ph - 1 - py) : py);
               if ((unsigned)dy >= (unsigned)fh) continue;
@@ -1097,19 +1224,20 @@ static int sa2_decode_anim(uint32_t rom_size, int anim_id, int variant_id, const
                 int c = 0;
                 if (bpp8) {
                   uint32_t toff = tiles_at + (uint32_t)(tile0 * 64 + (ty * tiles_w + tx) * 64 + iy * 8 + ix);
-                  uint8_t val = opt_u8(SA2_SLOT, toff, &ok);
+                  uint8_t val = opt_u8(slot, toff, &ok);
                   c = val;
                 } else {
                   uint32_t toff = tiles_at + (uint32_t)((tile0 + ty * tiles_w + tx) * 32 + iy * 4 + (ix >> 1));
-                  uint8_t b = opt_u8(SA2_SLOT, toff, &ok);
+                  uint8_t b = opt_u8(slot, toff, &ok);
                   uint8_t nib = (ix & 1) ? (uint8_t)(b >> 4) : (uint8_t)(b & 0xFu);
                   c = nib ? (nib + bank * 16) : 0;
                 }
                 if (c) rgba[dy * fw + dx] = cur_pal[c];
+                if (c && own) own[(dy - py0) * pw + (dx - px0)] = cur_pal[c];
               }
             }
           }
-          tmp_f[fc] = (SaSpriteFrame){ (int)fw, (int)fh, (int)ax, (int)ay, rgba };
+          tmp_f[fc] = (SaSpriteFrame){ (int)fw, (int)fh, (int)ax, (int)ay, rgba, n_kept, kept };
         }
         fc++;
       }
@@ -1117,26 +1245,29 @@ static int sa2_decode_anim(uint32_t rom_size, int anim_id, int variant_id, const
       continue;
     }
     if (id == -1) {
-      int32_t tidx = (int32_t)opt_u32(SA2_SLOT, at + 4u, &ok);
-      tiles_at = (tidx < 0 ? sa2_tables[5] : sa2_tables[4]) + (uint32_t)(tidx < 0 ? -tidx : tidx) * 32u;
+      int32_t tidx = (int32_t)opt_u32(slot, at + 4u, &ok);
+      tiles_at = (tidx < 0 ? tables[5] : tables[4]) + (uint32_t)(tidx < 0 ? -tidx : tidx) * 32u;
       eight_bpp = (tidx < 0);
       cur += 3;
     } else if (id == -2) {
-      int32_t pal_id = (int32_t)opt_u32(SA2_SLOT, at + 4u, &ok);
-      uint16_t count = opt_u16(SA2_SLOT, at + 8u, &ok);
-      uint16_t ins = opt_u16(SA2_SLOT, at + 10u, &ok);
-      for (uint16_t i = 0; i < count && (ins + i) < 256; i++) {
-        uint16_t col = opt_u16(SA2_SLOT, sa2_tables[3] + (uint32_t)pal_id * 32u + (uint32_t)i * 2u, &ok);
+      int32_t pal_id = (int32_t)opt_u32(slot, at + 4u, &ok);
+      uint16_t count = opt_u16(slot, at + 8u, &ok);
+      uint16_t ins = opt_u16(slot, at + 10u, &ok);
+      for (uint16_t i = 0; !whole && i < count && (ins + i) < 256; i++) {
+        uint16_t col = opt_u16(slot, tables[3] + (uint32_t)pal_id * 32u + (uint32_t)i * 2u, &ok);
         cur_pal[ins + i] = bgr555_to_rgba(col);
       }
       cur += 3;
     } else if (id == -3) {
-      int32_t back = (int32_t)opt_u32(SA2_SLOT, at + 4u, &ok);
-      (void)back;
+      int32_t back = (int32_t)opt_u32(slot, at + 4u, &ok);
+      // back that many words of the script: the first frame from there on is where it carries on
+      uint32_t to = back > 0 && (uint32_t)back <= cur ? cur - (uint32_t)back : 0;
       loop_idx = 0;
+      while (loop_idx < fc - 1 && tmp_cur[loop_idx] < to) loop_idx++;
       break;
     } else if (id == -4 || id == -9) {
       loop_idx = fc > 0 ? fc - 1 : 0;
+      oneshot = 1;
       break;
     } else if (id == -6 || id == -8) {
       cur += 3;
@@ -1151,10 +1282,15 @@ static int sa2_decode_anim(uint32_t rom_size, int anim_id, int variant_id, const
   if (!ok || fc == 0) return 0;
   out->count = fc;
   out->loop = loop_idx;
+  out->oneshot = oneshot;
   out->frames = (SaSpriteFrame *)kit_alloc((size_t)fc * sizeof(SaSpriteFrame));
   out->delays = (uint8_t *)kit_alloc((size_t)fc);
   for (int i = 0; i < fc; i++) { out->frames[i] = tmp_f[i]; out->delays[i] = tmp_d[i]; }
   return 1;
+}
+
+static int sa2_decode_anim(uint32_t rom_size, int anim_id, int variant_id, const uint32_t *base_pal, SaAnim *out) {
+  return sa_decode_anim(SA2_SLOT, sa2_tables, rom_size, anim_id, variant_id, base_pal, 0, out);
 }
 
 static int sa2_ensure_loaded(void) {
@@ -1224,249 +1360,574 @@ static int sa2_ensure_loaded(void) {
   return 1;
 }
 
-// Boost Mode state & 16-frame Sonic afterimage ring buffer
+// Boost Mode, as the JavaScript game runs it (player.js boostModeState, walk and capBoostMode; camera.js boostSpeedX;
+// boostmode.js for the afterimages and the particles; game.js for when each runs), with Sonic Advance 2's numbers
+// (constants.js BOOST_MODE). Its rules sit inside the player's own movement through extra_hooks.h.
 #define BOOST_HIST 16
-#define BOOST_SNAP_MAX 48
+#define BOOST_SNAP 80
+#define BOOST_PARTICLES 16
+#define BOOST_CAM_FULL (16 << 8)
+static const int BOOST_ACCEL[5] = { 8, 12, 14, 16, 18 };
+static const int BOOST_FULL[5] = { 0x800, 0x7F8, 0x690, 0x5A0, 0x438 };
+
+// Sonic as an afterimage copies him: where he was, and his sprite's pixels as colour numbers around that place
+#define BOOST_PIECES 12
 typedef struct {
   int valid;
   int32_t x, y;
-  int w, h;
-  int ox_off, oy_off;
-  uint8_t *indices;
+  // his sprite's parts as the frame's list of sprites has them, drawn into `pixels` once their tiles are in video
+  // memory, which is when the frame is shown (`pending` until then)
+  int pieces, pending, cx, cy;
+  // what his sprite showed, for the afterimages to play again: the animation and how fast, the way he faced, the
+  // ground's angle, and whether the sprite was turned by it; none during a trick, whose frames are another game's
+  int anim, variant, speed, right, rot, turned, trick;
+  uint16_t attr[BOOST_PIECES][3];
+  int16_t mat[BOOST_PIECES][4], at_x[BOOST_PIECES], at_y[BOOST_PIECES];
+  uint8_t pixels[BOOST_SNAP * BOOST_SNAP];
 } SonicSnap;
-static SonicSnap boost_hist[BOOST_HIST];
-static int boost_hist_at, boost_turn, boost_mode, boost_meter, boost_tier;
-static int boost_was_active;
+static SonicSnap *boost_hist;
+static int boost_hist_at, boost_turn[3], boost_mode, boost_meter, boost_tier;
+static int32_t boost_cam_speed = BOOST_CAM_FULL;
+// whether the afterimages run this frame, as the player's own step leaves Boost Mode: what a booster, a spring or a
+// hit changes after it counts from the next frame, as the afterimages' task runs before those do (game.js)
+static int boost_fx_on, boost_hist_fresh;
+// what a frame shows of the effects. The picture a step draws is of the step before, as on the console, so the frame
+// drawn is the one kept before the last (`boost_drawn`)
+typedef struct {
+  int now;               // Sonic himself, in the history
+  // the afterimage: its frame, or NULL, where it is in the act, flipped to face right, and turned by the angle
+  const SaSpriteFrame *after;
+  int32_t after_x, after_y;
+  int after_right, after_turned, after_rot;
+  int32_t cam_x, cam_y;
+  struct { int on, count; int32_t x, y; int16_t pos[BOOST_PARTICLES / 2][2]; const SaSpriteFrame *frame; } bursts[4];
+} BoostFrame;
+static BoostFrame boost_frame, boost_drawn;
+static struct Task *boost_stage;
+
+// an animation stepped as animator.js steps one: a frame lasts its delay in ticks, a one-shot holds its last frame
+typedef struct { const SaAnim *anim; int i, q, done; } BoostAnimator;
+static void boost_anim_set(BoostAnimator *a, const SaAnim *anim) {
+  if (a->anim == anim) return;
+  a->anim = anim; a->i = -1; a->q = 0; a->done = 0;
+}
+static void boost_anim_tick(BoostAnimator *a) {
+  if (a->done || !a->anim || a->anim->count <= 0) return;
+  if (a->q > 0) { a->q -= 256; return; }
+  if (++a->i >= a->anim->count) {
+    if (a->anim->oneshot) { a->i = a->anim->count - 1; a->done = 1; return; }
+    a->i = a->anim->loop;
+  }
+  a->q += a->anim->delays[a->i] * 256 - 256;
+}
 
 typedef struct {
-  int active, frame, ended;
-  SaAnimPlayer ap;
-  int32_t px[16], py[16], ax[16], ay[16], back_x, back_y;
+  int active, frame, end, name;
+  BoostAnimator anim;
+  int16_t pos[BOOST_PARTICLES][2], acc[BOOST_PARTICLES][2], back_x, back_y;
+  // what this frame shows of it: the particles' places from Sonic, and where he is
+  int shown, shown_at[BOOST_PARTICLES / 2];
+  int32_t x, y;
 } BoostBurst;
 static BoostBurst boost_bursts[4];
 static uint32_t boost_rng_prev, boost_rng_cur;
 
-static uint16_t boost_rand(void) {
+// Sonic Advance 2's own random numbers, two 32-bit values summed (boostmode.js rng)
+static void boost_seed(uint32_t prev, uint32_t cur) { boost_rng_prev = prev; boost_rng_cur = cur; }
+static uint32_t boost_rand(void) {
   uint32_t prev = boost_rng_prev;
   boost_rng_prev = boost_rng_cur;
   boost_rng_cur = prev + 0x37119371u + boost_rng_cur;
-  return (uint16_t)(boost_rng_cur >> 16);
+  return boost_rng_cur >> 16;
 }
+static int32_t boost_sin(int a) { return gSineTable[(a & 0xFF) * 4] >> 6; }
+static int32_t boost_cos(int a) { return gSineTable[(a & 0xFF) * 4 + 256] >> 6; }
+static int16_t boost_mul(int32_t a, int32_t b) { return (int16_t)((a * b) >> 8); }
+// the angle of Sonic's way ahead, from the ground's angle and the way he faces
+static int boost_ahead(const struct StagePlayer *p) { return (p->moveState & 1) ? (p->unk14 + 128) & 0xFF : p->unk14; }
 
+static int boost_setting(const struct StagePlayer *p) {
+  return extras_initialized && extra_on[EXTRA_BOOST_MODE] && gGameStageTask && gGameMode <= 1 && p == &gStagePlayer &&
+         p->character == 0 && sa2_ensure_loaded();
+}
+// past the goal, or a boss beaten: Sonic runs on his own, the meter stays empty and Boost Mode ends (game.js actOver)
+static int boost_act_over(void) { return (gStageFlags & 1) != 0; }
+
+// the particles of its start (startBurst), from Sonic's place and angle and the camera's left edge
 static void boost_start_burst(const struct StagePlayer *p) {
   BoostBurst *b = NULL;
   for (int i = 0; i < 4; i++) if (!boost_bursts[i].active) { b = &boost_bursts[i]; break; }
   if (!b) return;
+  zero_mem(b, sizeof *b);
   b->active = 1;
-  b->frame = 0;
-  b->ended = 0;
-  anim_start(&b->ap, &sa2_particles[0]);
-  boost_rng_prev = (uint32_t)p->x;
-  boost_rng_cur = (uint32_t)(uint16_t)gStageCamera.x;
-  int facing_left = (p->moveState & 1) != 0;
-  uint8_t rot = p->unk14;
-  uint8_t ahead = (uint8_t)(facing_left ? (rot + 128) : rot);
-  uint8_t norm = (uint8_t)(facing_left ? (rot + 192) : (rot + 64));
-  int32_t cos_a = gSineTable[(ahead * 4 + 256) & 1023] >> 6;
-  int32_t sin_a = gSineTable[(ahead * 4) & 1023] >> 6;
-  int32_t cos_n = gSineTable[(norm * 4 + 256) & 1023] >> 6;
-  int32_t sin_n = gSineTable[(norm * 4) & 1023] >> 6;
-  b->back_x = 0;
-  b->back_y = 0;
-  for (int i = 0; i < 16; i++) {
+  boost_seed((uint32_t)p->x, (uint32_t)(int32_t)gStageCamera.x);
+  int a = boost_ahead(p), normal = (p->moveState & 1) ? (p->unk14 + 192) & 0xFF : (p->unk14 + 64) & 0xFF;
+  boost_anim_set(&b->anim, &sa2_particles[0]);
+  boost_anim_tick(&b->anim);
+  for (int i = 0; i < BOOST_PARTICLES; i++) {
     int16_t r = (int16_t)((boost_rand() & 0x7FF) + 0x1000);
-    b->px[i] = (cos_a * r) >> 8;
-    b->py[i] = (sin_a * r) >> 8;
-    int32_t v = (int32_t)((boost_rand() & 0x3FF) + 512);
-    b->ax[i] = (cos_n * v) >> 8;
-    b->ay[i] = (sin_n * v) >> 8;
+    b->pos[i][0] = boost_mul(boost_cos(a), r);
+    b->pos[i][1] = boost_mul(boost_sin(a), r);
+    int32_t v = (int32_t)(boost_rand() & 0x3FF) + 512;
+    b->acc[i][0] = boost_mul(boost_cos(normal), v);
+    b->acc[i][1] = boost_mul(boost_sin(normal), v);
   }
 }
 
+// the switch to their second part: new random speeds, from a new seed, and the sweep back the way he came (turnBack)
+static void boost_turn_back(BoostBurst *b, const struct StagePlayer *p) {
+  boost_seed((uint32_t)p->x, (uint32_t)(int32_t)gStageCamera.x);
+  int a = boost_ahead(p);
+  b->name = 1;
+  for (int i = 0; i < BOOST_PARTICLES; i++) {
+    int angle = (p->moveState & 1) ? (int)((boost_rand() + 64) & 0xFF) : (int)(boost_rand() & 0xFF);
+    b->back_x = (int16_t)(boost_cos(a) * 4);
+    b->back_y = (int16_t)(boost_sin(a) * 4);
+    int32_t v = (int32_t)(boost_rand() & 0x3FF) + 0x600;
+    b->acc[i][0] = boost_mul(boost_cos(angle), v);
+    b->acc[i][1] = boost_mul(boost_sin(angle), v);
+  }
+  b->end = 1;
+}
+
+// each burst for a frame (stepBursts), around Sonic as he is now
+static void boost_step_bursts(const struct StagePlayer *p) {
+  for (int k = 0; k < 4; k++) {
+    BoostBurst *b = &boost_bursts[k];
+    if (!b->active) continue;
+    b->shown = 0;
+    if (!b->end) {
+      boost_anim_set(&b->anim, &sa2_particles[b->name]);
+      boost_anim_tick(&b->anim);
+      for (int i = 0; i < BOOST_PARTICLES / 2; i++) {
+        int sign = (i & 1) ? 1 : -1;
+        b->pos[i][0] = (int16_t)(b->pos[i][0] + sign * b->acc[i][0]);
+        b->pos[i][1] = (int16_t)(b->pos[i][1] + sign * b->acc[i][1]);
+        b->acc[i][0] = boost_mul(b->acc[i][0], 200);
+        b->acc[i][1] = boost_mul(b->acc[i][1], 200);
+        b->shown_at[b->shown++] = i;
+      }
+      if (b->frame++ > 10 - 2) boost_turn_back(b, p);
+    } else {
+      if (b->frame++ > 25 - 1) { b->active = 0; continue; }
+      for (int i = 0; i < BOOST_PARTICLES; i++) {
+        b->pos[i][0] = (int16_t)(b->pos[i][0] + b->acc[i][0] - b->back_x);
+        b->pos[i][1] = (int16_t)(b->pos[i][1] + b->acc[i][1] - b->back_y);
+        b->acc[i][0] = boost_mul(b->acc[i][0], 200);
+        b->acc[i][1] = boost_mul(b->acc[i][1], 200);
+        b->back_x = boost_mul(b->back_x, 257);
+        b->back_y = boost_mul(b->back_y, 257);
+      }
+      int odd = b->frame & 1;
+      for (int i = 0; i < BOOST_PARTICLES / 2; i++) {
+        if (odd) {
+          boost_anim_set(&b->anim, &sa2_particles[b->name]);
+          boost_anim_tick(&b->anim);
+        }
+        b->shown_at[b->shown++] = odd ? i : i + BOOST_PARTICLES / 2;
+      }
+    }
+    b->x = p->x >> 8;
+    b->y = p->y >> 8;
+  }
+}
+
+// one sprite's pixel at (px, py) of its picture, as a colour number, from the sprites' tiles
+static int boost_obj_texel(uint16_t a0, uint16_t a2, int ow, int px, int py) {
+  int map1d = (gDispCnt & DISPCNT_OBJ_1D_MAP) != 0, num = a2 & 0x3FF;
+  if (a0 & 0x2000) {
+    int tile = map1d ? num + ((py >> 3) * (ow >> 3) + (px >> 3)) * 2 : (num & ~1) + (py >> 3) * 32 + (px >> 3) * 2;
+    return gba_vram[0x10000u + (uint32_t)((tile & 0x3FF) * 32 + (py & 7) * 8 + (px & 7))];
+  }
+  int tile = map1d ? num + (py >> 3) * (ow >> 3) + (px >> 3) : num + (py >> 3) * 32 + (px >> 3);
+  uint8_t two = gba_vram[0x10000u + (uint32_t)((tile & 0x3FF) * 32 + (py & 7) * 4 + ((px & 7) >> 1))];
+  return (px & 1) ? two >> 4 : two & 15;
+}
+
+// Sonic's place and his sprite at the end of his frame (recordSonic): the parts of his sprite in the list of sprites
+// the frame made, which goes to the console at the next V-blank with their tiles
 static void boost_record_sonic(const struct StagePlayer *p) {
   boost_hist_at = (boost_hist_at + 1) % BOOST_HIST;
   SonicSnap *s = &boost_hist[boost_hist_at];
   s->valid = 0;
-  if (!p->bodySprite || !p->bodySprite->s.dimensions) return;
-  if (!s->indices) s->indices = (uint8_t *)kit_alloc(BOOST_SNAP_MAX * BOOST_SNAP_MAX);
-  zero_mem(s->indices, BOOST_SNAP_MAX * BOOST_SNAP_MAX);
-  const struct PlayerSprite2 *ps = &p->bodySprite->s;
-  uint8_t base = ps->oamBaseIndex;
-  int pieces = (int)ps->dimensions->numSubframes;
-  if (base >= 128 || pieces <= 0) return;
-  if (base + pieces > 128) pieces = 128 - base;
-  int map1d = (gDispCnt & DISPCNT_OBJ_1D_MAP) != 0;
-  int sx_center = (int)(p->x >> 8) - gStageCamera.x;
-  int sy_center = (int)(p->y >> 8) - gStageCamera.y;
+  s->pending = 0;
+  s->pieces = 0;
   s->x = p->x;
   s->y = p->y;
-  s->ox_off = BOOST_SNAP_MAX / 2;
-  s->oy_off = BOOST_SNAP_MAX / 2;
-  s->w = BOOST_SNAP_MAX;
-  s->h = BOOST_SNAP_MAX;
-  for (int pi = 0; pi < pieces; pi++) {
-    const uint16_t *o = &gba_oam[(base + pi) * 4];
-    uint16_t a0 = o[0], a1 = o[1], a2 = o[2];
+  s->trick = sa_trick_should_hide_sonic() || !p->bodySprite;
+  s->right = !(p->moveState & 1);
+  s->rot = p->unk14;
+  if (p->bodySprite) {
+    s->anim = p->bodySprite->s.graphics.anim;
+    s->variant = p->bodySprite->s.variant;
+    s->speed = p->bodySprite->s.animSpeed;
+    s->turned = (p->bodySprite->s.frameFlags & 0x20) != 0;
+  }
+  if (!p->bodySprite || !p->bodySprite->s.dimensions || sa_trick_should_hide_sonic()) return;
+  const struct PlayerSprite2 *ps = &p->bodySprite->s;
+  int base = ps->oamBaseIndex, pieces = (int)ps->dimensions->numSubframes;
+  if (base >= 128 || pieces <= 0) return;
+  if (base + pieces > 128) pieces = 128 - base;
+  // the tasks' own list, in the order they asked for sprites
+  const uint16_t *made = (const uint16_t *)(const void *)gOamMallocBuffer;
+  s->cx = (int)(p->x >> 8) - gStageCamera.x;
+  s->cy = (int)(p->y >> 8) - gStageCamera.y;
+  for (int pi = 0; pi < pieces && s->pieces < BOOST_PIECES; pi++) {
+    int at = base + pi;
+    uint16_t a0 = made[at * 4], a1 = made[at * 4 + 1];
     if (!(a0 & 0x100) && (a0 & 0x200)) continue;
-    int sh = ((a0 >> 14) * 4) + (a1 >> 14);
-    int ow = OBJ_DIM[sh][0], oh = OBJ_DIM[sh][1];
-    int rx = (int)(a1 & 0x1FFu);
-    if (rx >= 256) rx -= 512;
-    int ry = (int)(a0 & 0xFFu);
-    if (ry >= 176) ry -= 256;
-    int offx = rx - sx_center + s->ox_off;
-    int offy = ry - sy_center + s->oy_off;
-    int is256 = (a0 & 0x2000) != 0;
-    int char_base = (int)((a2 & 0x3FFu) & ~(is256 && !map1d ? 1u : 0u)) * 0x20;
-    int stride = map1d ? (ow >> (is256 ? 0 : 1)) : 0x80;
-    int hflip = !(a0 & 0x100) && ((a1 >> 12) & 1);
-    int vflip = !(a0 & 0x100) && ((a1 >> 13) & 1);
-    for (int py = 0; py < oh; py++) {
-      int dy = offy + (vflip ? (oh - 1 - py) : py);
-      if ((unsigned)dy >= BOOST_SNAP_MAX) continue;
-      for (int px = 0; px < ow; px++) {
-        int dx = offx + (hflip ? (ow - 1 - px) : px);
-        if ((unsigned)dx >= BOOST_SNAP_MAX) continue;
-        uint8_t c = 0;
-        if (!is256) {
-          int x_base = (px & ~7) * 4 + ((px >> 1) & 2);
-          int y_base = (py & ~7) * stride + (py & 7) * 4 + (map1d ? 0 : (char_base & 0x7C00));
-          uint32_t addr = 0x10000u + (uint32_t)((y_base + ((x_base + char_base) & (map1d ? 0x7FFE : 0x3FE))) & 0x7FFEu);
-          uint16_t t = (uint16_t)(gba_vram[addr] | (gba_vram[addr + 1] << 8));
-          c = (uint8_t)((t >> ((px & 3) << 2)) & 0xFu);
+    // a place wraps every 512 across and 256 down: the one nearest Sonic is his
+    int n = s->pieces++, x = a1 & 0x1FF, y = a0 & 0xFF;
+    while (x - s->cx > 256) x -= 512;
+    while (x - s->cx < -256) x += 512;
+    while (y - s->cy > 128) y -= 256;
+    while (y - s->cy < -128) y += 256;
+    s->attr[n][0] = a0; s->attr[n][1] = a1; s->attr[n][2] = made[at * 4 + 2];
+    s->at_x[n] = (int16_t)x; s->at_y[n] = (int16_t)y;
+  }
+  s->pending = s->pieces > 0;
+}
+
+// his sprite's parts into the colour numbers an afterimage is drawn from, from the tiles in video memory
+static void boost_draw_snap(SonicSnap *s) {
+  s->pending = 0;
+  zero_mem(s->pixels, sizeof s->pixels);
+  for (int n = 0; n < s->pieces; n++) {
+    uint16_t a0 = s->attr[n][0], a1 = s->attr[n][1], a2 = s->attr[n][2];
+    int affine = (a0 & 0x100) != 0;
+    int shape = ((a0 >> 14) * 4) + (a1 >> 14);
+    int ow = OBJ_DIM[shape][0], oh = OBJ_DIM[shape][1];
+    int bw = ow, bh = oh;
+    if (affine && (a0 & 0x200)) { bw *= 2; bh *= 2; }
+    int left = s->at_x[n] - s->cx + BOOST_SNAP / 2, top = s->at_y[n] - s->cy + BOOST_SNAP / 2;
+    int pa = s->mat[n][0], pb = s->mat[n][1], pc = s->mat[n][2], pd = s->mat[n][3];
+    int hflip = !affine && (a1 & 0x1000), vflip = !affine && (a1 & 0x2000);
+    for (int iy = 0; iy < bh; iy++) {
+      int dy = top + iy;
+      if ((unsigned)dy >= BOOST_SNAP) continue;
+      for (int ix = 0; ix < bw; ix++) {
+        int dx = left + ix;
+        if ((unsigned)dx >= BOOST_SNAP) continue;
+        int tx = ix, ty = iy;
+        if (affine) {
+          int rx = ix - (bw >> 1), ry = iy - (bh >> 1);
+          tx = ((pa * rx + pb * ry) >> 8) + (ow >> 1);
+          ty = ((pc * rx + pd * ry) >> 8) + (oh >> 1);
+          if ((unsigned)tx >= (unsigned)ow || (unsigned)ty >= (unsigned)oh) continue;
+        } else {
+          if (hflip) tx = ow - 1 - ix;
+          if (vflip) ty = oh - 1 - iy;
         }
-        if (c && !s->indices[dy * BOOST_SNAP_MAX + dx]) s->indices[dy * BOOST_SNAP_MAX + dx] = c;
+        int c = boost_obj_texel(a0, a2, ow, tx, ty);
+        if (c && !s->pixels[dy * BOOST_SNAP + dx]) s->pixels[dy * BOOST_SNAP + dx] = (uint8_t)c;
       }
     }
     s->valid = 1;
   }
 }
 
+// Sonic's animations in Boost Mode's colours, from the game's own tables, made the first time each is needed
+#define BOOST_ANIMS 48
+typedef struct { int anim, variant, ok; SaAnim def; } BoostAnim;
+static BoostAnim boost_anims[BOOST_ANIMS];
+static int boost_anim_count;
+static const SaAnim *boost_sonic_anim(int anim, int variant) {
+  for (int i = 0; i < boost_anim_count; i++) {
+    if (boost_anims[i].anim == anim && boost_anims[i].variant == variant) return boost_anims[i].ok ? &boost_anims[i].def : NULL;
+  }
+  if (boost_anim_count == BOOST_ANIMS || !gRefSpriteTablesFull) return NULL;
+  BoostAnim *b = &boost_anims[boost_anim_count++];
+  b->anim = anim;
+  b->variant = variant;
+  b->ok = 0;
+  const struct SpriteTables *t = gRefSpriteTablesFull;
+  uint32_t tables[6] = {
+    (uint32_t)(uintptr_t)t->animations - GBA_CARTRIDGE, (uint32_t)(uintptr_t)t->dimensions - GBA_CARTRIDGE,
+    (uint32_t)(uintptr_t)t->oamData - GBA_CARTRIDGE,    (uint32_t)(uintptr_t)t->palettes - GBA_CARTRIDGE,
+    (uint32_t)(uintptr_t)t->tiles_4bpp - GBA_CARTRIDGE, (uint32_t)(uintptr_t)t->tiles_8bpp - GBA_CARTRIDGE,
+  };
+  for (int k = 0; k < 6; k++) if (tables[k] >= kit_copy_size) return NULL;
+  static uint32_t pal[256];
+  for (int i = 0; i < 256; i++) pal[i] = sa2_boost_pal[i & 15] | 0xFF000000u;
+  b->ok = sa_decode_anim(MAIN_SLOT, tables, kit_copy_size, anim, variant, pal, 1, &b->def);
+  return b->ok ? &b->def : NULL;
+}
+
+// an afterimage's own copy of the animation Sonic had, stepped as the sprite engine steps one: a frame's delay counts
+// down in 8.8 by the speed times 16 a tick (animator.js)
+typedef struct { int named, anim, variant, i, q, done, speed; const SaAnim *def; } BoostReplay;
+static BoostReplay boost_replay[3];
+static void boost_replay_set(BoostReplay *a, int anim, int variant) {
+  if (a->named && a->anim == anim && a->variant == variant) return;
+  a->named = 1; a->anim = anim; a->variant = variant;
+  a->i = -1; a->q = 0; a->done = 0;
+  a->def = boost_sonic_anim(anim, variant);
+}
+static void boost_replay_tick(BoostReplay *a) {
+  if (a->done || !a->def) return;
+  if (a->q > 0) { a->q -= a->speed * 16; return; }
+  if (++a->i >= a->def->count) {
+    if (a->def->oneshot) { a->i = a->def->count - 1; a->done = 1; return; }
+    a->i = a->def->loop;
+  }
+  a->q += a->def->delays[a->i] * 256 - a->speed * 16;
+}
+
+// the pixels an afterimage has drawn, so that an earlier sprite of its frame stays in front of a later one, and the
+// frame's lines they are on
+static uint8_t boost_layer[368 * 208];
+
+// One sprite of a frame through the rotation hardware at (ox, oy), sampled line by line as the console's own
+// renderer does: 8.8 steps from the sprite's centre, the nearest texel, the line's run stopping at the first one
+// outside the sprite once its start is skipped ahead (drawPiece in renderer.js)
+static void boost_draw_piece(uint32_t *out, int W, int H, const SaPiece *p, int ox, int oy, const int16_t *m,
+                             const uint8_t *hide) {
+  int pw = p->w, ph = p->h, pa = m[0], pb = m[1], pc = m[2], pd = m[3];
+  if (oy >= H || ox >= W) return;
+  int end_y = oy + ph;
+  for (int line = oy < 0 ? 0 : oy; line < end_y && line < H; line++) {
+    int in_y = line - oy;
+    int out_x = ox > 0 ? ox : 0, in_x = out_x - ox;
+    int end = ox + pw < W ? ox + pw : W;
+    int x_acc = pa * (in_x - 1 - (pw >> 1)) + pb * (in_y - (ph >> 1)) + (pw << 7);
+    int y_acc = pc * (in_x - 1 - (pw >> 1)) + pd * (in_y - (ph >> 1)) + (ph << 7);
+    int n;
+    if (pa) {
+      n = 0;
+      if ((x_acc >> 8) < 0) n = (-x_acc - 1) / pa;
+      else if ((x_acc >> 8) >= pw) n = ((pw << 8) - x_acc) / pa;
+      x_acc += pa * n; y_acc += pc * n; out_x += n; in_x += n;
+    }
+    if (pc) {
+      n = 0;
+      if ((y_acc >> 8) < 0) n = (-y_acc - 1) / pc;
+      else if ((y_acc >> 8) >= ph) n = ((ph << 8) - y_acc) / pc;
+      x_acc += pa * n; y_acc += pc * n; out_x += n; in_x += n;
+    }
+    if (out_x < 0 || out_x >= end) continue;
+    for (; out_x < end; out_x++) {
+      x_acc += pa; y_acc += pc;
+      int lx = x_acc >> 8, ly = y_acc >> 8;
+      if (lx < 0 || lx >= pw || ly < 0 || ly >= ph) break;
+      uint32_t c = p->rgba[ly * pw + lx];
+      int o = line * W + out_x;
+      if (!(c >> 24) || boost_layer[o]) continue;
+      boost_layer[o] = 1;
+      if (!hide[o]) out[o] = c | 0xFF000000u;
+    }
+  }
+}
+
+// A frame through the rotation hardware: TransformSprite's matrix, the sprite moved so that its anchor stays at
+// (x, y) once turned, and each of its sprites turning around its own centre (drawAffine in renderer.js)
+static void boost_draw_turned(uint32_t *out, int W, int H, const SaSpriteFrame *f, int x, int y, int rotation,
+                              int scale_x, const uint8_t *hide) {
+  if (!f->n_pieces) return;
+  int cos = gSineTable[(rotation & 1023) + 256] >> 6, sin = gSineTable[rotation & 1023] >> 6;
+  int rx = (int16_t)(0x10000 / scale_x), ry = 256;
+  int16_t m[4] = { (int16_t)((cos * rx) >> 8), (int16_t)((sin * rx) >> 8), (int16_t)((-sin * ry) >> 8), (int16_t)((cos * ry) >> 8) };
+  int u0 = (int16_t)((cos * 256) >> 8), u1 = (int16_t)((-sin * 256) >> 8), u2 = (int16_t)((sin * 256) >> 8), u3 = (int16_t)((cos * 256) >> 8);
+  int thw = f->w >> 1, thh = f->h >> 1;
+  int ax = (scale_x > 0 ? f->anchor_x : f->w - f->anchor_x) - thw, ay = f->anchor_y - thh;
+  int sx = (int16_t)(x - ((u0 * ax + u1 * ay + (thw << 8)) >> 8));
+  int sy = (int16_t)(y - ((u2 * ax + u3 * ay + (thh << 8)) >> 8));
+  if (sx + f->w < 0 || sx > W || sy + f->h < 0 || sy > H) return;
+  for (int k = 0; k < f->n_pieces; k++) boost_draw_piece(out, W, H, &f->pieces[k], sx + f->pieces[k].x, sy + f->pieces[k].y, m, hide);
+}
+
+// as a frame's first line is drawn, the tiles of the sprites it shows are in video memory: Sonic's, of the frame
+// the tasks last made, go into his afterimage's picture then
+static void boost_snap_now(void) {
+  if (!boost_hist || !boost_hist[boost_frame.now].pending) return;
+  SonicSnap *s = &boost_hist[boost_frame.now];
+  // (and the turns of a turned sprite are in the console's own list)
+  for (int n = 0; n < s->pieces; n++) {
+    int g = (s->attr[n][1] >> 9) & 31;
+    for (int k = 0; k < 4; k++) s->mat[n][k] = (int16_t)gba_oam[g * 16 + 3 + k * 4];
+  }
+  boost_draw_snap(s);
+}
+
+static void boost_started(const struct StagePlayer *p) {
+  boost_cam_speed = 0x400;
+  boost_start_burst(p);
+  // (the JavaScript game plays Sonic Advance 2's own start sound through that game's sound engine)
+  m4aSongNumStart(SA_SE_BOOSTER);
+}
+
+void sa_boost_state(struct StagePlayer *p) {
+  if (p != &gStagePlayer) return;
+  if (!boost_setting(p)) { boost_mode = 0; boost_meter = 0; return; }
+  // the ring count's tier: 150 or more, 100, 50, more than 10, fewer (boostTier)
+  static const int RINGS[4] = { 150, 100, 50, 11 };
+  int t = 0;
+  while (t < 4 && gRingCount < RINGS[t]) t++;
+  boost_tier = t == 4 ? 0 : 4 - t;
+  int full = BOOST_FULL[boost_tier], air = (p->moveState & 2) != 0;
+  int32_t speed = p->speedGroundX < 0 ? -p->speedGroundX : p->speedGroundX;
+  if (boost_act_over()) { boost_mode = 0; boost_meter = 0; }
+  else if (boost_mode) {
+    if (!air) {
+      boost_meter = full;
+      if (speed < 0x480) { boost_mode = 0; boost_meter = 0; }
+    }
+  } else if (!air && !rush_boosting && speed >= p->unk2C) {
+    if (boost_meter >= full) { boost_mode = 1; boost_started(p); }
+  } else boost_meter = 0;
+  // Sonic Advance 2's top speed and its acceleration for the ring count, which speed shoes leave as they are
+  if (boost_mode) { p->unk2C = 0xC00; p->unk30 = BOOST_ACCEL[boost_tier]; }
+  boost_fx_on = boost_mode;
+}
+
+void sa_boost_fill(struct StagePlayer *p, int at_top) {
+  if (at_top && boost_setting(p) && !boost_act_over()) boost_meter += BOOST_ACCEL[boost_tier];
+}
+
+void sa_boost_cap(struct StagePlayer *p) {
+  if (p != &gStagePlayer || !boost_mode) return;
+  if (p->speedGroundX > 0xF00) p->speedGroundX = 0xF00;
+  if (p->speedGroundX < -0xF00) p->speedGroundX = -0xF00;
+}
+
+void sa_boost_enter(struct StagePlayer *p) {
+  if (boost_setting(p) && !boost_act_over()) boost_mode = 1;
+}
+
+void sa_boost_spring(struct StagePlayer *p) {
+  int32_t speed = p->speedGroundX < 0 ? -p->speedGroundX : p->speedGroundX;
+  if (boost_setting(p) && !boost_act_over() && !(p->moveState & 2) && speed > 0x900) boost_mode = 1;
+}
+
+void sa_boost_hit(struct StagePlayer *p) {
+  if (p == &gStagePlayer) boost_mode = 0;
+}
+
+int sa_boost_camera(int cap) {
+  int now = boost_cam_speed >> 8;
+  return now < cap ? now : cap;
+}
+
+// after the frame: Sonic's place and sprite kept, the afterimage this frame shows, and the particles (game.js)
 static void boost_mode_step(struct StagePlayer *p) {
-  int allow_fx = (extra_on[EXTRA_BOOST_MODE] && sa2_ensure_loaded()) || (extra_on[EXTRA_RUSH_BOOST] && rush_art_ok);
-  if (!gGameStageTask || gGameMode > 1 || (p->moveState & 0x80) || !allow_fx) {
-    boost_mode = 0;
-    boost_meter = 0;
-    boost_was_active = 0;
+  if (!boost_hist) {
+    boost_hist = (SonicSnap *)kit_alloc(BOOST_HIST * sizeof(SonicSnap));
+    zero_mem(boost_hist, BOOST_HIST * sizeof(SonicSnap));
+  }
+  boost_drawn = boost_frame;
+  zero_mem(&boost_frame, sizeof boost_frame);
+  int fx_on = boost_fx_on;
+  boost_fx_on = 0;
+  if (boost_cam_speed < BOOST_CAM_FULL) boost_cam_speed += 0x20;
+  if (!gGameStageTask || gGameMode > 1) {
+    boost_mode = 0; boost_meter = 0; boost_stage = NULL; boost_cam_speed = BOOST_CAM_FULL;
     for (int i = 0; i < 4; i++) boost_bursts[i].active = 0;
     return;
   }
-  boost_record_sonic(p);
-
-  if (extra_on[EXTRA_BOOST_MODE] && sa2_art_ok) {
-    static const int TIER_RINGS[4] = { 150, 100, 50, 11 };
-    static const int ACCEL[5] = { 8, 12, 14, 16, 18 };
-    static const int THRESH[5] = { 0x800, 0x7F8, 0x690, 0x5A0, 0x438 };
-    int rings = gRingCount;
-    int tier = 0;
-    while (tier < 4 && rings < TIER_RINGS[tier]) tier++;
-    boost_tier = tier;
-    int full = THRESH[boost_tier];
-    int32_t abs_gsp = (int32_t)iabs32(p->speedGroundX);
-    if (!boost_mode) {
-      if (!(p->moveState & 2) && !rush_boosting && abs_gsp >= 0x5E0) {
-        boost_meter += ACCEL[boost_tier];
-        if (boost_meter >= full) {
-          boost_mode = 1;
-          boost_start_burst(p);
-          m4aSongNumStart(SA_SE_BOOSTER);
-        }
-      } else if ((p->moveState & 2) || rush_boosting || abs_gsp < 0x480) {
-        boost_meter = 0;
-      }
-    } else {
-      boost_meter = full;
-      if (!(p->moveState & 2)) {
-        int dir = (p->moveState & 1) ? -1 : 1;
-        if ((gInput & KEY_LEFT) && dir < 0) {
-          int32_t g = p->speedGroundX - (ACCEL[boost_tier] << 1);
-          if (g < -0xF00) g = -0xF00;
-          p->speedGroundX = (s16)g;
-        } else if ((gInput & KEY_RIGHT) && dir > 0) {
-          int32_t g = p->speedGroundX + (ACCEL[boost_tier] << 1);
-          if (g > 0xF00) g = 0xF00;
-          p->speedGroundX = (s16)g;
-        }
-      }
-      if ((int32_t)iabs32(p->speedGroundX) < 0x480) {
-        boost_mode = 0;
-        boost_meter = 0;
-      }
-    }
-  } else {
-    boost_mode = 0;
-    boost_meter = 0;
+  int dead = (p->moveState & 0x80) != 0;
+  // an act started, or started again: the afterimages take their turns from the start
+  if (boost_stage != gGameStageTask) {
+    boost_stage = gGameStageTask;
+    boost_turn[0] = boost_turn[1] = boost_turn[2] = 0;
+    for (int i = 0; i < BOOST_HIST; i++) boost_hist[i].valid = boost_hist[i].pending = 0;
+    for (int k = 0; k < 3; k++) boost_replay[k].named = 0;
+    boost_hist_fresh = 1;
+    for (int i = 0; i < 4; i++) boost_bursts[i].active = 0;
   }
-
-  for (int i = 0; i < 4; i++) {
-    BoostBurst *b = &boost_bursts[i];
-    if (!b->active) continue;
-    anim_step(&b->ap);
-    b->frame++;
-    if (b->frame == 10 && !b->ended) {
-      b->ended = 1;
-      b->ap.anim = &sa2_particles[1];
-      b->ap.index = 0;
-      b->ap.delay = sa2_particles[1].delays[0];
-      boost_rng_prev = (uint32_t)p->x;
-      boost_rng_cur = (uint32_t)(uint16_t)gStageCamera.x;
-      int facing_left = (p->moveState & 1) != 0;
-      uint8_t ahead = (uint8_t)(facing_left ? (p->unk14 + 128) : p->unk14);
-      b->back_x = (gSineTable[(ahead * 4 + 256) & 1023] >> 6) * 4;
-      b->back_y = (gSineTable[(ahead * 4) & 1023] >> 6) * 4;
-      for (int k = 0; k < 16; k++) {
-        uint8_t ang = (uint8_t)(boost_rand() + (facing_left ? 64 : 0));
-        int32_t v = (int32_t)((boost_rand() & 0x3FF) + 0x600);
-        b->ax[k] = ((gSineTable[(ang * 4 + 256) & 1023] >> 6) * v) >> 8;
-        b->ay[k] = ((gSineTable[(ang * 4) & 1023] >> 6) * v) >> 8;
+  if (dead) boost_mode = 0;
+  else {
+    boost_record_sonic(p);
+    // the act starts with the history full of where he starts
+    if (boost_hist_fresh) {
+      SonicSnap *first = &boost_hist[boost_hist_at];
+      for (int i = 0; i < BOOST_HIST; i++) {
+        SonicSnap *h = &boost_hist[i];
+        if (h == first) continue;
+        h->x = first->x; h->y = first->y; h->trick = first->trick; h->right = first->right; h->rot = first->rot;
+        h->anim = first->anim; h->variant = first->variant; h->speed = first->speed; h->turned = first->turned;
       }
-    }
-    if (b->frame >= 25) { b->active = 0; continue; }
-    for (int k = 0; k < 16; k++) {
-      if (!b->ended) {
-        b->px[k] = (b->px[k] * 200) >> 8;
-        b->py[k] = (b->py[k] * 200) >> 8;
-        b->px[k] += b->ax[k];
-        b->py[k] += b->ay[k];
-      } else {
-        b->px[k] = ((b->px[k] * 257) >> 8) + b->ax[k] - b->back_x;
-        b->py[k] = ((b->py[k] * 257) >> 8) + b->ay[k] - b->back_y;
-      }
+      boost_hist_fresh = 0;
     }
   }
-  boost_was_active = (boost_mode || rush_boosting);
+  boost_frame.now = boost_hist_at;
+  boost_frame.cam_x = gStageCamera.x;
+  boost_frame.cam_y = gStageCamera.y;
+  if (!boost_setting(p)) {
+    for (int i = 0; i < 4; i++) boost_bursts[i].active = 0;
+    return;
+  }
+  // three copies of Sonic as he was 2, 4 and 6 frames before, each playing the animation he had then at the speed
+  // he had it, and one of them shown each frame in turn (stepAfterimages)
+  if (!dead && (fx_on || rush_boosting)) {
+    static const int AGO[3] = { 2, 4, 6 };
+    for (int k = 0; k < 3; k++) {
+      const SonicSnap *then = &boost_hist[(boost_hist_at - AGO[k] + BOOST_HIST) % BOOST_HIST];
+      BoostReplay *a = &boost_replay[k];
+      if (!then->trick) {
+        boost_replay_set(a, then->anim, then->variant);
+        a->speed = then->speed;
+        boost_replay_tick(a);
+      }
+      if (++boost_turn[k] > 2) boost_turn[k] = 0;
+      if (boost_turn[k] != k || then->trick || !a->def || a->i < 0) continue;
+      boost_frame.after = &a->def->frames[a->i];
+      boost_frame.after_x = then->x >> 8;
+      boost_frame.after_y = then->y >> 8;
+      boost_frame.after_right = then->right;
+      boost_frame.after_turned = then->turned;
+      boost_frame.after_rot = then->rot << 2;
+    }
+  }
+  boost_step_bursts(p);
+  for (int k = 0; k < 4; k++) {
+    const BoostBurst *b = &boost_bursts[k];
+    if (!b->active || !b->anim.anim || b->anim.i < 0) continue;
+    boost_frame.bursts[k].on = 1;
+    boost_frame.bursts[k].count = b->shown;
+    boost_frame.bursts[k].x = b->x;
+    boost_frame.bursts[k].y = b->y;
+    boost_frame.bursts[k].frame = &b->anim.anim->frames[b->anim.i];
+    for (int i = 0; i < b->shown; i++) {
+      boost_frame.bursts[k].pos[i][0] = b->pos[b->shown_at[i]][0];
+      boost_frame.bursts[k].pos[i][1] = b->pos[b->shown_at[i]][1];
+    }
+  }
 }
 
 static void boost_post_draw(uint32_t *out, int w, int h, int ox, int oy) {
-  if (!sa2_art_ok || !gGameStageTask) return;
-  int cam_x = gStageCamera.x - ox, cam_y = gStageCamera.y - oy;
-  if (boost_was_active) {
-    static const int AFTER[3] = { 2, 4, 6 };
-    boost_turn = (boost_turn + 1) % 3;
-    const SonicSnap *s = &boost_hist[(boost_hist_at - AFTER[boost_turn] + BOOST_HIST) % BOOST_HIST];
-    if (s->valid && s->indices) {
-      int sx0 = (s->x >> 8) - cam_x - s->ox_off;
-      int sy0 = (s->y >> 8) - cam_y - s->oy_off;
-      for (int py = 0; py < s->h; py++) {
-        int dy = sy0 + py;
+  if (!sa2_art_ok || !gGameStageTask || !boost_hist) return;
+  const BoostFrame *f = &boost_drawn;
+  int cam_x = f->cam_x - ox, cam_y = f->cam_y - oy;
+  if (f->after && f->after->rgba && w * h <= (int)sizeof boost_layer) {
+    // a sprite of Sonic's own priority just behind him: over the backgrounds of that priority and the ones behind,
+    // and behind everything else, as the console would have it
+    static uint8_t hide[368 * 208];
+    for (int i = 0; i < w * h; i++) {
+      hide[i] = !((gba_depth[i] & 1) && (gba_depth[i] >> 1) >= 2);
+      boost_layer[i] = 0;
+    }
+    int x = f->after_x - cam_x, y = f->after_y - cam_y;
+    if (f->after_turned && f->after->n_pieces) {
+      boost_draw_turned(out, w, h, f->after, x, y, f->after_rot, f->after_right ? -256 : 256, hide);
+    } else {
+      const SaSpriteFrame *fr = f->after;
+      int x0 = f->after_right ? x - (fr->w - fr->anchor_x) : x - fr->anchor_x, y0 = y - fr->anchor_y;
+      for (int py = 0; py < fr->h; py++) {
+        int dy = y0 + py;
         if ((unsigned)dy >= (unsigned)h) continue;
-        for (int px = 0; px < s->w; px++) {
-          int dx = sx0 + px;
-          if ((unsigned)dx >= (unsigned)w) continue;
-          uint8_t idx = s->indices[py * s->w + px];
-          if (idx) out[dy * w + dx] = sa2_boost_pal[idx & 15u] | 0xFF000000u;
+        for (int px = 0; px < fr->w; px++) {
+          int dx = x0 + (f->after_right ? fr->w - 1 - px : px);
+          uint32_t c = fr->rgba[py * fr->w + px];
+          if ((unsigned)dx < (unsigned)w && (c >> 24) && !hide[dy * w + dx]) out[dy * w + dx] = c | 0xFF000000u;
         }
       }
     }
   }
-  for (int i = 0; i < 4; i++) {
-    const BoostBurst *b = &boost_bursts[i];
-    if (!b->active || !b->ap.anim || b->ap.anim->count <= 0) continue;
-    const SaSpriteFrame *fr = &b->ap.anim->frames[b->ap.index];
-    int bx = (gStagePlayer.x >> 8) - cam_x, by = (gStagePlayer.y >> 8) - cam_y;
-    for (int k = 0; k < 16; k++) {
-      if (b->ended && (k & 1) != (b->frame & 1)) continue;
-      draw_sa_frame(out, w, h, fr, bx + (b->px[k] >> 8), by + (b->py[k] >> 8), 0);
+  // the particles, in front of him; all of a frame's show the frame its animation is on
+  for (int k = 0; k < 4; k++) {
+    if (!f->bursts[k].on) continue;
+    for (int i = 0; i < f->bursts[k].count; i++) {
+      draw_sa_frame(out, w, h, f->bursts[k].frame, f->bursts[k].x + (f->bursts[k].pos[i][0] >> 8) - cam_x,
+                    f->bursts[k].y + (f->bursts[k].pos[i][1] >> 8) - cam_y, 0);
     }
   }
 }
@@ -1678,6 +2139,7 @@ void sa_extras_init(void) {
   gba_on_wide_prepare(sa_wide_prepare);
   gba_on_view_set(sa_on_view_set);
   gba_on_post_draw(sa_post_draw);
+  gba_keep_depth(1);
   rush_load_tried = 0;
   rush_art_ok = 0;
   sa2_load_tried = 0;
@@ -1685,7 +2147,6 @@ void sa_extras_init(void) {
   rush_boosting = 0;
   boost_mode = 0;
   trick_kind = TRICK_NONE;
-  zero_mem(boost_hist, sizeof boost_hist);
   zero_mem(boost_bursts, sizeof boost_bursts);
 }
 
@@ -1701,6 +2162,7 @@ void sa_extras_after_step(uint16_t raw_keys) {
   for (int i = 0; i < EXTRA_COUNT; i++) if (extra_on[i]) { any = 1; break; }
   if (!any) return;
 
+  bg_shown = bg_made;
   fixes_step(&gStagePlayer);
   rush_step(&gStagePlayer, &gStagePlayer, raw_keys);
   boost_mode_step(&gStagePlayer);

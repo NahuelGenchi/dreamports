@@ -19,6 +19,8 @@ struct WideSprites {
   int16_t x[128], y[128];
 };
 extern struct WideSprites gWideSprites;
+/** Where the entry of the list just asked for (OamMalloc) is before the list's 9 and 8 bits wrap it. */
+void WideSpriteAt(int x, int y);
 #define WIDE_LEFT gWideSprites.left
 #define WIDE_TOP gWideSprites.top
 #define WIDE_RIGHT gWideSprites.right

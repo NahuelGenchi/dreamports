@@ -1,6 +1,7 @@
 // The player on the ground: its height, the floor under it, its speed along the ground, its balance at a ledge, and the
 // edges of the level, in C.
 #include "stage_init.h"
+#include "extra_hooks.h"
 
 typedef s32 (*SensorFunc)(s32 pos, s32 other, u32 layer, u8 *outRotation);
 s32 PlayerSensorCast(s32 pos, s32 other, s32 layer, s32 step, u8 *outRotation, SensorFunc func);
@@ -289,6 +290,9 @@ void PlayerGroundAccel(struct StagePlayer *p) {
     }
   }
 
+#ifndef MATCHING
+  sa_boost_cap(p);
+#endif
   speed = p->speedGroundX;
   p->speedAirX = (speed * (gSineTable[(rot = p->unk14) * 4 + 256] >> 6)) >> 8;
   p->speedAirY = (speed * (gSineTable[rot * 4] >> 6)) >> 8;
@@ -781,6 +785,9 @@ void PlayerMoveLeft(struct StagePlayer *p) {
       p->unkF = 14;
     }
     p->moveState |= 1;
+#ifndef MATCHING
+    sa_boost_fill(p, -speed >= top);
+#endif
 
     speed -= accel;
     if (speed < -top) {
@@ -827,6 +834,9 @@ void PlayerMoveRight(struct StagePlayer *p) {
       p->unkF = 14;
     }
     p->moveState &= ~1;
+#ifndef MATCHING
+    sa_boost_fill(p, speed >= top);
+#endif
 
     speed += accel;
     if (speed > top) {

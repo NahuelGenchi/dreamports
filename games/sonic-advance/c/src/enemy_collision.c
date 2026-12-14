@@ -3,6 +3,7 @@
 #include "sprite.h"
 #include "stage_objects.h"
 #include "task.h"
+#include "extra_hooks.h"
 
 #define MOVESTATE_DEAD 0x80
 #define ITEM_EFFECT_INVINCIBLE 0x02
@@ -246,6 +247,9 @@ u32 Coll_DamagePlayer(struct StagePlayer *p) {
     return 0;
   }
 
+#ifndef MATCHING
+  sa_boost_hit(p);
+#endif
   p->unk1C = HURT_SAFE_FRAMES;
 
   if ((p->speedAirX < 0) || (p->speedAirX == 0 && (p->moveState & MOVESTATE_FACING_LEFT))) {

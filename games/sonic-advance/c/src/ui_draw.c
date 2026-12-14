@@ -69,6 +69,9 @@ void sub_8052F78(const char *text, struct GameOverB *box) {
     for (col = 0; col < box->unkE; col++) {
       oam = OamMalloc(box->unk8 >> 3);
       if (iwram_end == oam) break;
+#ifndef MATCHING
+      WideSpriteAt(box->qUnkA + stepX * col, box->unkC);
+#endif
 
       oam->attr0 = base[0];
       oam->attr1 = base[1];
@@ -81,6 +84,9 @@ void sub_8052F78(const char *text, struct GameOverB *box) {
       for (col = ((-box->qUnkA) & 0x1FF) >> 7; col < box->unkE; col++) {
         oam = OamMalloc(box->unk8 >> 3);
         if (iwram_end == oam) break;
+#ifndef MATCHING
+        WideSpriteAt(box->qUnkA + stepX * (col - (((-box->qUnkA) & 0x1FF) >> 7)), box->unkC + stepY * row);
+#endif
 
         oam->attr0 = base[0];
         oam->attr1 = base[1];
@@ -125,6 +131,9 @@ void UiDrawTextFade(const char *text, struct GameOverB *box) {
     for (col = 0; col < box->unkE; col++) {
       oam = OamMalloc(box->unk8 >> 3);
       if (iwram_end == oam) break;
+#ifndef MATCHING
+      WideSpriteAt(box->qUnkA + stepX * col, box->unkC);
+#endif
 
       oam->attr0 = base.attr0;
       oam->attr1 = base.attr1;
@@ -137,6 +146,9 @@ void UiDrawTextFade(const char *text, struct GameOverB *box) {
       for (col = ((-box->qUnkA) & 0x1FF) >> 7; col < box->unkE; col++) {
         oam = OamMalloc(box->unk8 >> 3);
         if (iwram_end == oam) break;
+#ifndef MATCHING
+        WideSpriteAt(box->qUnkA + stepX * (col - (((-box->qUnkA) & 0x1FF) >> 7)), box->unkC + stepY * row);
+#endif
 
         oam->attr0 = base.attr0;
         oam->attr1 = base.attr1;
@@ -182,6 +194,9 @@ void sub_805321C(const u8 *text, struct GameOverB *box) {
     for (col = 0; col < box->unkE; col++) {
       oam = OamMalloc((box->unk8 + col) >> 3);
       if (iwram_end == oam) break;
+#ifndef MATCHING
+      WideSpriteAt(box->qUnkA + stepX * col, box->unkC);
+#endif
 
       oam->attr0 = base.attr0;
       oam->attr1 = base.attr1;
@@ -194,6 +209,9 @@ void sub_805321C(const u8 *text, struct GameOverB *box) {
       for (col = ((-box->qUnkA) & 0x1FF) >> 7; col < box->unkE; col++) {
         oam = OamMalloc((box->unk8 + col) >> 3);
         if (iwram_end == oam) break;
+#ifndef MATCHING
+        WideSpriteAt(box->qUnkA + stepX * (col - (((-box->qUnkA) & 0x1FF) >> 7)), box->unkC + stepY * row);
+#endif
 
         oam->attr0 = base.attr0;
         oam->attr1 = base.attr1;
