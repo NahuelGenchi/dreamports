@@ -244,13 +244,28 @@ static void sa_wide_view_at(int w, int h, int cx, int cy, int *vx, int *vy) {
 
 static void boost_snap_now(void);
 void StageBgUpdate_Zone1Acts12(s32 x, s32 y);
+void StageBgUpdate_Zone2Act1(s32 x, s32 y);
+void StageBgUpdate_Zone2Act2(s32 x, s32 y);
+void StageBgUpdate_Zone3Acts12(s32 x, s32 y);
 
 // What a zone's background scrolls by, kept as its update had it: the frame shown is the one before the one the
 // tasks are making, so what the update makes waits a frame (`bg_made` to `bg_shown`, sa_extras_after_step)
-typedef struct { void (*update)(s32, s32); s32 x, tick; } WideBg;
+typedef struct { void (*update)(s32, s32); s32 x, y, tick; } WideBg;
 // (`bg_drawn` is the one the frame being drawn started with: the lines above and below the original screen are
 // drawn once the step is over, when the next one is already here)
 static WideBg bg_made, bg_shown, bg_drawn;
+
+static int sa_wide_size(int *w, int *h);
+static void sa_wide_view_at(int w, int h, int cx, int cy, int *vx, int *vy);
+void sa_wide_bg_sprite(s16 *x, s16 *y) {
+  // (a sprite that is part of the background goes with it: from the screen in the view's middle, wherever the
+  // camera has the original screen in the view now)
+  int w, h, vx, vy;
+  if (!sa_wide_size(&w, &h)) return;
+  sa_wide_view_at(w, h, gStageCamera.x, gStageCamera.y, &vx, &vy);
+  *x += ((w - SCREEN_W) >> 1) - (gStageCamera.x - vx);
+  *y += ((h - SCREEN_H) >> 1) - (gStageCamera.y - vy);
+}
 
 void sa_wide_bg_camera(void (*update)(s32, s32), s32 *x, s32 *y) {
   int w, h, vx, vy;
@@ -261,6 +276,7 @@ void sa_wide_bg_camera(void (*update)(s32, s32), s32 *x, s32 *y) {
   *y = vy + ((h - SCREEN_H) >> 1);
   bg_made.update = update;
   bg_made.x = *x - gStageCamera.unk10;
+  bg_made.y = *y - gStageCamera.unk12;
   bg_made.tick = (s32)gUnknown_03005120;
 }
 
@@ -279,6 +295,49 @@ static int sa_bg_line_zone1(int bg_index, int line, int *hofs, int *vofs, void *
   else if (line < 40) *hofs = (bg_drawn.tick >> 6) & 0xFF;
   else if (line < 88) { *hofs = 0; return GBA_WIDE_LINE_MIRROR; }
   else *hofs = ((line - 86) * bg_drawn.x) >> 8;
+  return 0;
+}
+
+static int floor_mod(int a, int n) { return ((a % n) + n) % n; }
+
+// Inside Secret Base (StageBgUpdate_Zone2_Interior, secretBaseInside in backgrounds.js): the wall, the map's rows 0
+// to 63, a quarter of the camera's way, every 64 lines; three bars of 16 lines half its way and one of 24 two
+// thirds, each 256 lines from the next of its kind, the later ones over the earlier ones. On above and below the
+// original screen as on it.
+static void sa_bg_secret_inside(int line, int cx, int cy, int *hofs, int *vofs) {
+  int x = (cx >> 2) & 0xFF, row = (line + ((cy >> 2) & 63)) & 63;
+  for (int i = 0; i < 3; i++) {
+    int k = floor_mod(line + ((cy >> 1) + (i << 6)) + 16, 256);
+    if (k < 16) { x = ((cx >> 1) + (i << 5)) & 0xFF; row = 64 + k; }
+  }
+  int k = floor_mod(line + (cy << 1) / 3 + 288 + 24, 256);
+  if (k < 24) { x = ((cx << 1) / 3 + 96) & 0xFF; row = 80 + k; }
+  *hofs = x;
+  *vofs = row - line;
+}
+static int sa_bg_line_secret_base(int bg_index, int line, int *hofs, int *vofs, void *ctx) {
+  (void)bg_index; (void)ctx;
+  int cx = bg_drawn.x, cy = bg_drawn.y;
+  // outside, before x 1488, all of it a 78th of the camera's way, the map's bottom 160 rows
+  if (bg_drawn.update == StageBgUpdate_Zone2Act1 && cx < 1488) { *hofs = (cx * 16) / (78 * 16); *vofs = 512 - 160; }
+  else sa_bg_secret_inside(line, cx, cy, hofs, vofs);
+  return 0;
+}
+
+// Casino Paradise (StageBgUpdate_Zone3Acts12, casinoParadise in backgrounds.js): the map moves 16 px across over the
+// act's width and 96 down over its height, and below the sea each band of hedges and the railing goes on by a
+// further share of the camera's x, by the map's row and so on the lines past the original screen too
+static int sa_bg_line_casino(int bg_index, int line, int *hofs, int *vofs, void *ctx) {
+  (void)bg_index; (void)ctx;
+  static const int BANDS[6][2] = { { 134, 5 }, { 140, 4 }, { 152, 3 }, { 168, 2 }, { 192, 1 }, { 256, 0 } };
+  int cx = bg_drawn.x, cy = bg_drawn.y;
+  int x = (cx << 4) / (gRefCollision->pxWidth - 240), y = ((cy << 6) + (cy << 5)) / (gRefCollision->pxHeight - 160);
+  int row = y + line;
+  *hofs = x;
+  *vofs = y;
+  for (int b = 4; b >= 0; b--) {
+    if (row >= BANDS[b][0] && row < BANDS[b + 1][0]) { *hofs = (x + (cx >> BANDS[b][1])) & 0xFF; break; }
+  }
   return 0;
 }
 
@@ -351,7 +410,12 @@ static void sa_wide_prepare(GbaWideView *view) {
       view->layers[3].y.box_to = mh;
       if (bg_drawn.update) {
         view->layers[3].line_ctx = (void *)bg;
-        view->layers[3].line_scroll = bg_drawn.update == StageBgUpdate_Zone1Acts12 ? sa_bg_line_zone1 : sa_bg_line_hardware;
+        void (*u)(s32, s32) = bg_drawn.update;
+        gba_wide_line_fn by_row = u == StageBgUpdate_Zone3Acts12 ? sa_bg_line_casino
+                                : u == StageBgUpdate_Zone2Act1 || u == StageBgUpdate_Zone2Act2 ? sa_bg_line_secret_base : NULL;
+        view->layers[3].line_scroll = u == StageBgUpdate_Zone1Acts12 ? sa_bg_line_zone1 : by_row ? by_row : sa_bg_line_hardware;
+        // (these maps go round both ways, as the console has them)
+        if (by_row) view->layers[3].y.once = view->layers[3].y.edge = view->layers[3].y.has_box = 0;
       }
     }
   }
@@ -386,16 +450,26 @@ static void sa_wide_prepare(GbaWideView *view) {
     if (ui == 2) { if (zone_first < 0) zone_first = i; zone_at[zone_count++] = (uint8_t)i; }
   }
 
-  // the name's seven letters in turn, kept from a frame that has them all for the frames in which it leaves
-  static uint16_t zone_cycle[7];
+  // the act's results are up while their band is, with no zigzag: the band has the white bar's picture number and
+  // the words going by on it the zone's name's (CreateStageResults: its labels 4, its numbers 0)
+  int results = !card && bar_first >= 0;
+  // the name's seven letters in turn (the results' words' eight), kept from a frame that has them all for the
+  // frames in which it leaves
+  static uint16_t zone_cycle[8];
   static int zone_cycle_known;
-  if (!card) zone_cycle_known = 0;
-  if (zone_count >= 7) {
-    for (int k = 0; k < 7; k++) zone_cycle[k] = gba_oam[zone_at[zone_count - 7 + k] * 4 + 2];
-    zone_cycle_known = 1;
+  int cycle = results ? 8 : 7;
+  if (zone_cycle_known != cycle) zone_cycle_known = 0;
+  if (!card && !results) zone_cycle_known = 0;
+  if (zone_count >= cycle) {
+    for (int k = 0; k < cycle; k++) zone_cycle[k] = gba_oam[zone_at[zone_count - cycle + k] * 4 + 2];
+    zone_cycle_known = cycle;
   }
 
-  int sc = 0, spare = 127;
+  int sc = 0;
+  // what of the parts the view adds is on the original screen: each goes in the list right after the entry it
+  // repeats, so that it is in front of and behind what that entry is
+  static struct { uint8_t after; uint16_t a, b, c; } added[64];
+  int n_added = 0;
   int shift_bar = 0, shift_zone = 0;
   // (from the list's last entry to its first, so that what an earlier entry adds is in front of what a later one
   // adds, as the entries themselves are)
@@ -411,6 +485,7 @@ static void sa_wide_prepare(GbaWideView *view) {
       int order = gWideSprites.order[i], front = ((c >> 10) & 3) == 0;
       int ui = order == 0xFF ? -1 : gWideSprites.ui[i] - 1;
       int is_card = card && front && (ui == 2 || (ui >= 6 && ui <= 10));
+      int is_results = results && front && (ui == 2 || ui == 8 || ui == 4 || ui == 0);
       // where it is before the list's 9 and 8 bits wrap it
       int tx, ty;
       if (gWideSprites.known[i] && order != 0xFF) {
@@ -418,7 +493,7 @@ static void sa_wide_prepare(GbaWideView *view) {
         ty = gWideSprites.y[i];
         // (the card's parts work with their height as a 9-bit signed number: the name drops in from above the
         // screen, from 422 and up)
-        if (is_card) ty = ((ty & 0x1FF) ^ 0x100) - 0x100;
+        if (is_card || is_results) ty = ((ty & 0x1FF) ^ 0x100) - 0x100;
       } else if (is_card) {
         tx = rx >= (ui == 6 ? 256 : ui == 2 || ui == 8 ? 464 : 512) ? rx - 512 : rx;
         ty = ry >= (ui == 7 ? 192 : 224) ? ry - 256 : ry;
@@ -454,10 +529,24 @@ static void sa_wide_prepare(GbaWideView *view) {
             step_x = 32;
           }
         }
+      } else if (is_results && (ui == 2 || ui == 8)) {
+        // the results' band and the words on it start from the view's left edge and go on to its right one, as
+        // the card's bar and name do; all of the results sit as high as on a screen in the view's middle
+        // (drawResults in renderer.js)
+        fx = tx - left + (ui == 8 ? shift_bar : shift_zone);
+        fy = ty - top + (taller >> 1);
+        if (ui == 8 ? i == bar_last : zone_cycle_known && i == zone_at[zone_count - 1]) {
+          copies = (wider + 31) / 32;
+          step_x = 32;
+        }
       } else if (front && (ui == 0 || ui == 1 || ui == 3) && ((tx < 96 && ty < 32) || (tx < 48 && ty >= 136))) {
         // the HUD keeps to the view's corners
         fx = tx - left;
         fy = ty < SCREEN_H / 2 ? ty - top : ty + bottom;
+      } else if (is_results) {
+        // the results' labels and numbers, on a screen in the view's middle
+        fx = tx - left + (wider >> 1);
+        fy = ty - top + (taller >> 1);
       }
       for (int k = 0; k <= copies; k++) {
         int px = fx + k * step_x, py = fy + k * step_y;
@@ -477,22 +566,43 @@ static void sa_wide_prepare(GbaWideView *view) {
         if (k > 0 && ui == 2) {
           // the name's next letter, of its seven that come round again
           int at = 0;
-          while (at < 7 && zone_cycle[at] != c) at++;
-          if (at == 7) break;
-          kc = zone_cycle[(at + k) % 7];
+          while (at < cycle && zone_cycle[at] != c) at++;
+          if (at == cycle) break;
+          kc = zone_cycle[(at + k) % cycle];
         }
         if (k > 0 && on_screen) {
-          // what of a part the view adds is on the original screen goes in an entry of the list nothing uses
-          while (spare >= 0 && (oam_before[spare * 4] & 0x0300u) != 0x0200u) spare--;
-          if (spare >= 0) {
-            gba_oam[spare * 4] = (uint16_t)((ka & 0xFF00u) | ((unsigned)py & 0xFFu));
-            gba_oam[spare * 4 + 1] = (uint16_t)((kb & 0xFE00u) | ((unsigned)px & 0x1FFu));
-            gba_oam[spare * 4 + 2] = kc;
-            spare--;
+          if (n_added < 64) {
+            added[n_added].after = (uint8_t)i;
+            added[n_added].a = (uint16_t)((ka & 0xFF00u) | ((unsigned)py & 0xFFu));
+            added[n_added].b = (uint16_t)((kb & 0xFE00u) | ((unsigned)px & 0x1FFu));
+            added[n_added].c = kc;
+            n_added++;
           }
         }
         if (in_view && !all_on_screen && sc < WIDE_SPRITES_MAX) wide_sprites_buf[sc++] = (GbaWideSprite){ ka, kb, kc, px, py };
       }
+    }
+  }
+  if (n_added) {
+    // the list again, the entries that show in their order and each one's additions after it (the fourth word of
+    // an entry is a rotation's and stays where it is)
+    static uint16_t list[128 * 3];
+    int n = 0;
+    for (int i = 0; i < 128 && n < 128; i++) {
+      if ((gba_oam[i * 4] & 0x0300u) != 0x0200u) {
+        list[n * 3] = gba_oam[i * 4]; list[n * 3 + 1] = gba_oam[i * 4 + 1]; list[n * 3 + 2] = gba_oam[i * 4 + 2];
+        n++;
+      }
+      for (int k = 0; k < n_added && n < 128; k++) {
+        if (added[k].after != i) continue;
+        list[n * 3] = added[k].a; list[n * 3 + 1] = added[k].b; list[n * 3 + 2] = added[k].c;
+        n++;
+      }
+    }
+    for (int i = 0; i < 128; i++) {
+      gba_oam[i * 4] = i < n ? list[i * 3] : 0x0200u;
+      gba_oam[i * 4 + 1] = i < n ? list[i * 3 + 1] : 0;
+      gba_oam[i * 4 + 2] = i < n ? list[i * 3 + 2] : 0;
     }
   }
   for (int lo = 0, hi = sc - 1; lo < hi; lo++, hi--) {
