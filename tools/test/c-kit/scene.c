@@ -75,6 +75,9 @@ uint32_t draw_scene(const uint8_t *scene, uint32_t *out) {
   return (uint32_t)(p - scene);
 }
 
+// where a wide scene's original screen is put, when the test says (GbaWideView.placed): otherwise its middle
+static int place_on, place_x, place_y;
+
 /** Draws the wide scene at `scene` into `out`, and returns how many bytes it took. */
 uint32_t draw_wide_scene(const uint8_t *scene, uint32_t *out, int *out_w, int *out_h) {
   const uint8_t *p = scene;
@@ -82,6 +85,9 @@ uint32_t draw_wide_scene(const uint8_t *scene, uint32_t *out, int *out_w, int *o
   __builtin_memset(&wide, 0, sizeof wide);
   wide.w = les32(p);
   wide.h = les32(p + 4);
+  wide.placed = place_on;
+  wide.sx = place_x;
+  wide.sy = place_y;
   p += 8;
   const uint8_t *io_true_init = p;
   p += GBA_IO_HALFWORDS * 4;
@@ -184,10 +190,14 @@ void game_step(uint16_t keys) { (void)keys; }
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-// scene [--wide] <scenes> <frames.out>: every scene in <scenes>, one after another, each frame after the last
+// scene [--wide [--at <x> <y>]] <scenes> <frames.out>: every scene in <scenes>, one after another, each frame after
+// the last; --at puts the original screen's corner there in each wide view, not in its middle
 int main(int argc, char **argv) {
   int wide_mode = 0, argi = 1;
   if (argc >= 2 && strcmp(argv[1], "--wide") == 0) { wide_mode = 1; argi = 2; }
+  if (wide_mode && argc >= 5 && strcmp(argv[2], "--at") == 0) {
+    place_on = 1; place_x = atoi(argv[3]); place_y = atoi(argv[4]); argi = 5;
+  }
   if (argc - argi != 2) return 2;
   FILE *f = fopen(argv[argi], "rb"), *out = fopen(argv[argi + 1], "wb");
   if (!f || !out) return 1;

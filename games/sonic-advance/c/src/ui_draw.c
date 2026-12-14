@@ -1,6 +1,7 @@
 // Drawing menu text and tile strips as OAM sprites, from the table kept in gTask_03006240.
 #include "ui_draw.h"
 #include "time.h"
+#include "wide.h"
 
 extern void *iwram_end;
 struct OamData *OamMalloc(u8 order);
@@ -17,6 +18,10 @@ void sub_8052E40(const u8 *text, struct GameOverB *box) {
 
   slot = &*(struct Strc0 *)((u8 *)TASK_DATA(gTask_03006240) + 0);
   slot = &slot[box->unk10];
+#ifndef MATCHING
+  // (which of the UI's pictures these entries of the list are of, for the widescreen view: wide.h)
+  gWideSprites.ui_now = (uint8_t)(box->unk10 + 1);
+#endif
 
   set = box->unk6;
   // turned and stretched, and drawn twice its size so nothing turned is cut off
@@ -31,6 +36,9 @@ void sub_8052E40(const u8 *text, struct GameOverB *box) {
     attr2 += slot->unk0 + slot->unk4 * (text[col] - 0x20);
     oam->attr2 = attr2;
   }
+#ifndef MATCHING
+  gWideSprites.ui_now = 0;
+#endif
 }
 
 /** 0x08052F44, sub_8052F78: draws a row or grid of UI tiles as semi-transparent OAM sprites, stepping horizontally by
@@ -46,6 +54,10 @@ void sub_8052F78(const char *text, struct GameOverB *box) {
 
   slot = &*(struct Strc0 *)((u8 *)TASK_DATA(gTask_03006240) + 0);
   slot = &slot[box->unk10];
+#ifndef MATCHING
+  // (which of the UI's pictures these entries of the list are of, for the widescreen view: wide.h)
+  gWideSprites.ui_now = (uint8_t)(box->unk10 + 1);
+#endif
   stepX = slot->unkA * 8;
   stepY = slot->unkB * 8;
 
@@ -81,6 +93,9 @@ void sub_8052F78(const char *text, struct GameOverB *box) {
       }
     }
   }
+#ifndef MATCHING
+  gWideSprites.ui_now = 0;
+#endif
 }
 
 /** UiDrawTextFade, 0x08053098: draws a row or grid of UI tiles as opaque OAM sprites, all at the box's OAM order,
@@ -95,6 +110,10 @@ void UiDrawTextFade(const char *text, struct GameOverB *box) {
   s32 row;
 
   slot = &((struct Task_3006240 *)TASK_DATA(gTask_03006240))->unk0[box->unk10];
+#ifndef MATCHING
+  // (which of the UI's pictures these entries of the list are of, for the widescreen view: wide.h)
+  gWideSprites.ui_now = (uint8_t)(box->unk10 + 1);
+#endif
   stepX = slot->unkA * 8;
   stepY = slot->unkB * 8;
 
@@ -127,6 +146,9 @@ void UiDrawTextFade(const char *text, struct GameOverB *box) {
       base.attr0 += stepY;
     }
   }
+#ifndef MATCHING
+  gWideSprites.ui_now = 0;
+#endif
 }
 
 /** 0x080531E8, sub_805321C: draws a row or grid of UI tiles as opaque OAM sprites, advancing the OAM order by column. */
@@ -143,6 +165,10 @@ void sub_805321C(const u8 *text, struct GameOverB *box) {
 
   slot = &*(struct Strc0 *)((u8 *)TASK_DATA(gTask_03006240) + 0);
   slot = &slot[box->unk10];
+#ifndef MATCHING
+  // (which of the UI's pictures these entries of the list are of, for the widescreen view: wide.h)
+  gWideSprites.ui_now = (uint8_t)(box->unk10 + 1);
+#endif
   stepX = slot->unkA * 8;
   stepY = slot->unkB * 8;
 
@@ -177,6 +203,9 @@ void sub_805321C(const u8 *text, struct GameOverB *box) {
       base.attr0 += stepY;
     }
   }
+#ifndef MATCHING
+  gWideSprites.ui_now = 0;
+#endif
 }
 
 /** 0x08053594, sub_80535C8: updates the tile stride and sprite shape of one graphics slot in gTask_03006240. */

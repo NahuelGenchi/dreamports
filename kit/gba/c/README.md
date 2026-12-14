@@ -23,7 +23,7 @@ Like the rest of the kit it's under [GPL-3.0-or-later](../LICENSE), and nothing 
 | `worklet.js` | The sound's audio thread for a player: a second copy of the game's WebAssembly, of which only the sound runs |
 | `native.c` | The game on a computer: it plays a list of button presses, with the words of a start point if it's given them, and writes every frame, and its sound if asked, for tests |
 
-The widescreen view, the mosaic and the OBJ window aren't drawn in C yet. Of the sound, the sound of every GBA after the first on a page with several, `countCycles` and the Sonic Rush and Sonic Advance 2 sounds Sonic Advance's extras play aren't in C yet. A game that needs one adds it here and to the JavaScript kit alike.
+The widescreen view is drawn in C since #2500, with the original screen in its middle or where the game puts it (`GbaWideView.placed`, since #2503, for a view that stops at an edge of the act). The mosaic and the OBJ window aren't drawn in C yet. Of the sound, the sound of every GBA after the first on a page with several, `countCycles` and the Sonic Rush and Sonic Advance 2 sounds Sonic Advance's extras play aren't in C yet. A game that needs one adds it here and to the JavaScript kit alike.
 
 ## A game in C
 

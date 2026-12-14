@@ -117,6 +117,10 @@ void gba_on_hblank(void (*hblank)(int y)) { hblank_fn = hblank; }
 static const GbaWideView *active_wide;
 static const GbaWideView *view;
 static int ox, line_w = SCREEN_W, margin_line;
+// whether the view is wider than the original screen, and the columns right of it: the original screen sits in the
+// view's middle unless the view says where (GbaWideView.placed)
+#define WIDE_X (line_w > SCREEN_W)
+#define RX (line_w - SCREEN_W - ox)
 static int32_t io_true[GBA_IO_HALFWORDS];
 static int io_true_ready;
 static uint16_t line_io[SCREEN_H][GBA_IO_HALFWORDS];
@@ -261,7 +265,7 @@ static void wide_windows(int y) {
   static Window runs[MAX_W];
   int n_runs = 0;
   if (margin_line) {
-    wide_windows_margin(runs, &n_runs, -ox, SCREEN_W + ox, y);
+    wide_windows_margin(runs, &n_runs, -ox, SCREEN_W + RX, y);
   } else {
     wide_windows_margin(runs, &n_runs, -ox, 0, y);
     for (int i = 0; i < n_windows && n_runs < MAX_W; i++) {
@@ -269,7 +273,7 @@ static void wide_windows(int y) {
       w.end_x += ox;
       runs[n_runs++] = w;
     }
-    wide_windows_margin(runs, &n_runs, SCREEN_W, SCREEN_W + ox, y);
+    wide_windows_margin(runs, &n_runs, SCREEN_W, SCREEN_W + RX, y);
   }
   n_windows = n_runs;
   for (int i = 0; i < n_runs; i++) windows[i] = runs[i];
@@ -724,7 +728,7 @@ static void draw_line(int y, uint32_t *out) {
     windows[w].run_end = windows[w].end_x;
   }
   if ((dispcnt & 0x9000) == 0x9000 && !margin_line) break_obj_window(y);
-  if (ox || margin_line) wide_windows(y);
+  if (WIDE_X || margin_line) wide_windows(y);
   force_target_1 = 0;
 
   // the backdrop
@@ -748,14 +752,14 @@ static void draw_line(int y, uint32_t *out) {
         for (int w = 0; w < n_windows; w++) {
           int start = end;
           end = windows[w].end_x;
-          if (!(windows[w].ctl & 0x10) || (ox && !in_screen(start, end))) continue;
+          if (!(windows[w].ctl & 0x10) || (WIDE_X && !in_screen(start, end))) continue;
           sprite_layers |= draw_sprite(s, y, start - ox, end - ox, sprite_ctl(&windows[w]), 0, 0, 0) << ((s->c >> 10) & 3);
         }
         cycles -= s->cycles;
         if (cycles <= 0) break;
       }
     }
-    if (view && (ox || margin_line) && view->sprites) {
+    if (view && (WIDE_X || margin_line) && view->sprites) {
       for (int i = 0; i < view->sprite_count; i++) {
         const GbaWideSprite *ws = &view->sprites[i];
         int affine = ws->a & 0x100;
@@ -778,7 +782,7 @@ static void draw_line(int y, uint32_t *out) {
   for (int w = 0; w < n_windows; w++) {
     int start = end, ctl = windows[w].ctl;
     end = windows[w].end_x;
-    int margin = (ox || margin_line) && !in_screen(start, end);
+    int margin = (WIDE_X || margin_line) && !in_screen(start, end);
     for (int p = 0; p < 4; p++) {
       if (sprite_layers & (1 << p)) composite_sprites(p, start, end, ctl);
       for (int i = 0; i < 4; i++) {
@@ -793,7 +797,7 @@ static void draw_line(int y, uint32_t *out) {
         else if (affine && !margin_line) draw_affine(bg, start - ox, end - ox, ctl);
         else if (i == 2 && mode == 4 && !margin_line) draw_bitmap(bg, start - ox, end - ox, ctl);
       }
-      if (p == 3 && gba_underlay && !margin && !margin_line && !ox) draw_underlay(bldcnt, y, start, end, ctl);
+      if (p == 3 && gba_underlay && !margin && !margin_line && !WIDE_X) draw_underlay(bldcnt, y, start, end, ctl);
     }
   }
 
@@ -849,6 +853,26 @@ static void margin_regs(int y) {
   }
 }
 
+// where the original screen's left column and top line are in a view `vh` lines tall: where the view says, kept
+// inside it, or its middle
+static int view_left(const GbaWideView *w) {
+  int room = line_w - SCREEN_W;
+  if (!w->placed) return room >> 1;
+  return w->sx < 0 ? 0 : w->sx > room ? room : w->sx;
+}
+static int view_top(const GbaWideView *w, int vh) {
+  int room = vh > SCREEN_H ? vh - SCREEN_H : 0;
+  if (!w->placed) return room >> 1;
+  return w->sy < 0 ? 0 : w->sy > room ? room : w->sy;
+}
+void gba_wide_origin(const GbaWideView *w, int *x, int *y) {
+  int vw = !w ? SCREEN_W : w->w < SCREEN_W ? SCREEN_W : w->w > MAX_W ? MAX_W : w->w;
+  int vh = !w ? SCREEN_H : w->h < SCREEN_H ? SCREEN_H : w->h > GBA_MAX_H ? GBA_MAX_H : w->h;
+  int rw = vw - SCREEN_W, rh = vh - SCREEN_H;
+  *x = !w || !w->placed ? rw >> 1 : w->sx < 0 ? 0 : w->sx > rw ? rw : w->sx;
+  *y = !w || !w->placed ? rh >> 1 : w->sy < 0 ? 0 : w->sy > rh ? rh : w->sy;
+}
+
 static int is_wide_view(const GbaWideView *w) {
   return w && (w->w > SCREEN_W || w->h > SCREEN_H);
 }
@@ -874,8 +898,8 @@ void gba_draw_lines_to(int y, uint32_t *out) {
     view = active_wide;
     line_w = view->w < MAX_W ? view->w : MAX_W;
     if (line_w < SCREEN_W) line_w = SCREEN_W;
-    ox = (line_w - SCREEN_W) >> 1;
-    int oy = (view->h > SCREEN_H ? view->h - SCREEN_H : 0) >> 1;
+    ox = view_left(view);
+    int oy = view_top(view, view->h > GBA_MAX_H ? GBA_MAX_H : view->h);
     margin_line = 0;
     for (; lines_drawn <= y; lines_drawn++) {
       __builtin_memcpy(line_io[lines_drawn], gba_io, sizeof gba_io);
@@ -915,8 +939,8 @@ void gba_draw_frame_wide(uint32_t *out, const GbaWideView *wide) {
     if (line_w < SCREEN_W) line_w = SCREEN_W;
     int vh = wide->h > GBA_MAX_H ? GBA_MAX_H : wide->h;
     if (vh < SCREEN_H) vh = SCREEN_H;
-    ox = (line_w - SCREEN_W) >> 1;
-    int oy = (vh - SCREEN_H) >> 1;
+    ox = view_left(wide);
+    int oy = view_top(wide, vh);
     margin_line = 0;
     for (int y = lines_drawn; y < SCREEN_H; y++) {
       __builtin_memcpy(line_io[y], gba_io, sizeof gba_io);

@@ -59,7 +59,12 @@ typedef struct {
   gba_wide_win_fn win_left[2];
   gba_wide_win_fn win_right[2];
   void *win_ctx[2];
+  /** When `placed`, the original screen's left column and top line are `sx` and `sy` in the view, as where the view
+   *  stops at an edge of what the game shows; otherwise it sits in the view's middle. */
+  int placed, sx, sy;
 } GbaWideView;
+/** Where the original screen's left column and top line are in `wide` (0, 0 for NULL), as the frame is drawn. */
+void gba_wide_origin(const GbaWideView *wide, int *x, int *y);
 
 // the console's buttons, as its KEYINPUT register has them, a bit each (input.js KEY)
 enum {
