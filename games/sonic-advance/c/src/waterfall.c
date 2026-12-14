@@ -4,6 +4,7 @@
 #include "bouncers.h"
 #include "stage_objects.h"
 #include "task.h"
+#include "extra_hooks.h"
 
 /** A waterfall's task: its entity, its splash, where it is, a byte for each character twice over (only ever 0 here),
  *  its entity's `x` to put back, whether its sound plays (in the fifth zone), and a byte kept as it is. */
@@ -230,6 +231,20 @@ void Task_WaterfallZone5(void) {
   if (IS_OUT_OF_CAM_RANGE(x, y)) {
     s32 i = 0;
     do {
+#ifndef MATCHING
+      // The Bug fixes extra: a character alive in the water as the waterfall leaves falls half as fast, which the
+      // original means to do but never sets the byte it asks (waterfalls.js, Angel Island's).
+      if (sa_fixes_on()) {
+        s16 worldX = (s16)(x + gStageCamera.x), worldY = (s16)(y + gStageCamera.y);
+        {
+          // (the test's own names, which it needs)
+          s16 x = worldX, y = worldY;
+          if (!(PLAYER_AT(i).moveState & MOVESTATE_DEAD) && IN_WATERFALL(i, me, x, y)) {
+            PLAYER_AT(i).speedAirY = Div(PLAYER_AT(i).speedAirY, 2);
+          }
+        }
+      } else
+#endif
       // both characters' bytes read as one, as the original does
       if (WATERFALL(gCurTask, u16, unk3A) == 1) {
         PLAYER_AT(i).speedAirY = Div(PLAYER_AT(i).speedAirY, 2);

@@ -4,6 +4,7 @@
 #include "stage_objects.h"
 #include "task.h"
 #include "fireball_sparks.h"
+#include "extra_hooks.h"
 
 u32 Coll_Player_Entity_Intersection(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p);
 u32 Coll_DamagePlayer(struct StagePlayer *p);
@@ -53,6 +54,11 @@ void Task_FireballExtinguish(void) {
   s->y = fireball->worldY - gStageCamera.y;
 
   if (IS_OUT_OF_DISPLAY_RANGE(fireball->worldX, fireball->startY) && IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
+#ifndef MATCHING
+    // with the bugs fixed a ball of fire going leaves its entity as it is, where the cartridge gives it back to the
+    // map while its place is still there, which lets a second place join the first (fireball.js)
+    if (!sa_fixes_on())
+#endif
     SET_MAP_ENTITY_NOT_INITIALIZED(me, fireball->base.meX);
     TaskDestroy(gCurTask);
     return;
@@ -105,6 +111,14 @@ void CreateFireballSparks(s16 screenX, s16 screenY) {
 
     s->y = screenY;
 
+#ifndef MATCHING
+    // with the bugs fixed a spark keeps its place across the stage in full, its upper half in the word nothing else
+    // uses, where the cartridge keeps it in 16 bits, which go round past 8191 pixels (fireball.js)
+    if (sa_fixes_on()) {
+      spark->unk36 = (u32)(screenX * 4) >> 16;
+    }
+#endif
+
     s->graphics.dest = TILES_FIREBALL_SPARK;
     s->oamFlags = SPRITE_OAM_ORDER(9);
     s->graphics.size = 0;
@@ -130,9 +144,22 @@ void Task_FireballSpark(void) {
   s16 oldWorldX, oldWorldY;
   s32 worldX;
 
+#ifndef MATCHING
+  // with the bugs fixed the spark's place across the stage is kept and moved in full (fireball.js)
+  if (sa_fixes_on()) {
+    s32 wide = (s32)(((u32)spark->unk36 << 16) | (u16)spark->qX) + (s16)spark->qSpeedX;
+    spark->qX = wide;
+    spark->unk36 = (u32)wide >> 16;
+  } else
+#endif
   spark->qX += spark->qSpeedX;
 
   worldX = spark->qX;
+#ifndef MATCHING
+  if (sa_fixes_on()) {
+    worldX = (s32)(((u32)spark->unk36 << 16) | (u16)spark->qX);
+  }
+#endif
   if (worldX < 0) {
     worldX += 3;
   }

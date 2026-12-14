@@ -6,6 +6,7 @@
 #include "stage_objects.h"
 #include "task.h"
 #include "pen.h"
+#include "extra_hooks.h"
 
 u32 Coll_Player_Projectile(struct Sprite *s, s16 x, s16 y);
 u32 Coll_Player_Enemy_Attack(struct Sprite *s, s16 x, s16 y);
@@ -455,6 +456,11 @@ void Task_PenMk1Throw(void) {
     }
   }
 
+#ifndef MATCHING
+  // Bug fixes: throwing, it is kept on the ground once a frame, where the cartridge does it a second time from the
+  // same place (pen.js)
+  if (!sa_fixes_on())
+#endif
   pen->groundY += EntitySensorCast(worldY, worldX, 1, 8, &rotation, CODE(GetTileHeightAndRotation));
 
   if (pen->shooting > THROW_ENDS) {

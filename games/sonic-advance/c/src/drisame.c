@@ -7,6 +7,7 @@
 #include "stage_objects.h"
 #include "task.h"
 #include "drisame.h"
+#include "extra_hooks.h"
 
 void *memcpy(void *dest, const void *src, unsigned int n);
 
@@ -365,6 +366,17 @@ void Task_DrisameDart(void) {
   s->x = worldX - gStageCamera.x;
   s->y = worldY - gStageCamera.y;
 
+#ifndef MATCHING
+  // with the bugs fixed its place's down is tested for its down, where the cartridge tests its place's across again
+  // (drisame.js)
+  if (sa_fixes_on()) {
+    if (IS_OUT_OF_DISPLAY_RANGE(placeX, placeY) && IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
+      SET_MAP_ENTITY_NOT_INITIALIZED(me, drisame->base.meX);
+      TaskDestroy(gCurTask);
+      return;
+    }
+  } else
+#endif
   if (IS_OUT_OF_DISPLAY_RANGE(placeX, drisame->spawnX) && IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
     SET_MAP_ENTITY_NOT_INITIALIZED(me, drisame->base.meX);
     TaskDestroy(gCurTask);

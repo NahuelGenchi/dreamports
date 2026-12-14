@@ -3,6 +3,7 @@
 #include "core.h"
 #include "stage_objects.h"
 #include "task.h"
+#include "extra_hooks.h"
 
 u32 Coll_Player_Enemy_Attack(struct Sprite *s, s16 x, s16 y);
 void TaskDestructor_EntityShared(struct Task *t);
@@ -93,6 +94,11 @@ void Task_Mole(void) {
   if (++mole->frames >= MOLE_WAIT) {
     mole->frames = 0;
     s->variant = 1;
+#ifndef MATCHING
+    // Bug fixes: coming up it drops the box it kept from when it was last up, which the cartridge hits it by for
+    // its first frames (mole.js)
+    if (sa_fixes_on()) s->hitboxes[0].index = -1;
+#endif
 
     if (worldX > (gStagePlayer.x >> 8)) {
       s->frameFlags &= ~MOLE_X_FLIP;

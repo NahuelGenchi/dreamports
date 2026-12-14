@@ -66,6 +66,9 @@ struct CameraLinkPlayer {
  *  rotations counted from 4 again. */
 void Task_803F6CC(void) {
   TIME(0x0803F6CC, 0x0803F6D0, 0x0803E3DD);
+#ifndef MATCHING
+  sa_rush_camera_tick();
+#endif
   UpdateCamera();
   gOamMatrixIndex = 4;
   TIME(0x0803F6D2, 0x0803F6DA, BACK, IW);
@@ -106,6 +109,9 @@ void UpdateCamera(void) {
     TIME(0x0803E42C, 0x0803E430, 0x0803E54B, IW);
   } else {
     s32 unk38, temp;
+#ifndef MATCHING
+    sa_rush_lead(player);
+#endif
     TIME(0x0803E43C, 0x0803E442, gGameMode > 1 ? 0x0803E445 : 0x0803E4DD, IW);
     if (gGameMode > 1) {
       struct CameraLinkPlayer *mpp = TASK_DATA(gMultiplayerPlayerTasks[cam->unk3A]);
@@ -157,6 +163,9 @@ void UpdateCamera(void) {
       TIME(0x0803E4DC, 0x0803E4E6, !(cam->unk26 & 1) ? 0x0803E4E9 : 0x0803E4F7, IW);
       if (!(cam->unk26 & 1)) {
         cam->unk8 = (player->x >> 8) + cam->unkC - 120;
+#ifndef MATCHING
+        cam->unk8 -= sa_rush_lead_x();
+#endif
         TIME(0x0803E4E8, 0x0803E4F4, 0x0803E4F7, IW, IW, IW);
       }
       TIME(0x0803E4F6, 0x0803E4FC, !(cam->unk26 & 2) ? 0x0803E4FF : 0x0803E54B);
@@ -193,6 +202,9 @@ void UpdateCamera(void) {
         }
 
         cam->unkA = (player->y >> 8) + cam->unkE - 80 + cam->unk22 + unk38;
+#ifndef MATCHING
+        cam->unkA -= sa_rush_lead_y();
+#endif
         TIME(0x0803E536, 0x0803E548, 0x0803E54B, IW, IW, IW, IW);
       }
     }
@@ -201,6 +213,9 @@ void UpdateCamera(void) {
 #ifndef MATCHING
   dX = cam->unk8 - newX;
   TIME(0x0803E54A, 0x0803E556, dX > cam->unk1E ? 0x0803E559 : 0x0803E569, IW, IW);
+  // with the Rush boost's lead it keeps to its target sideways, without a dead zone or a speed limit (camera.js)
+  if (sa_rush_follows() && gGameMode <= 1) newX = cam->unk8;
+  else
 #endif
   if ((cam->unk8 - newX) > cam->unk1E) {
     s32 temp = cam->unk8 - newX - cam->unk1E;

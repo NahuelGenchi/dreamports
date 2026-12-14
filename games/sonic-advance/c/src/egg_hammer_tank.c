@@ -8,6 +8,7 @@
 #include "stage_objects.h"
 #include "task.h"
 #include "time.h"
+#include "extra_hooks.h"
 
 // the arm's segments and the hammer: their sprites, and the tiles each takes
 #define ANIM_HAMMER_SEGMENT 608
@@ -848,6 +849,10 @@ void Task_80264C8(void) {
         s32 before = gLevelScore;
         gLevelScore += TANK_SCORE;
         if (Div(gLevelScore, SCORE_PER_LIFE) != Div(before, SCORE_PER_LIFE) && gGameMode == 0) {
+#ifndef MATCHING
+          // with the bugs fixed the lives stop at 255, where the cartridge goes round to 0 (game.js addScore)
+          if (sa_fixes_on()) gNumLives = sa_fixes_life_more(gNumLives); else
+#endif
           gNumLives++;
         }
       }

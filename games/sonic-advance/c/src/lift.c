@@ -8,6 +8,7 @@
 #include "stage_objects.h"
 #include "task.h"
 #include "lift.h"
+#include "extra_hooks.h"
 
 u32 Coll_Player_Entity_Intersection(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p);
 void Player_TransitionCancelFlyingAndBoost(struct StagePlayer *p);
@@ -47,6 +48,9 @@ void VramFree(void *addr);
 
 #define SE_LIFT 181
 #define MOVESTATE_FACING_LEFT 0x1
+#ifndef MATCHING
+#define MOVESTATE_IN_AIR 0x2
+#endif
 #define MOVESTATE_FLIP_WITH_MOVE_DIR 0x10
 #define MOVESTATE_DEAD 0x80
 #define MOVESTATE_IA_OVERRIDE 0x400000
@@ -145,6 +149,10 @@ void Task_LiftMain(void) {
       lift->frames = 0;
       lift->playerId = p->playerId;
       p->moveState |= MOVESTATE_IA_OVERRIDE;
+#ifndef MATCHING
+      // Bug fixes: the character it takes is off the ground from then on (lifts.js)
+      if (sa_fixes_on()) p->moveState |= MOVESTATE_IN_AIR;
+#endif
       p->speedAirX = 0;
       p->speedGroundX = 0;
       p->speedAirY = 0;
@@ -222,6 +230,14 @@ void Task_LiftGoingUp(void) {
   }
 
   if (IS_OUT_OF_DISPLAY_RANGE(worldX, worldY) && IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
+#ifndef MATCHING
+    // Bug fixes: going while it holds the player, it lets go of them, who would hang there for good (lifts.js)
+    if (sa_fixes_on() && (gStagePlayer.moveState & MOVESTATE_IA_OVERRIDE)) {
+      gStagePlayer.moveState &= ~MOVESTATE_IA_OVERRIDE;
+      gStagePlayer.moveState |= MOVESTATE_IN_AIR;
+      gStagePlayer.itemEffect &= ~ITEM_EFFECT_HELD;
+    }
+#endif
     SET_MAP_ENTITY_NOT_INITIALIZED(me, lift->base.meX);
     TaskDestroy(gCurTask);
     return;
@@ -259,6 +275,14 @@ void Task_LiftAtTop(void) {
   s2->y = worldY - gStageCamera.y - (LIFT_HEIGHT + POLE_OVER_HANDLE);
 
   if (IS_OUT_OF_DISPLAY_RANGE(worldX, worldY) && IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
+#ifndef MATCHING
+    // Bug fixes: going while it holds the player, it lets go of them, who would hang there for good (lifts.js)
+    if (sa_fixes_on() && (gStagePlayer.moveState & MOVESTATE_IA_OVERRIDE)) {
+      gStagePlayer.moveState &= ~MOVESTATE_IA_OVERRIDE;
+      gStagePlayer.moveState |= MOVESTATE_IN_AIR;
+      gStagePlayer.itemEffect &= ~ITEM_EFFECT_HELD;
+    }
+#endif
     SET_MAP_ENTITY_NOT_INITIALIZED(me, lift->base.meX);
     TaskDestroy(gCurTask);
     return;
@@ -301,12 +325,29 @@ void Task_LiftAtTop(void) {
   DisplaySprite(s);
 
   DisplaySprite(s2);
+#ifndef MATCHING
+  // Bug fixes: the pole's pieces stay as far apart at the top as on the way, where the cartridge draws them half
+  // as far apart (lifts.js)
+  if (sa_fixes_on()) {
+    s2->y = worldY - gStageCamera.y - (LIFT_HEIGHT + POLE_SECOND_PIECE + (0 * POLE_PIECE_HEIGHT));
+  } else
+#endif
   s2->y = worldY - gStageCamera.y - none - (LIFT_HEIGHT + POLE_PIECE_HEIGHT + (0 * POLE_OVER_HANDLE));
   DisplaySprite(s2);
 
+#ifndef MATCHING
+  if (sa_fixes_on()) {
+    s2->y = worldY - gStageCamera.y - (LIFT_HEIGHT + POLE_SECOND_PIECE + (1 * POLE_PIECE_HEIGHT));
+  } else
+#endif
   s2->y = worldY - gStageCamera.y - none - (LIFT_HEIGHT + POLE_PIECE_HEIGHT + (1 * POLE_OVER_HANDLE));
   DisplaySprite(s2);
 
+#ifndef MATCHING
+  if (sa_fixes_on()) {
+    s2->y = worldY - gStageCamera.y - (LIFT_HEIGHT + POLE_SECOND_PIECE + (2 * POLE_PIECE_HEIGHT));
+  } else
+#endif
   s2->y = worldY - gStageCamera.y - none - (LIFT_HEIGHT + POLE_PIECE_HEIGHT + (2 * POLE_OVER_HANDLE));
   DisplaySprite(s2);
 }

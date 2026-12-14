@@ -7,6 +7,7 @@
 #include "stage_objects.h"
 #include "task.h"
 #include "yukimaru.h"
+#include "extra_hooks.h"
 
 u32 Coll_Player_Projectile(struct Sprite *s, s16 x, s16 y);
 u32 Coll_Player_Enemy_Attack(struct Sprite *s, s16 x, s16 y);
@@ -43,6 +44,11 @@ void CreateSnowball(s16 x, s16 y) {
   snowball->speedY = SNOWBALL_THROW;
   snowball->unk32 = 0;
   snowball->x4 = x4;
+#ifndef MATCHING
+  // The Bug fixes extra keeps where it was thrown from, in pixels, in the task's spare number, which nothing else
+  // reads (see Task_Snowball).
+  if (sa_fixes_on()) snowball->filler36 = x;
+#endif
 
   s->x = x - 8;
   s->y = y;
@@ -72,6 +78,11 @@ void Task_Snowball(void) {
   s16 worldX, worldY;
 
   s->x = snowball->x4 / 4;
+#ifndef MATCHING
+  // The Bug fixes extra: the snowball stays where it was thrown from, where the original keeps that place four
+  // times over in 16 bits, which far along an act comes back as another place (yukimaru.js snowballUp).
+  if (sa_fixes_on() && (s16)(snowball->filler36 * 4) == snowball->x4) s->x = snowball->filler36;
+#endif
 
   snowball->speedY += SNOWBALL_GRAVITY;
   s->y += snowball->speedY >> 8;

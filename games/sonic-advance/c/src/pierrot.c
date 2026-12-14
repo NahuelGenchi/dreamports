@@ -6,6 +6,7 @@
 #include "stage_objects.h"
 #include "task.h"
 #include "pierrot.h"
+#include "extra_hooks.h"
 
 u32 Coll_Player_Enemy_Attack(struct Sprite *s, s16 x, s16 y);
 u32 Coll_DamagePlayer(struct StagePlayer *p);
@@ -131,6 +132,27 @@ void Task_Pierrot(void) {
       if (BOXES_TOUCH(worldX, worldY, s->hitboxes[1], gStagePlayer.x >> 8, gStagePlayer.y >> 8,
                       gUnknown_03005BE0.s.hitboxes[0])) {
         if (gStagePlayer.moveState & MOVESTATE_SPIN_ATTACK) {
+#ifndef MATCHING
+          // Bug fixes: the ball throws the player back only while they move into it, out on the side they came
+          // from by the faster of their two speeds; the cartridge goes by the way they face and their speed on
+          // the ground, every frame they touch it (pierrot.js)
+          if (sa_fixes_on()) {
+            if ((gStagePlayer.x < (worldX << 8)) == (gStagePlayer.speedAirX > 0)) {
+              s32 ground = gStagePlayer.speedGroundX < 0 ? -gStagePlayer.speedGroundX : gStagePlayer.speedGroundX;
+              s32 air = gStagePlayer.speedAirX < 0 ? -gStagePlayer.speedAirX : gStagePlayer.speedAirX;
+              s32 out = ground > air ? ground : air;
+              if (gStagePlayer.speedAirX > 0) {
+                gStagePlayer.x -= out;
+                gStagePlayer.moveState |= MOVESTATE_FACING_LEFT;
+              } else {
+                gStagePlayer.x += out;
+                gStagePlayer.moveState &= ~MOVESTATE_FACING_LEFT;
+              }
+              gStagePlayer.speedGroundX = -gStagePlayer.speedGroundX;
+              gStagePlayer.speedAirX = -gStagePlayer.speedAirX;
+            }
+          } else {
+#endif
           if (gStagePlayer.moveState & MOVESTATE_FACING_LEFT) {
             if (gStagePlayer.speedGroundX > 0) {
               gStagePlayer.x += gStagePlayer.speedGroundX;
@@ -157,6 +179,9 @@ void Task_Pierrot(void) {
             s32 speed = gStagePlayer.speedAirX;
             gStagePlayer.speedAirX = -speed;
           }
+#ifndef MATCHING
+          }
+#endif
         } else {
           Coll_DamagePlayer(&gStagePlayer);
         }

@@ -3,6 +3,7 @@
 #include "core.h"
 #include "stage_objects.h"
 #include "task.h"
+#include "extra_hooks.h"
 
 s32 Div(s32 num, s32 denom);
 u32 Coll_DamagePlayer(struct StagePlayer *p);
@@ -47,6 +48,18 @@ void Task_Lava(void) {
   if (IS_OUT_OF_CAM_RANGE(x, y)) {
     i = 0;
     do {
+#ifndef MATCHING
+      // Bug fixes: leaving, it halves the falling speed of each character alive in it, which the cartridge keeps
+      // behind a number that is never set (lava.js)
+      if (sa_fixes_on()) {
+        s32 left = x + gStageCamera.x, top = y + gStageCamera.y;
+        if (left <= (PLAYER_AT(i).x >> 8) && (left + me->d[2] * 8) >= (PLAYER_AT(i).x >> 8)
+            && top <= (PLAYER_AT(i).y >> 8) && (top + me->d[3] * 8) >= (PLAYER_AT(i).y >> 8)
+            && !(PLAYER_AT(i).moveState & 0x80)) {
+          PLAYER_AT(i).speedAirY = Div(PLAYER_AT(i).speedAirY, 2);
+        }
+      } else
+#endif
       if (TASK_MEMBER(Lava, gCurTask, u16, slows) == 1) {
         PLAYER_AT(i).speedAirY = Div(PLAYER_AT(i).speedAirY, 2);
       }

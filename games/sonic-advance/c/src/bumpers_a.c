@@ -9,6 +9,7 @@
 #include "stage_objects.h"
 #include "task.h"
 #include "bumpers_a.h"
+#include "extra_hooks.h"
 
 u32 Coll_Player_Entity_Intersection(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p);
 void Player_TransitionCancelFlyingAndBoost(struct StagePlayer *p);
@@ -203,6 +204,13 @@ void Task_BumperHexagon2(void) {
 
   BumperCheckCollAndPosA1(bumper, s, worldX, worldY);
 
+#ifndef MATCHING
+  // with the bugs fixed the shake's last frame moves it across as its angle, gone once round, means: the cartridge
+  // reads its cosine past the end of the sine table (bumpers.js)
+  if (sa_fixes_on()) {
+    s->x = worldX - gStageCamera.x + (bumper->qOffsetX >> 8) - (COS((bumper->shakeFrames * 128) & 0x3FF) >> 12);
+  } else
+#endif
   s->x = worldX - gStageCamera.x + (bumper->qOffsetX >> 8) - (COS(bumper->shakeFrames * 128) >> 12);
   s->y = worldY - gStageCamera.y + (bumper->qOffsetY >> 8) + (SIN(bumper->shakeFrames * 128) >> 12);
 
@@ -429,6 +437,13 @@ void Task_BumperRound_LinearMov2(void) {
 
   BumperCheckCollAndPosA2(bumper, s, worldX, worldY);
 
+#ifndef MATCHING
+  // with the bugs fixed the shake's last frame moves it across as its angle, gone once round, means: the cartridge
+  // reads its cosine past the end of the sine table (bumpers.js)
+  if (sa_fixes_on()) {
+    s->x = worldX - gStageCamera.x + (bumper->qOffsetX >> 8) - (COS((bumper->shakeFrames * 128) & 0x3FF) >> 12);
+  } else
+#endif
   s->x = worldX - gStageCamera.x + (bumper->qOffsetX >> 8) - (COS(bumper->shakeFrames * 128) >> 12);
   s->y = worldY - gStageCamera.y + (bumper->qOffsetY >> 8) + (SIN(bumper->shakeFrames * 128) >> 12);
 
@@ -488,6 +503,10 @@ bool32 BumperCheckCollAndPosA2(struct BumperA *bumper, struct Sprite *s, s32 wor
         s32 before = gLevelScore;
         gLevelScore += ROUND_SCORE;
         if (Div(gLevelScore, SCORE_PER_LIFE) != Div(before, SCORE_PER_LIFE) && gGameMode == 0) {
+#ifndef MATCHING
+          // with the bugs fixed the lives stop at 255, where the cartridge goes round to 0 (game.js addScore)
+          if (sa_fixes_on()) gNumLives = sa_fixes_life_more(gNumLives); else
+#endif
           gNumLives++;
           gUnknown_03005040[3] = MUSIC_REQUEST_LIFE;
         }

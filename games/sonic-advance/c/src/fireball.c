@@ -3,6 +3,7 @@
 #include "core.h"
 #include "stage_objects.h"
 #include "task.h"
+#include "extra_hooks.h"
 
 s32 Mod(s32 num, s32 denom);
 u32 Coll_Player_Entity_Intersection(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p);
@@ -111,6 +112,11 @@ void Task_FireballUpdateRise(void) {
   s->y = fireball->worldY - gStageCamera.y;
 
   if (IS_OUT_OF_DISPLAY_RANGE(fireball->worldX, fireball->startY) && IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
+#ifndef MATCHING
+    // with the bugs fixed a ball of fire going leaves its entity as it is, where the cartridge gives it back to the
+    // map while its place is still there, which lets a second place join the first (fireball.js)
+    if (!sa_fixes_on())
+#endif
     SET_MAP_ENTITY_NOT_INITIALIZED(me, fireball->base.meX);
     TaskDestroy(gCurTask);
     return;

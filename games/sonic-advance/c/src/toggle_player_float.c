@@ -7,6 +7,7 @@
 #include "stage_objects.h"
 #include "task.h"
 #include "toggle_player_float.h"
+#include "extra_hooks.h"
 
 struct MP2KPlayerState;
 void m4aMPlayFadeOut(struct MP2KPlayerState *mplayInfo, u16 speed);
@@ -95,6 +96,18 @@ void Task_PlayerFloatMain(void) {
 
     i = 0;
     do {
+#ifndef MATCHING
+      // with the bugs fixed a living character inside its box as it goes has their speed up halved, which the
+      // cartridge means to do by a mark that nothing sets (floats.js)
+      if (sa_fixes_on()) {
+        s32 left = x + gStageCamera.x, top = y + gStageCamera.y;
+        if (!(PLAYER_AT(i).moveState & MOVESTATE_DEAD) && (left <= (PLAYER_AT(i).x >> 8))
+            && (left + me->d[2] * TILE_WIDTH >= (PLAYER_AT(i).x >> 8)) && (top <= (PLAYER_AT(i).y >> 8))
+            && (top + me->d[3] * TILE_WIDTH >= (PLAYER_AT(i).y >> 8))) {
+          PLAYER_AT(i).speedAirY = Div(PLAYER_AT(i).speedAirY, HALF);
+        }
+      } else
+#endif
       if (TASK_MEMBER(PlayerFloat, gCurTask, u8, unk3A[i]) == 1) {
         PLAYER_AT(i).speedAirY = Div(PLAYER_AT(i).speedAirY, HALF);
       }

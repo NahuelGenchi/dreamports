@@ -7,6 +7,7 @@
 #include "stage_objects.h"
 #include "task.h"
 #include "skating_stone.h"
+#include "extra_hooks.h"
 
 void m4aSongNumStop(u16 n);
 u32 Coll_Player_SkatingStone(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p);
@@ -214,6 +215,11 @@ void Task_SkatingStoneInit(void) {
         stone->qOffX = 0;
         stone->qOffY = 0;
         sliding = TRUE;
+#ifndef MATCHING
+        // Bug fixes: its sound starts as it starts to slide; the cartridge's only starts when it lands after a
+        // fall (skatingstones.js)
+        if (sa_fixes_on()) m4aSongNumStart(SONG_SKATING_STONE);
+#endif
 
         if (gGameMode > 1) {
           struct RoomEventPlatform *roomEvent = CreateRoomEvent();
@@ -306,6 +312,16 @@ void Task_SkatingStoneSlide(void) {
             PLAYER_AT(i).moveState |= MOVESTATE_IN_AIR;
             PLAYER_AT(i).unk28 = 0;
             PLAYER_AT(i).unk40 = PLAYER_AT(i).character == CHARACTER_AMY ? 85 : 5;
+#ifndef MATCHING
+            // Bug fixes: thrown off spinning, the player is curled up as well, at a ball's height, unless it's Amy;
+            // the cartridge shows the spin and leaves them not curled up (skatingstones.js)
+            if (sa_fixes_on() && PLAYER_AT(i).character != CHARACTER_AMY) {
+              PLAYER_AT(i).moveState |= MOVESTATE_SPIN_ATTACK;
+              PlayerSetHeight(&PLAYER_AT(i), 9);
+              PLAYER_AT(i).unkE = 6;
+              PLAYER_AT(i).unkF = 9;
+            }
+#endif
             stone->riding &= ~(1 << i);
           }
         } while (++i < (s8)gUnknown_03005088);
@@ -344,9 +360,24 @@ void Task_SkatingStoneSlide(void) {
     }
   }
 
+#ifndef MATCHING
+  // Bug fixes: sliding left, the wall that breaks it is the one 18 pixels to its left, ahead of it; the cartridge
+  // looks to its right whichever way it slides (skatingstones.js)
+  if (sa_fixes_on() && stone->left) {
+    if (EntitySensorCast(worldX + (stone->qOffX >> 8) - 18, worldY + (stone->qOffY >> 8) - 30, layer, 8, &rot,
+                         CODE(GetTileWidthAndRotation))
+        < 0) {
+      goto wall_ahead;
+    }
+    goto no_wall;
+  }
+#endif
   if (EntitySensorCast(worldX + (stone->qOffX >> 8) + 18, worldY + (stone->qOffY >> 8) - 30, layer, 8, &rot,
                        CODE(GetTileWidthAndRotation))
       < 0) {
+#ifndef MATCHING
+  wall_ahead:
+#endif
     i = 0;
     do {
       if (!(PLAYER_AT(i).moveState & MOVESTATE_DEAD) && i < 8 && (stone->riding & (1 << i))) {
@@ -358,10 +389,22 @@ void Task_SkatingStoneSlide(void) {
         PLAYER_AT(i).moveState |= MOVESTATE_IN_AIR;
         PLAYER_AT(i).unk28 = 0;
         PLAYER_AT(i).unk40 = PLAYER_AT(i).character == CHARACTER_AMY ? 85 : 5;
+#ifndef MATCHING
+        // Bug fixes: as above, thrown off spinning the player is curled up (skatingstones.js)
+        if (sa_fixes_on() && PLAYER_AT(i).character != CHARACTER_AMY) {
+          PLAYER_AT(i).moveState |= MOVESTATE_SPIN_ATTACK;
+          PlayerSetHeight(&PLAYER_AT(i), 9);
+          PLAYER_AT(i).unkE = 6;
+          PLAYER_AT(i).unkF = 9;
+        }
+#endif
         stone->riding &= ~(1 << i);
       }
     } while (++i < (s8)gUnknown_03005088);
   } else {
+#ifndef MATCHING
+  no_wall:
+#endif
     i = 0;
     do {
       if (!(PLAYER_AT(i).moveState & MOVESTATE_DEAD)) {
@@ -475,6 +518,11 @@ void TaskDestructor_SkatingStone(struct Task *t) {
   struct SkatingStone *stone = TASK_DATA(t);
 
   VramFree(stone->s.graphics.dest);
+#ifndef MATCHING
+  // Bug fixes: a stone that goes while it still waits leaves the sound alone, which is another stone's, sliding;
+  // the cartridge stops it for every stone that goes (skatingstones.js)
+  if (!(sa_fixes_on() && t->main == CODE(Task_SkatingStoneInit)))
+#endif
   m4aSongNumStop(SONG_SKATING_STONE);
 }
 

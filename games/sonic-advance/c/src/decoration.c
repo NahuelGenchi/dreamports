@@ -3,6 +3,7 @@
 #include "core.h"
 #include "stage_objects.h"
 #include "task.h"
+#include "extra_hooks.h"
 
 u32 sub_800C394(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p);
 u32 Coll_AmyHammer_Spring(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p);
@@ -167,6 +168,9 @@ void Task_DecorationMain(void) {
   } else if (sub_800C394(s, worldX, worldY, &gStagePlayer)
              || (gStagePlayer.character == CHARACTER_AMY && Coll_AmyHammer_Spring(s, worldX, worldY, &gStagePlayer))
              || ((s8)gUnknown_03005088 == 2 && sub_800C394(s, worldX, worldY, &gStagePartner))) {
+#ifndef MATCHING
+    sa_rush_broke(&gStagePlayer);
+#endif
     CreateDustCloud(worldX, worldY);
 
     if ((gStagePlayer.moveState & MOVESTATE_STOOD_ON_OBJ) && gStagePlayer.unk28 == (u32)s) {

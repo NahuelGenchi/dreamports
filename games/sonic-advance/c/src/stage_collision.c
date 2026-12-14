@@ -2,6 +2,7 @@
 // a row, and how the player meets a gate.
 #include "stage_init.h"
 #include "time.h"
+#include "extra_hooks.h"
 
 /** sub_803FC64, 0x0803FC30: how wide the wall is in the row of the tile at a place, with the tile flipped as its
  *  metatile says, and the platforms one passes through left out when asked: sa2__sub_801EC3C's height, across. */
@@ -851,6 +852,10 @@ u32 Coll_Player_Gate(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p, u32 
   if (s->hitboxes[0].index == -1) return result;
   if (p->moveState & 0x80) return result;
 
+#ifndef MATCHING
+  // the Rush boost's box breaks a wall too, without a bounce (collide.js gate)
+  if (hit != 0 && sa_rush_box(s, x, y, p)) return 8;
+#endif
   if (hit != 0 && p->bodySprite->s.hitboxes[1].index != -1) {
     if (BOXES_MEET(x, y, s->hitboxes[0], p->x >> 8, p->y >> 8, p->bodySprite->s.hitboxes[1])
         || BOXES_MEET(x, y, s->hitboxes[0], p->x >> 8, p->y >> 8, *(struct Box *)body)) {
@@ -982,6 +987,10 @@ u32 sub_800C394(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p) {
     return FALSE;
   }
 
+#ifndef MATCHING
+  // the Rush boost's box breaks it too, without a bounce (collide.js breaks)
+  if (sa_rush_box(s, x, y, p)) return TRUE;
+#endif
   if (((p->moveState & 6) == 6 && p->speedAirY > 0
        && BOXES_MEET(x, y, s->hitboxes[0], p->x >> 8, p->y >> 8, *(struct Box *)&body[0]))
       || (p->bodySprite->s.hitboxes[1].index != -1

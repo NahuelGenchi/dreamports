@@ -9,6 +9,7 @@
 #include "ui.h"
 #include "ui_draw.h"
 #include "time.h"
+#include "extra_hooks.h"
 
 #ifdef MATCHING
 void *memcpy(void *, const void *, unsigned int);
@@ -566,13 +567,35 @@ void Task_8057888(void) {
       }
     } else {
       results->ringBonus -= COUNT_STEP;
+#ifndef MATCHING
+      // with the bugs fixed the lives stop at 255, where the cartridge goes round to 0 (game.js, the results' addScore)
+      {
+        u8 livesBefore = gUnknown_03005024;
+#endif
       ADD_SCORE(COUNT_STEP);
+#ifndef MATCHING
+        if (sa_fixes_on() && livesBefore == 255 && gUnknown_03005024 == 0) {
+          gUnknown_03005024 = 255;
+        }
+      }
+#endif
       ringLine->bonus = results->ringBonus;
     }
 
     if (results->timeBonus != 0) {
       results->timeBonus -= COUNT_STEP;
+#ifndef MATCHING
+      // with the bugs fixed the lives stop at 255, where the cartridge goes round to 0 (game.js, the results' addScore)
+      {
+        u8 livesBefore = gUnknown_03005024;
+#endif
       ADD_SCORE(COUNT_STEP);
+#ifndef MATCHING
+        if (sa_fixes_on() && livesBefore == 255 && gUnknown_03005024 == 0) {
+          gUnknown_03005024 = 255;
+        }
+      }
+#endif
       timeLine->bonus = results->timeBonus;
     }
 

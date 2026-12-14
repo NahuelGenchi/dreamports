@@ -2,6 +2,7 @@
 #include "stage_init.h"
 #include "time.h"
 #include "wide.h"
+#include "extra_hooks.h"
 
 int Div(int num, int denom);
 struct OamData *OamMalloc(u8 order);
@@ -147,6 +148,13 @@ void Task_RingsManager(void) {
                       if (hundreds != hundredsBefore && gGameMode == 0) {
                         u16 lives = gUnknown_03005024 + 1;
                         gUnknown_03005024 = lives;
+#ifndef MATCHING
+                        // with the bugs fixed the lives stop at 255, where the cartridge goes round to 0 (game.js
+                        // addRings)
+                        if (sa_fixes_on() && lives > 255) {
+                          gUnknown_03005024 = 255;
+                        }
+#endif
                         // the music manager plays the extra life's tune
                         gUnknown_03005040[3] = 0x10;
                       }
