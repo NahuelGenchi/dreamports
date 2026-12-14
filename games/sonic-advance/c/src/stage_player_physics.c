@@ -1,5 +1,6 @@
 // Player slope/movement physics, special move dispatch, and wall collision in C.
 #include "stage_init.h"
+#include "extra_hooks.h"
 
 extern const s16 gSineTable[];
 
@@ -208,6 +209,13 @@ void PlayerUpdateMovementState(struct StagePlayer *p) {
       if (p->moveState & 0x1000000) {
         PlayerSpecialState(p);
       } else if ((s8)p->unk3E == 0) {
+#ifndef MATCHING
+        {
+          int boosting = sa_rush_ground(p);
+          if (boosting == 2) break;
+          if (boosting == 1) goto ground_move;
+        }
+#endif
         if (gGameMode != 6 && PlayerSpecialMoveDispatch(p) != 0) break;
         if (PlayerCheckJump(p) != 0) break;
         if (PlayerCheckCrouchOrRoll(p) != 0) break;
@@ -535,6 +543,9 @@ void PlayerAirGravity(struct StagePlayer *p) {
   s32 top = p->unk2C;
 
   if ((s8)p->unk40 == 15) return;
+#ifndef MATCHING
+  if (sa_rush_air(p)) return;
+#endif
 
   if (!(p->moveState & 0x10)) {
     // the speed as the original's compiler kept it: a halfword, and the signed number it reads as

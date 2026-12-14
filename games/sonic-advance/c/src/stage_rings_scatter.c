@@ -1,6 +1,7 @@
 // The rings a hit scatters, in normal gravity: their flight, their bounces, catching them again and drawing them, in C.
 #include "stage_init.h"
 #include "time.h"
+#include "extra_hooks.h"
 
 int Div(int num, int denom);
 int Mod(int num, int denom);
@@ -123,7 +124,18 @@ void PlayerCollisionHelperB(void) {
 
       if (HITBOX_TOUCHES_RING(p->x >> 8, p->y >> 8, ringX, ringY, sides)) {
         CreateCollectRingEffect(ringX, ringY);
+#ifndef MATCHING
+        // with the bugs fixed the lives stop at 255, where the cartridge goes round to 0 (game.js addRings)
+        {
+          u8 livesBefore = gUnknown_03005024;
+#endif
         COLLECT_ONE_RING();
+#ifndef MATCHING
+          if (sa_fixes_on() && livesBefore == 255 && gUnknown_03005024 == 0) {
+            gUnknown_03005024 = 255;
+          }
+        }
+#endif
         ring->timer = 0;
         continue;
       }
@@ -138,7 +150,18 @@ void PlayerCollisionHelperB(void) {
 
         if (HITBOX_TOUCHES_RING(p->x >> 8, p->y >> 8, ringX, ringY, sides)) {
           CreateCollectRingEffect(ringX, ringY);
+#ifndef MATCHING
+          // with the bugs fixed the lives stop at 255, where the cartridge goes round to 0 (game.js addRings)
+          {
+            u8 livesBefore = gUnknown_03005024;
+#endif
           COLLECT_ONE_RING();
+#ifndef MATCHING
+            if (sa_fixes_on() && livesBefore == 255 && gUnknown_03005024 == 0) {
+              gUnknown_03005024 = 255;
+            }
+          }
+#endif
           ring->timer = 0;
           continue;
         }

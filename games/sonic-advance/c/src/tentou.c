@@ -2,6 +2,7 @@
 #include "core.h"
 #include "stage_objects.h"
 #include "task.h"
+#include "extra_hooks.h"
 
 u32 Coll_Player_Projectile(struct Sprite *s, s16 x, s16 y);
 u32 Coll_Player_Enemy_Attack(struct Sprite *s, s16 x, s16 y);
@@ -148,6 +149,11 @@ void Task_TentouMain(void) {
   dtUnk54 = tentou->unk54;
   tentou->unk54 = ((me->d[3] * 8) << 8) * COS((tentou->unk5A * (tentou->unk4E & 0x3F)) & 0x3FF) >> 14;
   dtUnk54Shift = tentou->unk54 - dtUnk54;
+#ifndef MATCHING
+  // The Bug fixes extra: the whole loop up and down, where the original only reads its first half twice over
+  // (tentou.js offY).
+  if (sa_fixes_on()) tentou->unk54 = ((me->d[3] * 8) << 8) * COS((tentou->unk5A * (tentou->unk4E & 0x7F)) & 0x3FF) >> 14;
+#endif
 
   tentou->unk4E++;
   if (tentou->unk4E == 0x40 || tentou->unk4E == 0x80) {
@@ -157,6 +163,18 @@ void Task_TentouMain(void) {
   }
   tentou->unk4E = tentou->unk4E & 0x7F;
 
+#ifndef MATCHING
+  // The Bug fixes extra: it flies the loop itself, its sprite and its box where the offsets are, where the original
+  // puts them by how far the offsets moved this frame (tentou.js).
+  if (sa_fixes_on()) {
+    s->x = worldX2 - gStageCamera.x + (tentou->unk50 >> 8);
+    s->y = worldY2 - gStageCamera.y - (tentou->unk54 >> 8);
+    if (Coll_Player_Enemy_Attack(s, worldX + (tentou->unk50 >> 8), worldY - (tentou->unk54 >> 8))) {
+      TaskDestroy(gCurTask);
+      return;
+    }
+  } else {
+#endif
   s->x = worldX2 - gStageCamera.x + (dtUnk50 = (dtUnk50Shift >> 5));
 
   if ((s->y = Mod(dtUnk54Shift >> 4, 0x40)) != 0x3F) {
@@ -173,6 +191,9 @@ void Task_TentouMain(void) {
     }
     s->y = worldY2 - gStageCamera.y;
   }
+#ifndef MATCHING
+  }
+#endif
 
   if (IS_OUT_OF_DISPLAY_RANGE(worldX2, worldY2) && IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
     SET_MAP_ENTITY_NOT_INITIALIZED(me, tentou->base.meX);
@@ -208,6 +229,16 @@ void Task_807473C(void) {
   tentou->unk54 = ((me->d[3] * 8) << 8) * COS((tentou->unk5A * ((tentou->unk4E - 1) & 0x3F)) & 0x3FF) >> 14;
 
   r6 = tentou->unk54 - prevUnk54;
+#ifndef MATCHING
+  // The Bug fixes extra: stopped where the loop's offsets are, the whole loop up and down, where the original puts
+  // it by how far the offsets moved (tentou.js). The two numbers below are those offsets, in pixels, made so the
+  // lines after this place it there.
+  if (sa_fixes_on()) {
+    tentou->unk54 = ((me->d[3] * 8) << 8) * COS((tentou->unk5A * ((tentou->unk4E - 1) & 0x7F)) & 0x3FF) >> 14;
+    invUnk50 = (tentou->unk50 >> 8) << 5;
+    r6 = (tentou->unk54 >> 8) << 4;
+  }
+#endif
 
   s->x = worldX - gStageCamera.x + (invUnk50 >> 5);
   s->y = worldY - gStageCamera.y - (r6 >> 4);
@@ -264,6 +295,16 @@ void sub_8074928(void) {
   tentou->unk54 = ((me->d[3] * 8) << 8) * COS((tentou->unk5A * ((tentou->unk4E - 1) & 0x3F)) & 0x3FF) >> 14;
 
   r6 = tentou->unk54 - prevUnk54;
+#ifndef MATCHING
+  // The Bug fixes extra: stopped where the loop's offsets are, the whole loop up and down, where the original puts
+  // it by how far the offsets moved (tentou.js). The two numbers below are those offsets, in pixels, made so the
+  // lines after this place it there.
+  if (sa_fixes_on()) {
+    tentou->unk54 = ((me->d[3] * 8) << 8) * COS((tentou->unk5A * ((tentou->unk4E - 1) & 0x7F)) & 0x3FF) >> 14;
+    invUnk50 = (tentou->unk50 >> 8) << 5;
+    r6 = (tentou->unk54 >> 8) << 4;
+  }
+#endif
 
   s->x = worldX - gStageCamera.x + (invUnk50 >> 5);
   s->y = worldY - gStageCamera.y - (r6 >> 4);

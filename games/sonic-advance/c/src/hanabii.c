@@ -7,6 +7,7 @@
 #include "stage_objects.h"
 #include "task.h"
 #include "hanabii.h"
+#include "extra_hooks.h"
 
 u32 Coll_Player_Enemy_Attack(struct Sprite *s, s16 x, s16 y);
 u32 Coll_Player_Projectile(struct Sprite *s, s16 x, s16 y);
@@ -168,7 +169,16 @@ void Task_HanabiiInit(void) {
     }
   } else if (hanabii->reload != 0) {
     hanabii->reload--;
+#ifndef MATCHING
+    // with the bugs fixed the distance is squared in full, where the cartridge keeps each square in 16 bits, which
+    // wrap from 182 pixels off and let a player far away set it shooting (hanabii.js)
+  } else if (sa_fixes_on() ? ((gStagePlayer.x >> 8) - worldX) * ((gStagePlayer.x >> 8) - worldX)
+                               + ((gStagePlayer.y >> 8) - worldY) * ((gStagePlayer.y >> 8) - worldY)
+                               < HANABII_SEES * HANABII_SEES
+                           : dx + dy < HANABII_SEES * HANABII_SEES) {
+#else
   } else if (dx + dy < HANABII_SEES * HANABII_SEES) {
+#endif
     hanabii->shooting = 0;
     hanabii->reload = HANABII_RELOAD;
     s->variant = HANABII_SHOOTING;

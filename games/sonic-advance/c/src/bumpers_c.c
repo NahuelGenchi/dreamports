@@ -8,6 +8,7 @@
 #include "stage_objects.h"
 #include "task.h"
 #include "bumpers_c.h"
+#include "extra_hooks.h"
 
 u32 Coll_Player_Entity_Intersection(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p);
 void Player_TransitionCancelFlyingAndBoost(struct StagePlayer *p);
@@ -166,6 +167,17 @@ void Task_BumperTriHorizontal2(void) {
   worldX = TO_WORLD_POS(bumper->base.meX, bumper->base.regionX);
   worldY = TO_WORLD_POS(me->y, bumper->base.regionY);
 
+#ifndef MATCHING
+  // with the bugs fixed the shake's last frame moves it across as its angle, gone once round, means: the cartridge
+  // reads its cosine past the end of the sine table (bumpers.js)
+  if (sa_fixes_on()) {
+    if (s->frameFlags & SPRITE_FLAG_X_FLIP) {
+      s->x = worldX - gStageCamera.x + (COS((bumper->shakeFrames * 128) & 0x3FF) >> 12);
+    } else {
+      s->x = worldX - gStageCamera.x - (COS((bumper->shakeFrames * 128) & 0x3FF) >> 12);
+    }
+  } else
+#endif
   if (s->frameFlags & SPRITE_FLAG_X_FLIP) {
     s->x = worldX - gStageCamera.x + (COS(bumper->shakeFrames * 128) >> 12);
   } else {

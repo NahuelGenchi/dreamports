@@ -5,6 +5,7 @@
 #include "malloc.h"
 #include "task.h"
 #include "time.h"
+#include "extra_hooks.h"
 
 int Div(int num, int denom);
 
@@ -116,6 +117,12 @@ void CreateEnemyDefeatScoreAndManageLives(s16 x, s16 y) {
   before = gUnknown_03005030;
   gUnknown_03005030 = before + gUnknown_080B82BC[(s8)gStagePlayer.unk58];
   if (Div(gUnknown_03005030, SCORE_PER_LIFE) != Div(before, SCORE_PER_LIFE) && gGameMode == 0) {
+#ifndef MATCHING
+    // with the bugs fixed the lives stop at 255, where the cartridge's go round to 0 (defeat.js)
+    if (sa_fixes_on()) {
+      gUnknown_03005024 = sa_fixes_life_more(gUnknown_03005024);
+    } else
+#endif
     gUnknown_03005024++;
     gUnknown_03005040[3] = 16;
   }

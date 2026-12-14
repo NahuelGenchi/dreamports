@@ -4,6 +4,7 @@
 #include "stage_objects.h"
 #include "task.h"
 #include "spring.h"
+#include "extra_hooks.h"
 
 // the characters, as the player's `character` says them
 #define CHARACTER_TAILS 1
@@ -138,6 +139,30 @@ void Task_GrindRailEnd(void) {
   worldY = TO_WORLD_POS(me->y, regionY);
 
   if (!(gStagePlayer.moveState & MOVESTATE_DEAD)) {
+#ifndef MATCHING
+    // with the bugs fixed a character grinding too fast to be found inside the end, up to 32 pixels past it, comes
+    // off the rail all the same: in the air, back on the layer they came from, with no jump (grindrails.js)
+    if (sa_fixes_on() && (gStagePlayer.moveState & MOVESTATE_GRINDING)
+        && !((worldX <= (gStagePlayer.x >> 8)) && (worldX + me->d[2] * 8 >= (gStagePlayer.x >> 8))
+             && (worldY <= (gStagePlayer.y >> 8)) && (worldY + me->d[3] * 8 >= (gStagePlayer.y >> 8)))
+        && (gStagePlayer.x >> 8) > worldX + ((me->d[2] * 8) >> 1) && (gStagePlayer.x >> 8) <= worldX + me->d[2] * 8 + 32
+        && (gStagePlayer.y >> 8) >= worldY) {
+      if (gStagePlayer.character == CHARACTER_AMY) {
+        m4aSongNumStop(SE_AMY_GRINDING);
+      } else {
+        m4aSongNumStop(SE_GRINDING);
+      }
+
+      Player_TransitionCancelFlyingAndBoost(&gStagePlayer);
+      gStagePlayer.unk40 = CHARSTATE_RAIL_JUMP;
+      gStagePlayer.moveState |= MOVESTATE_IN_AIR;
+      gStagePlayer.moveState &= ~MOVESTATE_GRINDING;
+      gStagePlayer.unk27 ^= 1;
+      gStagePlayer.itemEffect &= ~ITEM_EFFECT_GRINDING;
+      gUnknown_03005BE0.s.frameFlags &= ~SPRITE_PRIORITY(3);
+      gUnknown_03005BE0.s.frameFlags |= SPRITE_PRIORITY(2);
+    }
+#endif
     // the end's left and top numbers aren't read: an end is always at the left of where its rail stops
     if ((worldX <= (gStagePlayer.x >> 8)) && (worldX + me->d[2] * 8 >= (gStagePlayer.x >> 8))
         && (worldY <= (gStagePlayer.y >> 8)) && (worldY + me->d[3] * 8 >= (gStagePlayer.y >> 8))

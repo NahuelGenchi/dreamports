@@ -6,6 +6,7 @@
 #include "stage_objects.h"
 #include "task.h"
 #include "time.h"
+#include "extra_hooks.h"
 
 extern const s16 gSineTable[];
 int __divsi3(int numerator, int denominator);
@@ -197,6 +198,11 @@ void Task_WaterBridge(void) {
 
         s = &bridge->s;
         s->x = x - gStageCamera.x;
+#ifndef MATCHING
+        // The Bug fixes extra: the splash as high above the feet as the character is tall, where the original takes
+        // away how wide it is and so shows it 3 pixels lower than it was meant to (waterbridges.js).
+        if (sa_fixes_on()) s->y = (y - p->unkF) - gStageCamera.y; else
+#endif
         s->y = (y - p->unkE) - gStageCamera.y;
         UpdateSpriteAnimation(s);
         DisplaySprite(s);

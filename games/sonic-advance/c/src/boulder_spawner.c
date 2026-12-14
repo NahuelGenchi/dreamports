@@ -9,6 +9,7 @@
 #include "stage_objects.h"
 #include "task.h"
 #include "boulder_spawner.h"
+#include "extra_hooks.h"
 
 u32 Coll_Player_Entity_Intersection(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p);
 u32 Coll_DamagePlayer(struct StagePlayer *p);
@@ -207,6 +208,16 @@ void Task_BoulderMain(void) {
   s->x = startX + (boulder->qOffsetX >> 8) - gStageCamera.x;
   s->y = startY + (boulder->qOffsetY >> 8) - gStageCamera.y;
 
+#ifndef MATCHING
+  // with the bugs fixed it stays while the place it started at is near the screen: the cartridge looks at that place
+  // in the stage as if it were a place on the screen, so it goes as soon as it is off it (boulderspawners.js)
+  if (sa_fixes_on()) {
+    if (IS_OUT_OF_CAM_RANGE(startX - gStageCamera.x, startY - gStageCamera.y) && IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
+      TaskDestroy(gCurTask);
+      return;
+    }
+  } else
+#endif
   if (IS_OUT_OF_CAM_RANGE(startX, startY) && IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
     TaskDestroy(gCurTask);
     return;
@@ -255,6 +266,13 @@ void Task_BoulderMain(void) {
       }
     }
   } else {
+#ifndef MATCHING
+    // with the bugs fixed an empty tile under it adds nothing to its speed: the slope the probe then leaves alone
+    // starts as a quarter turn, whose cosine is 0, in place of whatever the stack held (boulderspawners.js)
+    if (sa_fixes_on()) {
+      rotation[0] = 64;
+    }
+#endif
     res = EntitySensorCast(startY + (boulder->qOffsetY >> 8), startX + (boulder->qOffsetX >> 8), BOULDER_LAYER,
                            +GROUND_STEP, rotation, CODE(GetTileHeightAndRotation));
 

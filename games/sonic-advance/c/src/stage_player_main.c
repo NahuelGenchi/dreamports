@@ -73,6 +73,7 @@ void Task_PlayerMain(void) {
     PlayerWaterUpdate(p);
 #ifndef MATCHING
     sa_boost_state(p);
+    sa_rush_state(p);
 #endif
 
     if (!(p->moveState & 0x400000)) {

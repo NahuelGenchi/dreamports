@@ -110,6 +110,16 @@ u32 Coll_Player_Enemy_Attack(struct Sprite *s, s16 sx, s16 sy) {
       }
 
       {
+#ifndef MATCHING
+        // the Rush boost's box beats it without a bounce, and shakes the screen (defeat.js attackTest)
+        if (sa_rush_box(s, sx, sy, player)) {
+          CreateDustCloud(sx, sy);
+          CreateTrappedAnimal(sx, sy);
+          CreateEnemyDefeatScoreAndManageLives(sx, sy);
+          sa_rush_shake();
+          return 1;
+        }
+#endif
         if (sprPlayer->hitboxes[1].index != -1) {
           if (BOXES_TOUCH(sx, sy, s->hitboxes[0], player->x >> 8, player->y >> 8, sprPlayer->hitboxes[1])) {
             if (gGameMode > 1) {
@@ -248,6 +258,7 @@ u32 Coll_DamagePlayer(struct StagePlayer *p) {
   }
 
 #ifndef MATCHING
+  if (sa_rush_protects(p)) return 0;
   sa_boost_hit(p);
 #endif
   p->unk1C = HURT_SAFE_FRAMES;

@@ -11,6 +11,7 @@
 #include "stage_init.h"
 #include "stage_objects.h"
 #include "task.h"
+#include "extra_hooks.h"
 
 // the press, and Eggman on it: their sprites, and the tiles each takes
 #define ANIM_EGG_PRESS 620
@@ -835,6 +836,10 @@ void sub_802E868(void) {
     s32 before = gLevelScore;
     gLevelScore += PRESS_SCORE;
     if (Div(gLevelScore, SCORE_PER_LIFE) != Div(before, SCORE_PER_LIFE) && gGameMode == 0) {
+#ifndef MATCHING
+      // with the bugs fixed the lives stop at 255, where the cartridge goes round to 0 (game.js addScore)
+      if (sa_fixes_on()) gNumLives = sa_fixes_life_more(gNumLives); else
+#endif
       gNumLives++;
     }
   }

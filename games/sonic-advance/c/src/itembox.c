@@ -5,6 +5,7 @@
 #include "task.h"
 #include "malloc.h"
 #include "stage_init.h"
+#include "extra_hooks.h"
 
 s32 EntitySensorCast(s32 pos, s32 other, s32 layer, s32 step, u8 *outRotation,
                      s32 (*func)(s32 pos, s32 other, u32 layer, u8 *outRotation));
@@ -282,6 +283,13 @@ void Task_ItemBoxMain(void) {
       sub_80096B0(s, worldX, worldY + itembox->offsetY, &gStagePartner);
     }
 
+#ifndef MATCHING
+    // the Rush boost's box breaks it, shaking the screen (itembox.js)
+    if (sa_rush_box(s, worldX, worldY + itembox->offsetY, &gStagePlayer)) {
+      sa_rush_shake();
+      goto broken;
+    }
+#endif
     if (((gStagePlayer.moveState & 8) && gStagePlayer.unk28 == (u32)s)
         || gStagePlayer.bodySprite->s.hitboxes[1].index == -1) {
       // a player who stands on it, or has no body to hit with, can only knock it from below
@@ -293,6 +301,9 @@ void Task_ItemBoxMain(void) {
       itembox->speedY = -0x100;
       itembox->falling = 0xFF;
     } else if (res & 0x28) {
+#ifndef MATCHING
+    broken:
+#endif
       if ((gStagePlayer.moveState & 8) && gStagePlayer.unk28 == (u32)s) {
         gStagePlayer.moveState &= ~8;
         gStagePlayer.moveState &= ~0x20;
@@ -401,6 +412,10 @@ void Task_Itembox2(void) {
   if (itembox->falling >= ITEM_SHOWN_FRAMES) {
     switch (itembox->kind) {
     case ITEM_ONE_UP:
+#ifndef MATCHING
+      // with the bugs fixed the lives stop at 255, where the cartridge goes round to 0 (game.js prize)
+      if (sa_fixes_on()) gNumLives = sa_fixes_life_more(gNumLives); else
+#endif
       gNumLives++;
       gMusicManagerState[3] = MUSIC_PLAY;
       break;
@@ -439,15 +454,48 @@ void Task_Itembox2(void) {
 
     case ITEM_RINGS_RANDOM: {
       s16 rings = ItemBox_RingAmountTable[(u32)PseudoRandom32() % 6];
+#ifndef MATCHING
+      // with the bugs fixed the lives stop at 255, where the cartridge goes round to 0 (game.js addRings)
+      {
+        u8 livesBefore = gNumLives;
+#endif
       GIVE_RINGS(rings);
+#ifndef MATCHING
+        if (sa_fixes_on() && livesBefore == 255 && gNumLives == 0) {
+          gNumLives = 255;
+        }
+      }
+#endif
     } break;
 
     case ITEM_RINGS_5:
+#ifndef MATCHING
+      // with the bugs fixed the lives stop at 255, where the cartridge goes round to 0 (game.js addRings)
+      {
+        u8 livesBefore = gNumLives;
+#endif
       GIVE_RINGS(5);
+#ifndef MATCHING
+        if (sa_fixes_on() && livesBefore == 255 && gNumLives == 0) {
+          gNumLives = 255;
+        }
+      }
+#endif
       break;
 
     case ITEM_RINGS_10:
+#ifndef MATCHING
+      // with the bugs fixed the lives stop at 255, where the cartridge goes round to 0 (game.js addRings)
+      {
+        u8 livesBefore = gNumLives;
+#endif
       GIVE_RINGS(10);
+#ifndef MATCHING
+        if (sa_fixes_on() && livesBefore == 255 && gNumLives == 0) {
+          gNumLives = 255;
+        }
+      }
+#endif
       break;
 
     case ITEM_MP_8: {

@@ -11,6 +11,7 @@
 #include "wide.h"
 #include "extra_hooks.h"
 #include "animation.h"
+#include "rush_tables.h"
 
 extern u8 gOamMallocCopiedOrder[128];
 #include "page.h"
@@ -57,7 +58,6 @@ static int16_t rds16(const uint8_t *p) { return (int16_t)rd16(p); }
 static uint32_t rd32(const uint8_t *p) {
   return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
-static uint32_t iabs32(int32_t v) { return v < 0 ? (uint32_t)(-v) : (uint32_t)v; }
 
 // Optional ROM streaming helpers
 // bytes of one of the player's copies: an optional one by its slot, or the game's own (MAIN_SLOT)
@@ -91,20 +91,6 @@ static const uint8_t OBJ_DIM[16][2] = {
   {8, 16}, {8, 32}, {16, 32}, {32, 64},
   {8, 8}, {8, 8}, {8, 8}, {8, 8},
 };
-
-// Alpha blend one foreground RGBA pixel over framebuffer destination pixel
-static void put_rgba(uint32_t *out, int w, int h, int x, int y, uint32_t rgba) {
-  if ((unsigned)x >= (unsigned)w || (unsigned)y >= (unsigned)h) return;
-  uint32_t a = rgba >> 24;
-  if (a == 0) return;
-  if (a >= 255) { out[y * w + x] = rgba | 0xFF000000u; return; }
-  uint32_t dst = out[y * w + x];
-  uint32_t inv = 255u - a;
-  uint32_t r = (((rgba & 0xFFu) * a) + ((dst & 0xFFu) * inv)) / 255u;
-  uint32_t g = ((((rgba >> 8) & 0xFFu) * a) + (((dst >> 8) & 0xFFu) * inv)) / 255u;
-  uint32_t b = ((((rgba >> 16) & 0xFFu) * a) + (((dst >> 16) & 0xFFu) * inv)) / 255u;
-  out[y * w + x] = 0xFF000000u | r | (g << 8) | (b << 16);
-}
 
 // -----------------------------------------------------------------------------------------------------------------
 // Sprite frame storage (for SA2 tricks & particles)
@@ -209,6 +195,13 @@ static OamHideState oam_hide;
 static uint16_t oam_before[512];
 static int oam_kept;
 static int sa_trick_should_hide_sonic(void);
+static void rush_mask_sonic(void);
+static void rush_shake_view(int wide_w, int wide_h, int sx, int sy);
+static void rush_shake_layers(void);
+static void rush_shake_done(void);
+static int rush_view_dx, rush_view_dy;
+static int boost_setting(const struct StagePlayer *p);
+static int boost_fx_on;
 
 // Whether the view is wider or taller than the original's screen in a stage, and its size
 static int sa_wide_size(int *w, int *h) {
@@ -267,13 +260,42 @@ void sa_wide_bg_sprite(s16 *x, s16 *y) {
   *y += ((h - SCREEN_H) >> 1) - (gStageCamera.y - vy);
 }
 
+// How far the Rush boost's shake moves a view on its frame k, the view still inside the act (renderer.js)
+static int rush_shake;
+static void rush_shake_offset(int k, int vx, int vy, int w, int h, int *dx, int *dy) {
+  static const int8_t SHAKE[8][2] = { {-2, 2}, {2, -4}, {2, -4}, {-4, 4}, {4, -2}, {4, -2}, {-2, 0}, {4, 2} };
+  *dx = *dy = 0;
+  if (k < 0 || k >= 8 || !gGameStageTask || gGameMode > 1) return;
+  for (int i = 0; i < 4; i++) {
+    const struct Background *bg = &gStageBackgrounds[i];
+    if (!(bg->flags & BACKGROUND_FLAG_IS_LEVEL_MAP)) continue;
+    int tw = (int)bg->mapWidth * (int)bg->xTiles * 8, th = (int)bg->mapHeight * (int)bg->yTiles * 8;
+    int nx = vx + SHAKE[k][0], ny = vy + SHAKE[k][1];
+    if (nx > tw - w) nx = tw - w;
+    if (nx < 0) nx = 0;
+    if (ny > th - h) ny = th - h;
+    if (ny < 0) ny = 0;
+    *dx = nx - vx;
+    *dy = ny - vy;
+    return;
+  }
+}
+
 void sa_wide_bg_camera(void (*update)(s32, s32), s32 *x, s32 *y) {
   int w, h, vx, vy;
+  int dx = 0, dy = 0, k = extra_on[EXTRA_RUSH_BOOST] ? rush_shake : -1;
   bg_made.update = NULL;
-  if (!sa_wide_size(&w, &h)) return;
+  if (!sa_wide_size(&w, &h)) {
+    // the far background goes by the view the Rush boost's shake has moved (renderer.js)
+    rush_shake_offset(k, *x, *y, SCREEN_W, SCREEN_H, &dx, &dy);
+    *x += dx;
+    *y += dy;
+    return;
+  }
   sa_wide_view_at(w, h, *x, *y, &vx, &vy);
-  *x = vx + ((w - SCREEN_W) >> 1);
-  *y = vy + ((h - SCREEN_H) >> 1);
+  rush_shake_offset(k, vx, vy, w, h, &dx, &dy);
+  *x = vx + dx + ((w - SCREEN_W) >> 1);
+  *y = vy + dy + ((h - SCREEN_H) >> 1);
   bg_made.update = update;
   bg_made.x = *x - gStageCamera.unk10;
   bg_made.y = *y - gStageCamera.unk12;
@@ -351,6 +373,7 @@ static void sa_wide_prepare(GbaWideView *view) {
   // the list as the game left it, put back once the frame is drawn (sa_post_draw)
   for (int i = 0; i < 512; i++) oam_before[i] = gba_oam[i];
   oam_kept = 1;
+  rush_mask_sonic();
   // Temporarily hide Sonic's GBA OAM pieces during an active SA2 trick animation
   oam_hide.saved_count = 0;
   if (sa_trick_should_hide_sonic() && gGameStageTask && gStagePlayer.bodySprite) {
@@ -376,7 +399,21 @@ static void sa_wide_prepare(GbaWideView *view) {
   boost_snap_now();
   gWideSprites.left = gWideSprites.top = gWideSprites.right = gWideSprites.bottom = 0;
   int w, h;
-  if (!sa_wide_size(&w, &h)) return;
+  if (!sa_wide_size(&w, &h)) {
+    // the Rush boost's shake moves the level and what is in it, and leaves the HUD and the far background
+    rush_shake_view(SCREEN_W, SCREEN_H, 0, 0);
+    if (rush_view_dx || rush_view_dy) {
+      rush_shake_layers();
+      for (int i = 0; i < 128; i++) {
+        uint16_t a = gba_oam[i * 4], b = gba_oam[i * 4 + 1];
+        if (!(a & 0x100) && (a & 0x200)) continue;
+        if (gWideSprites.order[i] != 0xFF && gWideSprites.ui[i] != 0) continue;
+        gba_oam[i * 4] = (uint16_t)((a & 0xFF00u) | ((unsigned)((int)(a & 0xFFu) - rush_view_dy) & 0xFFu));
+        gba_oam[i * 4 + 1] = (uint16_t)((b & 0xFE00u) | ((unsigned)((int)(b & 0x1FFu) - rush_view_dx) & 0x1FFu));
+      }
+    }
+    return;
+  }
   view->w = w;
   view->h = h;
   int wider = view->w - SCREEN_W, taller = view->h - SCREEN_H;
@@ -417,6 +454,15 @@ static void sa_wide_prepare(GbaWideView *view) {
         // (these maps go round both ways, as the console has them)
         if (by_row) view->layers[3].y.once = view->layers[3].y.edge = view->layers[3].y.has_box = 0;
       }
+    }
+  }
+  rush_shake_view(view->w, view->h, sx, sy);
+  if (rush_view_dx || rush_view_dy) {
+    rush_shake_layers();
+    for (int i = 0; i < 4; i++) {
+      if (!view->layers[i].use_world_scroll) continue;
+      view->layers[i].world_scroll_x += rush_view_dx;
+      view->layers[i].world_scroll_y += rush_view_dy;
     }
   }
   view->placed = 1;
@@ -501,6 +547,7 @@ static void sa_wide_prepare(GbaWideView *view) {
         tx = rx >= SCREEN_W + 128 ? rx - 512 : rx;
         ty = (ry + sh > 256 || ry >= SCREEN_H + 56) ? ry - 256 : ry;
       }
+      if (ui < 0) { tx -= rush_view_dx; ty -= rush_view_dy; }
       if (pass == 0) {
         // how far the white bar and the zone's name still have to slide in, stretched to start from the view's
         // right edge (drawCard in the JavaScript game's renderer.js)
@@ -652,29 +699,34 @@ typedef struct { int32_t start_x, start_y, end_x, end_y; } TrailNode;
 static int rush_load_tried, rush_art_ok;
 static BacAnim rush_aura, rush_burst;
 
-// Rush player + FX state
-static int rush_boosting, rush_slow, rush_cool, rush_shake_ticks, rush_shake_step;
+// The boost's state, as the JavaScript game's player has it (player.js rushBoost) and its camera (camera.js
+// updateLead), and its effects (rushfx.js): a list of trails, bursts and auras, in the order they started
+static int rush_on, rush_slow, rush_cool, rush_held, rush_pressed;
 static uint16_t rush_prev_keys;
-static struct {
-  int active;
+static int32_t rush_last_x, rush_last_y;
+static int rush_has_last;
+static int rush_shake = -1;
+static int rush_scroll, rush_cam_has;
+static int32_t rush_lead_x, rush_lead_y, rush_lead_tx, rush_lead_ty, rush_cam_px, rush_cam_py;
+static struct Task *rush_stage;
+
+enum { RFX_TRAIL = 1, RFX_BURST, RFX_AURA };
+enum { RTRAIL_INIT = 0, RTRAIL_ACTIVE, RTRAIL_FINISH };
+#define RUSH_FX_MAX 8
+typedef struct {
+  int kind;
   TrailNode nodes[RUSH_TRAIL_NODES];
-  int head, count, state; // state: 0=init, 1=live, 2=shrinking
-  int tail;
-} rush_trail;
-static struct {
-  int active;
+  int head, count, state;
   int32_t x, y;
-  int angle, flip_x;
-  int anim_idx, remain, frozen;
-} rush_burst_fx;
-static struct {
-  int active;
-  int32_t x, y;
-  int angle;
-  int anim_idx, remain, frozen;
-} rush_aura_fx;
-static int32_t rush_prev_px, rush_prev_py;
-static int rush_has_prev_pos;
+  int angle, flip_x, i, remain, frozen, done;
+} RushFx;
+static RushFx rush_fx[RUSH_FX_MAX];
+static int rush_fx_count, rush_fx_has;
+static int32_t rush_fx_px, rush_fx_py;
+// what a frame shows of them. The picture a step draws is of the step before, as on the console, so the frame drawn
+// is the one kept before the last (`rush_drawn`)
+typedef struct { RushFx list[RUSH_FX_MAX]; int count, shake; int32_t cam_x, cam_y; } RushShow;
+static RushShow rush_made, rush_drawn;
 
 static uint8_t *ds_lz10_unpack(const uint8_t *src, uint32_t src_max, uint32_t *out_len) {
   if (src_max < 4) return NULL;
@@ -897,19 +949,66 @@ static int rush_ensure_loaded(void) {
   return 1;
 }
 
-// 4096-step sin/cos using Sonic Advance's gSineTable (1024 entries in 2.14 fixed point -> >> 2 = 4.12)
-static int32_t ds_sin(int idx) { return gSineTable[(idx >> 2) & 1023] >> 2; }
-static int32_t ds_cos(int idx) { return gSineTable[((idx >> 2) + 256) & 1023] >> 2; }
+// FX_SinCosTable_ (4096 steps a turn, 4.12) and FX_Atan2Idx, as rushfx.js has them
+static int32_t ds_sin(int idx) {
+  idx &= 4095;
+  int q = idx & 1023, quad = idx >> 10;
+  int32_t v = (quad & 1) ? RUSH_SIN_QUARTER[1024 - q] : RUSH_SIN_QUARTER[q];
+  return (quad & 2) ? -v : v;
+}
+static int32_t ds_cos(int idx) { return ds_sin(idx + 1024); }
 static int32_t floor_shift(int32_t v, int n) {
   return v >= 0 ? (v >> n) : -(((-v) + (1 << n) - 1) >> n);
 }
-
-static int rush_angle_of(const struct StagePlayer *p) {
-  return (int)(p->unk14 & 0xFFu);
+static int64_t floor_shift64(int64_t v, int n) {
+  return v >= 0 ? (v >> n) : -(((-v) + ((int64_t)1 << n) - 1) >> n);
+}
+// FX_Div of two positive values below 2^20: a / b in 4.12, rounded to nearest
+static uint32_t rush_fx_div(uint32_t a, uint32_t b) {
+  return (uint32_t)(((((uint64_t)a << 32) / b) + 0x80000u) >> 20);
+}
+// FX_Atan2Idx(y, x): the angle of (x, y), 65536 steps a turn, from the octant and the table
+static int rush_atan2(int32_t y, int32_t x) {
+  int32_t small, big, base;
+  int add;
+  if (y > 0) {
+    if (x > 0) {
+      if (x > y) { small = y; big = x; base = 0; add = 1; }
+      else if (x < y) { small = x; big = y; base = 0x4000; add = 0; }
+      else return 0x2000;
+    } else if (x < 0) {
+      x = -x;
+      if (x < y) { small = x; big = y; base = 0x4000; add = 1; }
+      else if (x > y) { small = y; big = x; base = 0x8000; add = 0; }
+      else return 0x6000;
+    } else return 0x4000;
+  } else if (y < 0) {
+    int32_t ny = -y;
+    if (x < 0) {
+      x = -x;
+      if (x > ny) { small = ny; big = x; base = -0x8000; add = 1; }
+      else if (x < ny) { small = x; big = ny; base = -0x4000; add = 0; }
+      else return 0xA000;
+    } else if (x > 0) {
+      if (x < ny) { small = x; big = ny; base = -0x4000; add = 1; }
+      else if (x > ny) { small = ny; big = x; base = 0; add = 0; }
+      else return 0xE000;
+    } else return 0xC000;
+  } else return x >= 0 ? 0 : 0x8000;
+  if (big == 0) return 0;
+  int t = RUSH_ATAN[rush_fx_div((uint32_t)small, (uint32_t)big) >> 5];
+  return (add ? base + t : base - t) & 0xFFFF;
 }
 
+// Sonic's angle as the effects read it: the one his sprite is turned by, walking or off a bounce block
+static int rush_angle_of(const struct StagePlayer *p) {
+  return ((s8)p->unk40 == 4 || (s8)p->unk40 == 23) ? (int)(p->unk14 & 0xFFu) : 0;
+}
+
+// RecordPlayerTrailBuffer: the node's two ends, half the ribbon's height either side of him across the way he goes;
+// in the air the way he moved turns it further
 static void rush_record_node(TrailNode *n, int32_t x, int32_t y, int32_t px, int32_t py, const struct StagePlayer *p) {
-  int32_t turn = (p->moveState & 2) ? gba_arctan2(floor_shift(x - px, 8), floor_shift(y - py, 8)) : 0;
+  int32_t turn = (p->moveState & 2) ? rush_atan2(floor_shift(y - py, 8), floor_shift(x - px, 8)) : 0;
   int idx = (((rush_angle_of(p) << 8) + turn) & 0xFFFF) >> 4;
   int32_t s = ds_sin(idx), c = ds_cos(idx);
   n->start_x = x + floor_shift(RUSH_TRAIL_HALF * s, 12);
@@ -918,276 +1017,703 @@ static void rush_record_node(TrailNode *n, int32_t x, int32_t y, int32_t px, int
   n->end_y = y + floor_shift(RUSH_TRAIL_HALF * c, 12);
 }
 
-static void bac_advance(int *idx, int *remain, int *frozen, const BacAnim *anim) {
-  if (*frozen || !anim || anim->frame_count <= 0) return;
-  if (*remain > 0) {
-    if (--(*remain) > 0) return;
-    if (*idx >= anim->frame_count - 1) {
-      if (anim == &rush_burst) { *frozen = 1; return; }
-      *idx = anim->loop;
-    } else {
-      (*idx)++;
-    }
+// Sprite__Animate stepping one frame: a frame shows for its length, then the next; past the last one an animation
+// that loops goes back to its loop frame and one that doesn't stops there
+static void rush_advance(RushFx *e, const BacAnim *anim, int loops) {
+  if (e->frozen || anim->frame_count <= 0) return;
+  if (e->remain > 0) {
+    if (--e->remain > 0) return;
+    if (e->i == anim->frame_count - 1) {
+      if (!loops) { e->frozen = 1; return; }
+      e->i = anim->loop;
+    } else e->i++;
   }
-  *remain = anim->frames[*idx].duration;
+  e->remain = anim->frames[e->i].duration;
 }
 
-static void rush_step(const struct StagePlayer *p_ro, struct StagePlayer *p, uint16_t raw_keys) {
-  (void)p_ro;
-  int rush_btn = (raw_keys & (KEY_L | SA_KEY_RUSH_BOOST)) != 0;
-  int rush_pressed = rush_btn && !(rush_prev_keys & (KEY_L | SA_KEY_RUSH_BOOST));
-  rush_prev_keys = raw_keys;
+static RushFx *rush_fx_push(int kind) {
+  if (rush_fx_count >= RUSH_FX_MAX) return NULL;
+  RushFx *e = &rush_fx[rush_fx_count++];
+  zero_mem(e, sizeof *e);
+  e->kind = kind;
+  return e;
+}
 
-  if (!extra_on[EXTRA_RUSH_BOOST] || !rush_ensure_loaded() || !gGameStageTask || gGameMode > 1 || (p->moveState & 0x80)) {
-    rush_boosting = 0;
-    rush_trail.active = 0;
-    rush_burst_fx.active = 0;
-    rush_aura_fx.active = 0;
-    rush_has_prev_pos = 0;
-    return;
+// the boost's start (startRushFx): a new trail, the burst where he is and the aura on him, in that order, each after
+// whatever is still running
+static void rush_fx_start(const struct StagePlayer *p) {
+  int32_t x = p->x, y = p->y;
+  RushFx *e = rush_fx_push(RFX_TRAIL);
+  if (e) {
+    for (int i = 0; i < RUSH_TRAIL_NODES; i++) {
+      e->nodes[i].start_x = e->nodes[i].end_x = x;
+      e->nodes[i].start_y = e->nodes[i].end_y = y;
+    }
+    rush_record_node(&e->nodes[0], x, y, rush_fx_has ? rush_fx_px : x, rush_fx_has ? rush_fx_py : y, p);
+    e->state = RTRAIL_INIT;
   }
+  if ((e = rush_fx_push(RFX_BURST)) != NULL) { e->x = x; e->y = y; e->angle = rush_angle_of(p); e->flip_x = !(p->moveState & 1); }
+  if ((e = rush_fx_push(RFX_AURA)) != NULL) { e->x = x; e->y = y; e->angle = rush_angle_of(p); }
+}
 
-  if (!rush_boosting) {
-    if (rush_pressed && rush_cool == 0) {
-      rush_boosting = 1;
+// one frame of the effects, after Sonic's (stepRushFx): each runs its state in the order it started
+static void rush_fx_step(const struct StagePlayer *p) {
+  int32_t x = p->x, y = p->y, px = rush_fx_has ? rush_fx_px : x, py = rush_fx_has ? rush_fx_py : y;
+  int kept = 0;
+  for (int k = 0; k < rush_fx_count; k++) {
+    RushFx *e = &rush_fx[k];
+    int keep = 1;
+    if (e->kind == RFX_TRAIL) {
+      int push = 0;
+      if (e->state == RTRAIL_INIT) {
+        if (!rush_on) e->state = RTRAIL_FINISH;
+        else { push = 1; if (e->count + 1 >= RUSH_TRAIL_LEN) e->state = RTRAIL_ACTIVE; }
+      } else if (e->state == RTRAIL_ACTIVE) {
+        push = 2;
+        if (!rush_on) e->state = RTRAIL_FINISH;
+      } else if (rush_on) keep = 0;   // a new boost's trail takes over
+      else push = 3;
+      if (push) {
+        e->head = (e->head + 1) % RUSH_TRAIL_NODES;
+        rush_record_node(&e->nodes[e->head], x, y, px, py, p);
+        if (push == 1) e->count++;
+        if (push == 3) keep = --e->count > 0;
+      }
+    } else if (e->kind == RFX_BURST) {
+      if (e->done) keep = 0;   // its animation ended last frame
+      else { rush_advance(e, &rush_burst, 0); e->done = e->frozen; }
+    } else if (!rush_on) keep = 0;
+    else {
+      // the aura follows him and turns the way he moved this frame; it goes when the boost does
+      e->x = x; e->y = y;
+      int32_t mx = x - px, my = y - py;
+      e->angle = mx == 0 && my == 0 ? rush_angle_of(p) : rush_atan2(my, mx) >> 8;
+      if (e->angle == 0 && rush_angle_of(p) == 0 && (p->moveState & 1)) e->angle = 0x80;
+      rush_advance(e, &rush_aura, 1);
+    }
+    if (keep) { if (kept != k) rush_fx[kept] = *e; kept++; }
+  }
+  rush_fx_count = kept;
+  rush_fx_px = x; rush_fx_py = y; rush_fx_has = 1;
+}
+
+// whether the boost can run: its setting on, with the player's Sonic Rush read, for Sonic by himself outside a demo
+static int rush_setting(const struct StagePlayer *p) {
+  return extras_initialized && extra_on[EXTRA_RUSH_BOOST] && gGameStageTask && gGameMode <= 1 && p == &gStagePlayer &&
+         p->character == 0 && !(gStageFlags & 0x40) && rush_ensure_loaded();
+}
+
+static void rush_stop(void) { rush_on = 0; rush_cool = 8; }
+
+// Sonic Rush's ObjSpdUpSet and ObjSpdDownSet on 8.8 speeds: add, capped only on the side it adds toward; slow down
+// toward 0 without crossing it
+static int32_t rush_spd_up(int32_t v, int32_t a, int32_t max) {
+  v += a;
+  if (a >= 0) return v < max ? v : max;
+  return v > -max ? v : -max;
+}
+static int32_t rush_spd_down(int32_t v, int32_t d) {
+  if (v > 0) return v - d > 0 ? v - d : 0;
+  return v + d < 0 ? v + d : 0;
+}
+// the boost's acceleration, tapering off above jogging speed until 8/256 of it is left at the top speed
+static int32_t rush_accel(int32_t speed, int32_t top) {
+  int32_t a = speed < 0 ? -speed : speed;
+  if (a <= 691) return 0x30;
+  int32_t s = ((a - 691) * 0x100) / (top - 691);
+  if (s > 0x100) s = 0x100;
+  return 0x30 - ((0x30 * ((s * 0xF800) >> 16)) >> 8);
+}
+// left or right held: right wins when both are, as in Rush
+static int rush_dir(const struct StagePlayer *p) { return (p->unk38 & 0x10) ? 1 : (p->unk38 & 0x20) ? -1 : 0; }
+static void rush_face(struct StagePlayer *p, int dir) {
+  if (dir < 0) p->moveState |= 1;
+  else p->moveState &= ~1u;
+}
+
+// Sonic Rush's boost, before the player moves (rushBoost): it starts on a press, on the ground, and lasts while the
+// button is held, until he has moved less than 6 px a frame on the ground for more than 8 frames, or is knocked out
+// of it. Then the next one can't start for 8 frames.
+void sa_rush_state(struct StagePlayer *p) {
+  if (p != &gStagePlayer) return;
+  int pressed = rush_pressed;
+  rush_pressed = 0;
+  if (!rush_setting(p)) { if (rush_on) rush_stop(); return; }
+  int32_t dx = p->x - rush_last_x, dy = p->y - rush_last_y;
+  int32_t moved = rush_has_last ? (dx < 0 ? -dx : dx) + (dy < 0 ? -dy : dy) : 0;
+  rush_last_x = p->x; rush_last_y = p->y; rush_has_last = 1;
+  u32 ms = p->moveState;
+  if (!rush_on) {
+    // on the ground, his own, standing up and with nothing else going (canBoost)
+    int can = !(ms & (2 | 0x80 | 0x400000 | 0x200000 | 4 | 0x1000000 | 0x400)) && (s8)p->unk3E == 0 && (s8)p->unk40 != 15;
+    if (pressed && rush_cool == 0 && can) {
+      // he turns to the held direction and runs at least 12 px a frame that way, with a screen shake and the
+      // camera falling behind (startBoost, game.js boosted)
+      int held = p->unk38 & 0x30;
+      if (held == 0x10) rush_face(p, 1);
+      else if (held == 0x20) rush_face(p, -1);
+      rush_on = 1;
       rush_slow = 0;
-      rush_shake_ticks = 8;
-      rush_shake_step = 0;
-      int facing_left = (p->moveState & 1) != 0;
-      if (facing_left) {
-        if (p->speedGroundX > -0xC00) p->speedGroundX = -0xC00;
-        if (p->speedAirX > -0xC00) p->speedAirX = -0xC00;
-      } else {
-        if (p->speedGroundX < 0xC00) p->speedGroundX = 0xC00;
-        if (p->speedAirX < 0xC00) p->speedAirX = 0xC00;
-      }
+      int32_t g = p->speedGroundX < 0 ? -p->speedGroundX : p->speedGroundX;
+      if (g < 0xC00) g = 0xC00;
+      p->speedGroundX = (s16)((p->moveState & 1) ? -g : g);
+      p->moveState &= ~0x20u;
+      if (!(p->moveState & 0x8000)) p->unk40 = 4;
+      rush_fx_start(p);
+      // (the JavaScript game plays Sonic Rush's own boost sound through that game's sound engine)
       m4aSongNumStart(SA_SE_BOOSTER);
-      for (int i = 0; i < RUSH_TRAIL_NODES; i++) {
-        rush_trail.nodes[i].start_x = p->x;
-        rush_trail.nodes[i].start_y = p->y;
-        rush_trail.nodes[i].end_x = p->x;
-        rush_trail.nodes[i].end_y = p->y;
-      }
-      int32_t px = rush_has_prev_pos ? rush_prev_px : p->x;
-      int32_t py = rush_has_prev_pos ? rush_prev_py : p->y;
-      rush_record_node(&rush_trail.nodes[0], p->x, p->y, px, py, p);
-      rush_trail.head = 0;
-      rush_trail.count = 0;
-      rush_trail.state = 0;
-      rush_trail.active = 1;
-
-      rush_burst_fx.active = 1;
-      rush_burst_fx.x = p->x;
-      rush_burst_fx.y = p->y;
-      rush_burst_fx.angle = rush_angle_of(p);
-      rush_burst_fx.flip_x = (p->moveState & 1) == 0;
-      rush_burst_fx.anim_idx = 0;
-      rush_burst_fx.remain = 0;
-      rush_burst_fx.frozen = 0;
-
-      rush_aura_fx.active = 1;
-      rush_aura_fx.x = p->x;
-      rush_aura_fx.y = p->y;
-      rush_aura_fx.angle = rush_angle_of(p);
-      rush_aura_fx.anim_idx = 0;
-      rush_aura_fx.remain = 0;
-      rush_aura_fx.frozen = 0;
+      rush_shake = 0;
+      rush_scroll = 8;
     }
   } else {
-    int dir = 0;
-    if (raw_keys & KEY_LEFT) dir = -1;
-    else if (raw_keys & KEY_RIGHT) dir = 1;
-    if (dir < 0) p->moveState |= 1;
-    else if (dir > 0) p->moveState &= ~1u;
-    int facing_dir = (p->moveState & 1) ? -1 : 1;
-
-    if (p->moveState & 2) {
-      int32_t vx = p->speedAirX;
-      int32_t d = (dir != 0) ? dir : facing_dir;
-      int32_t top = 0xC00;
-      if (d > 0) {
-        if (vx < top) { vx += 0x30; if (vx > top) vx = top; }
-      } else {
-        if (vx > -top) { vx -= 0x30; if (vx < -top) vx = -top; }
-      }
-      p->speedAirX = (s16)vx;
-    } else {
-      int32_t gsp = p->speedGroundX;
-      int32_t top = 0xC00;
-      int32_t bonus = (0x200 * (gSineTable[(p->unk14 * 4) & 1023] >> 6)) >> 8;
-      if (facing_dir > 0) {
-        if (gsp < top + bonus) { gsp += 0x30; if (gsp > top + bonus) gsp = top + bonus; }
-      } else {
-        if (gsp > -(top - bonus)) { gsp -= 0x30; if (gsp < -(top - bonus)) gsp = -(top - bonus); }
-      }
-      p->speedGroundX = (s16)gsp;
-      if (iabs32(gsp) >= 0x600) rush_slow = 0;
-      else if (++rush_slow > 8) rush_btn = 0;
+    int slow = 0;
+    if (!(ms & 2)) {
+      if (moved >= 0x600) rush_slow = 0;
+      else if (++rush_slow > 8) slow = 1;
     }
-
-    if (!rush_btn || (p->moveState & 0x20)) {
-      rush_boosting = 0;
-      rush_cool = 8;
-    }
+    if (slow || !rush_held || (ms & (0x80 | 0x400000)) || (s8)p->unk40 == 15) rush_stop();
   }
   if (rush_cool > 0) rush_cool--;
+  // Boost Mode's afterimages run while he boosts too
+  if (rush_on && boost_setting(p)) boost_fx_on = 1;
+}
 
-  if (rush_shake_ticks > 0) {
-    static const int8_t SHAKE[8][2] = {
-      {-2, 2}, {2, -4}, {2, -4}, {-4, 4}, {4, -2}, {4, -2}, {-2, 0}, {4, 2}
-    };
-    gStageCamera.unk34 = SHAKE[rush_shake_step & 7][0];
-    gStageCamera.unk36 = SHAKE[rush_shake_step & 7][1];
-    rush_shake_step++;
-    rush_shake_ticks--;
+// boosting on the ground, in place of his own walk (groundStep's boost branch and boostWalkStep): 0 when he isn't
+// boosting, 2 when he jumped, 1 when he goes on to move along the ground. B does nothing. A held direction turns
+// him, brakes against his motion and accelerates up to the top speed, which slopes raise; none keeps him under the
+// top speed and slows him on floors within 45 degrees of level.
+int sa_rush_ground(struct StagePlayer *p) {
+  if (p != &gStagePlayer || !rush_on) return 0;
+  // (the jump is the twin named PlayerCheckCrouchOrRoll)
+  if (PlayerCheckCrouchOrRoll(p) != 0) return 2;
+  PlayerApplySlopeForce(p);
+  int dir = rush_dir(p);
+  int32_t bonus = (0x200 * (gSineTable[p->unk14 * 4] >> 6)) >> 8;
+  int32_t top = 0xC00 + (bonus > 0 ? bonus : 0), g = p->speedGroundX;
+  if (!dir) {
+    if (g > top) g = top;
+    if (g < -top) g = -top;
+    if (((p->unk14 + 0x20) & 0xFF) <= 0x40) g = rush_spd_down(g, 0x50);
+  } else {
+    int32_t acc = rush_accel(g, top);
+    rush_face(p, dir);
+    if (g * dir < 0) g = rush_spd_down(g, 0x50);
+    g = rush_spd_up(g, acc * dir, top);
   }
+  p->speedGroundX = (s16)g;
+  if (!(p->moveState & 0x8000)) p->unk40 = 4;
+  PlayerLookUpDown(p);
+  g = p->speedGroundX;
+  u8 rot = p->unk14;
+  p->speedAirX = (g * (gSineTable[rot * 4 + 256] >> 6)) >> 8;
+  p->speedAirY = (g * (gSineTable[rot * 4] >> 6)) >> 8;
+  PlayerWallCollision(p);
+  return 1;
+}
 
-  int32_t px = rush_has_prev_pos ? rush_prev_px : p->x;
-  int32_t py = rush_has_prev_pos ? rush_prev_py : p->y;
+// boosting in the air, in place of his own steering and the air's drag (rushAir): the same, braking twice as hard,
+// and without a direction he slows down; the braking is a quarter as strong while he is tilted
+int sa_rush_air(struct StagePlayer *p) {
+  if (p != &gStagePlayer || !rush_on) return 0;
+  int dir = rush_dir(p);
+  int32_t top = 0xC00, v = p->speedAirX, dec = 0x50;
+  if (((p->unk14 + 0x20) & 0xC0) || p->unk14 == 0xE0) dec >>= 2;
+  if (!dir) {
+    if (v > top) v = top;
+    if (v < -top) v = -top;
+    v = rush_spd_down(v, dec);
+  } else {
+    int32_t acc = rush_accel(v, top);
+    if ((s8)p->unk40 != 23) rush_face(p, dir);
+    if (v * dir < 0) v = rush_spd_down(v, dec * 2);
+    v = rush_spd_up(v, acc * dir, top);
+  }
+  p->speedAirX = (s16)v;
+  return 1;
+}
 
-  if (rush_trail.active) {
-    if (rush_trail.state == 0) {
-      if (!rush_boosting) {
-        rush_trail.state = 2;
-        rush_trail.tail = rush_trail.count;
+/** Whether nothing hurts him, as while he boosts (hurt). */
+int sa_rush_protects(struct StagePlayer *p) { return p == &gStagePlayer && rush_on; }
+
+/** Whether the boost's attack box, 32 px each way round him, is on a sprite's first box at a place (overlap). */
+int sa_rush_box(struct Sprite *s, s32 x, s32 y, struct StagePlayer *p) {
+  if (p != &gStagePlayer || !rush_on || (p->moveState & 0x80) || s->hitboxes[0].index == -1) return 0;
+  int l0 = x + s->hitboxes[0].left, r0 = x + s->hitboxes[0].right, t0 = y + s->hitboxes[0].top, b0 = y + s->hitboxes[0].bottom;
+  int px = p->x >> 8, py = p->y >> 8;
+  int l1 = px - 32, r1 = px + 32, t1 = py - 32, b1 = py + 32;
+  return ((l0 <= l1 && r0 >= l1) || (l0 >= l1 && r1 >= l0)) && ((t0 <= t1 && b0 >= t1) || (t0 >= t1 && b1 >= t0));
+}
+
+/** The screen shakes from its start again, as on each thing the boost breaks (game.js shake). */
+void sa_rush_shake(void) { rush_shake = 0; }
+/** The same when something breaks while he boosts, whatever of his broke it. */
+void sa_rush_broke(struct StagePlayer *p) { if (p == &gStagePlayer && rush_on) rush_shake = 0; }
+
+/** The camera's task, each frame: the shake goes on a frame, for its 8. */
+void sa_rush_camera_tick(void) {
+  if (rush_shake >= 0 && ++rush_shake >= 8) rush_shake = -1;
+}
+
+// Rush's camera lead, while boosting (updateLead): for the delay after the start the target grows with each frame's
+// movement, so the view falls behind him, eased by 1/4; then it is 16 times his last frame's movement ahead (8 times
+// vertically, each ignored while small), eased by 1/16. Once the boost is over it eases back to 0.
+static int32_t rush_ease(int32_t lead, int32_t target, int shift) {
+  int32_t d = (target - lead) >> shift;
+  return d == 0 && target == 0 ? 0 : lead + d;
+}
+void sa_rush_lead(struct StagePlayer *p) {
+  int32_t mx = rush_cam_has ? p->x - rush_cam_px : 0, my = rush_cam_has ? p->y - rush_cam_py : 0;
+  rush_cam_px = p->x; rush_cam_py = p->y; rush_cam_has = 1;
+  if (!rush_on && !rush_scroll && !rush_lead_x && !rush_lead_y) return;
+  int32_t tx = 0, ty = 0;
+  int shift = 4;
+  if (rush_scroll > 0) {
+    rush_scroll--;
+    tx = rush_lead_tx + 16 * mx; ty = rush_lead_ty + 16 * my; shift = 2;
+  } else if (rush_on) {
+    tx = -16 * mx; ty = -8 * my;
+    if ((tx < 0 ? -tx : tx) < 0x1000) tx = 0;
+    if ((ty < 0 ? -ty : ty) < 0x2800) ty = 0;
+  }
+  rush_lead_tx = tx < -0x5800 ? -0x5800 : tx > 0x5800 ? 0x5800 : tx;
+  rush_lead_ty = ty < -0x4800 ? -0x4800 : ty > 0x1600 ? 0x1600 : ty;
+  rush_lead_x = rush_ease(rush_lead_x, rush_lead_tx, shift);
+  rush_lead_y = rush_ease(rush_lead_y, rush_lead_ty, shift);
+}
+/** How far off the target's centre the lead shows Sonic, in pixels. */
+int sa_rush_lead_x(void) { return rush_lead_x >> 8; }
+int sa_rush_lead_y(void) { return rush_lead_y >> 8; }
+/** With a lead the camera keeps to its target sideways, as Rush's does, without a dead zone or a speed limit. */
+int sa_rush_follows(void) { return rush_on || rush_lead_x || rush_scroll; }
+
+// after the frame's tasks: the effects go on a frame, and what the frame shows of them is kept for the pictures
+static void rush_step(struct StagePlayer *p) {
+  rush_drawn = rush_made;
+  rush_made.count = 0;
+  rush_made.shake = -1;
+  if (rush_stage != gGameStageTask || !gGameStageTask || gGameMode > 1) {
+    // an act started, or started again
+    rush_stage = gGameStageTask;
+    rush_on = 0; rush_cool = 0; rush_slow = 0; rush_has_last = 0;
+    rush_shake = -1; rush_scroll = 0; rush_cam_has = 0;
+    rush_lead_x = rush_lead_y = rush_lead_tx = rush_lead_ty = 0;
+    rush_fx_count = 0; rush_fx_has = 0;
+    if (!gGameStageTask || gGameMode > 1) return;
+  }
+  if ((p->moveState & 0x80) && rush_on) rush_stop();
+  if (rush_art_ok && (rush_setting(p) || rush_fx_count > 0)) rush_fx_step(p);
+  rush_made.count = rush_fx_count;
+  for (int i = 0; i < rush_fx_count; i++) rush_made.list[i] = rush_fx[i];
+  rush_made.shake = rush_shake;
+  rush_made.cam_x = gStageCamera.x;
+  rush_made.cam_y = gStageCamera.y;
+}
+
+// ---- the Nintendo DS's drawing (the JavaScript game's dsdraw.js, after melonDS's software renderers)
+
+// the 3D engine's slope along an edge, for the left (side 0) or right (side 1) one
+typedef struct { int x0, y0, xmin, xmax, neg, y; int32_t inc; int64_t dx; } DsSlope;
+static void ds_slope(DsSlope *s, int x0, int x1, int y0, int y1, int y, int side) {
+  int neg = 0;
+  if (x1 > x0) { s->xmin = x0; s->xmax = x1 - 1; }
+  else if (x1 < x0) { s->xmin = x1; s->xmax = x0 - 1; neg = 1; }
+  else { s->xmin = x0; s->xmax = x0; }
+  int xlen = s->xmax + 1 - s->xmin, ylen = y1 - y0;
+  int32_t inc;
+  if (ylen == 0) inc = 0;
+  else if (ylen == xlen && xlen != 1) inc = 0x40000;
+  else { inc = (x1 - x0) * (0x40000 / ylen); if (inc < 0) inc = -inc; }
+  int x_major = inc > 0x40000;
+  int64_t dx;
+  if (side) dx = x_major ? (neg ? 0x60000 : inc - 0x20000) : inc != 0 ? (neg ? 0x40000 : 0) : 0;
+  else dx = x_major ? (neg ? inc - 0x20000 + 0x40000 : 0x20000) : inc != 0 ? (neg ? 0x40000 : 0) : 0;
+  dx += (int64_t)(y - y0) * inc;
+  s->x0 = x0; s->y0 = y0; s->neg = neg; s->inc = inc; s->dx = dx; s->y = y;
+}
+static int ds_x_at(const DsSlope *s, int y) {
+  int d = (int)floor_shift64(s->dx + (int64_t)(y - s->y) * s->inc, 18);
+  int x = s->neg ? s->x0 - d : s->x0 + d;
+  return x < s->xmin ? s->xmin : x > s->xmax ? s->xmax : x;
+}
+
+typedef struct { int v[3][2]; int alpha, vtop, vbot, ytop, ybot, facing, key; } DsTri;
+// a triangle's set-up (the bounds, which way it faces, as GPU3D.cpp's SubmitPolygon works them out)
+static void ds_triangle(DsTri *t, const int *a, const int *b, const int *c, int alpha) {
+  t->v[0][0] = a[0]; t->v[0][1] = a[1]; t->v[1][0] = b[0]; t->v[1][1] = b[1]; t->v[2][0] = c[0]; t->v[2][1] = c[1];
+  int vtop = 0, vbot = 0, ytop = 0x7FFFFFFF, ybot = 0, xbot = 0;
+  for (int i = 0; i < 3; i++) {
+    int x = t->v[i][0], y = t->v[i][1];
+    if (y < ytop) { ytop = y; vtop = i; }
+    if (y > ybot || (y == ybot && x > xbot)) { xbot = x; ybot = y; vbot = i; }
+  }
+  t->alpha = alpha; t->vtop = vtop; t->vbot = vbot; t->ytop = ytop; t->ybot = ybot;
+  t->facing = (a[0] - b[0]) * (c[1] - b[1]) - (a[1] - b[1]) * (c[0] - b[0]) >= 0;
+  t->key = ybot * 1024 + (ytop > 0 ? ytop : 0);
+}
+
+static void ds_span(uint8_t *buf, int W, int y, int xs, int xe, int alpha, int *any) {
+  if (xs > xe) { int t = xs; xs = xe; xe = t; }
+  if (xs < 0) xs = 0;
+  if (xe > W - 1) xe = W - 1;
+  for (int x = xs; x <= xe; x++) {
+    if (buf[y * W + x]) continue;
+    buf[y * W + x] = (uint8_t)(alpha + 1);
+    *any = 1;
+  }
+}
+
+// the triangles into `buf` (W x H, 0 where none, else the alpha + 1): sorted by their bottom then top line, and a
+// pixel taken by the first one only
+static int ds_rasterize(DsTri *polys, int n, int W, int H, uint8_t *buf) {
+  int any = 0;
+  for (int i = 1; i < n; i++) {
+    DsTri t = polys[i];
+    int j = i - 1;
+    while (j >= 0 && polys[j].key > t.key) { polys[j + 1] = polys[j]; j--; }
+    polys[j + 1] = t;
+  }
+  for (int k = 0; k < n; k++) {
+    const DsTri *p = &polys[k];
+    const int (*v)[2] = p->v;
+    if (p->ybot <= 0 && p->ytop != p->ybot) continue;
+    if (p->ytop >= H || p->ybot < 0) continue;
+    if (p->ytop == p->ybot) {
+      // a flat one: one line from its leftmost vertex to its rightmost
+      int l = 0, r = 0;
+      for (int i = 1; i < 3; i++) {
+        if (v[i][0] < v[l][0]) l = i;
+        if (v[i][0] > v[r][0]) r = i;
+      }
+      if (p->ytop >= 0) {
+        int xs = v[l][0], xe = v[r][0];
+        if (xs != xe && xe != 0) xe--;   // a right edge with no slope is pushed a pixel left
+        ds_span(buf, W, p->ytop, xs, xe, p->alpha, &any);
+      }
+      continue;
+    }
+    // the left edge goes from the top vertex the way the polygon faces, the right edge the other way
+    int dl = p->facing ? 1 : -1;
+    int curL = p->vtop, nextL = (curL + dl + 3) % 3, curR = p->vtop, nextR = (curR - dl + 3) % 3;
+    DsSlope L, R;
+    int first = p->ytop > 0 ? p->ytop : 0;
+    for (int y = first; y < p->ybot && y < H; y++) {
+      if (y == first || (y >= v[nextL][1] && curL != p->vbot)) {
+        while (y >= v[nextL][1] && curL != p->vbot) { curL = nextL; nextL = (curL + dl + 3) % 3; }
+        ds_slope(&L, v[curL][0], v[nextL][0], v[curL][1], v[nextL][1], y, 0);
+      }
+      if (y == first || (y >= v[nextR][1] && curR != p->vbot)) {
+        while (y >= v[nextR][1] && curR != p->vbot) { curR = nextR; nextR = (curR - dl + 3) % 3; }
+        ds_slope(&R, v[curR][0], v[nextR][0], v[curR][1], v[nextR][1], y, 1);
+      }
+      int xs = ds_x_at(&L, y), xe = ds_x_at(&R, y);
+      if (R.inc == 0 && (L.inc != 0 || xs != xe) && xe != 0) xe--;
+      ds_span(buf, W, y, xs, xe, p->alpha, &any);
+    }
+  }
+  return any;
+}
+
+// the ARM's division routine as Rush calls it: truncated, and a division by 0 gives the dividend back
+static int rush_div(int a, int b) { return b == 0 ? a : a / b; }
+
+// the trail's polygons a frame shows (rushTrailStrips), in the order it sends them: for each segment from the newest
+// node back, a triangle strip of its two nodes' ends in screen pixels, and its alpha (of 31)
+static int rush_trail_tris(const RushShow *show, int cx, int cy, DsTri *out, int max) {
+  int n_out = 0;
+  for (int k = 0; k < show->count; k++) {
+    const RushFx *e = &show->list[k];
+    if (e->kind != RFX_TRAIL) continue;
+    int n = e->count, peak = rush_div(n * 3, 10);
+    for (int s = 0; s < n && n_out + 2 <= max; s++) {
+      int alpha = s > peak ? 18 - rush_div((18 - 1) * (s - peak), n - peak) : 6 - rush_div(s * (6 - 18), peak);
+      const TrailNode *cur = &e->nodes[(((e->head - s) % RUSH_TRAIL_NODES) + RUSH_TRAIL_NODES) % RUSH_TRAIL_NODES];
+      const TrailNode *next = &e->nodes[(((e->head - s - 1) % RUSH_TRAIL_NODES) + RUSH_TRAIL_NODES) % RUSH_TRAIL_NODES];
+      int a[2] = { floor_shift(cur->start_x, 8) - cx, floor_shift(cur->start_y, 8) - cy };
+      int b[2] = { floor_shift(cur->end_x, 8) - cx, floor_shift(cur->end_y, 8) - cy };
+      int c[2] = { floor_shift(next->start_x, 8) - cx, floor_shift(next->start_y, 8) - cy };
+      int d[2] = { floor_shift(next->end_x, 8) - cx, floor_shift(next->end_y, 8) - cy };
+      ds_triangle(&out[n_out++], a, b, c, alpha & 0x1F);
+      ds_triangle(&out[n_out++], c, b, d, alpha & 0x1F);
+    }
+  }
+  return n_out;
+}
+
+// an OAM entry one draw of a sprite effect writes: its screen box, its size, its pixels and colours, and for a
+// turned one the 8.8 matrix
+typedef struct { int x, y, box_w, box_h, w, h, flip_x, flip_y, turned; int m[4]; const uint8_t *pixels; const uint32_t *colors; } RushObj;
+#define RUSH_OBJ_MAX 96
+
+// FUN_02032480's matrices for one flip: its rotation scaled by +-k (x then y), MTX_ScaleApply22
+static void rush_scaled(int angle, int32_t sx, int32_t sy, int32_t *m) {
+  int i = angle << 4;
+  int32_t c = ds_cos(i), s = ds_sin(i);
+  m[0] = floor_shift(c * sx, 12); m[1] = floor_shift(s * sx, 12); m[2] = floor_shift(-s * sy, 12); m[3] = floor_shift(c * sy, 12);
+}
+
+// the OAM entries one draw of a frame writes (entries): with an angle, through the rotation hardware in a
+// double-size box, turned around the effect's position; without one, placed as they are, flipped around it
+static int rush_entries(const BacFrame *frame, int32_t ex, int32_t ey, int angle, int flip_x, int flip_y, int cx, int cy, RushObj *out, int n, int max) {
+  int px = floor_shift(ex, 8) - cx, py = floor_shift(ey, 8) - cy;
+  int fcx = frame->center_x, fcy = frame->center_y, flip = (flip_x ? 0x1000 : 0) | (flip_y ? 0x2000 : 0);
+  for (int k = 0; k < frame->oam_count && n < max; k++) {
+    const BacOam *o = &frame->oam[k];
+    int w = o->w, h = o->h, f = (flip ^ o->a1) & 0x3000;
+    int fx = (f & 0x1000) != 0, fy = (f & 0x2000) != 0;
+    int lx = o->a1 & 0x1FF, ly = o->a0 & 0xFF;
+    RushObj *e = &out[n++];
+    e->w = w; e->h = h; e->pixels = o->pixels; e->colors = frame->colors;
+    if (angle == 0) {
+      e->x = fx ? px + fcx - lx - w : lx + px - fcx;
+      e->y = fy ? py + fcy - ly - h : ly + py - fcy;
+      e->box_w = w; e->box_h = h; e->flip_x = fx; e->flip_y = fy; e->turned = 0;
+      continue;
+    }
+    int32_t sx = fx ? -1 : 1, sy = fy ? -1 : 1, m[4];
+    rush_scaled(angle, sx * 0x1000, sy * 0x1000, m);
+    int64_t X = (int64_t)(lx - fcx + (w >> 1)) * 4096, Y = (int64_t)(ly - fcy + (h >> 1)) * 4096;
+    int64_t sxp = (int64_t)px * 4096 - w * 0x800 + floor_shift64(m[0] * X + 0x800, 12) + floor_shift64(m[2] * Y + 0x800, 12) - w * 0x800;
+    int64_t syp = (int64_t)py * 4096 - h * 0x800 + floor_shift64(m[1] * X + 0x800, 12) + floor_shift64(m[3] * Y + 0x800, 12) - h * 0x800;
+    rush_scaled(angle, sx * RUSH_OBJ_INV, sy * RUSH_OBJ_INV, m);
+    for (int i = 0; i < 4; i++) e->m[i] = m[i] >> 4;
+    e->x = (int)floor_shift64(sxp, 12); e->y = (int)floor_shift64(syp, 12);
+    e->box_w = w * 2; e->box_h = h * 2; e->flip_x = e->flip_y = 0; e->turned = 1;
+  }
+  return n;
+}
+
+// The sprites of the frame being drawn that the effects go behind or round, in the original screen's places with a
+// margin round it: 1 where Sonic's sprite has a pixel, who stands between the trail and the sprite effects, and 2
+// where a sprite of his priority before him in the list has one, which is in front of him (the frame's own record
+// of priorities tells the nearer ones)
+#define RUSH_MASK_PAD 64
+#define RUSH_MASK_W (SCREEN_W + 2 * RUSH_MASK_PAD)
+#define RUSH_MASK_H (SCREEN_H + 2 * RUSH_MASK_PAD)
+static uint8_t rush_mask[RUSH_MASK_W * RUSH_MASK_H];
+static int rush_mask_on, rush_sonic_prio = 1;
+static int boost_obj_texel(uint16_t a0, uint16_t a2, int ow, int px, int py);
+static void rush_mask_entry(int idx, int value, int cx, int cy, int near) {
+  uint16_t a0 = gba_oam[idx * 4], a1 = gba_oam[idx * 4 + 1], a2 = gba_oam[idx * 4 + 2];
+  int affine = (a0 & 0x100) != 0;
+  if (!affine && (a0 & 0x200)) return;
+  if ((a0 & 0x0C00) == 0x0800) return;   // a window's shape shows nothing
+  int shape = ((a0 >> 14) * 4) + (a1 >> 14);
+  int ow = OBJ_DIM[shape][0], oh = OBJ_DIM[shape][1], bw = ow, bh = oh;
+  if (affine && (a0 & 0x200)) { bw *= 2; bh *= 2; }
+  int x = a1 & 0x1FF, y = a0 & 0xFF;
+  if (near) {
+    // a place wraps every 512 across and 256 down: the one nearest Sonic is his
+    while (x - cx > 256) x -= 512;
+    while (x - cx < -256) x += 512;
+    while (y - cy > 128) y -= 256;
+    while (y - cy < -128) y += 256;
+  } else {
+    if (x >= SCREEN_W + 128) x -= 512;
+    if (y + bh > 256 || y >= SCREEN_H + 56) y -= 256;
+  }
+  int g = (a1 >> 9) & 31;
+  int pa = (int16_t)gba_oam[g * 16 + 3], pb = (int16_t)gba_oam[g * 16 + 7], pc = (int16_t)gba_oam[g * 16 + 11], pd = (int16_t)gba_oam[g * 16 + 15];
+  int hflip = !affine && (a1 & 0x1000), vflip = !affine && (a1 & 0x2000);
+  for (int iy = 0; iy < bh; iy++) {
+    int my = y + iy + RUSH_MASK_PAD;
+    if ((unsigned)my >= RUSH_MASK_H) continue;
+    for (int ix = 0; ix < bw; ix++) {
+      int mx = x + ix + RUSH_MASK_PAD;
+      if ((unsigned)mx >= RUSH_MASK_W) continue;
+      int tx = ix, ty = iy;
+      if (affine) {
+        int rx = ix - (bw >> 1), ry = iy - (bh >> 1);
+        tx = ((pa * rx + pb * ry) >> 8) + (ow >> 1);
+        ty = ((pc * rx + pd * ry) >> 8) + (oh >> 1);
+        if ((unsigned)tx >= (unsigned)ow || (unsigned)ty >= (unsigned)oh) continue;
       } else {
-        rush_trail.head = (rush_trail.head - 1 + RUSH_TRAIL_NODES) % RUSH_TRAIL_NODES;
-        rush_record_node(&rush_trail.nodes[rush_trail.head], p->x, p->y, px, py, p);
-        if (rush_trail.count < RUSH_TRAIL_LEN) rush_trail.count++;
-        else rush_trail.state = 1;
+        if (hflip) tx = ow - 1 - ix;
+        if (vflip) ty = oh - 1 - iy;
       }
-    } else if (rush_trail.state == 1) {
-      if (!rush_boosting) {
-        rush_trail.state = 2;
-        rush_trail.tail = rush_trail.count;
-      } else {
-        rush_trail.head = (rush_trail.head - 1 + RUSH_TRAIL_NODES) % RUSH_TRAIL_NODES;
-        rush_record_node(&rush_trail.nodes[rush_trail.head], p->x, p->y, px, py, p);
-      }
-    } else {
-      if (rush_trail.tail <= 1) rush_trail.active = 0;
-      else rush_trail.tail--;
-    }
-  }
-  if (rush_burst_fx.active) {
-    bac_advance(&rush_burst_fx.anim_idx, &rush_burst_fx.remain, &rush_burst_fx.frozen, &rush_burst);
-    if (rush_burst_fx.frozen) rush_burst_fx.active = 0;
-  }
-  if (rush_aura_fx.active) {
-    if (!rush_boosting) rush_aura_fx.active = 0;
-    else {
-      rush_aura_fx.x = p->x;
-      rush_aura_fx.y = p->y;
-      rush_aura_fx.angle = rush_angle_of(p);
-      bac_advance(&rush_aura_fx.anim_idx, &rush_aura_fx.remain, &rush_aura_fx.frozen, &rush_aura);
-    }
-  }
-
-  rush_prev_px = p->x;
-  rush_prev_py = p->y;
-  rush_has_prev_pos = 1;
-}
-
-static void draw_bac_frame(uint32_t *out, int w, int h, const BacFrame *f, int sx, int sy, int flip_x, int flip_y, int angle256) {
-  int32_t rot = (angle256 & 0xFF) << 4;
-  int32_t s = ds_sin(rot), c = ds_cos(rot);
-  int32_t sxs = flip_x ? -RUSH_OBJ_INV : RUSH_OBJ_INV;
-  int32_t sys = flip_y ? -RUSH_OBJ_INV : RUSH_OBJ_INV;
-  int32_t pa = (sxs * c) >> 12, pb = (sxs * s) >> 12;
-  int32_t pc = (-sys * s) >> 12, pd = (sys * c) >> 12;
-  for (int k = 0; k < f->oam_count; k++) {
-    const BacOam *o = &f->oam[k];
-    int raw_x = (int)(o->a1 & 0x1FFu);
-    if (raw_x >= 256) raw_x -= 512;
-    int raw_y = (int)(o->a0 & 0xFFu);
-    if (raw_y >= 128) raw_y -= 256;
-    int lx = raw_x - f->center_x;
-    int ly = raw_y - f->center_y;
-    int box_w = o->w * 2, box_h = o->h * 2;
-    int cx = o->w, cy = o->h;
-    int bx = sx + (flip_x ? -(lx + box_w) : lx);
-    int by = sy + (flip_y ? -(ly + box_h) : ly);
-    for (int py = 0; py < box_h; py++) {
-      int dy = by + py;
-      if ((unsigned)dy >= (unsigned)h) continue;
-      for (int px = 0; px < box_w; px++) {
-        int dx = bx + px;
-        if ((unsigned)dx >= (unsigned)w) continue;
-        int32_t rx = (px - cx) * pa + (py - cy) * pb + (o->w << 11);
-        int32_t ry = (px - cx) * pc + (py - cy) * pd + (o->h << 11);
-        int tx = rx >> 12, ty = ry >> 12;
-        if ((unsigned)tx >= (unsigned)o->w || (unsigned)ty >= (unsigned)o->h) continue;
-        uint8_t idx = o->pixels[ty * o->w + tx];
-        if (idx) out[dy * w + dx] = f->colors[idx] | 0xFF000000u;
-      }
+      if (rush_mask[my * RUSH_MASK_W + mx] < value && boost_obj_texel(a0, a2, ow, tx, ty)) rush_mask[my * RUSH_MASK_W + mx] = (uint8_t)value;
     }
   }
 }
-
-static void draw_quad_blend(uint32_t *out, int w, int h,
-                            int x0, int y0, int x1, int y1, int x2, int y2, int x3, int y3,
-                            uint32_t col, int alpha5) {
-  int min_x = x0; if (x1 < min_x) min_x = x1; if (x2 < min_x) min_x = x2; if (x3 < min_x) min_x = x3;
-  int max_x = x0; if (x1 > max_x) max_x = x1; if (x2 > max_x) max_x = x2; if (x3 > max_x) max_x = x3;
-  int min_y = y0; if (y1 < min_y) min_y = y1; if (y2 < min_y) min_y = y2; if (y3 < min_y) min_y = y3;
-  int max_y = y0; if (y1 > max_y) max_y = y1; if (y2 > max_y) max_y = y2; if (y3 > max_y) max_y = y3;
-  if (min_x < 0) min_x = 0; if (min_y < 0) min_y = 0;
-  if (max_x >= w) max_x = w - 1; if (max_y >= h) max_y = h - 1;
-  uint32_t a8 = (uint32_t)((alpha5 * 255) / 31);
-  uint32_t rgba = (col & 0x00FFFFFFu) | (a8 << 24);
-  int vx[4] = { x0, x1, x3, x2 }, vy[4] = { y0, y1, y3, y2 };
-  for (int y = min_y; y <= max_y; y++) {
-    int xs = w, xe = -1;
-    for (int i = 0; i < 4; i++) {
-      int j = (i + 1) & 3;
-      int ya = vy[i], yb = vy[j], xa = vx[i], xb = vx[j];
-      if ((ya <= y && yb > y) || (yb <= y && ya > y)) {
-        int ix = xa + ((y - ya) * (xb - xa)) / (yb - ya);
-        if (ix < xs) xs = ix;
-        if (ix > xe) xe = ix;
-      }
-    }
-    if (xs < min_x) xs = min_x;
-    if (xe > max_x) xe = max_x;
-    for (int x = xs; x <= xe; x++) put_rgba(out, w, h, x, y, rgba);
+static void rush_mask_sonic(void) {
+  rush_mask_on = 0;
+  if (!rush_made.count || !gGameStageTask || !gStagePlayer.bodySprite) return;
+  zero_mem(rush_mask, sizeof rush_mask);
+  rush_mask_on = 1;
+  const struct PlayerSprite2 *ps = &gStagePlayer.bodySprite->s;
+  int base = ps->oamBaseIndex, pieces = ps->dimensions ? (int)ps->dimensions->numSubframes : 0;
+  if (base >= 128 || pieces <= 0) pieces = 0;
+  if (base + pieces > 128) pieces = 128 - base;
+  int cx = (int)(gStagePlayer.x >> 8) - gStageCamera.x, cy = (int)(gStagePlayer.y >> 8) - gStageCamera.y;
+  int first = 128;
+  for (int pi = 0; pi < pieces; pi++) {
+    int idx = gOamMallocCopiedOrder[base + pi];
+    if (idx >= 128) continue;
+    uint16_t a0 = gba_oam[idx * 4];
+    if (!(a0 & 0x100) && (a0 & 0x200)) continue;
+    rush_sonic_prio = (gba_oam[idx * 4 + 2] >> 10) & 3;
+    if (idx < first) first = idx;
+    rush_mask_entry(idx, 1, cx, cy, 1);
+  }
+  for (int idx = 0; idx < 128; idx++) {
+    int prio = (gba_oam[idx * 4 + 2] >> 10) & 3;
+    if (prio == rush_sonic_prio && idx < first) rush_mask_entry(idx, 2, cx, cy, 0);
   }
 }
 
+// The boost's screen shake, in the frame being drawn (renderer.js): the view moved by the frame's offset, still inside
+// the act. The level's layers and what is in the level move with it; the HUD and the far background stay.
+static uint16_t rush_io_kept[8], rush_io_set[8];
+static int rush_io_on;
+static void rush_shake_view(int wide_w, int wide_h, int sx, int sy) {
+  rush_view_dx = rush_view_dy = 0;
+  if (!extra_on[EXTRA_RUSH_BOOST]) return;
+  rush_shake_offset(rush_made.shake, rush_made.cam_x - sx, rush_made.cam_y - sy, wide_w, wide_h, &rush_view_dx, &rush_view_dy);
+}
+// The level's tiles a shaken layer shows past where the game has put them in the console's map, written there from
+// the level itself: a column or a row past the screen's edge, in the place the game would write it once the camera
+// went there
+static int rush_floor8(int v) { return v >= 0 ? v >> 3 : -((7 - v) >> 3); }
+static void rush_shake_tiles(int i, int h0, int v0) {
+  const struct Background *bg = &gStageBackgrounds[i];
+  int cam_x = rush_made.cam_x, cam_y = rush_made.cam_y;
+  if ((h0 & 7) != (cam_x & 7) || (v0 & 7) != (cam_y & 7)) return;
+  uint16_t cnt = gba_io[(REG_BG0CNT >> 1) + i];
+  int size = cnt >> 14, cols = (size & 1) ? 64 : 32, rows = (size & 2) ? 64 : 32;
+  uint32_t base = (uint32_t)((cnt >> 8) & 0x1F) << 11;
+  int c0 = h0 >> 3, c1 = (h0 + SCREEN_W - 1) >> 3, r0 = v0 >> 3, r1 = (v0 + SCREEN_H - 1) >> 3;
+  int nc0 = rush_floor8(h0 + rush_view_dx), nc1 = rush_floor8(h0 + rush_view_dx + SCREEN_W - 1);
+  int nr0 = rush_floor8(v0 + rush_view_dy), nr1 = rush_floor8(v0 + rush_view_dy + SCREEN_H - 1);
+  for (int ry = nr0; ry <= nr1; ry++) {
+    for (int cx = nc0; cx <= nc1; cx++) {
+      if (cx >= c0 && cx <= c1 && ry >= r0 && ry <= r1) continue;
+      int valid = 0;
+      uint16_t t = sa_level_tile_at(i, cx - c0 + rush_floor8(cam_x), ry - r0 + rush_floor8(cam_y), &valid, (void *)bg);
+      if (!valid) continue;
+      int mx = cx & (cols - 1), my = ry & (rows - 1);
+      uint32_t off = base + (uint32_t)(((my & 31) * 32 + (mx & 31)) * 2) + (uint32_t)((mx >> 5) * 0x800) +
+                     (uint32_t)((my >> 5) * ((size & 1) ? 0x1000 : 0x800));
+      if (off + 1 >= 0x10000) continue;
+      gba_vram[off] = (uint8_t)(t & 0xFF);
+      gba_vram[off + 1] = (uint8_t)(t >> 8);
+    }
+  }
+}
+static void rush_shake_layers(void) {
+  rush_io_on = 0;
+  for (int i = 0; i < 4; i++) {
+    int r = (REG_BG0HOFS >> 1) + i * 2;
+    rush_io_kept[i * 2] = gba_io[r];
+    rush_io_kept[i * 2 + 1] = gba_io[r + 1];
+    if (gStageBackgrounds[i].flags & BACKGROUND_FLAG_IS_LEVEL_MAP) {
+      rush_shake_tiles(i, gba_io[r] & 0x1FF, gba_io[r + 1] & 0x1FF);
+      gba_io[r] = (uint16_t)((gba_io[r] + rush_view_dx) & 0x1FF);
+      gba_io[r + 1] = (uint16_t)((gba_io[r + 1] + rush_view_dy) & 0x1FF);
+    }
+    rush_io_set[i * 2] = gba_io[r];
+    rush_io_set[i * 2 + 1] = gba_io[r + 1];
+  }
+  rush_io_on = 1;
+}
+// once the frame is drawn the layers are back where the game has them, unless it has moved them since
+static void rush_shake_done(void) {
+  if (!rush_io_on) return;
+  rush_io_on = 0;
+  for (int k = 0; k < 8; k++) {
+    int r = (REG_BG0HOFS >> 1) + k;
+    if (gba_io[r] == rush_io_set[k]) gba_io[r] = rush_io_kept[k];
+  }
+}
+
+// The boost's effects, drawn the DS's way over the frame (renderer.js drawRushTrail and drawRushObjs). The trail is a
+// translucent polygon of the DS's 3D layer, blended with what is below it by its alpha. The burst and the aura are
+// semi-transparent sprites in front of it, blended at 12/16 over 14/16 of what is below them: the trail's own colour
+// where it shows, otherwise the frame. Sonic stands between the two. All of it is behind what the console has in
+// front of Sonic.
+#define RUSH_VIEW_MAX (368 * 208)
+static int rush_to6(uint32_t v) { return (int)((v >> 3) << 1); }
+static uint32_t rush_out8(int c) { return (uint32_t)((c << 2) | (c >> 4)); }
 static void rush_post_draw(uint32_t *out, int w, int h, int ox, int oy) {
-  if (!rush_art_ok || !gGameStageTask) return;
-  int cam_x = gStageCamera.x - ox, cam_y = gStageCamera.y - oy;
-  if (rush_trail.active && rush_trail.count > 0) {
-    uint32_t trail_col = bgr555_to_rgba(0x7CA5u);
-    int n = (rush_trail.state == 2) ? rush_trail.tail : rush_trail.count;
-    int len = rush_trail.count;
-    int peak = (len * 3) / 10;
-    for (int i = n - 1; i >= 0; i--) {
-      int i0 = (rush_trail.head + i) % RUSH_TRAIL_NODES;
-      int i1 = (rush_trail.head + i + 1) % RUSH_TRAIL_NODES;
-      int alpha = 6;
-      if (i <= peak) alpha = peak > 0 ? 6 + ((18 - 6) * i) / peak : 18;
-      else alpha = (len - peak) > 0 ? 18 - ((18 - 1) * (i - peak)) / (len - peak) : 1;
-      const TrailNode *a = &rush_trail.nodes[i0], *b = &rush_trail.nodes[i1];
-      draw_quad_blend(out, w, h,
-        floor_shift(a->start_x, 8) - cam_x, floor_shift(a->start_y, 8) - cam_y,
-        floor_shift(a->end_x, 8) - cam_x, floor_shift(a->end_y, 8) - cam_y,
-        floor_shift(b->start_x, 8) - cam_x, floor_shift(b->start_y, 8) - cam_y,
-        floor_shift(b->end_x, 8) - cam_x, floor_shift(b->end_y, 8) - cam_y,
-        trail_col, alpha);
+  const RushShow *show = &rush_drawn;
+  if (!rush_art_ok || !gGameStageTask || show->count == 0 || w * h > RUSH_VIEW_MAX) return;
+  static uint8_t trail[RUSH_VIEW_MAX];
+  static int16_t objs[RUSH_VIEW_MAX];
+  static DsTri tris[RUSH_FX_MAX * RUSH_TRAIL_LEN * 2];
+  static RushObj list[RUSH_OBJ_MAX];
+  int cam_x = show->cam_x + rush_view_dx - ox, cam_y = show->cam_y + rush_view_dy - oy, n = w * h;
+  for (int i = 0; i < n; i++) { trail[i] = 0; objs[i] = -1; }
+  int n_tris = rush_trail_tris(show, cam_x, cam_y, tris, (int)(sizeof tris / sizeof tris[0]));
+  int has_trail = n_tris ? ds_rasterize(tris, n_tris, w, h, trail) : 0;
+  int n_objs = 0;
+  for (int k = 0; k < show->count; k++) {
+    const RushFx *e = &show->list[k];
+    if (e->kind == RFX_BURST) {
+      const BacFrame *f = &rush_burst.frames[e->i];
+      n_objs = rush_entries(f, e->x, e->y, e->angle, e->flip_x, 0, cam_x, cam_y, list, n_objs, RUSH_OBJ_MAX);
+      n_objs = rush_entries(f, e->x, e->y, e->angle, e->flip_x, 1, cam_x, cam_y, list, n_objs, RUSH_OBJ_MAX);
+    } else if (e->kind == RFX_AURA) {
+      n_objs = rush_entries(&rush_aura.frames[e->i], e->x, e->y, e->angle, 1, 0, cam_x, cam_y, list, n_objs, RUSH_OBJ_MAX);
     }
   }
-  if (rush_burst_fx.active) {
-    const BacFrame *bf = &rush_burst.frames[rush_burst_fx.anim_idx];
-    int sx = floor_shift(rush_burst_fx.x, 8) - cam_x;
-    int sy = floor_shift(rush_burst_fx.y, 8) - cam_y;
-    draw_bac_frame(out, w, h, bf, sx, sy, rush_burst_fx.flip_x, 0, rush_burst_fx.angle);
-    draw_bac_frame(out, w, h, bf, sx, sy, rush_burst_fx.flip_x, 1, rush_burst_fx.angle);
+  // the sprite layer the entries make (objLayer): the frontmost entry's texel at each pixel, the first in front
+  int has_objs = 0;
+  for (int k = 0; k < n_objs; k++) {
+    const RushObj *e = &list[k];
+    int x0 = e->x < 0 ? 0 : e->x, x1 = e->x + e->box_w - 1 > w - 1 ? w - 1 : e->x + e->box_w - 1;
+    int y0 = e->y < 0 ? 0 : e->y, y1 = e->y + e->box_h - 1 > h - 1 ? h - 1 : e->y + e->box_h - 1;
+    for (int y = y0; y <= y1; y++) {
+      int yoff = y - e->y;
+      for (int x = x0; x <= x1; x++) {
+        if (objs[y * w + x] >= 0) continue;
+        int xoff = x - e->x, tx, ty;
+        if (e->turned) {
+          int ccx = e->box_w >> 1, ccy = e->box_h >> 1;
+          int rx = (xoff - ccx) * e->m[0] + (yoff - ccy) * e->m[1] + (e->w << 7);
+          int ry = (xoff - ccx) * e->m[2] + (yoff - ccy) * e->m[3] + (e->h << 7);
+          if (rx < 0 || ry < 0 || rx >= e->w << 8 || ry >= e->h << 8) continue;
+          tx = rx >> 8; ty = ry >> 8;
+        } else {
+          tx = e->flip_x ? e->w - 1 - xoff : xoff;
+          ty = e->flip_y ? e->h - 1 - yoff : yoff;
+        }
+        int index = e->pixels[ty * e->w + tx];
+        if (!index) continue;
+        uint32_t c = e->colors[index];
+        objs[y * w + x] = (int16_t)(((c & 0xFF) >> 3) | (((c >> 8) & 0xFF) >> 3) << 5 | (((c >> 16) & 0xFF) >> 3) << 10);
+        has_objs = 1;
+      }
+    }
   }
-  if (rush_aura_fx.active) {
-    const BacFrame *af = &rush_aura.frames[rush_aura_fx.anim_idx];
-    int sx = floor_shift(rush_aura_fx.x, 8) - cam_x;
-    int sy = floor_shift(rush_aura_fx.y, 8) - cam_y;
-    draw_bac_frame(out, w, h, af, sx, sy, 0, 0, rush_aura_fx.angle);
+  if (!has_trail && !has_objs) return;
+  // the trail's colour as the DS's 6 bits a channel
+  static const int TRAIL_RGB[3] = { (5 << 1) + 1, (5 << 1) + 1, (31 << 1) + 1 };
+  for (int y = 0; y < h; y++) {
+    int my = y - oy + rush_view_dy + RUSH_MASK_PAD;
+    for (int x = 0; x < w; x++) {
+      int i = y * w + x;
+      if (!trail[i] && objs[i] < 0) continue;
+      // behind what the console has in front of Sonic: a background of a nearer priority, or a sprite in front
+      if ((gba_depth[i] >> 1) < rush_sonic_prio) continue;
+      int mx = x - ox + rush_view_dx + RUSH_MASK_PAD;
+      int m = rush_mask_on && (unsigned)mx < RUSH_MASK_W && (unsigned)my < RUSH_MASK_H ? rush_mask[my * RUSH_MASK_W + mx] : 0;
+      if (m == 2) continue;
+      int sonic = m == 1;
+      int under = trail[i] && !sonic;
+      uint32_t d = out[i];
+      int ch[3] = { (int)(d & 0xFF), (int)((d >> 8) & 0xFF), (int)((d >> 16) & 0xFF) };
+      if (under) {
+        int eva = trail[i];
+        for (int c = 0; c < 3; c++) ch[c] = (int)rush_out8((TRAIL_RGB[c] * eva + rush_to6((uint32_t)ch[c]) * (32 - eva) + 16) >> 5);
+      }
+      if (objs[i] >= 0) {
+        int color = objs[i];
+        for (int c = 0; c < 3; c++) {
+          int below = under ? TRAIL_RGB[c] : rush_to6((uint32_t)ch[c]);
+          int v = (((color >> (5 * c)) & 31) * 2 * 12 + below * 14 + 8) >> 4;
+          ch[c] = (int)rush_out8(v > 63 ? 63 : v);
+        }
+      }
+      out[i] = 0xFF000000u | (uint32_t)ch[0] | ((uint32_t)ch[1] << 8) | ((uint32_t)ch[2] << 16);
+    }
   }
 }
 
@@ -1500,7 +2026,7 @@ static int boost_hist_at, boost_turn[3], boost_mode, boost_meter, boost_tier;
 static int32_t boost_cam_speed = BOOST_CAM_FULL;
 // whether the afterimages run this frame, as the player's own step leaves Boost Mode: what a booster, a spring or a
 // hit changes after it counts from the next frame, as the afterimages' task runs before those do (game.js)
-static int boost_fx_on, boost_hist_fresh;
+static int boost_hist_fresh;
 // what a frame shows of the effects. The picture a step draws is of the step before, as on the console, so the frame
 // drawn is the one kept before the last (`boost_drawn`)
 typedef struct {
@@ -1881,7 +2407,7 @@ void sa_boost_state(struct StagePlayer *p) {
       boost_meter = full;
       if (speed < 0x480) { boost_mode = 0; boost_meter = 0; }
     }
-  } else if (!air && !rush_boosting && speed >= p->unk2C) {
+  } else if (!air && !rush_on && speed >= p->unk2C) {
     if (boost_meter >= full) { boost_mode = 1; boost_started(p); }
   } else boost_meter = 0;
   // Sonic Advance 2's top speed and its acceleration for the ring count, which speed shoes leave as they are
@@ -1967,7 +2493,7 @@ static void boost_mode_step(struct StagePlayer *p) {
   }
   // three copies of Sonic as he was 2, 4 and 6 frames before, each playing the animation he had then at the speed
   // he had it, and one of them shown each frame in turn (stepAfterimages)
-  if (!dead && (fx_on || rush_boosting)) {
+  if (!dead && fx_on) {
     static const int AGO[3] = { 2, 4, 6 };
     for (int k = 0; k < 3; k++) {
       const SonicSnap *then = &boost_hist[(boost_hist_at - AGO[k] + BOOST_HIST) % BOOST_HIST];
@@ -2003,11 +2529,12 @@ static void boost_mode_step(struct StagePlayer *p) {
   }
 }
 
-static void boost_post_draw(uint32_t *out, int w, int h, int ox, int oy) {
+// (in two parts: the afterimage, which the Rush boost's effects go over, and then the particles)
+static void boost_post_draw(uint32_t *out, int w, int h, int ox, int oy, int part) {
   if (!sa2_art_ok || !gGameStageTask || !boost_hist) return;
   const BoostFrame *f = &boost_drawn;
-  int cam_x = f->cam_x - ox, cam_y = f->cam_y - oy;
-  if (f->after && f->after->rgba && w * h <= (int)sizeof boost_layer) {
+  int cam_x = f->cam_x + rush_view_dx - ox, cam_y = f->cam_y + rush_view_dy - oy;
+  if (part == 0 && f->after && f->after->rgba && w * h <= (int)sizeof boost_layer) {
     // a sprite of Sonic's own priority just behind him: over the backgrounds of that priority and the ones behind,
     // and behind everything else, as the console would have it
     static uint8_t hide[368 * 208];
@@ -2032,6 +2559,7 @@ static void boost_post_draw(uint32_t *out, int w, int h, int ox, int oy) {
       }
     }
   }
+  if (part == 0) return;
   // the particles, in front of him; all of a frame's show the frame its animation is on
   for (int k = 0; k < 4; k++) {
     if (!f->bursts[k].on) continue;
@@ -2252,12 +2780,13 @@ int sa_trick_step(struct StagePlayer *p) {
       u32 before = gUnknown_03005030;
       gUnknown_03005030 += TRICK_SCORE;
       if (gUnknown_03005030 / 50000 != before / 50000 && gGameMode == 0) {
-        gNumLives++;
+        gNumLives = (u8)sa_fixes_life_more(gNumLives);
         gUnknown_03005040[3] = 0x10;
       }
     }
     return 0;
   }
+  if (rush_on) rush_stop();   // a trick ends the boost (startTrick)
   trick_run(p);
   trick_seen = (s8)p->unk40;
   return 1;
@@ -2324,7 +2853,7 @@ static void tricks_step(struct StagePlayer *p, uint16_t raw_keys) {
 static void tricks_post_draw(uint32_t *out, int w, int h, int ox, int oy) {
   const TrickShow *t = &trick_drawn;
   if (!extra_on[EXTRA_TRICKS] || !sa2_art_ok || !gGameStageTask) return;
-  int cam_x = t->cam_x - ox, cam_y = t->cam_y - oy;
+  int cam_x = t->cam_x + rush_view_dx - ox, cam_y = t->cam_y + rush_view_dy - oy;
   // sprites of Sonic's own priority: behind what the console has in front of that
   static uint32_t under[GBA_MAX_W * GBA_MAX_H];
   int n = w * h, any = 0;
@@ -2340,21 +2869,11 @@ static void tricks_post_draw(uint32_t *out, int w, int h, int ox, int oy) {
 
 // -----------------------------------------------------------------------------------------------------------------
 // Extra 4: Bug fixes (fixes.on)
-static u8 prev_lives;
-static struct Task *prev_stage_task;
-
+int sa_fixes_on(void) { return extras_initialized && extra_on[EXTRA_BUG_FIXES]; }
+int sa_fixes_life_more(int lives) { return sa_fixes_on() ? (lives + 1 > 255 ? 255 : lives + 1) : ((lives + 1) & 0xFF); }
+// (the lives that stop at 255 are fixed where each life is added, by sa_fixes_life_more)
 static void fixes_step(struct StagePlayer *p) {
-  if (!extra_on[EXTRA_BUG_FIXES]) {
-    prev_lives = gNumLives;
-    prev_stage_task = gGameStageTask;
-    return;
-  }
-  if (prev_lives == 255 && gNumLives == 0 && prev_stage_task != NULL && prev_stage_task == gGameStageTask) {
-    gNumLives = 255;
-  }
-  prev_lives = gNumLives;
-  prev_stage_task = gGameStageTask;
-
+  if (!extra_on[EXTRA_BUG_FIXES]) return;
   if (gGameStageTask && gGameMode <= 1) {
     if (p->moveState & 0x80) p->moveState &= ~0x20u;
   }
@@ -2372,10 +2891,13 @@ static void sa_post_draw(uint32_t *out, int w, int h, int ox, int oy) {
     for (int i = 0; i < 512; i++) gba_oam[i] = oam_before[i];
     oam_kept = 0;
   }
+  rush_shake_done();
 
   if (!gGameStageTask || gGameMode > 1) return;
+  int boost = extra_on[EXTRA_BOOST_MODE] || extra_on[EXTRA_RUSH_BOOST];
+  if (boost) boost_post_draw(out, w, h, ox, oy, 0);
   if (extra_on[EXTRA_RUSH_BOOST]) rush_post_draw(out, w, h, ox, oy);
-  if (extra_on[EXTRA_BOOST_MODE] || extra_on[EXTRA_RUSH_BOOST]) boost_post_draw(out, w, h, ox, oy);
+  if (boost) boost_post_draw(out, w, h, ox, oy, 1);
   if (extra_on[EXTRA_TRICKS]) tricks_post_draw(out, w, h, ox, oy);
 }
 
@@ -2389,7 +2911,7 @@ void sa_extras_init(void) {
   rush_art_ok = 0;
   sa2_load_tried = 0;
   sa2_art_ok = 0;
-  rush_boosting = 0;
+  rush_on = 0;
   boost_mode = 0;
   trick_kind = TRICK_NONE;
   zero_mem(boost_bursts, sizeof boost_bursts);
@@ -2399,6 +2921,9 @@ void sa_extras_before_step(uint16_t *keys) {
   if (!keys) return;
   uint16_t k = *keys;
   trick_pressed = (k & KEY_R) && !(trick_prev_keys & KEY_R);
+  rush_held = (k & (KEY_L | SA_KEY_RUSH_BOOST)) != 0;
+  if (rush_held && !(rush_prev_keys & (KEY_L | SA_KEY_RUSH_BOOST))) rush_pressed = 1;
+  rush_prev_keys = k;
   trick_prev_keys = k;
   *keys = (uint16_t)(k & 0x3FFu);
 }
@@ -2411,7 +2936,7 @@ void sa_extras_after_step(uint16_t raw_keys) {
 
   bg_shown = bg_made;
   fixes_step(&gStagePlayer);
-  rush_step(&gStagePlayer, &gStagePlayer, raw_keys);
+  rush_step(&gStagePlayer);
   boost_mode_step(&gStagePlayer);
   tricks_step(&gStagePlayer, raw_keys);
 }

@@ -9,6 +9,7 @@
 #include "stage_objects.h"
 #include "task.h"
 #include "run_wheel.h"
+#include "extra_hooks.h"
 
 // the wheel's animation, the tiles it takes, and its two ways of turning
 #define ANIM_RUN_WHEEL 542
@@ -154,6 +155,21 @@ void Task_RunWheel(void) {
   s->y = wheelY - gStageCamera.y;
 
   if (IS_OUT_OF_DISPLAY_RANGE(worldX, worldY) && IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
+#ifndef MATCHING
+    // Bug fixes: going, it lets go of each character that stands on it, who is in the air from then on; the
+    // cartridge leaves them standing on a wheel that is gone (runwheels.js)
+    if (sa_fixes_on()) {
+      i = 0;
+      do {
+        if ((PLAYER_AT(i).moveState & MOVESTATE_STOOD_ON_OBJ) && PLAYER_AT(i).unk28 == (u32)s) {
+          PLAYER_AT(i).unk28 = 0;
+          PLAYER_AT(i).moveState &= ~MOVESTATE_STOOD_ON_OBJ;
+          PLAYER_AT(i).moveState |= MOVESTATE_IN_AIR;
+          PLAYER_AT(i).itemEffect &= ~ITEM_EFFECT_TELEPORT;
+        }
+      } while (++i < (s8)gUnknown_03005088);
+    }
+#endif
     SET_MAP_ENTITY_NOT_INITIALIZED(me, wheel->base.meX);
     TaskDestroy(gCurTask);
     return;

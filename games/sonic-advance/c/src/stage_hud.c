@@ -2,6 +2,7 @@
 #include "stage_init.h"
 #include "ui.h"
 #include "ui_draw.h"
+#include "extra_hooks.h"
 
 struct StageUiGraphic {
   /* 0x00 */ const u8 *tiles;
@@ -296,6 +297,13 @@ void CreateStageHud(void) {
   digits = &hud->digits;
   digits->unk1 = 42;
   digits->unk4 = 42;
+#ifndef MATCHING
+  // with the bugs fixed the blink of the rings' zero starts from its first frame, where the cartridge never sets it
+  // and starts with whatever its memory held (game.js, the HUD made after the title card)
+  if (sa_fixes_on()) {
+    hud->noRingsBlink = 0;
+  }
+#endif
 
   UiGfxStackInit();
   LoadStageHudGfx();

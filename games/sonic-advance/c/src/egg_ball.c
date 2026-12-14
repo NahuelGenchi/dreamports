@@ -12,6 +12,7 @@
 #include "stage_init.h"
 #include "stage_objects.h"
 #include "task.h"
+#include "extra_hooks.h"
 
 int Div(int num, int denom);
 
@@ -800,6 +801,10 @@ void sub_802FB2C(void) {
     s32 before = gLevelScore;
     gLevelScore += BALL_SCORE;
     if (Div(gLevelScore, SCORE_PER_LIFE) != Div(before, SCORE_PER_LIFE) && gGameMode == 0) {
+#ifndef MATCHING
+      // with the bugs fixed the lives stop at 255, where the cartridge goes round to 0 (game.js addScore)
+      if (sa_fixes_on()) gNumLives = sa_fixes_life_more(gNumLives); else
+#endif
       gNumLives++;
     }
   }
