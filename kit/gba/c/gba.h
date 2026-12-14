@@ -35,10 +35,21 @@ typedef struct {
 /** Optional metatile lookup for a background's widescreen margins when its map comes from outside 64x64 VRAM. */
 typedef uint16_t (*gba_wide_tile_fn)(int bg_index, int tile_x, int tile_y, int *out_valid, void *ctx);
 
+/** A background fixed to the view, as the original's is to its screen: where line `line` of a 240 x 160 screen in the
+ *  view's middle scrolls to, for any line, above and below that screen too. `hofs` and `vofs` come holding the
+ *  hardware's and are left so when the game has nothing else for them. Returns GBA_WIDE_LINE_MIRROR for a line that
+ *  carries on past its map's ends turned round, where it would not repeat cleanly, or 0. */
+typedef int (*gba_wide_line_fn)(int bg_index, int line, int *hofs, int *vofs, void *ctx);
+#define GBA_WIDE_LINE_MIRROR 1
+
 typedef struct {
   GbaWideAxis x, y;
   gba_wide_tile_fn tile_at;
   void *tile_ctx;
+  /** When set, the whole layer is drawn by it, in the original screen too, from the view's middle, wherever the
+   *  original screen is placed in the view. */
+  gba_wide_line_fn line_scroll;
+  void *line_ctx;
   int use_world_scroll;
   int world_scroll_x, world_scroll_y;
 } GbaWideLayer;
@@ -121,6 +132,12 @@ uint32_t gba_color555(uint16_t c);
 void gba_draw_frame(uint32_t *out);
 /** Draws a frame into `out` with an explicit widescreen view (`w` × `h`), or 240 × 160 when `wide` is NULL. */
 void gba_draw_frame_wide(uint32_t *out, const GbaWideView *wide);
+/** What each pixel of the frame last drawn is of, when asked for with gba_keep_depth(1), for a game that draws
+ *  something of its own over the frame and has to put it behind what the console would: the priority of the
+ *  background or sprite on top (0 in front to 3), times 2, plus 1 for a background or the backdrop. A line's pixels
+ *  are where the frame has them, the view's width apart. */
+extern uint8_t gba_depth[GBA_MAX_W * GBA_MAX_H];
+void gba_keep_depth(int on);
 /** Sets the active widescreen view for gba_draw_frame and gba_draw_lines_to, or NULL for 240 × 160. */
 void gba_set_wide(const GbaWideView *wide);
 /** Registers a callback invoked before a frame's lines start drawing to populate `GbaWideView` (NULL to clear). */

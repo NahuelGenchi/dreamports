@@ -309,17 +309,33 @@ static int target_1_obj, target_2_obj, target_1_bd, target_2_bd;
 typedef struct { int index, cnt, priority, target1, target2, enabled; } Bg;
 static Bg bgs[4] = { { .index = 0 }, { .index = 1 }, { .index = 2 }, { .index = 3 } };
 
+// what each pixel is of, for a game that asks (gba_keep_depth): the priority of what is on top, times 2, plus 1 for
+// a background or the backdrop; a line's as it is drawn, and the frame the lines being drawn are of
+uint8_t gba_depth[GBA_MAX_W * GBA_MAX_H];
+static uint8_t row_depth[MAX_W];
+static int depth_on;
+static const uint32_t *depth_base;
+void gba_keep_depth(int on) { depth_on = on; }
+#define DEPTH_OF(color) ((uint8_t)((((color) >> PRIORITY_SHIFT) << 1) | (((color) & IS_BACKGROUND) ? 1 : 0)))
+
 // puts `color` behind or in front of what is already at x, blending it in as the second target if the pixel
 // in front is a first target
 static void blend_into(int x, uint32_t color) {
   uint32_t current = row[x];
   if (color >= current) {
     row[x] = (current & TARGET_1) && (color & TARGET_2) ? mix(blda, current, bldb, color) : (current & KEEP);
-  } else row[x] = color & ~TARGET_2;
+  } else {
+    row[x] = color & ~TARGET_2;
+    row_depth[x] = DEPTH_OF(color);
+  }
 }
 static void lay_into(int x, uint32_t color) {
   uint32_t current = row[x];
-  row[x] = color >= current ? (current & KEEP) : color;
+  if (color >= current) row[x] = current & KEEP;
+  else {
+    row[x] = color;
+    row_depth[x] = DEPTH_OF(color);
+  }
 }
 
 // one sprite's pixel into the sprite layer
@@ -583,12 +599,27 @@ static void draw_text_wide(const Bg *bg, int y, int start, int end, int ctl) {
     }
     return;
   }
-  int in_y = wide_along(y + wide_scroll((unsigned)(r + 1), map_h, wy ? wy->once : 0), map_h, wy);
-  if (in_y < 0) return;
   int hofs = wide_scroll((unsigned)r, map_w, wx ? wx->once : 0);
+  int vofs = wide_scroll((unsigned)(r + 1), map_h, wy ? wy->once : 0);
+  int left = ox, line = y, mirror = 0;
+  if (way && way->line_scroll) {
+    // fixed to the view: from a screen in its middle, whose line this is, wherever the original screen is in it
+    int px, py;
+    gba_wide_origin(view, &px, &py);
+    int vh = view->h > GBA_MAX_H ? GBA_MAX_H : view->h < SCREEN_H ? SCREEN_H : view->h;
+    left = (line_w - SCREEN_W) >> 1;
+    line = y + py - ((vh - SCREEN_H) >> 1);
+    mirror = way->line_scroll(bg->index, line, &hofs, &vofs, way->line_ctx) & GBA_WIDE_LINE_MIRROR;
+  }
+  int in_y = wide_along(line + vofs, map_h, wy);
+  if (in_y < 0) return;
   int row_base = (screen_base >> 1) + (in_y >= 256 ? (size == 3 ? 2048 : 1024) : 0) + ((in_y & 0xF8) << 2);
   for (int at = start; at < end; at++) {
-    int in_x = wide_along(at - ox + hofs, map_w, wx);
+    int in_x = at - left + hofs;
+    if (mirror && (in_x < 0 || in_x >= map_w)) {
+      in_x = wrap_mod(in_x, 2 * map_w);
+      if (in_x >= map_w) in_x = 2 * map_w - 1 - in_x;
+    } else in_x = wide_along(in_x, map_w, wx);
     if (in_x < 0) continue;
     uint16_t map = vram16((uint32_t)(row_base + (in_x >= 256 ? 1024 : 0) + ((in_x & 0xF8) >> 3)) & 0xFFFF);
     int ty = in_y & 7, tx = in_x & 7;
@@ -736,7 +767,7 @@ static void draw_line(int y, uint32_t *out) {
   for (int w = 0; w < n_windows; w++) {
     int lit = target_1_bd && (effect == BRIGHTEN || effect == DARKEN) && (windows[w].ctl & 0x20);
     uint32_t backdrop = (lit ? variant[0] : normal[0]) | UNWRITTEN | (3u << PRIORITY_SHIFT) | IS_BACKGROUND;
-    for (; x < windows[w].end_x; x++) row[x] = backdrop;
+    for (; x < windows[w].end_x; x++) { row[x] = backdrop; row_depth[x] = 7; }
   }
 
   // the sprites into their own layer, each drawing for as long as the line's time lasts; in the widescreen
@@ -791,7 +822,7 @@ static void draw_line(int y, uint32_t *out) {
         int text = i < 2 ? mode < 2 : mode == 0;
         int affine = i == 2 ? mode == 1 || mode == 2 : i == 3 && mode == 2;
         if (text) {
-          if (margin) draw_text_wide(bg, y, start, end, ctl);
+          if (margin || (view && view->layers[i].line_scroll)) draw_text_wide(bg, y, start, end, ctl);
           else draw_text(bg, y, start - ox, end - ox, windows[w].run_start, windows[w].run_end, ctl);
         }
         else if (affine && !margin_line) draw_affine(bg, start - ox, end - ox, ctl);
@@ -831,6 +862,10 @@ static void draw_line(int y, uint32_t *out) {
     }
   }
   for (int i = 0; i < line_w; i++) out[i] = (row[i] & 0xFFFFFF) | 0xFF000000u;
+  if (depth_on && depth_base && out >= depth_base && (size_t)(out - depth_base) + (size_t)line_w <= sizeof gba_depth) {
+    uint8_t *d = gba_depth + (out - depth_base);
+    for (int i = 0; i < line_w; i++) d[i] = row_depth[i];
+  }
 }
 
 static void margin_regs(int y) {
@@ -885,6 +920,7 @@ void gba_set_wide(const GbaWideView *wide) {
 static int lines_drawn;
 
 void gba_draw_lines_to(int y, uint32_t *out) {
+  depth_base = out;
   ensure_io_true();
   if (y < lines_drawn) {
     // a new frame's first line, the last frame's left unshown: its rotating layers start from their reference points
@@ -918,6 +954,7 @@ void gba_draw_lines_to(int y, uint32_t *out) {
 }
 
 void gba_draw_frame_wide(uint32_t *out, const GbaWideView *wide) {
+  depth_base = out;
   ensure_io_true();
   uint16_t before[GBA_IO_HALFWORDS];
   int32_t before_true[GBA_IO_HALFWORDS];
