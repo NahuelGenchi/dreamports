@@ -45,7 +45,8 @@ jobs:
   warm:
     name: Warm Check caches on Linux
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    # 75 minutes, as the build reads the console's stack from nothing when no game is kept (#2507)
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

@@ -13,11 +13,12 @@
 // that waits for the screen from inside a function, with the kit's kit_wait_frame, gets Binaryen's Asyncify pass over
 // its WebAssembly, which is what lets C leave a function halfway and come back (kit/c/pause.c, lib/binaryen.mjs).
 
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { buildJobs } from './jobs.mjs';
 import { CONSOLES } from '../../kit/consoles.js';
 import { LOCAL, REPO } from './paths.mjs';
 import { librariesFile, versionLibraries } from './libraries.mjs';
@@ -1269,6 +1270,27 @@ async function stackedOf(folder, { kit, own, libraries, sources, flags, all }) {
   const withSrc = [...all, join(folder, 'src')];
   const args = [...WASM_FLAGS, ...FLAGS, ...flags.filter(f => !f.startsWith('-Wl')), ...withSrc.flatMap(f => ['-I', inRepo(f)])];
   const stackable = [...own, ...libraries.flatMap(library => library.files)];
+  // A copy takes seconds to make, nearly all of them one compiler writing the file's syntax tree, and a game has
+  // well over a hundred files, so from nothing they are made several at once, each run of this taking its share
+  // (DP_STACK_SHARE, read by stackSources), and this run then finds each one kept (#2507).
+  const jobs = process.env.DP_STACK_SHARE ? 1 : Math.min(buildJobs(), Math.floor(stackable.length / 8));
+  if (jobs > 1) {
+    const { buildCompilers, isCompilerBuilt } = await import('../gba/agbcc.mjs');
+    const { withBuildTools } = await import('../gba/build.mjs');
+    // the console's compilers are built once, by this run, before the others ask for them
+    const original = readOriginalOf(game);
+    const needed = [...new Set([original.compiler?.name, ...(original.compiler?.stretches ?? []).map(each => each.name)].filter(Boolean))].filter(name => !isCompilerBuilt(name));
+    if (needed.length) withBuildTools(console.log, tools => buildCompilers(needed, console.log, tools));
+    {
+      const run = share => new Promise(done => {
+        const child = spawn(process.execPath, ['-e', `import(${JSON.stringify(pathToFileURL(fileURLToPath(import.meta.url)).href)}).then(m => m.stackedCopies(${JSON.stringify(folder)}))`],
+          { stdio: 'ignore', env: { ...process.env, DP_STACK_SHARE: `${share}/${jobs}` } });
+        child.on('error', () => done());
+        child.on('exit', () => done());
+      });
+      await Promise.all(Array.from({ length: jobs }, (_, share) => run(share)));
+    }
+  }
   const made = await stackSources({ game, folder, own: stackable, args, filesTree: filesFor(sources, withSrc), out: join(LOCAL, 'c', 'stack', ...game.split('/')), repo: REPO, clang: compilerVersion() });
   return { copies: new Map(stackable.map((file, i) => [file, made.sources[i]])), folders: withSrc };
 }

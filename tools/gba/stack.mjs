@@ -1119,7 +1119,11 @@ export async function stackSources({ game, folder, own, args, filesTree, out, re
     if (map.error) continue;
     for (const t of defined) if (map.functions[t.name]?.leaves?.length) keeps.set(t.name, map.functions[t.name].leaves);
   }
-  for (const file of own) {
+  // one of several runs that make the copies at once makes only its share of them (stackedOf in ../lib/c.mjs), and
+  // the run that started them then finds every copy kept
+  const share = /^(\d+)\/(\d+)$/.exec(process.env.DP_STACK_SHARE ?? '');
+  for (const [at, file] of own.entries()) {
+    if (share && at % Number(share[2]) !== Number(share[1])) continue;
     const defined = (twinsOf.get(file) ?? []).filter(t => t.address !== null);
     const matched = new Set(defined.filter(t => bytes.has(keyOf(t))).map(t => t.name));
     if (!defined.length) {
@@ -1143,6 +1147,6 @@ export async function stackSources({ game, folder, own, args, filesTree, out, re
     sources.push(copied.copy);
     gaps.push(...copied.gaps.map(g => `${basename(file)}: ${g}`));
   }
-  writeFileSync(join(out, 'gaps.txt'), gaps.length ? `${gaps.join('\n')}\n` : '');
+  if (!share) writeFileSync(join(out, 'gaps.txt'), gaps.length ? `${gaps.join('\n')}\n` : '');
   return { sources, gaps, made };
 }
