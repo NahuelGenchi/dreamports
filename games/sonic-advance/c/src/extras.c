@@ -8,6 +8,9 @@
 #include "sprite.h"
 #include "stage.h"
 #include "stage_init.h"
+#include "wide.h"
+
+extern u8 gOamMallocCopiedOrder[128];
 #include "page.h"
 
 extern const s16 gSineTable[];
@@ -150,7 +153,8 @@ static void draw_sa_frame(uint32_t *out, int w, int h, const SaSpriteFrame *f, i
 
 // -----------------------------------------------------------------------------------------------------------------
 // Extra 0: Widescreen view (up to 368 x 208)
-static GbaWideSprite wide_sprites_buf[128];
+#define WIDE_SPRITES_MAX 192
+static GbaWideSprite wide_sprites_buf[WIDE_SPRITES_MAX];
 
 static uint16_t sa_level_tile_at(int bg_index, int tile_x, int tile_y, int *out_valid, void *ctx) {
   (void)bg_index;
@@ -182,9 +186,14 @@ typedef struct {
   uint16_t attr0[16];
 } OamHideState;
 static OamHideState oam_hide;
+static uint16_t oam_before[512];
+static int oam_kept;
 static int sa_trick_should_hide_sonic(void);
 
 static void sa_wide_prepare(GbaWideView *view) {
+  // the list as the game left it, put back once the frame is drawn (sa_post_draw)
+  for (int i = 0; i < 512; i++) oam_before[i] = gba_oam[i];
+  oam_kept = 1;
   // Temporarily hide Sonic's GBA OAM pieces during an active SA2 trick animation
   oam_hide.saved_count = 0;
   if (sa_trick_should_hide_sonic() && gGameStageTask && gStagePlayer.bodySprite) {
@@ -195,7 +204,9 @@ static void sa_wide_prepare(GbaWideView *view) {
       if (pieces > 16) pieces = 16;
       if (base + pieces > 128) pieces = 128 - base;
       for (int i = 0; i < pieces; i++) {
-        uint8_t idx = (uint8_t)(base + i);
+        // (the sprite keeps its parts' places as OamMalloc gave them; the list that goes to the console has them here)
+        uint8_t idx = gOamMallocCopiedOrder[base + i];
+        if (idx >= 128) continue;
         oam_hide.indices[oam_hide.saved_count] = idx;
         oam_hide.attr0[oam_hide.saved_count] = gba_oam[idx * 4];
         oam_hide.saved_count++;
@@ -204,6 +215,7 @@ static void sa_wide_prepare(GbaWideView *view) {
     }
   }
 
+  gWideSprites.left = gWideSprites.top = gWideSprites.right = gWideSprites.bottom = 0;
   if (!extra_on[EXTRA_WIDESCREEN] || !gGameStageTask || gGameMode > 1) return;
   int w = gba_view_width(), h = gba_view_height();
   if (w <= SCREEN_W && h <= SCREEN_H) return;
@@ -213,7 +225,11 @@ static void sa_wide_prepare(GbaWideView *view) {
   if (h < SCREEN_H) h = SCREEN_H;
   view->w = w & ~1;
   view->h = h & ~1;
+  int wider = view->w - SCREEN_W, taller = view->h - SCREEN_H;
 
+  // where the original screen is in the view: in its middle, or nearer an edge of the view where the view would
+  // show past an edge of the act (viewOf in the JavaScript game's camera.js)
+  int sx = wider >> 1, sy = taller >> 1, have_map = 0;
   for (int i = 0; i < 4; i++) {
     const struct Background *bg = &gStageBackgrounds[i];
     if (bg->flags & BACKGROUND_FLAG_IS_LEVEL_MAP) {
@@ -222,6 +238,22 @@ static void sa_wide_prepare(GbaWideView *view) {
       view->layers[i].use_world_scroll = 1;
       view->layers[i].world_scroll_x = bg->scrollX;
       view->layers[i].world_scroll_y = bg->scrollY;
+      if (!have_map) {
+        int cx = bg->scrollX, cy = bg->scrollY;
+        int x = cx - (wider >> 1), y = cy - (taller >> 1);
+        if (x > gStageCamera.maxX - view->w) x = gStageCamera.maxX - view->w;
+        if (x < gStageCamera.minX) x = gStageCamera.minX;
+        if (y > gStageCamera.maxY - view->h) y = gStageCamera.maxY - view->h;
+        if (y < gStageCamera.minY) y = gStageCamera.minY;
+        // the original screen is always in the view
+        if (x > cx) x = cx;
+        if (x < cx - wider) x = cx - wider;
+        if (y > cy) y = cy;
+        if (y < cy - taller) y = cy - taller;
+        sx = cx - x;
+        sy = cy - y;
+        have_map = 1;
+      }
     } else if (i == 3) {
       view->layers[3].x.once = 0;
       view->layers[3].y.once = 1;
@@ -232,25 +264,128 @@ static void sa_wide_prepare(GbaWideView *view) {
       view->layers[3].y.box_to = mh;
     }
   }
+  view->placed = 1;
+  view->sx = sx;
+  view->sy = sy;
+  int left = sx, right = wider - sx, top = sy, bottom = taller - sy;
+  // the sprites and rings the next frame draws: as far past the original screen as the view shows, and a little
+  // more for where the camera goes meanwhile
+  gWideSprites.left = (int16_t)(left + 8);
+  gWideSprites.right = (int16_t)(right + 8);
+  gWideSprites.top = (int16_t)(top + 8);
+  gWideSprites.bottom = (int16_t)(bottom + 8);
 
-  int sc = 0;
-  int ox = (view->w - SCREEN_W) >> 1;
-  int oy = (view->h - SCREEN_H) >> 1;
-  for (int i = 0; i < 128 && sc < 128; i++) {
-    uint16_t a = gba_oam[i * 4], b = gba_oam[i * 4 + 1], c = gba_oam[i * 4 + 2];
-    int affine = a & 0x100;
-    if (!affine && (a & 0x200)) continue;
-    int shape_sz = ((a >> 14) * 4) + (b >> 14);
-    int sw = OBJ_DIM[shape_sz][0], sh = OBJ_DIM[shape_sz][1];
-    if (affine) { int d = (a >> 9) & 1; sw <<= d; sh <<= d; }
-    int rx = (int)(b & 0x1FFu);
-    int ry = (int)(a & 0xFFu);
-    int tx = (rx >= SCREEN_W + ox) ? (rx - 512) : rx;
-    int ty = (ry >= SCREEN_H + oy && ry + sh >= 256) ? (ry - 256) : ry;
-    if (tx + sw <= -ox || tx >= SCREEN_W + ox) continue;
-    if (ty + sh <= -oy || ty >= SCREEN_H + oy) continue;
-    if (tx < 0 || tx + sw > SCREEN_W || ty < 0 || ty + sh > SCREEN_H) {
-      wide_sprites_buf[sc++] = (GbaWideSprite){ a, b, c, tx, ty };
+  // the title card is up while its zigzag band is: its parts and the HUD's have priority 0 and their own
+  // UI pictures, drawn as text (CreateStageUI: the band 6, its letters 7, the white bar 8, the zone's Japanese name
+  // 9, the act 10, the zone's name going by 2; Task_StageHudMain: the HUD's labels 3, the lives' face 1,
+  // StageHudDrawCounters: the digits 0)
+  int card = 0, bar_first = -1, bar_last = -1, zone_first = -1, zone_count = 0, band_low = -1;
+  static uint8_t zone_at[128];
+  for (int i = 0; i < 128; i++) {
+    uint16_t a = gba_oam[i * 4];
+    if ((a & 0x300) == 0x200 || ((gba_oam[i * 4 + 2] >> 10) & 3) != 0) continue;
+    int ui = gWideSprites.order[i] == 0xFF ? -1 : gWideSprites.ui[i] - 1;
+    if (ui == 6) {
+      // (its lowest parts, which nothing of it wraps round the top to reach)
+      int y = (int)(a & 0xFFu);
+      card = 1;
+      if (y < 224 && y > band_low) band_low = y;
+    }
+    if (ui == 8) { if (bar_first < 0) bar_first = i; bar_last = i; }
+    if (ui == 2) { if (zone_first < 0) zone_first = i; zone_at[zone_count++] = (uint8_t)i; }
+  }
+
+  int sc = 0, spare = 127;
+  int shift_bar = 0, shift_zone = 0;
+  for (int pass = 0; pass < 2; pass++) {
+    for (int i = 0; i < 128; i++) {
+      uint16_t a = gba_oam[i * 4], b = gba_oam[i * 4 + 1], c = gba_oam[i * 4 + 2];
+      int affine = a & 0x100;
+      if (!affine && (a & 0x200)) continue;
+      int shape_sz = ((a >> 14) * 4) + (b >> 14);
+      int sw = OBJ_DIM[shape_sz][0], sh = OBJ_DIM[shape_sz][1];
+      if (affine) { int d = (a >> 9) & 1; sw <<= d; sh <<= d; }
+      int rx = (int)(b & 0x1FFu), ry = (int)(a & 0xFFu);
+      int order = gWideSprites.order[i], front = ((c >> 10) & 3) == 0;
+      int ui = order == 0xFF ? -1 : gWideSprites.ui[i] - 1;
+      int is_card = card && front && (ui == 2 || (ui >= 6 && ui <= 10));
+      // where it is before the list's 9 and 8 bits wrap it
+      int tx, ty;
+      if (gWideSprites.known[i] && order != 0xFF) {
+        tx = gWideSprites.x[i];
+        ty = gWideSprites.y[i];
+      } else if (is_card) {
+        tx = rx >= (ui == 6 ? 256 : ui == 2 || ui == 8 ? 464 : 512) ? rx - 512 : rx;
+        ty = ry >= (ui == 7 ? 192 : 224) ? ry - 256 : ry;
+      } else {
+        tx = rx >= SCREEN_W + 128 ? rx - 512 : rx;
+        ty = (ry + sh > 256 || ry >= SCREEN_H + 56) ? ry - 256 : ry;
+      }
+      if (pass == 0) {
+        // how far the white bar and the zone's name still have to slide in, stretched to start from the view's
+        // right edge (drawCard in the JavaScript game's renderer.js)
+        if (i == bar_first && tx > -16) shift_bar = ((tx + 16) * wider + (SCREEN_W + 16) / 2) / (SCREEN_W + 16);
+        if (i == zone_first && tx > 0) shift_zone = (tx * wider + SCREEN_W / 2) / SCREEN_W;
+        continue;
+      }
+      // where it goes in the view, from the original screen's corner
+      int fx = tx, fy = ty, copies = 0, step_x = 0, step_y = 0;
+      if (is_card) {
+        if (ui == 6 || ui == 7) {
+          // the band keeps to the view's left edge, and its last part runs down to the view's bottom
+          fx = tx - left;
+          fy = ty - top;
+          if (ui == 6 && ty == band_low) { copies = (taller + sh - 1) / sh; step_y = sh; }
+        } else if (ui == 9 || ui == 10) {
+          fx = tx + right;
+          fy = ty + bottom;
+        } else {
+          // the bar goes on to the view's right edge with more of itself, the name with its next letters, which
+          // come round again every seven
+          fx = tx - left + (ui == 8 ? shift_bar : shift_zone);
+          fy = ty + bottom;
+          if (ui == 8 ? i == bar_last : zone_count >= 7 && i == zone_at[zone_count - 1]) {
+            copies = (wider + 31) / 32;
+            step_x = 32;
+          }
+        }
+      } else if (front && (ui == 0 || ui == 1 || ui == 3) && ((tx < 96 && ty < 32) || (tx < 48 && ty >= 136))) {
+        // the HUD keeps to the view's corners
+        fx = tx - left;
+        fy = ty < SCREEN_H / 2 ? ty - top : ty + bottom;
+      }
+      for (int k = 0; k <= copies; k++) {
+        int px = fx + k * step_x, py = fy + k * step_y;
+        int in_view = px + sw > -left && px < SCREEN_W + right && py + sh > -top && py < SCREEN_H + bottom;
+        int on_screen = px + sw > 0 && px < SCREEN_W && py + sh > 0 && py < SCREEN_H;
+        int all_on_screen = px >= 0 && px + sw <= SCREEN_W && py >= 0 && py + sh <= SCREEN_H;
+        if (k == 0) {
+          // the console draws what of it is on the original screen, from where it now is
+          if (on_screen) {
+            gba_oam[i * 4] = (uint16_t)((a & 0xFF00u) | ((unsigned)py & 0xFFu));
+            gba_oam[i * 4 + 1] = (uint16_t)((b & 0xFE00u) | ((unsigned)px & 0x1FFu));
+          } else {
+            gba_oam[i * 4] = (uint16_t)((a & ~0x0300u) | 0x0200u);
+          }
+        }
+        uint16_t ka = a, kb = b, kc = c;
+        if (k > 0 && ui == 2) {
+          // the name's letter seven back is the one that comes next
+          int from = zone_at[zone_count - 1 - 7 + (k > 7 ? 7 : k)] * 4;
+          ka = oam_before[from]; kb = oam_before[from + 1]; kc = oam_before[from + 2];
+        }
+        if (k > 0 && on_screen) {
+          // what of a part the view adds is on the original screen goes in an entry of the list nothing uses
+          while (spare >= 0 && (oam_before[spare * 4] & 0x0300u) != 0x0200u) spare--;
+          if (spare >= 0) {
+            gba_oam[spare * 4] = (uint16_t)((ka & 0xFF00u) | ((unsigned)py & 0xFFu));
+            gba_oam[spare * 4 + 1] = (uint16_t)((kb & 0xFE00u) | ((unsigned)px & 0x1FFu));
+            gba_oam[spare * 4 + 2] = kc;
+            spare--;
+          }
+        }
+        if (in_view && !all_on_screen && sc < WIDE_SPRITES_MAX) wide_sprites_buf[sc++] = (GbaWideSprite){ ka, kb, kc, px, py };
+      }
     }
   }
   view->sprites = wide_sprites_buf;
@@ -1527,6 +1662,10 @@ static void sa_post_draw(uint32_t *out, int w, int h, int ox, int oy) {
     gba_oam[oam_hide.indices[i] * 4] = oam_hide.attr0[i];
   }
   oam_hide.saved_count = 0;
+  if (oam_kept) {
+    for (int i = 0; i < 512; i++) gba_oam[i] = oam_before[i];
+    oam_kept = 0;
+  }
 
   if (!gGameStageTask || gGameMode > 1) return;
   if (extra_on[EXTRA_RUSH_BOOST]) rush_post_draw(out, w, h, ox, oy);

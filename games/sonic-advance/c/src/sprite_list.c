@@ -3,6 +3,7 @@
 #include "animation.h"
 #include "core.h"
 #include "time.h"
+#include "wide.h"
 
 #define SPRITE_FLAG_MASK_ROT_SCALE 0x1F
 #define SPRITE_FLAG_MASK_ROT_SCALE_ENABLE 0x20
@@ -14,6 +15,13 @@
 #define SPRITE_FLAG_MASK_17 0x20000
 #define GET_SPRITE_OAM_ORDER(s) (((s)->oamFlags & 0x7C0) >> 6)
 #define DISPLAY_WIDTH 240
+
+#ifndef MATCHING
+struct WideSprites gWideSprites;
+// the same of each entry as OamMalloc gives it, before the list is put in its orders
+static uint8_t wideOrderAt[128], wideKnownAt[128], wideUiAt[128];
+static int16_t wideXAt[128], wideYAt[128];
+#endif
 
 /** What OamMalloc gives when the list is full. */
 extern void *iwram_end;
@@ -110,7 +118,9 @@ void DisplaySprite(struct Sprite *sprite) {
       }
     }
 #endif
-    if (x + sprWidth >= 0 && x <= DISPLAY_WIDTH && y + sprHeight >= 0 && y <= DISPLAY_HEIGHT) {
+    // (the widescreen view draws the sprites past the original screen's edges too, as far as it shows)
+    if (x + sprWidth >= -WIDE_LEFT && x <= DISPLAY_WIDTH + WIDE_RIGHT && y + sprHeight >= -WIDE_TOP
+        && y <= DISPLAY_HEIGHT + WIDE_BOTTOM) {
       for (i = 0; i < sprDims->numSubframes; i++) {
         oamData = gRefSpriteTablesFull->oamData[sprite->graphics.anim];
         TIME(0x08004268, 0x08004284, 0x080047FD, IW, spAt, (u32)gRefSpriteTablesFull->oamData,
@@ -174,6 +184,11 @@ void DisplaySprite(struct Sprite *sprite) {
         oam->attr2 |= (sprite->frameFlags & SPRITE_FLAG_MASK_PRIORITY) >> 2;
         oam->attr0 += ((y + sprY) & 0xFF);
         oam->attr1 += ((x + sprX) & 0x1FF);
+#ifndef MATCHING
+        wideKnownAt[gOamFreeIndex - 1] = 1;
+        wideXAt[gOamFreeIndex - 1] = (int16_t)(x + (s32)sprX);
+        wideYAt[gOamFreeIndex - 1] = (int16_t)(y + (s32)sprY);
+#endif
         TIME(0x080043BA, 0x08004400, (oam->attr0 & (1 << 13)) ? 0x08004403 : 0x0800440F, spAt, IW, IW, spAt, IW, IW,
              IW, IW, IW);
 #ifndef MATCHING
@@ -222,6 +237,11 @@ struct OamData *OamMalloc(u8 order) {
     }
     gOamFreeIndex++;
     result = &gOamMallocBuffer[gOamFreeIndex - 1];
+#ifndef MATCHING
+    wideOrderAt[gOamFreeIndex - 1] = order;
+    wideUiAt[gOamFreeIndex - 1] = gWideSprites.ui_now;
+    wideKnownAt[gOamFreeIndex - 1] = 0;
+#endif
     TIME(0x08004872, 0x08004884, BACK, IW, IW, IW);
   }
   return result;
@@ -253,6 +273,13 @@ void ProcessOamBuffers(void) {
       byteArray += index;
       newI = i++;
       *byteArray = newI;
+#ifndef MATCHING
+      gWideSprites.order[newI] = wideOrderAt[(u8)index];
+      gWideSprites.ui[newI] = wideUiAt[(u8)index];
+      gWideSprites.known[newI] = wideKnownAt[(u8)index];
+      gWideSprites.x[newI] = wideXAt[(u8)index];
+      gWideSprites.y[newI] = wideYAt[(u8)index];
+#endif
       index = gOamMallocBuffer[index].fractional;
       TIME(0x080048D0, 0x080048F8, index != -1 ? 0x080048D1 : 0x080048FB, DMA3, IW, IW);
     }
@@ -264,6 +291,9 @@ void ProcessOamBuffers(void) {
     dstOam = &gOamBuffer[r3];
     while (r3 < gOamFirstPausedIndex) {
       DMA3_FILL16(0x200, dstOam, 6);
+#ifndef MATCHING
+      gWideSprites.order[r3] = 0xFF;
+#endif
       dstOam++;
       r3++;
     }
@@ -275,11 +305,21 @@ void ProcessOamBuffers(void) {
     for (k = l = 0; r3 >= 0;) {
       s32 size = 6;
       DMA3_COPY16(dstOam - k, &gOamBuffer[127 - l], size);
+#ifndef MATCHING
+      gWideSprites.order[127 - l] = gWideSprites.order[r3];
+      gWideSprites.ui[127 - l] = gWideSprites.ui[r3];
+      gWideSprites.known[127 - l] = gWideSprites.known[r3];
+      gWideSprites.x[127 - l] = gWideSprites.x[r3];
+      gWideSprites.y[127 - l] = gWideSprites.y[r3];
+#endif
       k++, r3--, l++;
     }
     gOamFirstPausedIndex = 128 - gOamFreeIndex;
     for (r3 = 0; r3 < gOamFirstPausedIndex; r3++) {
       DMA3_FILL16(0x200, &gOamBuffer[r3], 6);
+#ifndef MATCHING
+      gWideSprites.order[r3] = 0xFF;
+#endif
 #ifdef MATCHING
       asm("" ::"r"(r3));
 #endif
@@ -291,6 +331,7 @@ void ProcessOamBuffers(void) {
     gOamFirstPausedIndex = 0;
 #ifndef MATCHING
     plain = 1;
+    for (r3 = gOamFreeIndex; r3 < 128; r3++) gWideSprites.order[r3] = 0xFF;
 #endif
   }
 

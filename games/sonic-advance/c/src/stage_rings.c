@@ -1,6 +1,7 @@
 // The rings manager's task each frame: the rings the players touch, and every ring on the screen drawn, in C.
 #include "stage_init.h"
 #include "time.h"
+#include "wide.h"
 
 int Div(int num, int denom);
 struct OamData *OamMalloc(u8 order);
@@ -210,14 +211,16 @@ void Task_RingsManager(void) {
       }
     }
 
-    regionY = gStageCamera.y >> 8;
+    // (WIDE_*: how far past the original screen's edges the widescreen view draws the rings too, 0 with it off)
+    regionY = WIDE_TOP ? (gStageCamera.y - WIDE_TOP < 0 ? 0 : (gStageCamera.y - WIDE_TOP) >> 8) : gStageCamera.y >> 8;
     if ((gStagePlayer.itemEffect & 8) && gGameMode != 6) {
-      for (; regionY * 256 < gStageCamera.y + 160 && regionY < down; regionY++) {
+      for (; regionY * 256 < gStageCamera.y + 160 + WIDE_BOTTOM && regionY < down; regionY++) {
         // an empty loop, which keeps the compiler from holding the camera's place for the whole loop, as the
         // original's code reads it again each time
         while (0)
           ;
-        for (regionX = gStageCamera.x >> 8; regionX * 256 < gStageCamera.x + 240; regionX++) {
+        for (regionX = WIDE_LEFT ? (gStageCamera.x - WIDE_LEFT < 0 ? 0 : (gStageCamera.x - WIDE_LEFT) >> 8) : gStageCamera.x >> 8;
+             regionX * 256 < gStageCamera.x + 240 + WIDE_RIGHT; regionX++) {
           u32 offset = RING_LIST(rings, across, regionX, regionY);
 
           if (regionX >= across) {
@@ -234,8 +237,9 @@ void Task_RingsManager(void) {
 
               ringX = ring->x * 8 + regionX * 256;
               ringY = ring->y * 8 + regionY * 256;
-              if (ringX - gStageCamera.x < -8 || (ringX - gStageCamera.x) + 8 > 256 || ringY - gStageCamera.y < 0
-                  || (ringY - gStageCamera.y) - 16 > 160) {
+              if (ringX - gStageCamera.x < -8 - WIDE_LEFT || (ringX - gStageCamera.x) + 8 > 256 + WIDE_RIGHT
+                  || ringY - gStageCamera.y < -WIDE_TOP
+                  || (ringY - gStageCamera.y) - 16 > 160 + WIDE_BOTTOM) {
                 ring++;
                 continue;
               }
@@ -274,10 +278,11 @@ void Task_RingsManager(void) {
         }
       }
     } else {
-      for (; regionY * 256 < gStageCamera.y + 160 && regionY < down; regionY++) {
+      for (; regionY * 256 < gStageCamera.y + 160 + WIDE_BOTTOM && regionY < down; regionY++) {
         while (0)
           ;
-        for (regionX = gStageCamera.x >> 8; regionX * 256 < gStageCamera.x + 240 && regionX < across; regionX++) {
+        for (regionX = WIDE_LEFT ? (gStageCamera.x - WIDE_LEFT < 0 ? 0 : (gStageCamera.x - WIDE_LEFT) >> 8) : gStageCamera.x >> 8;
+             regionX * 256 < gStageCamera.x + 240 + WIDE_RIGHT && regionX < across; regionX++) {
           u32 offset = RING_LIST(rings, across, regionX, regionY);
           if (offset != 0) {
             ring = (struct RingPlace *)((u8 *)rings - 8 + offset);
@@ -290,8 +295,9 @@ void Task_RingsManager(void) {
               ringX = ring->x * 8 + regionX * 256;
               ringY = ring->y * 8 + regionY * 256;
 
-              if (ringX - gStageCamera.x < -8 || (ringX - gStageCamera.x) + 8 > 256 || ringY - gStageCamera.y < 0
-                  || (ringY - gStageCamera.y) - 16 > 160) {
+              if (ringX - gStageCamera.x < -8 - WIDE_LEFT || (ringX - gStageCamera.x) + 8 > 256 + WIDE_RIGHT
+                  || ringY - gStageCamera.y < -WIDE_TOP
+                  || (ringY - gStageCamera.y) - 16 > 160 + WIDE_BOTTOM) {
                 ring++;
               } else {
                 ring++;

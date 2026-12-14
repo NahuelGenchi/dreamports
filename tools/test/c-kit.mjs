@@ -310,6 +310,27 @@ function compareWide(what, frames) {
   check(true, `${what}: all ${wideScenes.length} wideview scenes drawn exactly as video.js draws them`);
 }
 compareWide('wideview built for this computer', (n, off, total) => new Uint32Array(nativeWideBuf.buffer, nativeWideBuf.byteOffset + off, total));
+// the original screen put at a corner of the view, not its middle (GbaWideView.placed): its own pixels are the same
+// wherever it sits, and a view that asks for its middle is the view that asks for nothing
+for (const [what, at] of [['its top left corner', () => [0, 0]], ['its bottom right corner', () => [9999, 9999]], ['its middle', s => [(s.w - W) >> 1, (s.h - H) >> 1]]]) {
+  let offset = 0, wrong = null;
+  for (let n = 0; n < wideScenes.length && !wrong; n++) {
+    const s = wideScenes[n], total = s.w * s.h, [ax, ay] = at(s);
+    const one = join(work, 'wide-one.bin');
+    writeFileSync(one, wideBytes[n]);
+    execFileSync(native, ['--wide', '--at', String(ax), String(ay), one, join(work, 'native-wide-at.out')]);
+    const placedBuf = readFileSync(join(work, 'native-wide-at.out'));
+    const placed = new Uint32Array(placedBuf.buffer, placedBuf.byteOffset, total);
+    const middle = new Uint32Array(nativeWideBuf.buffer, nativeWideBuf.byteOffset + offset, total);
+    offset += total * 4;
+    const mx = (s.w - W) >> 1, my = (s.h - H) >> 1, px = Math.min(ax, s.w - W), py = Math.min(ay, s.h - H);
+    for (let y = 0; y < H && !wrong; y++) for (let x = 0; x < W; x++) {
+      if (placed[(y + py) * s.w + x + px] !== middle[(y + my) * s.w + x + mx]) { wrong = `scene ${n} (${s.w}x${s.h}) at x ${x}, y ${y}`; break; }
+    }
+    if (!wrong && px === mx && py === my) for (let i = 0; i < total; i++) if (placed[i] !== middle[i]) { wrong = `scene ${n} (${s.w}x${s.h}) at word ${i}`; break; }
+  }
+  check(!wrong, wrong ? `wideview with the original screen at ${what}: its pixels differ in ${wrong}` : `wideview with the original screen at ${what}: its own pixels are the same in all ${wideScenes.length} scenes`);
+}
 const wasmWideFrames = wideBytes.map((b, n) => {
   new Uint8Array(memory.buffer, input, b.length).set(b);
   return new Uint32Array(memory.buffer, instance.exports.drawWide(), wideScenes[n].w * wideScenes[n].h).slice();

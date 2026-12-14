@@ -86,7 +86,11 @@ EXPORT("dp_draw") uint32_t *dp_draw(void) {
   prepare_frame_view();
   uint32_t *screen = kit_screen(cur_w, cur_h);
   gba_draw_frame(screen);
-  if (post_draw_fn) post_draw_fn(screen, cur_w, cur_h, (cur_w - SCREEN_W) >> 1, (cur_h - SCREEN_H) >> 1);
+  if (post_draw_fn) {
+    int ox, oy;
+    gba_wide_origin(&frame_wide, &ox, &oy);
+    post_draw_fn(screen, cur_w, cur_h, ox, oy);
+  }
   frame_started = 0;
   return screen;
 }
