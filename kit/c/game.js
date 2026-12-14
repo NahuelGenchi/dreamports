@@ -22,7 +22,7 @@ export const GAIN = 0.5;
  * read a few sectors at a time as the game asks for them (discOf). It returns { game, code }: the module's exports,
  * which the console's kit starts with game.dp_start(), and its code, for a second copy on an audio thread.
  */
-export async function openGame(url, bytes, { save = null, query = globalThis.location?.search ?? '', disc = null } = {}) {
+export async function openGame(url, bytes, { save = null, query = globalThis.location?.search ?? '', disc = null, optionals = null } = {}) {
   // the proof tools play a game as a player who has never saved, as JavaScript games do, but for a player's report,
   // which starts from the save it carries
   const kept = save ? cartridgeSave(save, proof ? proofStorage() : undefined) : null;
@@ -41,6 +41,19 @@ export async function openGame(url, bytes, { save = null, query = globalThis.loc
         if (saved) new Uint8Array(memory.buffer, at, size).set(saved.subarray(0, size));
       },
       save_write(at, size) { kept?.write(new Uint8Array(memory.buffer, at, size).slice()); },
+      optional_size(slot) {
+        const buf = optionals?.[slot];
+        return buf ? buf.byteLength >>> 0 : 0;
+      },
+      optional_read(slot, offset, at, size) {
+        const buf = optionals?.[slot];
+        if (!buf || size === 0) return 0;
+        const bytesView = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+        if (offset >= bytesView.length) return 0;
+        const n = Math.min(size, bytesView.length - offset);
+        new Uint8Array(memory.buffer, at, n).set(bytesView.subarray(offset, offset + n));
+        return n >>> 0;
+      },
       unlock(at, size) {
         if (proof || !size || size > 64) return;
         const id = new TextDecoder().decode(new Uint8Array(memory.buffer, at, size));

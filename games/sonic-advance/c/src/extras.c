@@ -1,0 +1,1571 @@
+// Sonic Advance extras in C: Widescreen view, Sonic Rush boost, Sonic Advance 2 Boost Mode, Mid-air tricks,
+// and optional bug fixes. Everything here runs strictly outside MATCHING builds so proven twins stay untouched.
+#ifndef MATCHING
+
+#include "extras.h"
+#include "core.h"
+#include "background.h"
+#include "sprite.h"
+#include "stage.h"
+#include "stage_init.h"
+#include "page.h"
+
+extern const s16 gSineTable[];
+#define gRingCount gUnknown_03004FEC
+#define gNumLives gUnknown_03005024
+
+// Extra indices matching games/sonic-advance/entry.md order
+enum {
+  EXTRA_WIDESCREEN = 0,
+  EXTRA_RUSH_BOOST = 1,
+  EXTRA_BOOST_MODE = 2,
+  EXTRA_TRICKS = 3,
+  EXTRA_BUG_FIXES = 4,
+  EXTRA_COUNT = 5,
+};
+
+// Custom key bit (above GBA 10-bit KEYINPUT) sent by the launcher when Xbox X or Shift is held for Rush boost
+#define SA_KEY_RUSH_BOOST 0x0400u
+// Sonic Advance sound effects (m4aSongNumStart)
+#define SA_SE_SPIN 109u
+#define SA_SE_JUMP 116u
+#define SA_SE_BOOSTER 172u
+
+static int extra_on[EXTRA_COUNT];
+static int extras_initialized;
+
+EXPORT("dp_extra_set") void dp_extra_set(uint32_t index, int32_t enabled) {
+  if (index < EXTRA_COUNT) extra_on[index] = enabled ? 1 : 0;
+}
+
+static void zero_mem(void *p, size_t n) {
+  uint8_t *d = (uint8_t *)p;
+  for (size_t i = 0; i < n; i++) d[i] = 0;
+}
+static int mem_eq(const void *a, const void *b, size_t n) {
+  const uint8_t *p = (const uint8_t *)a, *q = (const uint8_t *)b;
+  for (size_t i = 0; i < n; i++) if (p[i] != q[i]) return 0;
+  return 1;
+}
+static uint16_t rd16(const uint8_t *p) { return (uint16_t)(p[0] | ((uint16_t)p[1] << 8)); }
+static int16_t rds16(const uint8_t *p) { return (int16_t)rd16(p); }
+static uint32_t rd32(const uint8_t *p) {
+  return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+static uint32_t iabs32(int32_t v) { return v < 0 ? (uint32_t)(-v) : (uint32_t)v; }
+
+// Optional ROM streaming helpers
+static uint32_t opt_u32(uint32_t slot, uint32_t off, int *ok) {
+  uint8_t b[4];
+  if (kit_optional_read(slot, off, b, 4) != 4) { *ok = 0; return 0; }
+  return rd32(b);
+}
+static uint16_t opt_u16(uint32_t slot, uint32_t off, int *ok) {
+  uint8_t b[2];
+  if (kit_optional_read(slot, off, b, 2) != 2) { *ok = 0; return 0; }
+  return rd16(b);
+}
+static uint8_t opt_u8(uint32_t slot, uint32_t off, int *ok) {
+  uint8_t b = 0;
+  if (kit_optional_read(slot, off, &b, 1) != 1) { *ok = 0; return 0; }
+  return b;
+}
+
+static const uint8_t OBJ_DIM[16][2] = {
+  {8, 8}, {16, 16}, {32, 32}, {64, 64},
+  {16, 8}, {32, 8}, {32, 16}, {64, 32},
+  {8, 16}, {8, 32}, {16, 32}, {32, 64},
+  {8, 8}, {8, 8}, {8, 8}, {8, 8},
+};
+
+// Alpha blend one foreground RGBA pixel over framebuffer destination pixel
+static void put_rgba(uint32_t *out, int w, int h, int x, int y, uint32_t rgba) {
+  if ((unsigned)x >= (unsigned)w || (unsigned)y >= (unsigned)h) return;
+  uint32_t a = rgba >> 24;
+  if (a == 0) return;
+  if (a >= 255) { out[y * w + x] = rgba | 0xFF000000u; return; }
+  uint32_t dst = out[y * w + x];
+  uint32_t inv = 255u - a;
+  uint32_t r = (((rgba & 0xFFu) * a) + ((dst & 0xFFu) * inv)) / 255u;
+  uint32_t g = ((((rgba >> 8) & 0xFFu) * a) + (((dst >> 8) & 0xFFu) * inv)) / 255u;
+  uint32_t b = ((((rgba >> 16) & 0xFFu) * a) + (((dst >> 16) & 0xFFu) * inv)) / 255u;
+  out[y * w + x] = 0xFF000000u | r | (g << 8) | (b << 16);
+}
+
+// -----------------------------------------------------------------------------------------------------------------
+// Sprite frame storage (for SA2 tricks & particles)
+typedef struct {
+  int w, h;
+  int anchor_x, anchor_y;
+  uint32_t *rgba;
+} SaSpriteFrame;
+
+typedef struct {
+  int count;
+  int loop;
+  SaSpriteFrame *frames;
+  uint8_t *delays;
+} SaAnim;
+
+typedef struct {
+  const SaAnim *anim;
+  int index;
+  int delay;
+  int active;
+} SaAnimPlayer;
+
+static void anim_start(SaAnimPlayer *ap, const SaAnim *anim) {
+  ap->anim = anim;
+  ap->index = 0;
+  ap->delay = (anim && anim->count > 0) ? anim->delays[0] : 0;
+  ap->active = (anim && anim->count > 0);
+}
+
+static void anim_step(SaAnimPlayer *ap) {
+  if (!ap->active || !ap->anim || ap->anim->count <= 0) return;
+  if (ap->delay > 0) ap->delay--;
+  if (ap->delay > 0) return;
+  int next = ap->index + 1;
+  if (next >= ap->anim->count) next = ap->anim->loop;
+  if (next < 0 || next >= ap->anim->count) next = ap->anim->count - 1;
+  ap->index = next;
+  ap->delay = ap->anim->delays[next];
+}
+
+static void draw_sa_frame(uint32_t *out, int w, int h, const SaSpriteFrame *f, int sx, int sy, int flip_x) {
+  if (!f || !f->rgba || f->w <= 0 || f->h <= 0) return;
+  int x0 = flip_x ? (sx - (f->w - f->anchor_x)) : (sx - f->anchor_x);
+  int y0 = sy - f->anchor_y;
+  for (int py = 0; py < f->h; py++) {
+    int dy = y0 + py;
+    if ((unsigned)dy >= (unsigned)h) continue;
+    for (int px = 0; px < f->w; px++) {
+      int dx = x0 + (flip_x ? (f->w - 1 - px) : px);
+      if ((unsigned)dx >= (unsigned)w) continue;
+      uint32_t c = f->rgba[py * f->w + px];
+      if (c >> 24) out[dy * w + dx] = c | 0xFF000000u;
+    }
+  }
+}
+
+// -----------------------------------------------------------------------------------------------------------------
+// Extra 0: Widescreen view (up to 368 x 208)
+static GbaWideSprite wide_sprites_buf[128];
+
+static uint16_t sa_level_tile_at(int bg_index, int tile_x, int tile_y, int *out_valid, void *ctx) {
+  (void)bg_index;
+  const struct Background *bg = (const struct Background *)ctx;
+  if (!bg || !bg->metatileMap || !bg->layout || bg->xTiles == 0 || bg->yTiles == 0 ||
+      bg->mapWidth == 0 || bg->mapHeight == 0 || tile_x < 0 || tile_y < 0) {
+    *out_valid = 0;
+    return 0;
+  }
+  int bx = tile_x / (int)bg->xTiles;
+  int by = tile_y / (int)bg->yTiles;
+  if (bx >= (int)bg->mapWidth || by >= (int)bg->mapHeight) {
+    *out_valid = 0;
+    return 0;
+  }
+  int in_x = tile_x - bx * (int)bg->xTiles;
+  int in_y = tile_y - by * (int)bg->yTiles;
+  uint8_t block = ((const uint8_t *)bg->metatileMap)[(uint32_t)by * bg->mapWidth + (uint32_t)bx];
+  uint32_t idx = (uint32_t)block * (uint32_t)bg->xTiles * (uint32_t)bg->yTiles +
+                 (uint32_t)in_y * (uint32_t)bg->xTiles + (uint32_t)in_x;
+  *out_valid = 1;
+  return bg->layout[idx];
+}
+
+// Temporary OAM hiding state used during active SA2 mid-air trick replacement
+typedef struct {
+  int saved_count;
+  uint8_t indices[16];
+  uint16_t attr0[16];
+} OamHideState;
+static OamHideState oam_hide;
+static int sa_trick_should_hide_sonic(void);
+
+static void sa_wide_prepare(GbaWideView *view) {
+  // Temporarily hide Sonic's GBA OAM pieces during an active SA2 trick animation
+  oam_hide.saved_count = 0;
+  if (sa_trick_should_hide_sonic() && gGameStageTask && gStagePlayer.bodySprite) {
+    const struct PlayerSprite2 *ps = &gStagePlayer.bodySprite->s;
+    uint8_t base = ps->oamBaseIndex;
+    int pieces = ps->dimensions ? (int)ps->dimensions->numSubframes : 0;
+    if (base < 128 && pieces > 0) {
+      if (pieces > 16) pieces = 16;
+      if (base + pieces > 128) pieces = 128 - base;
+      for (int i = 0; i < pieces; i++) {
+        uint8_t idx = (uint8_t)(base + i);
+        oam_hide.indices[oam_hide.saved_count] = idx;
+        oam_hide.attr0[oam_hide.saved_count] = gba_oam[idx * 4];
+        oam_hide.saved_count++;
+        gba_oam[idx * 4] = (gba_oam[idx * 4] & ~0x0100u) | 0x0200u;
+      }
+    }
+  }
+
+  if (!extra_on[EXTRA_WIDESCREEN] || !gGameStageTask || gGameMode > 1) return;
+  int w = gba_view_width(), h = gba_view_height();
+  if (w <= SCREEN_W && h <= SCREEN_H) return;
+  if (w > 368) w = 368;
+  if (h > 208) h = 208;
+  if (w < SCREEN_W) w = SCREEN_W;
+  if (h < SCREEN_H) h = SCREEN_H;
+  view->w = w & ~1;
+  view->h = h & ~1;
+
+  for (int i = 0; i < 4; i++) {
+    const struct Background *bg = &gStageBackgrounds[i];
+    if (bg->flags & BACKGROUND_FLAG_IS_LEVEL_MAP) {
+      view->layers[i].tile_at = sa_level_tile_at;
+      view->layers[i].tile_ctx = (void *)bg;
+      view->layers[i].use_world_scroll = 1;
+      view->layers[i].world_scroll_x = bg->scrollX;
+      view->layers[i].world_scroll_y = bg->scrollY;
+    } else if (i == 3) {
+      view->layers[3].x.once = 0;
+      view->layers[3].y.once = 1;
+      view->layers[3].y.edge = 1;
+      view->layers[3].y.has_box = 1;
+      view->layers[3].y.box_from = 0;
+      int mh = ((gBgCntRegs[3] >> 14) & 2) ? 512 : (bg->yTiles * 8 >= 200 ? 256 : SCREEN_H);
+      view->layers[3].y.box_to = mh;
+    }
+  }
+
+  int sc = 0;
+  int ox = (view->w - SCREEN_W) >> 1;
+  int oy = (view->h - SCREEN_H) >> 1;
+  for (int i = 0; i < 128 && sc < 128; i++) {
+    uint16_t a = gba_oam[i * 4], b = gba_oam[i * 4 + 1], c = gba_oam[i * 4 + 2];
+    int affine = a & 0x100;
+    if (!affine && (a & 0x200)) continue;
+    int shape_sz = ((a >> 14) * 4) + (b >> 14);
+    int sw = OBJ_DIM[shape_sz][0], sh = OBJ_DIM[shape_sz][1];
+    if (affine) { int d = (a >> 9) & 1; sw <<= d; sh <<= d; }
+    int rx = (int)(b & 0x1FFu);
+    int ry = (int)(a & 0xFFu);
+    int tx = (rx >= SCREEN_W + ox) ? (rx - 512) : rx;
+    int ty = (ry >= SCREEN_H + oy && ry + sh >= 256) ? (ry - 256) : ry;
+    if (tx + sw <= -ox || tx >= SCREEN_W + ox) continue;
+    if (ty + sh <= -oy || ty >= SCREEN_H + oy) continue;
+    if (tx < 0 || tx + sw > SCREEN_W || ty < 0 || ty + sh > SCREEN_H) {
+      wide_sprites_buf[sc++] = (GbaWideSprite){ a, b, c, tx, ty };
+    }
+  }
+  view->sprites = wide_sprites_buf;
+  view->sprite_count = sc;
+}
+
+static int sa_on_view_set(int w, int h) {
+  (void)w; (void)h;
+  return 1;
+}
+
+// -----------------------------------------------------------------------------------------------------------------
+// Extra 1: Sonic Rush boost (reads act/ac_eff_boost.bac from Sonic Rush NDS slot 1)
+#define RUSH_SLOT 1u
+#define RUSH_TRAIL_NODES 11
+#define RUSH_TRAIL_LEN 10
+#define RUSH_TRAIL_HALF ((24 << 8) >> 1)
+#define RUSH_OBJ_INV 3898
+
+typedef struct {
+  uint16_t a0, a1;
+  int w, h;
+  uint8_t *pixels;
+} BacOam;
+
+typedef struct {
+  uint16_t duration;
+  int16_t center_x, center_y;
+  uint32_t colors[16];
+  int oam_count;
+  BacOam *oam;
+} BacFrame;
+
+typedef struct {
+  int frame_count;
+  int loop;
+  BacFrame *frames;
+} BacAnim;
+
+typedef struct { int32_t start_x, start_y, end_x, end_y; } TrailNode;
+
+static int rush_load_tried, rush_art_ok;
+static BacAnim rush_aura, rush_burst;
+
+// Rush player + FX state
+static int rush_boosting, rush_slow, rush_cool, rush_shake_ticks, rush_shake_step;
+static uint16_t rush_prev_keys;
+static struct {
+  int active;
+  TrailNode nodes[RUSH_TRAIL_NODES];
+  int head, count, state; // state: 0=init, 1=live, 2=shrinking
+  int tail;
+} rush_trail;
+static struct {
+  int active;
+  int32_t x, y;
+  int angle, flip_x;
+  int anim_idx, remain, frozen;
+} rush_burst_fx;
+static struct {
+  int active;
+  int32_t x, y;
+  int angle;
+  int anim_idx, remain, frozen;
+} rush_aura_fx;
+static int32_t rush_prev_px, rush_prev_py;
+static int rush_has_prev_pos;
+
+static uint8_t *ds_lz10_unpack(const uint8_t *src, uint32_t src_max, uint32_t *out_len) {
+  if (src_max < 4) return NULL;
+  uint32_t size = (uint32_t)src[1] | ((uint32_t)src[2] << 8) | ((uint32_t)src[3] << 16);
+  if (src[0] != 0x10) {
+    uint32_t avail = src_max - 4;
+    if (size > avail) size = avail;
+    uint8_t *out = (uint8_t *)kit_alloc(size ? size : 1u);
+    for (uint32_t i = 0; i < size; i++) out[i] = src[4 + i];
+    *out_len = size;
+    return out;
+  }
+  uint8_t *out = (uint8_t *)kit_alloc(size ? size : 1u);
+  uint32_t i = 4, o = 0;
+  while (o < size && i < src_max) {
+    uint8_t flags = src[i++];
+    for (int bit = 0x80; bit && o < size; bit >>= 1) {
+      if (flags & bit) {
+        if (i + 1 >= src_max) { *out_len = o; return out; }
+        uint32_t x = ((uint32_t)src[i] << 8) | src[i + 1];
+        i += 2;
+        uint32_t back = (x & 0xFFFu) + 1u;
+        uint32_t cnt = (x >> 12) + 3u;
+        for (uint32_t n = 0; n < cnt && o < size; n++, o++) {
+          out[o] = (back <= o) ? out[o - back] : 0;
+        }
+      } else {
+        if (i >= src_max) { *out_len = o; return out; }
+        out[o++] = src[i++];
+      }
+    }
+  }
+  *out_len = size;
+  return out;
+}
+
+static uint32_t bgr555_to_rgba(uint16_t c) {
+  return 0xFF000000u | gba_color555(c);
+}
+
+static int decode_bac(const uint8_t *bac, uint32_t bac_len, int anim_id, BacAnim *out) {
+  if (bac_len < 24 || bac[0] != 'B' || bac[1] != 'A' || bac[2] != 'C') return 0;
+  uint32_t anim_hdr = rd32(bac + 4), seq = rd32(bac + 8), asm_off = rd32(bac + 12);
+  uint32_t pal = rd32(bac + 16), pix = rd32(bac + 20);
+  if (anim_hdr + 4 + (uint32_t)anim_id * 8 + 4 > bac_len) return 0;
+  uint32_t at = rd32(bac + anim_hdr + 4 + (uint32_t)anim_id * 8);
+
+  BacFrame tmp_frames[64];
+  uint32_t starts[64];
+  int fc = 0;
+  uint32_t cur_start = at;
+  int16_t cur_cx = 0, cur_cy = 0;
+  int cur_oam_n = 0;
+  uint16_t cur_a0[16], cur_a1[16];
+  uint8_t *cur_parts[16];
+  uint32_t cur_part_lens[16];
+  int cur_parts_n = 0;
+  uint32_t cur_colors[16];
+  zero_mem(cur_parts, sizeof cur_parts);
+  zero_mem(cur_colors, sizeof cur_colors);
+
+  for (int guard = 0; guard < 256 && seq + at + 4 <= bac_len; guard++) {
+    uint16_t id = rd16(bac + seq + at);
+    uint16_t size = rd16(bac + seq + at + 2);
+    if (size < 4 || seq + at + size > bac_len) return 0;
+    uint32_t body = seq + at + 4;
+    if (id == 1) {
+      if (body + 4 > bac_len) return 0;
+      uint32_t f = asm_off + rd32(bac + body);
+      if (f + 16 > bac_len) return 0;
+      uint16_t count = rd16(bac + f);
+      if (count > 16) count = 16;
+      cur_cx = rds16(bac + f + 12);
+      cur_cy = rds16(bac + f + 14);
+      cur_oam_n = count;
+      for (int k = 0; k < count && f + 16 + (uint32_t)k * 8 + 4 <= bac_len; k++) {
+        cur_a0[k] = rd16(bac + f + 16 + k * 8);
+        cur_a1[k] = rd16(bac + f + 18 + k * 8);
+      }
+    } else if (id == 2) {
+      cur_parts_n = 0;
+      for (uint32_t k = 0; k + 6 <= (uint32_t)(size - 4) && cur_parts_n < 16; k += 8) {
+        uint32_t poff = pix + rd32(bac + body + k);
+        if (poff + 4 > bac_len) return 0;
+        uint32_t plen = 0;
+        cur_parts[cur_parts_n] = ds_lz10_unpack(bac + poff, bac_len - poff, &plen);
+        cur_part_lens[cur_parts_n] = plen;
+        cur_parts_n++;
+      }
+    } else if (id == 3) {
+      if (body + 4 > bac_len) return 0;
+      uint32_t coff = pal + rd32(bac + body);
+      if (coff + 4 <= bac_len) {
+        uint32_t clen = 0;
+        uint8_t *cb = ds_lz10_unpack(bac + coff, bac_len - coff, &clen);
+        for (int i = 0; i < 16 && (uint32_t)(i * 2 + 1) < clen; i++) {
+          cur_colors[i] = bgr555_to_rgba(rd16(cb + i * 2));
+        }
+      }
+    } else if (id == 0) {
+      if (fc < 64 && body + 6 <= bac_len) {
+        BacFrame *fr = &tmp_frames[fc];
+        starts[fc] = cur_start;
+        fr->duration = rd16(bac + body + 4);
+        fr->center_x = cur_cx;
+        fr->center_y = cur_cy;
+        for (int i = 0; i < 16; i++) fr->colors[i] = cur_colors[i];
+        fr->oam_count = cur_oam_n;
+        fr->oam = (BacOam *)kit_alloc((size_t)(cur_oam_n ? cur_oam_n : 1) * sizeof(BacOam));
+        for (int k = 0; k < cur_oam_n; k++) {
+          uint16_t a0 = cur_a0[k], a1 = cur_a1[k];
+          int shape = ((a0 >> 14) * 4) + (a1 >> 14);
+          int ow = OBJ_DIM[shape][0], oh = OBJ_DIM[shape][1];
+          fr->oam[k].a0 = a0;
+          fr->oam[k].a1 = a1;
+          fr->oam[k].w = ow;
+          fr->oam[k].h = oh;
+          uint8_t *px = (uint8_t *)kit_alloc((size_t)(ow * oh));
+          const uint8_t *src = k < cur_parts_n ? cur_parts[k] : NULL;
+          uint32_t slen = k < cur_parts_n ? cur_part_lens[k] : 0;
+          if (src && slen > 0) {
+            for (int y = 0; y < oh; y++) {
+              for (int x = 0; x < ow; x++) {
+                uint32_t idx = (uint32_t)((((y >> 3) * (ow >> 3) + (x >> 3)) << 5) + ((y & 7) << 2) + ((x & 7) >> 1));
+                uint8_t byte = idx < slen ? src[idx] : 0;
+                px[y * ow + x] = (x & 1) ? (uint8_t)(byte >> 4) : (uint8_t)(byte & 15);
+              }
+            }
+          }
+          fr->oam[k].pixels = px;
+        }
+        fc++;
+        cur_start = at + size;
+      }
+    } else if (id == 4) {
+      if (body + 4 > bac_len || fc == 0) return 0;
+      uint32_t target = rd32(bac + body);
+      int loop_idx = 0;
+      for (int i = 0; i < fc; i++) if (starts[i] == target) { loop_idx = i; break; }
+      out->frame_count = fc;
+      out->loop = loop_idx;
+      out->frames = (BacFrame *)kit_alloc((size_t)fc * sizeof(BacFrame));
+      for (int i = 0; i < fc; i++) out->frames[i] = tmp_frames[i];
+      return 1;
+    } else {
+      return 0;
+    }
+    at += size;
+  }
+  return 0;
+}
+
+static int nds_find_file(uint32_t slot, uint32_t rom_size, const char *p1, const char *p2, uint32_t *out_start, uint32_t *out_size) {
+  int ok = 1;
+  uint32_t fnt = opt_u32(slot, 0x40, &ok);
+  uint32_t fat = opt_u32(slot, 0x48, &ok);
+  if (!ok || fnt + 8 > rom_size || fat > rom_size) return 0;
+  const char *parts[2] = { p1, p2 };
+  int dir = 0;
+  for (int p = 0; p < 2; p++) {
+    int last = (p == 1);
+    const char *want = parts[p];
+    size_t want_len = 0;
+    while (want[want_len]) want_len++;
+    uint32_t hdr_off = fnt + (uint32_t)dir * 8u;
+    uint32_t at = fnt + opt_u32(slot, hdr_off, &ok);
+    uint16_t id = opt_u16(slot, hdr_off + 4u, &ok);
+    if (!ok) return 0;
+    int found = -1;
+    for (;;) {
+      uint8_t len = opt_u8(slot, at++, &ok);
+      if (!ok || len == 0 || at >= rom_size) break;
+      int is_dir = (len & 0x80) != 0;
+      uint8_t n = len & 0x7F;
+      char name[128];
+      if (kit_optional_read(slot, at, (uint8_t *)name, n) != n) return 0;
+      at += n;
+      if (is_dir) {
+        uint16_t sub = opt_u16(slot, at, &ok) & 0x0FFFu;
+        at += 2;
+        if (!ok) return 0;
+        if (!last && n == want_len && mem_eq(name, want, n)) { found = (int)sub; break; }
+      } else {
+        if (last && n == want_len && mem_eq(name, want, n)) { found = (int)id; break; }
+        id++;
+      }
+    }
+    if (found < 0) return 0;
+    if (last) {
+      uint32_t s = opt_u32(slot, fat + (uint32_t)found * 8u, &ok);
+      uint32_t e = opt_u32(slot, fat + (uint32_t)found * 8u + 4u, &ok);
+      if (!ok || e <= s || e > rom_size) return 0;
+      *out_start = s;
+      *out_size = e - s;
+      return 1;
+    }
+    dir = found;
+  }
+  return 0;
+}
+
+static int rush_ensure_loaded(void) {
+  if (rush_art_ok) return 1;
+  if (rush_load_tried) return 0;
+  uint32_t rom_size = kit_optional_size(RUSH_SLOT);
+  if (rom_size < 0x200) return 0;
+  rush_load_tried = 1;
+  uint8_t hdr[0x200];
+  if (kit_optional_read(RUSH_SLOT, 0, hdr, 0x200) != 0x200) return 0;
+  if (rd16(hdr + 0x15C) != 0xCF56) return 0;
+  if (!mem_eq(hdr, "SONIC RUSH", 10) || !mem_eq(hdr + 0x0C, "ASC", 3)) return 0;
+  uint32_t off = 0, sz = 0;
+  if (!nds_find_file(RUSH_SLOT, rom_size, "act", "ac_eff_boost.bac", &off, &sz)) return 0;
+  if (sz > 512u * 1024u) return 0;
+  uint8_t *bac = (uint8_t *)kit_alloc(sz);
+  if (kit_optional_read(RUSH_SLOT, off, bac, sz) != sz) return 0;
+  if (!decode_bac(bac, sz, 4, &rush_aura)) return 0;
+  if (!decode_bac(bac, sz, 5, &rush_burst)) return 0;
+  rush_art_ok = 1;
+  return 1;
+}
+
+// 4096-step sin/cos using Sonic Advance's gSineTable (1024 entries in 2.14 fixed point -> >> 2 = 4.12)
+static int32_t ds_sin(int idx) { return gSineTable[(idx >> 2) & 1023] >> 2; }
+static int32_t ds_cos(int idx) { return gSineTable[((idx >> 2) + 256) & 1023] >> 2; }
+static int32_t floor_shift(int32_t v, int n) {
+  return v >= 0 ? (v >> n) : -(((-v) + (1 << n) - 1) >> n);
+}
+
+static int rush_angle_of(const struct StagePlayer *p) {
+  return (int)(p->unk14 & 0xFFu);
+}
+
+static void rush_record_node(TrailNode *n, int32_t x, int32_t y, int32_t px, int32_t py, const struct StagePlayer *p) {
+  int32_t turn = (p->moveState & 2) ? gba_arctan2(floor_shift(x - px, 8), floor_shift(y - py, 8)) : 0;
+  int idx = (((rush_angle_of(p) << 8) + turn) & 0xFFFF) >> 4;
+  int32_t s = ds_sin(idx), c = ds_cos(idx);
+  n->start_x = x + floor_shift(RUSH_TRAIL_HALF * s, 12);
+  n->start_y = y + floor_shift(-RUSH_TRAIL_HALF * c, 12);
+  n->end_x = x + floor_shift(-RUSH_TRAIL_HALF * s, 12);
+  n->end_y = y + floor_shift(RUSH_TRAIL_HALF * c, 12);
+}
+
+static void bac_advance(int *idx, int *remain, int *frozen, const BacAnim *anim) {
+  if (*frozen || !anim || anim->frame_count <= 0) return;
+  if (*remain > 0) {
+    if (--(*remain) > 0) return;
+    if (*idx >= anim->frame_count - 1) {
+      if (anim == &rush_burst) { *frozen = 1; return; }
+      *idx = anim->loop;
+    } else {
+      (*idx)++;
+    }
+  }
+  *remain = anim->frames[*idx].duration;
+}
+
+static void rush_step(const struct StagePlayer *p_ro, struct StagePlayer *p, uint16_t raw_keys) {
+  (void)p_ro;
+  int rush_btn = (raw_keys & (KEY_L | SA_KEY_RUSH_BOOST)) != 0;
+  int rush_pressed = rush_btn && !(rush_prev_keys & (KEY_L | SA_KEY_RUSH_BOOST));
+  rush_prev_keys = raw_keys;
+
+  if (!extra_on[EXTRA_RUSH_BOOST] || !rush_ensure_loaded() || !gGameStageTask || gGameMode > 1 || (p->moveState & 0x80)) {
+    rush_boosting = 0;
+    rush_trail.active = 0;
+    rush_burst_fx.active = 0;
+    rush_aura_fx.active = 0;
+    rush_has_prev_pos = 0;
+    return;
+  }
+
+  if (!rush_boosting) {
+    if (rush_pressed && rush_cool == 0) {
+      rush_boosting = 1;
+      rush_slow = 0;
+      rush_shake_ticks = 8;
+      rush_shake_step = 0;
+      int facing_left = (p->moveState & 1) != 0;
+      if (facing_left) {
+        if (p->speedGroundX > -0xC00) p->speedGroundX = -0xC00;
+        if (p->speedAirX > -0xC00) p->speedAirX = -0xC00;
+      } else {
+        if (p->speedGroundX < 0xC00) p->speedGroundX = 0xC00;
+        if (p->speedAirX < 0xC00) p->speedAirX = 0xC00;
+      }
+      m4aSongNumStart(SA_SE_BOOSTER);
+      for (int i = 0; i < RUSH_TRAIL_NODES; i++) {
+        rush_trail.nodes[i].start_x = p->x;
+        rush_trail.nodes[i].start_y = p->y;
+        rush_trail.nodes[i].end_x = p->x;
+        rush_trail.nodes[i].end_y = p->y;
+      }
+      int32_t px = rush_has_prev_pos ? rush_prev_px : p->x;
+      int32_t py = rush_has_prev_pos ? rush_prev_py : p->y;
+      rush_record_node(&rush_trail.nodes[0], p->x, p->y, px, py, p);
+      rush_trail.head = 0;
+      rush_trail.count = 0;
+      rush_trail.state = 0;
+      rush_trail.active = 1;
+
+      rush_burst_fx.active = 1;
+      rush_burst_fx.x = p->x;
+      rush_burst_fx.y = p->y;
+      rush_burst_fx.angle = rush_angle_of(p);
+      rush_burst_fx.flip_x = (p->moveState & 1) == 0;
+      rush_burst_fx.anim_idx = 0;
+      rush_burst_fx.remain = 0;
+      rush_burst_fx.frozen = 0;
+
+      rush_aura_fx.active = 1;
+      rush_aura_fx.x = p->x;
+      rush_aura_fx.y = p->y;
+      rush_aura_fx.angle = rush_angle_of(p);
+      rush_aura_fx.anim_idx = 0;
+      rush_aura_fx.remain = 0;
+      rush_aura_fx.frozen = 0;
+    }
+  } else {
+    int dir = 0;
+    if (raw_keys & KEY_LEFT) dir = -1;
+    else if (raw_keys & KEY_RIGHT) dir = 1;
+    if (dir < 0) p->moveState |= 1;
+    else if (dir > 0) p->moveState &= ~1u;
+    int facing_dir = (p->moveState & 1) ? -1 : 1;
+
+    if (p->moveState & 2) {
+      int32_t vx = p->speedAirX;
+      int32_t d = (dir != 0) ? dir : facing_dir;
+      int32_t top = 0xC00;
+      if (d > 0) {
+        if (vx < top) { vx += 0x30; if (vx > top) vx = top; }
+      } else {
+        if (vx > -top) { vx -= 0x30; if (vx < -top) vx = -top; }
+      }
+      p->speedAirX = (s16)vx;
+    } else {
+      int32_t gsp = p->speedGroundX;
+      int32_t top = 0xC00;
+      int32_t bonus = (0x200 * (gSineTable[(p->unk14 * 4) & 1023] >> 6)) >> 8;
+      if (facing_dir > 0) {
+        if (gsp < top + bonus) { gsp += 0x30; if (gsp > top + bonus) gsp = top + bonus; }
+      } else {
+        if (gsp > -(top - bonus)) { gsp -= 0x30; if (gsp < -(top - bonus)) gsp = -(top - bonus); }
+      }
+      p->speedGroundX = (s16)gsp;
+      if (iabs32(gsp) >= 0x600) rush_slow = 0;
+      else if (++rush_slow > 8) rush_btn = 0;
+    }
+
+    if (!rush_btn || (p->moveState & 0x20)) {
+      rush_boosting = 0;
+      rush_cool = 8;
+    }
+  }
+  if (rush_cool > 0) rush_cool--;
+
+  if (rush_shake_ticks > 0) {
+    static const int8_t SHAKE[8][2] = {
+      {-2, 2}, {2, -4}, {2, -4}, {-4, 4}, {4, -2}, {4, -2}, {-2, 0}, {4, 2}
+    };
+    gStageCamera.unk34 = SHAKE[rush_shake_step & 7][0];
+    gStageCamera.unk36 = SHAKE[rush_shake_step & 7][1];
+    rush_shake_step++;
+    rush_shake_ticks--;
+  }
+
+  int32_t px = rush_has_prev_pos ? rush_prev_px : p->x;
+  int32_t py = rush_has_prev_pos ? rush_prev_py : p->y;
+
+  if (rush_trail.active) {
+    if (rush_trail.state == 0) {
+      if (!rush_boosting) {
+        rush_trail.state = 2;
+        rush_trail.tail = rush_trail.count;
+      } else {
+        rush_trail.head = (rush_trail.head - 1 + RUSH_TRAIL_NODES) % RUSH_TRAIL_NODES;
+        rush_record_node(&rush_trail.nodes[rush_trail.head], p->x, p->y, px, py, p);
+        if (rush_trail.count < RUSH_TRAIL_LEN) rush_trail.count++;
+        else rush_trail.state = 1;
+      }
+    } else if (rush_trail.state == 1) {
+      if (!rush_boosting) {
+        rush_trail.state = 2;
+        rush_trail.tail = rush_trail.count;
+      } else {
+        rush_trail.head = (rush_trail.head - 1 + RUSH_TRAIL_NODES) % RUSH_TRAIL_NODES;
+        rush_record_node(&rush_trail.nodes[rush_trail.head], p->x, p->y, px, py, p);
+      }
+    } else {
+      if (rush_trail.tail <= 1) rush_trail.active = 0;
+      else rush_trail.tail--;
+    }
+  }
+  if (rush_burst_fx.active) {
+    bac_advance(&rush_burst_fx.anim_idx, &rush_burst_fx.remain, &rush_burst_fx.frozen, &rush_burst);
+    if (rush_burst_fx.frozen) rush_burst_fx.active = 0;
+  }
+  if (rush_aura_fx.active) {
+    if (!rush_boosting) rush_aura_fx.active = 0;
+    else {
+      rush_aura_fx.x = p->x;
+      rush_aura_fx.y = p->y;
+      rush_aura_fx.angle = rush_angle_of(p);
+      bac_advance(&rush_aura_fx.anim_idx, &rush_aura_fx.remain, &rush_aura_fx.frozen, &rush_aura);
+    }
+  }
+
+  rush_prev_px = p->x;
+  rush_prev_py = p->y;
+  rush_has_prev_pos = 1;
+}
+
+static void draw_bac_frame(uint32_t *out, int w, int h, const BacFrame *f, int sx, int sy, int flip_x, int flip_y, int angle256) {
+  int32_t rot = (angle256 & 0xFF) << 4;
+  int32_t s = ds_sin(rot), c = ds_cos(rot);
+  int32_t sxs = flip_x ? -RUSH_OBJ_INV : RUSH_OBJ_INV;
+  int32_t sys = flip_y ? -RUSH_OBJ_INV : RUSH_OBJ_INV;
+  int32_t pa = (sxs * c) >> 12, pb = (sxs * s) >> 12;
+  int32_t pc = (-sys * s) >> 12, pd = (sys * c) >> 12;
+  for (int k = 0; k < f->oam_count; k++) {
+    const BacOam *o = &f->oam[k];
+    int raw_x = (int)(o->a1 & 0x1FFu);
+    if (raw_x >= 256) raw_x -= 512;
+    int raw_y = (int)(o->a0 & 0xFFu);
+    if (raw_y >= 128) raw_y -= 256;
+    int lx = raw_x - f->center_x;
+    int ly = raw_y - f->center_y;
+    int box_w = o->w * 2, box_h = o->h * 2;
+    int cx = o->w, cy = o->h;
+    int bx = sx + (flip_x ? -(lx + box_w) : lx);
+    int by = sy + (flip_y ? -(ly + box_h) : ly);
+    for (int py = 0; py < box_h; py++) {
+      int dy = by + py;
+      if ((unsigned)dy >= (unsigned)h) continue;
+      for (int px = 0; px < box_w; px++) {
+        int dx = bx + px;
+        if ((unsigned)dx >= (unsigned)w) continue;
+        int32_t rx = (px - cx) * pa + (py - cy) * pb + (o->w << 11);
+        int32_t ry = (px - cx) * pc + (py - cy) * pd + (o->h << 11);
+        int tx = rx >> 12, ty = ry >> 12;
+        if ((unsigned)tx >= (unsigned)o->w || (unsigned)ty >= (unsigned)o->h) continue;
+        uint8_t idx = o->pixels[ty * o->w + tx];
+        if (idx) out[dy * w + dx] = f->colors[idx] | 0xFF000000u;
+      }
+    }
+  }
+}
+
+static void draw_quad_blend(uint32_t *out, int w, int h,
+                            int x0, int y0, int x1, int y1, int x2, int y2, int x3, int y3,
+                            uint32_t col, int alpha5) {
+  int min_x = x0; if (x1 < min_x) min_x = x1; if (x2 < min_x) min_x = x2; if (x3 < min_x) min_x = x3;
+  int max_x = x0; if (x1 > max_x) max_x = x1; if (x2 > max_x) max_x = x2; if (x3 > max_x) max_x = x3;
+  int min_y = y0; if (y1 < min_y) min_y = y1; if (y2 < min_y) min_y = y2; if (y3 < min_y) min_y = y3;
+  int max_y = y0; if (y1 > max_y) max_y = y1; if (y2 > max_y) max_y = y2; if (y3 > max_y) max_y = y3;
+  if (min_x < 0) min_x = 0; if (min_y < 0) min_y = 0;
+  if (max_x >= w) max_x = w - 1; if (max_y >= h) max_y = h - 1;
+  uint32_t a8 = (uint32_t)((alpha5 * 255) / 31);
+  uint32_t rgba = (col & 0x00FFFFFFu) | (a8 << 24);
+  int vx[4] = { x0, x1, x3, x2 }, vy[4] = { y0, y1, y3, y2 };
+  for (int y = min_y; y <= max_y; y++) {
+    int xs = w, xe = -1;
+    for (int i = 0; i < 4; i++) {
+      int j = (i + 1) & 3;
+      int ya = vy[i], yb = vy[j], xa = vx[i], xb = vx[j];
+      if ((ya <= y && yb > y) || (yb <= y && ya > y)) {
+        int ix = xa + ((y - ya) * (xb - xa)) / (yb - ya);
+        if (ix < xs) xs = ix;
+        if (ix > xe) xe = ix;
+      }
+    }
+    if (xs < min_x) xs = min_x;
+    if (xe > max_x) xe = max_x;
+    for (int x = xs; x <= xe; x++) put_rgba(out, w, h, x, y, rgba);
+  }
+}
+
+static void rush_post_draw(uint32_t *out, int w, int h, int ox, int oy) {
+  if (!rush_art_ok || !gGameStageTask) return;
+  int cam_x = gStageCamera.x - ox, cam_y = gStageCamera.y - oy;
+  if (rush_trail.active && rush_trail.count > 0) {
+    uint32_t trail_col = bgr555_to_rgba(0x7CA5u);
+    int n = (rush_trail.state == 2) ? rush_trail.tail : rush_trail.count;
+    int len = rush_trail.count;
+    int peak = (len * 3) / 10;
+    for (int i = n - 1; i >= 0; i--) {
+      int i0 = (rush_trail.head + i) % RUSH_TRAIL_NODES;
+      int i1 = (rush_trail.head + i + 1) % RUSH_TRAIL_NODES;
+      int alpha = 6;
+      if (i <= peak) alpha = peak > 0 ? 6 + ((18 - 6) * i) / peak : 18;
+      else alpha = (len - peak) > 0 ? 18 - ((18 - 1) * (i - peak)) / (len - peak) : 1;
+      const TrailNode *a = &rush_trail.nodes[i0], *b = &rush_trail.nodes[i1];
+      draw_quad_blend(out, w, h,
+        floor_shift(a->start_x, 8) - cam_x, floor_shift(a->start_y, 8) - cam_y,
+        floor_shift(a->end_x, 8) - cam_x, floor_shift(a->end_y, 8) - cam_y,
+        floor_shift(b->start_x, 8) - cam_x, floor_shift(b->start_y, 8) - cam_y,
+        floor_shift(b->end_x, 8) - cam_x, floor_shift(b->end_y, 8) - cam_y,
+        trail_col, alpha);
+    }
+  }
+  if (rush_burst_fx.active) {
+    const BacFrame *bf = &rush_burst.frames[rush_burst_fx.anim_idx];
+    int sx = floor_shift(rush_burst_fx.x, 8) - cam_x;
+    int sy = floor_shift(rush_burst_fx.y, 8) - cam_y;
+    draw_bac_frame(out, w, h, bf, sx, sy, rush_burst_fx.flip_x, 0, rush_burst_fx.angle);
+    draw_bac_frame(out, w, h, bf, sx, sy, rush_burst_fx.flip_x, 1, rush_burst_fx.angle);
+  }
+  if (rush_aura_fx.active) {
+    const BacFrame *af = &rush_aura.frames[rush_aura_fx.anim_idx];
+    int sx = floor_shift(rush_aura_fx.x, 8) - cam_x;
+    int sy = floor_shift(rush_aura_fx.y, 8) - cam_y;
+    draw_bac_frame(out, w, h, af, sx, sy, 0, 0, rush_aura_fx.angle);
+  }
+}
+
+// -----------------------------------------------------------------------------------------------------------------
+// Extras 2 & 3: Sonic Advance 2 Boost Mode & Mid-air Tricks (ROM in slot 2)
+#define SA2_SLOT 2u
+
+static int sa2_load_tried, sa2_art_ok;
+static uint32_t sa2_tables[6]; // anims, dims, oam, palettes, tiles4, tiles8
+static uint32_t sa2_boost_pal[16];
+static SaAnim sa2_particles[2]; // 0 = boostParticles, 1 = boostParticlesEnd
+
+enum {
+  TA_UP_0 = 0, TA_UP_1, TA_UP_2,
+  TA_FWD_0, TA_FWD_1, TA_FWD_FX, TA_FALL,
+  TA_BACK_0, TA_BACK_1,
+  TA_BOUND_0, TA_BOUND_1, TA_BOUND_2, TA_BOUND_TRAIL,
+  TA_COUNT = 13
+};
+static SaAnim sa2_ta[TA_COUNT];
+
+static uint32_t opt_gba_ptr(uint32_t slot, uint32_t off, uint32_t rom_size, int *ok) {
+  uint32_t v = opt_u32(slot, off, ok);
+  if (!*ok || v < GBA_CARTRIDGE || v - GBA_CARTRIDGE >= rom_size) { *ok = 0; return 0; }
+  return v - GBA_CARTRIDGE;
+}
+
+static int find_sa2_tables(uint32_t rom_size) {
+  static uint8_t chunk[65536];
+  uint32_t pos = 0;
+  while (pos + 24 <= rom_size) {
+    uint32_t want = rom_size - pos;
+    if (want > sizeof chunk) want = sizeof chunk;
+    if (kit_optional_read(SA2_SLOT, pos, chunk, want) < 24) break;
+    uint32_t limit = want >= 24 ? want - 24 : 0;
+    for (uint32_t i = 0; i <= limit; i += 4) {
+      int pointers = 1;
+      for (int k = 0; k < 6 && pointers; k++) {
+        uint32_t ptr = rd32(chunk + i + (uint32_t)k * 4);
+        if (ptr < GBA_CARTRIDGE || ptr - GBA_CARTRIDGE >= rom_size) pointers = 0;
+      }
+      if (!pointers) continue;
+      int ok = 1;
+      uint32_t anims = rd32(chunk + i) - GBA_CARTRIDGE;
+      uint32_t dims = rd32(chunk + i + 4) - GBA_CARTRIDGE;
+      uint32_t oam = rd32(chunk + i + 8) - GBA_CARTRIDGE;
+      uint32_t variants = opt_gba_ptr(SA2_SLOT, anims, rom_size, &ok);
+      uint32_t script = opt_gba_ptr(SA2_SLOT, variants, rom_size, &ok);
+      int32_t first = (int32_t)opt_u32(SA2_SLOT, script, &ok);
+      if (!ok || first >= 0 || first < -12) continue;
+      uint32_t frames = opt_gba_ptr(SA2_SLOT, dims, rom_size, &ok);
+      (void)opt_gba_ptr(SA2_SLOT, oam, rom_size, &ok);
+      uint16_t w = opt_u16(SA2_SLOT, frames + 4u, &ok);
+      uint16_t h = opt_u16(SA2_SLOT, frames + 6u, &ok);
+      if (ok && w > 0 && w <= 256 && h > 0 && h <= 256) {
+        for (int k = 0; k < 6; k++) sa2_tables[k] = rd32(chunk + i + (uint32_t)k * 4) - GBA_CARTRIDGE;
+        return 1;
+      }
+    }
+    if (want < sizeof chunk) break;
+    pos += (uint32_t)(sizeof chunk - 20u);
+  }
+  return 0;
+}
+
+static int sa2_decode_anim(uint32_t rom_size, int anim_id, int variant_id, const uint32_t *base_pal, SaAnim *out) {
+  int ok = 1;
+  uint32_t variants = opt_gba_ptr(SA2_SLOT, sa2_tables[0] + (uint32_t)anim_id * 4u, rom_size, &ok);
+  uint32_t script = opt_gba_ptr(SA2_SLOT, variants + (uint32_t)variant_id * 4u, rom_size, &ok);
+  if (!ok) return 0;
+
+  uint32_t cur_pal[256];
+  if (base_pal) for (int i = 0; i < 256; i++) cur_pal[i] = base_pal[i];
+  else zero_mem(cur_pal, sizeof cur_pal);
+
+  uint32_t tiles_at = sa2_tables[4];
+  int eight_bpp = 0;
+  SaSpriteFrame tmp_f[48];
+  uint8_t tmp_d[48];
+  int fc = 0, loop_idx = 0;
+  uint32_t cur = 0;
+
+  for (int guard = 0; guard < 256; guard++) {
+    uint32_t at = script + cur * 4u;
+    int32_t id = (int32_t)opt_u32(SA2_SLOT, at, &ok);
+    if (!ok) return 0;
+    if (id >= 0) {
+      int32_t frame_id = (int32_t)opt_u32(SA2_SLOT, at + 4u, &ok);
+      if (!ok) return 0;
+      if (fc < 48) {
+        tmp_d[fc] = (uint8_t)(id > 255 ? 255 : id);
+        if (frame_id < 0) {
+          tmp_f[fc] = (SaSpriteFrame){ 0, 0, 0, 0, NULL };
+        } else {
+          uint32_t dims_base = opt_gba_ptr(SA2_SLOT, sa2_tables[1] + (uint32_t)anim_id * 4u, rom_size, &ok);
+          uint32_t oam_base = opt_gba_ptr(SA2_SLOT, sa2_tables[2] + (uint32_t)anim_id * 4u, rom_size, &ok);
+          if (!ok) return 0;
+          uint8_t dbytes[12];
+          if (kit_optional_read(SA2_SLOT, dims_base + (uint32_t)frame_id * 12u, dbytes, 12) != 12) return 0;
+          uint8_t flip = dbytes[0], oam_idx = dbytes[1];
+          uint16_t pieces = rd16(dbytes + 2), fw = rd16(dbytes + 4), fh = rd16(dbytes + 6);
+          int16_t ax = rds16(dbytes + 8), ay = rds16(dbytes + 10);
+          if (fw == 0) fw = 1;
+          if (fh == 0) fh = 1;
+          uint32_t *rgba = (uint32_t *)kit_alloc((size_t)fw * (size_t)fh * sizeof(uint32_t));
+          for (uint16_t pi = 0; pi < pieces; pi++) {
+            uint8_t ob[6];
+            if (kit_optional_read(SA2_SLOT, oam_base + (uint32_t)(oam_idx + pi) * 6u, ob, 6) != 6) break;
+            uint16_t a0 = rd16(ob), a1 = rd16(ob + 2), a2 = rd16(ob + 4);
+            int sh = ((a0 >> 14) & 3) * 4 + ((a1 >> 14) & 3);
+            int pw = OBJ_DIM[sh][0], ph = OBJ_DIM[sh][1];
+            int bpp8 = eight_bpp || (((a0 >> 13) & 1) != 0);
+            int tile0 = (int)(a2 & 0x3FFu), bank = (int)((a2 >> 12) & 15u), tiles_w = pw / 8;
+            int px0 = (int)(a1 & 0x1FFu), py0 = (int)(a0 & 0xFFu);
+            if (px0 >= 256) px0 -= 512;
+            if (py0 >= 128) py0 -= 256;
+            int hflip = (a1 >> 12) & 1, vflip = (a0 >> 13) & 1;
+            if (a0 & 0x100) { hflip = 0; vflip = 0; } else { hflip = (a1 >> 12) & 1; vflip = (a1 >> 13) & 1; }
+            if (flip & 2) { vflip ^= 1; py0 = (int)fh - ph - py0; }
+            if (flip & 1) { hflip ^= 1; px0 = (int)fw - pw - px0; }
+            for (int py = 0; py < ph; py++) {
+              int dy = py0 + (vflip ? (ph - 1 - py) : py);
+              if ((unsigned)dy >= (unsigned)fh) continue;
+              int ty = py >> 3, iy = py & 7;
+              for (int px = 0; px < pw; px++) {
+                int dx = px0 + (hflip ? (pw - 1 - px) : px);
+                if ((unsigned)dx >= (unsigned)fw) continue;
+                int tx = px >> 3, ix = px & 7;
+                int c = 0;
+                if (bpp8) {
+                  uint32_t toff = tiles_at + (uint32_t)(tile0 * 64 + (ty * tiles_w + tx) * 64 + iy * 8 + ix);
+                  uint8_t val = opt_u8(SA2_SLOT, toff, &ok);
+                  c = val;
+                } else {
+                  uint32_t toff = tiles_at + (uint32_t)((tile0 + ty * tiles_w + tx) * 32 + iy * 4 + (ix >> 1));
+                  uint8_t b = opt_u8(SA2_SLOT, toff, &ok);
+                  uint8_t nib = (ix & 1) ? (uint8_t)(b >> 4) : (uint8_t)(b & 0xFu);
+                  c = nib ? (nib + bank * 16) : 0;
+                }
+                if (c) rgba[dy * fw + dx] = cur_pal[c];
+              }
+            }
+          }
+          tmp_f[fc] = (SaSpriteFrame){ (int)fw, (int)fh, (int)ax, (int)ay, rgba };
+        }
+        fc++;
+      }
+      cur += 2;
+      continue;
+    }
+    if (id == -1) {
+      int32_t tidx = (int32_t)opt_u32(SA2_SLOT, at + 4u, &ok);
+      tiles_at = (tidx < 0 ? sa2_tables[5] : sa2_tables[4]) + (uint32_t)(tidx < 0 ? -tidx : tidx) * 32u;
+      eight_bpp = (tidx < 0);
+      cur += 3;
+    } else if (id == -2) {
+      int32_t pal_id = (int32_t)opt_u32(SA2_SLOT, at + 4u, &ok);
+      uint16_t count = opt_u16(SA2_SLOT, at + 8u, &ok);
+      uint16_t ins = opt_u16(SA2_SLOT, at + 10u, &ok);
+      for (uint16_t i = 0; i < count && (ins + i) < 256; i++) {
+        uint16_t col = opt_u16(SA2_SLOT, sa2_tables[3] + (uint32_t)pal_id * 32u + (uint32_t)i * 2u, &ok);
+        cur_pal[ins + i] = bgr555_to_rgba(col);
+      }
+      cur += 3;
+    } else if (id == -3) {
+      int32_t back = (int32_t)opt_u32(SA2_SLOT, at + 4u, &ok);
+      (void)back;
+      loop_idx = 0;
+      break;
+    } else if (id == -4 || id == -9) {
+      loop_idx = fc > 0 ? fc - 1 : 0;
+      break;
+    } else if (id == -6 || id == -8) {
+      cur += 3;
+    } else if (id == -10) {
+      cur += 4;
+    } else if (id == -5 || id == -7 || id == -11 || id == -12) {
+      cur += 2;
+    } else {
+      break;
+    }
+  }
+  if (!ok || fc == 0) return 0;
+  out->count = fc;
+  out->loop = loop_idx;
+  out->frames = (SaSpriteFrame *)kit_alloc((size_t)fc * sizeof(SaSpriteFrame));
+  out->delays = (uint8_t *)kit_alloc((size_t)fc);
+  for (int i = 0; i < fc; i++) { out->frames[i] = tmp_f[i]; out->delays[i] = tmp_d[i]; }
+  return 1;
+}
+
+static int sa2_ensure_loaded(void) {
+  if (sa2_art_ok) return 1;
+  if (sa2_load_tried) return 0;
+  uint32_t rom_size = kit_optional_size(SA2_SLOT);
+  if (rom_size < 0x200) return 0;
+  sa2_load_tried = 1;
+  uint8_t hdr[0x200];
+  if (kit_optional_read(SA2_SLOT, 0, hdr, 0x200) != 0x200) return 0;
+  if (hdr[0xB2] != 0x96 || !mem_eq(hdr + 0xA0, "SONICADVANC2", 12) || !mem_eq(hdr + 0xAC, "A2N", 3)) return 0;
+  if (!find_sa2_tables(rom_size)) return 0;
+
+  // Find Sonic's boost palette from anim 74
+  int ok = 1;
+  uint32_t v74 = opt_gba_ptr(SA2_SLOT, sa2_tables[0] + 74u * 4u, rom_size, &ok);
+  uint32_t s74 = opt_gba_ptr(SA2_SLOT, v74, rom_size, &ok);
+  uint32_t base_pal[256];
+  zero_mem(base_pal, sizeof base_pal);
+  uint32_t p74 = sa2_tables[3];
+  int found_bpal = 0;
+  for (int step = 0, cur = 0; ok && step < 16; step++) {
+    int32_t id = (int32_t)opt_u32(SA2_SLOT, s74 + (uint32_t)cur * 4u, &ok);
+    if (id == -2) {
+      int32_t pal_id = (int32_t)opt_u32(SA2_SLOT, s74 + (uint32_t)cur * 4u + 4u, &ok);
+      for (int i = 0; i < 16; i++) sa2_boost_pal[i] = bgr555_to_rgba(opt_u16(SA2_SLOT, p74 + (uint32_t)pal_id * 32u + (uint32_t)i * 2u, &ok));
+      found_bpal = 1;
+      break;
+    }
+    if (id == -3 || id == -4 || id == -9) break;
+    cur += (id >= 0 || id == -5 || id == -7 || id == -11 || id == -12) ? 2 : (id == -10 ? 4 : 3);
+  }
+  if (!found_bpal) return 0;
+
+  // Grab Sonic's trick palette from anim 48
+  uint32_t v48 = opt_gba_ptr(SA2_SLOT, sa2_tables[0] + 48u * 4u, rom_size, &ok);
+  uint32_t s48 = opt_gba_ptr(SA2_SLOT, v48, rom_size, &ok);
+  for (int step = 0, cur = 0; ok && step < 16; step++) {
+    int32_t id = (int32_t)opt_u32(SA2_SLOT, s48 + (uint32_t)cur * 4u, &ok);
+    if (id == -2) {
+      int32_t pal_id = (int32_t)opt_u32(SA2_SLOT, s48 + (uint32_t)cur * 4u + 4u, &ok);
+      for (int i = 0; i < 16; i++) base_pal[i] = bgr555_to_rgba(opt_u16(SA2_SLOT, p74 + (uint32_t)pal_id * 32u + (uint32_t)i * 2u, &ok));
+      break;
+    }
+    if (id == -3 || id == -4 || id == -9) break;
+    cur += (id >= 0 || id == -5 || id == -7 || id == -11 || id == -12) ? 2 : (id == -10 ? 4 : 3);
+  }
+
+  sa2_decode_anim(rom_size, 873, 0, NULL, &sa2_particles[0]);
+  sa2_decode_anim(rom_size, 873, 1, NULL, &sa2_particles[1]);
+
+  sa2_decode_anim(rom_size, 48, 0, base_pal, &sa2_ta[TA_UP_0]);
+  sa2_decode_anim(rom_size, 48, 1, base_pal, &sa2_ta[TA_UP_1]);
+  sa2_decode_anim(rom_size, 48, 2, base_pal, &sa2_ta[TA_UP_2]);
+  sa2_decode_anim(rom_size, 49, 0, base_pal, &sa2_ta[TA_FWD_0]);
+  sa2_decode_anim(rom_size, 49, 1, base_pal, &sa2_ta[TA_FWD_1]);
+  sa2_decode_anim(rom_size, 49, 2, base_pal, &sa2_ta[TA_FWD_FX]);
+  sa2_decode_anim(rom_size, 13, 0, base_pal, &sa2_ta[TA_FALL]);
+  sa2_decode_anim(rom_size, 50, 0, base_pal, &sa2_ta[TA_BACK_0]);
+  sa2_decode_anim(rom_size, 50, 1, base_pal, &sa2_ta[TA_BACK_1]);
+  sa2_decode_anim(rom_size, 51, 0, base_pal, &sa2_ta[TA_BOUND_0]);
+  sa2_decode_anim(rom_size, 51, 1, base_pal, &sa2_ta[TA_BOUND_1]);
+  sa2_decode_anim(rom_size, 51, 2, base_pal, &sa2_ta[TA_BOUND_2]);
+  sa2_decode_anim(rom_size, 51, 3, base_pal, &sa2_ta[TA_BOUND_TRAIL]);
+
+  sa2_art_ok = 1;
+  return 1;
+}
+
+// Boost Mode state & 16-frame Sonic afterimage ring buffer
+#define BOOST_HIST 16
+#define BOOST_SNAP_MAX 48
+typedef struct {
+  int valid;
+  int32_t x, y;
+  int w, h;
+  int ox_off, oy_off;
+  uint8_t *indices;
+} SonicSnap;
+static SonicSnap boost_hist[BOOST_HIST];
+static int boost_hist_at, boost_turn, boost_mode, boost_meter, boost_tier;
+static int boost_was_active;
+
+typedef struct {
+  int active, frame, ended;
+  SaAnimPlayer ap;
+  int32_t px[16], py[16], ax[16], ay[16], back_x, back_y;
+} BoostBurst;
+static BoostBurst boost_bursts[4];
+static uint32_t boost_rng_prev, boost_rng_cur;
+
+static uint16_t boost_rand(void) {
+  uint32_t prev = boost_rng_prev;
+  boost_rng_prev = boost_rng_cur;
+  boost_rng_cur = prev + 0x37119371u + boost_rng_cur;
+  return (uint16_t)(boost_rng_cur >> 16);
+}
+
+static void boost_start_burst(const struct StagePlayer *p) {
+  BoostBurst *b = NULL;
+  for (int i = 0; i < 4; i++) if (!boost_bursts[i].active) { b = &boost_bursts[i]; break; }
+  if (!b) return;
+  b->active = 1;
+  b->frame = 0;
+  b->ended = 0;
+  anim_start(&b->ap, &sa2_particles[0]);
+  boost_rng_prev = (uint32_t)p->x;
+  boost_rng_cur = (uint32_t)(uint16_t)gStageCamera.x;
+  int facing_left = (p->moveState & 1) != 0;
+  uint8_t rot = p->unk14;
+  uint8_t ahead = (uint8_t)(facing_left ? (rot + 128) : rot);
+  uint8_t norm = (uint8_t)(facing_left ? (rot + 192) : (rot + 64));
+  int32_t cos_a = gSineTable[(ahead * 4 + 256) & 1023] >> 6;
+  int32_t sin_a = gSineTable[(ahead * 4) & 1023] >> 6;
+  int32_t cos_n = gSineTable[(norm * 4 + 256) & 1023] >> 6;
+  int32_t sin_n = gSineTable[(norm * 4) & 1023] >> 6;
+  b->back_x = 0;
+  b->back_y = 0;
+  for (int i = 0; i < 16; i++) {
+    int16_t r = (int16_t)((boost_rand() & 0x7FF) + 0x1000);
+    b->px[i] = (cos_a * r) >> 8;
+    b->py[i] = (sin_a * r) >> 8;
+    int32_t v = (int32_t)((boost_rand() & 0x3FF) + 512);
+    b->ax[i] = (cos_n * v) >> 8;
+    b->ay[i] = (sin_n * v) >> 8;
+  }
+}
+
+static void boost_record_sonic(const struct StagePlayer *p) {
+  boost_hist_at = (boost_hist_at + 1) % BOOST_HIST;
+  SonicSnap *s = &boost_hist[boost_hist_at];
+  s->valid = 0;
+  if (!p->bodySprite || !p->bodySprite->s.dimensions) return;
+  if (!s->indices) s->indices = (uint8_t *)kit_alloc(BOOST_SNAP_MAX * BOOST_SNAP_MAX);
+  zero_mem(s->indices, BOOST_SNAP_MAX * BOOST_SNAP_MAX);
+  const struct PlayerSprite2 *ps = &p->bodySprite->s;
+  uint8_t base = ps->oamBaseIndex;
+  int pieces = (int)ps->dimensions->numSubframes;
+  if (base >= 128 || pieces <= 0) return;
+  if (base + pieces > 128) pieces = 128 - base;
+  int map1d = (gDispCnt & DISPCNT_OBJ_1D_MAP) != 0;
+  int sx_center = (int)(p->x >> 8) - gStageCamera.x;
+  int sy_center = (int)(p->y >> 8) - gStageCamera.y;
+  s->x = p->x;
+  s->y = p->y;
+  s->ox_off = BOOST_SNAP_MAX / 2;
+  s->oy_off = BOOST_SNAP_MAX / 2;
+  s->w = BOOST_SNAP_MAX;
+  s->h = BOOST_SNAP_MAX;
+  for (int pi = 0; pi < pieces; pi++) {
+    const uint16_t *o = &gba_oam[(base + pi) * 4];
+    uint16_t a0 = o[0], a1 = o[1], a2 = o[2];
+    if (!(a0 & 0x100) && (a0 & 0x200)) continue;
+    int sh = ((a0 >> 14) * 4) + (a1 >> 14);
+    int ow = OBJ_DIM[sh][0], oh = OBJ_DIM[sh][1];
+    int rx = (int)(a1 & 0x1FFu);
+    if (rx >= 256) rx -= 512;
+    int ry = (int)(a0 & 0xFFu);
+    if (ry >= 176) ry -= 256;
+    int offx = rx - sx_center + s->ox_off;
+    int offy = ry - sy_center + s->oy_off;
+    int is256 = (a0 & 0x2000) != 0;
+    int char_base = (int)((a2 & 0x3FFu) & ~(is256 && !map1d ? 1u : 0u)) * 0x20;
+    int stride = map1d ? (ow >> (is256 ? 0 : 1)) : 0x80;
+    int hflip = !(a0 & 0x100) && ((a1 >> 12) & 1);
+    int vflip = !(a0 & 0x100) && ((a1 >> 13) & 1);
+    for (int py = 0; py < oh; py++) {
+      int dy = offy + (vflip ? (oh - 1 - py) : py);
+      if ((unsigned)dy >= BOOST_SNAP_MAX) continue;
+      for (int px = 0; px < ow; px++) {
+        int dx = offx + (hflip ? (ow - 1 - px) : px);
+        if ((unsigned)dx >= BOOST_SNAP_MAX) continue;
+        uint8_t c = 0;
+        if (!is256) {
+          int x_base = (px & ~7) * 4 + ((px >> 1) & 2);
+          int y_base = (py & ~7) * stride + (py & 7) * 4 + (map1d ? 0 : (char_base & 0x7C00));
+          uint32_t addr = 0x10000u + (uint32_t)((y_base + ((x_base + char_base) & (map1d ? 0x7FFE : 0x3FE))) & 0x7FFEu);
+          uint16_t t = (uint16_t)(gba_vram[addr] | (gba_vram[addr + 1] << 8));
+          c = (uint8_t)((t >> ((px & 3) << 2)) & 0xFu);
+        }
+        if (c && !s->indices[dy * BOOST_SNAP_MAX + dx]) s->indices[dy * BOOST_SNAP_MAX + dx] = c;
+      }
+    }
+    s->valid = 1;
+  }
+}
+
+static void boost_mode_step(struct StagePlayer *p) {
+  int allow_fx = (extra_on[EXTRA_BOOST_MODE] && sa2_ensure_loaded()) || (extra_on[EXTRA_RUSH_BOOST] && rush_art_ok);
+  if (!gGameStageTask || gGameMode > 1 || (p->moveState & 0x80) || !allow_fx) {
+    boost_mode = 0;
+    boost_meter = 0;
+    boost_was_active = 0;
+    for (int i = 0; i < 4; i++) boost_bursts[i].active = 0;
+    return;
+  }
+  boost_record_sonic(p);
+
+  if (extra_on[EXTRA_BOOST_MODE] && sa2_art_ok) {
+    static const int TIER_RINGS[4] = { 150, 100, 50, 11 };
+    static const int ACCEL[5] = { 8, 12, 14, 16, 18 };
+    static const int THRESH[5] = { 0x800, 0x7F8, 0x690, 0x5A0, 0x438 };
+    int rings = gRingCount;
+    int tier = 0;
+    while (tier < 4 && rings < TIER_RINGS[tier]) tier++;
+    boost_tier = tier;
+    int full = THRESH[boost_tier];
+    int32_t abs_gsp = (int32_t)iabs32(p->speedGroundX);
+    if (!boost_mode) {
+      if (!(p->moveState & 2) && !rush_boosting && abs_gsp >= 0x5E0) {
+        boost_meter += ACCEL[boost_tier];
+        if (boost_meter >= full) {
+          boost_mode = 1;
+          boost_start_burst(p);
+          m4aSongNumStart(SA_SE_BOOSTER);
+        }
+      } else if ((p->moveState & 2) || rush_boosting || abs_gsp < 0x480) {
+        boost_meter = 0;
+      }
+    } else {
+      boost_meter = full;
+      if (!(p->moveState & 2)) {
+        int dir = (p->moveState & 1) ? -1 : 1;
+        if ((gInput & KEY_LEFT) && dir < 0) {
+          int32_t g = p->speedGroundX - (ACCEL[boost_tier] << 1);
+          if (g < -0xF00) g = -0xF00;
+          p->speedGroundX = (s16)g;
+        } else if ((gInput & KEY_RIGHT) && dir > 0) {
+          int32_t g = p->speedGroundX + (ACCEL[boost_tier] << 1);
+          if (g > 0xF00) g = 0xF00;
+          p->speedGroundX = (s16)g;
+        }
+      }
+      if ((int32_t)iabs32(p->speedGroundX) < 0x480) {
+        boost_mode = 0;
+        boost_meter = 0;
+      }
+    }
+  } else {
+    boost_mode = 0;
+    boost_meter = 0;
+  }
+
+  for (int i = 0; i < 4; i++) {
+    BoostBurst *b = &boost_bursts[i];
+    if (!b->active) continue;
+    anim_step(&b->ap);
+    b->frame++;
+    if (b->frame == 10 && !b->ended) {
+      b->ended = 1;
+      b->ap.anim = &sa2_particles[1];
+      b->ap.index = 0;
+      b->ap.delay = sa2_particles[1].delays[0];
+      boost_rng_prev = (uint32_t)p->x;
+      boost_rng_cur = (uint32_t)(uint16_t)gStageCamera.x;
+      int facing_left = (p->moveState & 1) != 0;
+      uint8_t ahead = (uint8_t)(facing_left ? (p->unk14 + 128) : p->unk14);
+      b->back_x = (gSineTable[(ahead * 4 + 256) & 1023] >> 6) * 4;
+      b->back_y = (gSineTable[(ahead * 4) & 1023] >> 6) * 4;
+      for (int k = 0; k < 16; k++) {
+        uint8_t ang = (uint8_t)(boost_rand() + (facing_left ? 64 : 0));
+        int32_t v = (int32_t)((boost_rand() & 0x3FF) + 0x600);
+        b->ax[k] = ((gSineTable[(ang * 4 + 256) & 1023] >> 6) * v) >> 8;
+        b->ay[k] = ((gSineTable[(ang * 4) & 1023] >> 6) * v) >> 8;
+      }
+    }
+    if (b->frame >= 25) { b->active = 0; continue; }
+    for (int k = 0; k < 16; k++) {
+      if (!b->ended) {
+        b->px[k] = (b->px[k] * 200) >> 8;
+        b->py[k] = (b->py[k] * 200) >> 8;
+        b->px[k] += b->ax[k];
+        b->py[k] += b->ay[k];
+      } else {
+        b->px[k] = ((b->px[k] * 257) >> 8) + b->ax[k] - b->back_x;
+        b->py[k] = ((b->py[k] * 257) >> 8) + b->ay[k] - b->back_y;
+      }
+    }
+  }
+  boost_was_active = (boost_mode || rush_boosting);
+}
+
+static void boost_post_draw(uint32_t *out, int w, int h, int ox, int oy) {
+  if (!sa2_art_ok || !gGameStageTask) return;
+  int cam_x = gStageCamera.x - ox, cam_y = gStageCamera.y - oy;
+  if (boost_was_active) {
+    static const int AFTER[3] = { 2, 4, 6 };
+    boost_turn = (boost_turn + 1) % 3;
+    const SonicSnap *s = &boost_hist[(boost_hist_at - AFTER[boost_turn] + BOOST_HIST) % BOOST_HIST];
+    if (s->valid && s->indices) {
+      int sx0 = (s->x >> 8) - cam_x - s->ox_off;
+      int sy0 = (s->y >> 8) - cam_y - s->oy_off;
+      for (int py = 0; py < s->h; py++) {
+        int dy = sy0 + py;
+        if ((unsigned)dy >= (unsigned)h) continue;
+        for (int px = 0; px < s->w; px++) {
+          int dx = sx0 + px;
+          if ((unsigned)dx >= (unsigned)w) continue;
+          uint8_t idx = s->indices[py * s->w + px];
+          if (idx) out[dy * w + dx] = sa2_boost_pal[idx & 15u] | 0xFF000000u;
+        }
+      }
+    }
+  }
+  for (int i = 0; i < 4; i++) {
+    const BoostBurst *b = &boost_bursts[i];
+    if (!b->active || !b->ap.anim || b->ap.anim->count <= 0) continue;
+    const SaSpriteFrame *fr = &b->ap.anim->frames[b->ap.index];
+    int bx = (gStagePlayer.x >> 8) - cam_x, by = (gStagePlayer.y >> 8) - cam_y;
+    for (int k = 0; k < 16; k++) {
+      if (b->ended && (k & 1) != (b->frame & 1)) continue;
+      draw_sa_frame(out, w, h, fr, bx + (b->px[k] >> 8), by + (b->py[k] >> 8), 0);
+    }
+  }
+}
+
+// -----------------------------------------------------------------------------------------------------------------
+// Extra 3: Sonic Advance 2 Mid-air Tricks
+enum { TRICK_NONE = 0, TRICK_UP, TRICK_FWD, TRICK_BACK, TRICK_BOUND };
+enum { PHASE_WIND = 0, PHASE_ACTIVE, PHASE_FALL, PHASE_DIVE, PHASE_RISE };
+
+static int trick_kind, trick_phase, trick_used, trick_spin, trick_fx_active, trick_trail_active;
+static uint16_t trick_prev_keys;
+static SaAnimPlayer trick_ap, trick_fx_ap, trick_trail_ap;
+static int32_t trick_trail_x[16], trick_trail_y[16];
+static int trick_trail_head, trick_trail_back, trick_trail_count;
+
+static int sa_trick_should_hide_sonic(void) {
+  return extra_on[EXTRA_TRICKS] && sa2_art_ok && trick_kind != TRICK_NONE;
+}
+
+static void tricks_step(struct StagePlayer *p, uint16_t raw_keys) {
+  int r_now = (raw_keys & KEY_R) != 0;
+  int r_pressed = r_now && !(trick_prev_keys & KEY_R);
+  trick_prev_keys = raw_keys;
+
+  if (!extra_on[EXTRA_TRICKS] || !sa2_ensure_loaded() || !gGameStageTask || gGameMode > 1 || (p->moveState & 0x80)) {
+    trick_kind = TRICK_NONE;
+    trick_used = 0;
+    trick_fx_active = 0;
+    trick_trail_active = 0;
+    return;
+  }
+
+  // Record 16-frame trail for Bound
+  trick_trail_head = (trick_trail_head - 1 + 16) % 16;
+  trick_trail_x[trick_trail_head] = p->x >> 8;
+  trick_trail_y[trick_trail_head] = p->y >> 8;
+  if (trick_trail_count < 16) trick_trail_count++;
+
+  if (!(p->moveState & 2)) {
+    if (trick_kind == TRICK_BOUND && trick_phase == PHASE_DIVE) {
+      // Bound off the ground!
+      p->speedAirY = -0x600;
+      p->y -= 0x200;
+      p->moveState |= 2u;
+      trick_phase = PHASE_RISE;
+      trick_trail_active = 0;
+      anim_start(&trick_ap, &sa2_ta[TA_BOUND_2]);
+      m4aSongNumStart(SA_SE_SPIN);
+    } else {
+      trick_kind = TRICK_NONE;
+      trick_used = 0;
+      trick_fx_active = 0;
+      trick_trail_active = 0;
+    }
+  } else if (trick_kind == TRICK_NONE) {
+    if (!trick_used && r_pressed) {
+      trick_used = 1;
+      int facing_left = (p->moveState & 1) != 0;
+      int forward = facing_left ? ((raw_keys & KEY_LEFT) != 0) : ((raw_keys & KEY_RIGHT) != 0);
+      if (raw_keys & KEY_UP) {
+        trick_kind = TRICK_UP;
+        trick_phase = PHASE_WIND;
+        p->speedAirX = 0;
+        p->speedAirY = -0x600;
+        anim_start(&trick_ap, &sa2_ta[TA_UP_0]);
+        m4aSongNumStart(SA_SE_JUMP);
+      } else if (raw_keys & KEY_DOWN) {
+        trick_kind = TRICK_BOUND;
+        trick_phase = PHASE_WIND;
+        p->speedAirX = 0;
+        if (p->speedAirY < 0x200) p->speedAirY = 0x200;
+        anim_start(&trick_ap, &sa2_ta[TA_BOUND_0]);
+        m4aSongNumStart(SA_SE_JUMP);
+      } else if (forward) {
+        trick_kind = TRICK_FWD;
+        trick_phase = PHASE_WIND;
+        trick_spin = 45;
+        p->speedAirX = (s16)(facing_left ? -0x600 : 0x600);
+        p->speedAirY = 0;
+        anim_start(&trick_ap, &sa2_ta[TA_FWD_0]);
+        m4aSongNumStart(SA_SE_JUMP);
+      } else {
+        trick_kind = TRICK_BACK;
+        trick_phase = PHASE_WIND;
+        p->speedAirX = (s16)(facing_left ? 0x500 : -0x500);
+        p->speedAirY = -0x380;
+        anim_start(&trick_ap, &sa2_ta[TA_BACK_0]);
+        m4aSongNumStart(SA_SE_JUMP);
+      }
+    }
+  } else {
+    anim_step(&trick_ap);
+    if (trick_kind == TRICK_UP) {
+      if (trick_phase == PHASE_WIND && trick_ap.index >= trick_ap.anim->count - 1) {
+        trick_phase = PHASE_ACTIVE;
+        anim_start(&trick_ap, &sa2_ta[TA_UP_1]);
+      } else if (trick_phase == PHASE_ACTIVE && p->speedAirY >= 0) {
+        trick_phase = PHASE_FALL;
+        anim_start(&trick_ap, &sa2_ta[TA_UP_2]);
+      }
+    } else if (trick_kind == TRICK_FWD) {
+      if (trick_phase == PHASE_WIND) {
+        p->speedAirY = 0;
+        if (trick_ap.index >= trick_ap.anim->count - 1) {
+          trick_phase = PHASE_ACTIVE;
+          anim_start(&trick_ap, &sa2_ta[TA_FWD_1]);
+          anim_start(&trick_fx_ap, &sa2_ta[TA_FWD_FX]);
+          trick_fx_active = 1;
+        }
+      } else if (trick_phase == PHASE_ACTIVE) {
+        p->speedAirY = 0;
+        if (--trick_spin <= 0) {
+          trick_phase = PHASE_FALL;
+          trick_fx_active = 0;
+          anim_start(&trick_ap, &sa2_ta[TA_FALL]);
+        }
+      }
+    } else if (trick_kind == TRICK_BACK) {
+      if (trick_phase == PHASE_WIND && trick_ap.index >= trick_ap.anim->count - 1) {
+        trick_phase = PHASE_ACTIVE;
+        anim_start(&trick_ap, &sa2_ta[TA_BACK_1]);
+      }
+    } else if (trick_kind == TRICK_BOUND) {
+      if (trick_phase == PHASE_WIND && trick_ap.index >= trick_ap.anim->count - 1) {
+        trick_phase = PHASE_DIVE;
+        anim_start(&trick_ap, &sa2_ta[TA_BOUND_1]);
+        anim_start(&trick_trail_ap, &sa2_ta[TA_BOUND_TRAIL]);
+        trick_trail_active = 1;
+        trick_trail_back = 0;
+      }
+      if (trick_phase == PHASE_DIVE) {
+        p->speedAirY += 0x38;
+        if (p->speedAirY > 0xF00) p->speedAirY = 0xF00;
+      }
+    }
+    if (trick_fx_active) anim_step(&trick_fx_ap);
+    if (trick_trail_active) anim_step(&trick_trail_ap);
+  }
+}
+
+static void tricks_post_draw(uint32_t *out, int w, int h, int ox, int oy) {
+  if (!extra_on[EXTRA_TRICKS] || !sa2_art_ok || !gGameStageTask || trick_kind == TRICK_NONE) return;
+  int cam_x = gStageCamera.x - ox, cam_y = gStageCamera.y - oy;
+  int sx = (int)(gStagePlayer.x >> 8) - cam_x;
+  int sy = (int)(gStagePlayer.y >> 8) - cam_y;
+  int right = (gStagePlayer.moveState & 1) == 0;
+  if (trick_trail_active && trick_trail_ap.anim && trick_trail_ap.anim->count > 0) {
+    trick_trail_back = (trick_trail_back - 1) & 6;
+    int pick = trick_trail_back < trick_trail_count ? trick_trail_back : trick_trail_count - 1;
+    if (pick >= 0) {
+      int idx = (trick_trail_head + pick) % 16;
+      const SaSpriteFrame *tf = &trick_trail_ap.anim->frames[trick_trail_ap.index];
+      draw_sa_frame(out, w, h, tf, (int)trick_trail_x[idx] - cam_x, (int)trick_trail_y[idx] - cam_y, right);
+    }
+  }
+  if (trick_ap.anim && trick_ap.anim->count > 0) {
+    const SaSpriteFrame *pf = &trick_ap.anim->frames[trick_ap.index];
+    draw_sa_frame(out, w, h, pf, sx, sy, right);
+  }
+  if (trick_fx_active && trick_fx_ap.anim && trick_fx_ap.anim->count > 0) {
+    const SaSpriteFrame *xf = &trick_fx_ap.anim->frames[trick_fx_ap.index];
+    draw_sa_frame(out, w, h, xf, sx, sy, right);
+  }
+}
+
+// -----------------------------------------------------------------------------------------------------------------
+// Extra 4: Bug fixes (fixes.on)
+static u8 prev_lives;
+static struct Task *prev_stage_task;
+
+static void fixes_step(struct StagePlayer *p) {
+  if (!extra_on[EXTRA_BUG_FIXES]) {
+    prev_lives = gNumLives;
+    prev_stage_task = gGameStageTask;
+    return;
+  }
+  if (prev_lives == 255 && gNumLives == 0 && prev_stage_task != NULL && prev_stage_task == gGameStageTask) {
+    gNumLives = 255;
+  }
+  prev_lives = gNumLives;
+  prev_stage_task = gGameStageTask;
+
+  if (gGameStageTask && gGameMode <= 1) {
+    if (p->moveState & 0x80) p->moveState &= ~0x20u;
+  }
+}
+
+// -----------------------------------------------------------------------------------------------------------------
+// Composite hook called by gba.c after hardware rendering completes
+static void sa_post_draw(uint32_t *out, int w, int h, int ox, int oy) {
+  // Restore any temporarily hidden Sonic body OAM entries right away
+  for (int i = 0; i < oam_hide.saved_count; i++) {
+    gba_oam[oam_hide.indices[i] * 4] = oam_hide.attr0[i];
+  }
+  oam_hide.saved_count = 0;
+
+  if (!gGameStageTask || gGameMode > 1) return;
+  if (extra_on[EXTRA_RUSH_BOOST]) rush_post_draw(out, w, h, ox, oy);
+  if (extra_on[EXTRA_BOOST_MODE] || extra_on[EXTRA_RUSH_BOOST]) boost_post_draw(out, w, h, ox, oy);
+  if (extra_on[EXTRA_TRICKS]) tricks_post_draw(out, w, h, ox, oy);
+}
+
+void sa_extras_init(void) {
+  extras_initialized = 1;
+  gba_on_wide_prepare(sa_wide_prepare);
+  gba_on_view_set(sa_on_view_set);
+  gba_on_post_draw(sa_post_draw);
+  rush_load_tried = 0;
+  rush_art_ok = 0;
+  sa2_load_tried = 0;
+  sa2_art_ok = 0;
+  rush_boosting = 0;
+  boost_mode = 0;
+  trick_kind = TRICK_NONE;
+  zero_mem(boost_hist, sizeof boost_hist);
+  zero_mem(boost_bursts, sizeof boost_bursts);
+}
+
+void sa_extras_before_step(uint16_t *keys) {
+  if (!keys) return;
+  uint16_t k = *keys;
+  *keys = (uint16_t)(k & 0x3FFu);
+}
+
+void sa_extras_after_step(uint16_t raw_keys) {
+  if (!extras_initialized) return;
+  int any = 0;
+  for (int i = 0; i < EXTRA_COUNT; i++) if (extra_on[i]) { any = 1; break; }
+  if (!any) return;
+
+  fixes_step(&gStagePlayer);
+  rush_step(&gStagePlayer, &gStagePlayer, raw_keys);
+  boost_mode_step(&gStagePlayer);
+  tricks_step(&gStagePlayer, raw_keys);
+}
+
+#endif

@@ -93,6 +93,7 @@
 #include "iron_ball.h"
 #include "run_wheel.h"
 #include "toggle_player_float.h"
+#include "extras.h"
 #include "boulder_spawner.h"
 #include "debris.h"
 #include "propeller.h"
@@ -489,14 +490,18 @@ void game_start(void) {
   start_given = (int)gba_start_number("given", -1);
   start_character = (int)gba_start_number("character", 0) & 3;
   console_power_on();
+  sa_extras_init();
 }
 
 // every frame: the buttons held, then the game from where it last waited for the V-blank to its next wait
 void game_step(uint16_t keys) {
+  uint16_t raw_keys = keys;
+  sa_extras_before_step(&keys);
   if (start_unlocked >= 0 && steps == start_given) gLoadedSaveGame.unlockedLevels[start_character] = (u16)start_unlocked;
   steps++;
-  console_set_keys(keys);
+  console_set_keys((u16)(keys & 0x3FFu));
   kit_run(console_start);
+  sa_extras_after_step(raw_keys);
 }
 
 // from an address kept in memory to the twin to call

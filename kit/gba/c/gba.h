@@ -20,6 +20,46 @@
 
 #define SCREEN_W 240
 #define SCREEN_H 160
+#define GBA_MAX_W 512
+#define GBA_MAX_H 320
+#define GBA_NO_TRUE_SCROLL ((int32_t)0x80000000u)
+
+/** How a tiled background carries on along one axis in the widescreen view's margins (kit/gba/video.js). */
+typedef struct {
+  int once;
+  int has_box;
+  int box_from, box_to;
+  int edge;
+} GbaWideAxis;
+
+/** Optional metatile lookup for a background's widescreen margins when its map comes from outside 64x64 VRAM. */
+typedef uint16_t (*gba_wide_tile_fn)(int bg_index, int tile_x, int tile_y, int *out_valid, void *ctx);
+
+typedef struct {
+  GbaWideAxis x, y;
+  gba_wide_tile_fn tile_at;
+  void *tile_ctx;
+  int use_world_scroll;
+  int world_scroll_x, world_scroll_y;
+} GbaWideLayer;
+
+typedef struct {
+  uint16_t a, b, c;
+  int true_x, true_y;
+} GbaWideSprite;
+
+typedef int (*gba_wide_win_fn)(int y, void *ctx);
+
+/** Widescreen description passed to gba_draw_frame_wide or prepared per frame via gba_on_wide_prepare. */
+typedef struct {
+  int w, h;
+  GbaWideLayer layers[4];
+  const GbaWideSprite *sprites;
+  int sprite_count;
+  gba_wide_win_fn win_left[2];
+  gba_wide_win_fn win_right[2];
+  void *win_ctx[2];
+} GbaWideView;
 
 // the console's buttons, as its KEYINPUT register has them, a bit each (input.js KEY)
 enum {
@@ -58,6 +98,8 @@ extern uint16_t gba_io[GBA_IO_HALFWORDS];
 
 /** Writes a 16-bit display register, as the CPU or a DMA does. */
 void gba_write(unsigned reg, uint16_t value);
+/** Writes a 16-bit display register while keeping an unwrapped scroll coordinate for widescreen margins. */
+void gba_write_true(unsigned reg, uint16_t value, int32_t true_value);
 /** Reads the colours again, for an H-blank that changes them between lines. */
 void gba_update_colors(void);
 /** Runs `hblank(y)` after each line y is drawn, as the H-blank does, or nothing with NULL. */
@@ -67,10 +109,24 @@ extern const uint32_t *gba_underlay;
 /** A BGR555 colour as 8 bits a channel, red in the lowest byte. */
 uint32_t gba_color555(uint16_t c);
 /**
- * Draws a frame into `out`, 240 × 160 words, red in the lowest byte and 0xFF above blue, as an ImageData holds
- * them. The registers are as they were before it afterwards, so a frame can be drawn again.
+ * Draws a frame into `out`, 240 × 160 words (or the active widescreen view when set via gba_set_wide), red in the
+ * lowest byte and 0xFF above blue, as an ImageData holds them. The registers are as they were before it afterwards,
+ * so a frame can be drawn again.
  */
 void gba_draw_frame(uint32_t *out);
+/** Draws a frame into `out` with an explicit widescreen view (`w` × `h`), or 240 × 160 when `wide` is NULL. */
+void gba_draw_frame_wide(uint32_t *out, const GbaWideView *wide);
+/** Sets the active widescreen view for gba_draw_frame and gba_draw_lines_to, or NULL for 240 × 160. */
+void gba_set_wide(const GbaWideView *wide);
+/** Registers a callback invoked before a frame's lines start drawing to populate `GbaWideView` (NULL to clear). */
+void gba_on_wide_prepare(void (*fn)(GbaWideView *view));
+/** Registers a callback invoked when the launcher/page calls `dp_view_set(width, height)`. */
+void gba_on_view_set(int (*fn)(int width, int height));
+/** Registers a callback invoked after the frame's hardware composition completes on `out`. */
+void gba_on_post_draw(void (*fn)(uint32_t *out, int w, int h, int ox, int oy));
+/** Current requested view dimensions (updated by `dp_view_set`). */
+int gba_view_width(void);
+int gba_view_height(void);
 /**
  * Draws the frame's lines up to line `y` not drawn yet into `out`, with what the video hardware holds now, each with
  * its H-blank after it (gba_on_hblank), for a game that keeps the console's time: the console draws each line as its

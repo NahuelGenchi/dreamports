@@ -62,6 +62,7 @@ typedef struct dp_host_events {
   int report_pressed;
   int viewer_pressed;
   dp_input input;
+  int extra_boost_held;
   uint32_t ui_keys;
   dp_key_code captured_key;
   dp_pad_code captured_pad;

@@ -14,10 +14,12 @@
 #define IMPORT(name)
 #endif
 
-// what the page gives: the save memory's bytes it kept, a place to keep them, and achievement unlocks
+// what the page gives: the save memory's bytes it kept, a place to keep them, optional copies and achievement unlocks
 IMPORT("save_read") void host_save_read(uint8_t *bytes, uint32_t size);
 IMPORT("save_write") void host_save_write(const uint8_t *bytes, uint32_t size);
 IMPORT("unlock") void host_unlock(const char *id, uint32_t size);
+IMPORT("optional_size") uint32_t host_optional_size(uint32_t slot);
+IMPORT("optional_read") uint32_t host_optional_read(uint32_t slot, uint32_t offset, uint8_t *dst, uint32_t size);
 
 // the picture's size as the game last gave it to kit_screen (kit.c)
 int dp_width(void);

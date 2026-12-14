@@ -28,6 +28,11 @@ void kit_host_said(const char *what, const char *path, int reason);
  */
 int kit_host_copy(const char *path);
 
+/** Attaches an optional copy file for streaming reads (kit_optional_size / kit_optional_read) on slot `slot` (1..7). */
+int kit_host_optional_at(uint32_t slot, const char *path);
+/** Closes and clears optional copy slot `slot` (1..7). */
+void kit_host_optional_clear(uint32_t slot);
+
 /** Gives the game the words the page's address would give it, such as "proof&later=37", which kit_start_point reads,
  *  or "" for none (dp_start_point). Call it before the game starts. */
 void kit_host_start_point(const char *words);

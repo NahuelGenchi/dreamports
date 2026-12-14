@@ -7,8 +7,53 @@
 #include "page.h"
 #include "sound.h"
 
+static int req_w = SCREEN_W, req_h = SCREEN_H;
+static GbaWideView frame_wide;
+static int cur_w = SCREEN_W, cur_h = SCREEN_H;
+static int frame_started;
+static void (*wide_prepare_fn)(GbaWideView *view);
+static int (*view_set_fn)(int width, int height);
+static void (*post_draw_fn)(uint32_t *out, int w, int h, int ox, int oy);
+
+static void clamp_view_size(int *w, int *h) {
+  int vw = *w, vh = *h;
+  if (vw <= 0 || vh <= 0) { *w = SCREEN_W; *h = SCREEN_H; return; }
+  if (vw < SCREEN_W) vw = SCREEN_W;
+  if (vw > GBA_MAX_W) vw = GBA_MAX_W;
+  if (vh < SCREEN_H) vh = SCREEN_H;
+  if (vh > GBA_MAX_H) vh = GBA_MAX_H;
+  *w = vw & ~1;
+  *h = vh & ~1;
+}
+
+int gba_view_width(void) { return req_w; }
+int gba_view_height(void) { return req_h; }
+void gba_on_wide_prepare(void (*fn)(GbaWideView *view)) { wide_prepare_fn = fn; }
+void gba_on_view_set(int (*fn)(int width, int height)) { view_set_fn = fn; }
+void gba_on_post_draw(void (*fn)(uint32_t *out, int w, int h, int ox, int oy)) { post_draw_fn = fn; }
+
+static void prepare_frame_view(void) {
+  if (frame_started) return;
+  __builtin_memset(&frame_wide, 0, sizeof frame_wide);
+  frame_wide.w = SCREEN_W;
+  frame_wide.h = SCREEN_H;
+  if (wide_prepare_fn) wide_prepare_fn(&frame_wide);
+  clamp_view_size(&frame_wide.w, &frame_wide.h);
+  cur_w = frame_wide.w;
+  cur_h = frame_wide.h;
+  gba_set_wide((cur_w > SCREEN_W || cur_h > SCREEN_H) ? &frame_wide : NULL);
+  (void)kit_screen(cur_w, cur_h);
+  frame_started = 1;
+}
+
 /** Starts the game. */
 EXPORT("dp_start") void dp_start(void) {
+  req_w = SCREEN_W;
+  req_h = SCREEN_H;
+  cur_w = SCREEN_W;
+  cur_h = SCREEN_H;
+  frame_started = 0;
+  gba_set_wide(NULL);
   kit_screen(SCREEN_W, SCREEN_H);
   game_start();
 }
@@ -21,6 +66,14 @@ EXPORT("dp_vblank_keys") void dp_vblank_keys(uint32_t keys) {
   vblankKeys = (uint16_t)keys;
   vblankKeysGiven = 1;
 }
+/** Sets the requested screen view dimensions (240x160 default, or wider/taller for widescreen). */
+EXPORT("dp_view_set") int dp_view_set(int width, int height) {
+  clamp_view_size(&width, &height);
+  req_w = width;
+  req_h = height;
+  if (view_set_fn) (void)view_set_fn(req_w, req_h);
+  return 1;
+}
 /** Runs one frame with the buttons in `keys` held. */
 EXPORT("dp_step") void dp_step(uint32_t keys) {
   stepKeys = (uint16_t)keys;
@@ -28,13 +81,19 @@ EXPORT("dp_step") void dp_step(uint32_t keys) {
   vblankKeysGiven = 0;
   gba_sound_frame_done();
 }
-/** Draws the frame, and gives where its 240 × 160 words are. */
+/** Draws the frame, and gives where its `cur_w` × `cur_h` words are. */
 EXPORT("dp_draw") uint32_t *dp_draw(void) {
-  uint32_t *screen = kit_screen(SCREEN_W, SCREEN_H);
+  prepare_frame_view();
+  uint32_t *screen = kit_screen(cur_w, cur_h);
   gba_draw_frame(screen);
+  if (post_draw_fn) post_draw_fn(screen, cur_w, cur_h, (cur_w - SCREEN_W) >> 1, (cur_h - SCREEN_H) >> 1);
+  frame_started = 0;
   return screen;
 }
-void gba_draw_line_now(int y) { gba_draw_lines_to(y, kit_screen(SCREEN_W, SCREEN_H)); }
+void gba_draw_line_now(int y) {
+  prepare_frame_view();
+  gba_draw_lines_to(y, kit_screen(cur_w, cur_h));
+}
 /** Where the video hardware is, for the page to show the proof tools what it holds (proof.js `video`). */
 EXPORT("dp_vram") uint8_t *dp_vram(void) { return gba_vram; }
 EXPORT("dp_pal") uint16_t *dp_pal(void) { return gba_pal; }

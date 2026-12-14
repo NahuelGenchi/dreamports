@@ -181,6 +181,146 @@ const lineFrames = bytes.map(b => {
 });
 compare('a line at a time, as WebAssembly', n => lineFrames[n], expected);
 
+// widescreen view: 60 scenes across multiple sizes, window shapes, layer edge/wrap rules, margin sprites and H-blank scroll deltas
+const WIDE_SCENES = Number(process.env.WIDE_SCENES || 60);
+const WIDE_SIZES = [[368, 208], [320, 180], [288, 160], [240, 208]];
+const NO_TRUE_SCROLL = -0x80000000;
+function makeWideScene(rn, n) {
+  const base = makeScene(rn, n);
+  const [w, h] = WIDE_SIZES[n % WIDE_SIZES.length];
+  const ioTrueInit = new Int32Array(IO_BYTES >> 1).fill(NO_TRUE_SCROLL);
+  for (let k = 0x10; k < 0x20; k += 2) {
+    if (rn.chance(0.5)) {
+      const tv = rn.int(800) - 400;
+      ioTrueInit[k >> 1] = tv;
+      base.io[k >> 1] = tv & 0x1FF;
+    }
+  }
+  const axis = () => {
+    const once = rn.chance(0.5), hasBox = once && rn.chance(0.5);
+    const box = hasBox ? [rn.int(128), 128 + rn.int(128)] : null;
+    const edge = once && rn.chance(0.5);
+    return { once, ...(box ? { box } : {}), edge };
+  };
+  const layers = [0, 1, 2, 3].map(() => ({ x: axis(), y: axis() }));
+  const winShapes = [0, 1].map(() => (rn.chance(0.35) ? {
+    l0: rn.int(120) - 40, ls: rn.int(3) - 1, r0: 140 + rn.int(120), rs: rn.int(3) - 1,
+  } : null));
+  const wsCount = rn.int(7);
+  const wideSprites = Array.from({ length: wsCount }, () => {
+    const affine = rn.chance(0.35), dbl = affine && rn.chance(0.4), hidden = !affine && rn.chance(0.15);
+    const a = (rn.int(256)) | (affine ? 0x100 : 0) | (dbl || hidden ? 0x200 : 0) | (rn.pick([0, 0, 1, 2]) << 10) | (rn.chance(0.3) ? 0x2000 : 0) | (rn.int(4) << 14);
+    const b = (rn.int(512)) | (affine ? rn.int(32) << 9 : (rn.int(4) << 12)) | (rn.int(4) << 14);
+    const c = rn.int(0x10000);
+    return { a, b, c, trueX: rn.int(440) - 80, trueY: rn.int(240) - 40 };
+  });
+  const trueWrites = Array.from({ length: rn.chance(0.3) ? 0 : rn.int(12) }, () => {
+    const tv = rn.int(800) - 400;
+    return { line: rn.int(H), reg: rn.pick([0x10, 0x12, 0x14, 0x16, 0x18, 0x1A, 0x1C, 0x1E]), trueVal: tv, val: tv & 0x1FF };
+  });
+  return { ...base, w, h, ioTrueInit, layers, winShapes, wideSprites, trueWrites };
+}
+function wideSceneBytes(s) {
+  const baseBuf = sceneBytes(s);
+  const head = 8 + (IO_BYTES >> 1) * 4 + 4 * 40 + 2 * 20 + 4 + s.wideSprites.length * 16 + 4 + s.trueWrites.length * 12;
+  const out = Buffer.alloc(head + baseBuf.length);
+  let p = 0;
+  out.writeInt32LE(s.w, p); out.writeInt32LE(s.h, p + 4); p += 8;
+  for (let i = 0; i < (IO_BYTES >> 1); i++) { out.writeInt32LE(s.ioTrueInit[i], p); p += 4; }
+  for (const l of s.layers) {
+    for (const ax of [l.x, l.y]) {
+      out.writeInt32LE(ax.once ? 1 : 0, p);
+      out.writeInt32LE(ax.box ? 1 : 0, p + 4);
+      out.writeInt32LE(ax.box ? ax.box[0] : 0, p + 8);
+      out.writeInt32LE(ax.box ? ax.box[1] : 0, p + 12);
+      out.writeInt32LE(ax.edge ? 1 : 0, p + 16);
+      p += 20;
+    }
+  }
+  for (const sh of s.winShapes) {
+    out.writeInt32LE(sh ? 1 : 0, p);
+    out.writeInt32LE(sh ? sh.l0 : 0, p + 4);
+    out.writeInt32LE(sh ? sh.ls : 0, p + 8);
+    out.writeInt32LE(sh ? sh.r0 : 0, p + 12);
+    out.writeInt32LE(sh ? sh.rs : 0, p + 16);
+    p += 20;
+  }
+  out.writeUInt32LE(s.wideSprites.length, p); p += 4;
+  for (const sp of s.wideSprites) {
+    out.writeUInt16LE(sp.a, p); out.writeUInt16LE(sp.b, p + 2); out.writeUInt16LE(sp.c, p + 4); out.writeUInt16LE(0, p + 6);
+    out.writeInt32LE(sp.trueX, p + 8); out.writeInt32LE(sp.trueY, p + 12);
+    p += 16;
+  }
+  out.writeUInt32LE(s.trueWrites.length, p); p += 4;
+  for (const tw of s.trueWrites) {
+    out.writeUInt16LE(tw.line, p); out.writeUInt16LE(tw.reg, p + 2);
+    out.writeInt32LE(tw.trueVal, p + 4); out.writeUInt16LE(tw.val, p + 8); out.writeUInt16LE(0, p + 10);
+    p += 12;
+  }
+  baseBuf.copy(out, p);
+  return out;
+}
+function drawJsWide(s) {
+  const video = createVideo();
+  for (let at = 0; at < IO_BYTES; at += 2) {
+    const tv = s.ioTrueInit[at >> 1];
+    video.write(at, s.io[at >> 1], tv === NO_TRUE_SCROLL ? NaN : tv);
+  }
+  video.pal.set(s.pal); video.oam.set(s.oam); video.vram.set(s.vram);
+  video.underlay = s.underlay;
+  const wide = {
+    w: s.w, h: s.h, layers: s.layers, sprites: s.wideSprites,
+    windows: s.winShapes.map(sh => (sh ? { left: y => sh.l0 + sh.ls * y, right: y => sh.r0 + sh.rs * y } : null)),
+  };
+  const out = new Uint32Array(s.w * s.h);
+  video.drawFrame(out, y => {
+    let colours = false;
+    for (const w of s.writes) {
+      if (w.line !== y) continue;
+      if (w.colour) { video.pal[w.at] = w.value; colours = true; } else video.write(w.at, w.value);
+    }
+    for (const tw of s.trueWrites) {
+      if (tw.line !== y) continue;
+      video.write(tw.reg, tw.val, tw.trueVal);
+    }
+    if (colours) video.updateColors();
+  }, wide);
+  return out;
+}
+const wideScenes = Array.from({ length: WIDE_SCENES }, (_, n) => makeWideScene(r, n));
+const expectedWide = wideScenes.map(drawJsWide);
+const wideBytes = wideScenes.map(wideSceneBytes);
+const wideFile = join(work, 'wide-scenes.bin');
+writeFileSync(wideFile, Buffer.concat(wideBytes));
+execFileSync(native, ['--wide', wideFile, join(work, 'native-wide.out')]);
+const nativeWideBuf = readFileSync(join(work, 'native-wide.out'));
+function compareWide(what, frames) {
+  let offset = 0;
+  for (let n = 0; n < wideScenes.length; n++) {
+    const s = wideScenes[n], total = s.w * s.h;
+    const ours = frames(n, offset, total), theirs = expectedWide[n];
+    offset += total * 4;
+    let differ = 0, first = -1;
+    for (let i = 0; i < total; i++) if (ours[i] !== theirs[i]) { differ++; if (first < 0) first = i; }
+    if (differ) {
+      check(false, `${what}: wide scene ${n} (${s.w}x${s.h}) differs at ${differ} pixel${differ > 1 ? 's' : ''}, first at x ${first % s.w}, y ${Math.floor(first / s.w)} (0x${(ours[first] >>> 0).toString(16)} for 0x${(theirs[first] >>> 0).toString(16)})`);
+      return;
+    }
+  }
+  check(true, `${what}: all ${wideScenes.length} wideview scenes drawn exactly as video.js draws them`);
+}
+compareWide('wideview built for this computer', (n, off, total) => new Uint32Array(nativeWideBuf.buffer, nativeWideBuf.byteOffset + off, total));
+const wasmWideFrames = wideBytes.map((b, n) => {
+  new Uint8Array(memory.buffer, input, b.length).set(b);
+  return new Uint32Array(memory.buffer, instance.exports.drawWide(), wideScenes[n].w * wideScenes[n].h).slice();
+});
+compareWide('wideview as WebAssembly', n => wasmWideFrames[n]);
+const wasmWideLineFrames = wideBytes.map((b, n) => {
+  new Uint8Array(memory.buffer, input, b.length).set(b);
+  return new Uint32Array(memory.buffer, instance.exports.drawWideLines(), wideScenes[n].w * wideScenes[n].h).slice();
+});
+compareWide('wideview a line at a time, as WebAssembly', n => wasmWideLineFrames[n]);
+
 // the sound: the C engine and the JavaScript one play the same songs with the same calls, a frame at a time, and every
 // sample of the console's mix has to be the same. Made-up songs on every pull request, and with a copy of a game here
 // whose sound the kit plays, every one of its songs, its copy read where it is and nothing from it kept

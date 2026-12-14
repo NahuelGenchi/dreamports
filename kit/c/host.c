@@ -90,6 +90,69 @@ int kit_host_copy(const char *path) {
   return 1;
 }
 
+#define MAX_OPTIONAL_SLOTS 8u
+typedef struct {
+  FILE *file;
+  uint32_t size;
+} host_optional_slot;
+static host_optional_slot optional_slots[MAX_OPTIONAL_SLOTS];
+
+void kit_host_optional_clear(uint32_t slot) {
+  if (slot >= MAX_OPTIONAL_SLOTS) return;
+  if (optional_slots[slot].file) {
+    fclose(optional_slots[slot].file);
+    optional_slots[slot].file = NULL;
+  }
+  optional_slots[slot].size = 0u;
+}
+
+int kit_host_optional_at(uint32_t slot, const char *path) {
+  if (slot == 0u || slot >= MAX_OPTIONAL_SLOTS || !path || !path[0]) {
+    kit_host_said("Bad optional copy slot", path ? path : "", 0);
+    return 0;
+  }
+  kit_host_optional_clear(slot);
+  FILE *file = fopen(path, "rb");
+  if (!file) return went_wrong("Can't read the copy", path, errno);
+  long long size = -1;
+#if defined(_WIN32)
+  if (_fseeki64(file, 0, SEEK_END) == 0) size = _ftelli64(file);
+  if (size >= 0 && _fseeki64(file, 0, SEEK_SET) != 0) size = -1;
+#else
+  if (fseeko(file, 0, SEEK_END) == 0) size = (long long)ftello(file);
+  if (size >= 0 && fseeko(file, 0, SEEK_SET) != 0) size = -1;
+#endif
+  if (size <= 0 || size > 0xFFFFFFFFLL) {
+    int reason = errno;
+    fclose(file);
+    return went_wrong(size == 0 ? "The copy file is empty" : "Can't tell how big the copy is", path, size < 0 ? reason : 0);
+  }
+  optional_slots[slot].file = file;
+  optional_slots[slot].size = (uint32_t)size;
+  return 1;
+}
+
+uint32_t host_optional_size(uint32_t slot) {
+  if (slot >= MAX_OPTIONAL_SLOTS || !optional_slots[slot].file) return 0u;
+  return optional_slots[slot].size;
+}
+
+uint32_t host_optional_read(uint32_t slot, uint32_t offset, uint8_t *dst, uint32_t size) {
+  if (slot >= MAX_OPTIONAL_SLOTS || !optional_slots[slot].file || !dst || size == 0u) return 0u;
+  uint32_t total = optional_slots[slot].size;
+  if (offset >= total) return 0u;
+  uint32_t avail = total - offset;
+  uint32_t want = size < avail ? size : avail;
+  FILE *file = optional_slots[slot].file;
+#if defined(_WIN32)
+  if (_fseeki64(file, (long long)offset, SEEK_SET) != 0) return 0u;
+#else
+  if (fseeko(file, (off_t)offset, SEEK_SET) != 0) return 0u;
+#endif
+  size_t got = fread(dst, 1u, (size_t)want, file);
+  return (uint32_t)got;
+}
+
 void kit_host_start_point(const char *words) {
   size_t length = strlen(words);
   char *to = dp_start_point((uint32_t)length);

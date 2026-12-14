@@ -192,6 +192,7 @@ static int launcher_attach_copy(const char *slot_id, const char *path) {
     if (STOPPED()) return 0;
   } else {
     if (!check_readable_file(path, dp_meta_copies[idx].max_bytes)) return 0;
+    if (!kit_host_optional_at((uint32_t)idx, path)) return 0;
   }
 
   copy_attached_flags[idx] = 1u;
@@ -361,6 +362,7 @@ static void launcher_shutdown(void) {
   kit_module_shutdown();
 #endif
   memset(copy_attached_flags, 0, sizeof copy_attached_flags);
+  for (uint32_t i = 1u; i < 8u; i++) kit_host_optional_clear(i);
   memset(extra_states, 0, sizeof extra_states);
   extras_initialized = 0;
   started = 0;

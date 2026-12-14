@@ -3717,6 +3717,14 @@ static int run_game_module(
         step_in.touch_down = 1;
       }
       cur_btn = nxt_btn;
+    } else if (ev.extra_boost_held && info->console_id && strcmp(info->console_id, "gba") == 0 && copies) {
+      for (uint32_t ei = 0; ei < info->extra_count; ei++) {
+        if (strcmp(info->extras[ei].id, "rush-boost") == 0 &&
+            dp_copies_extra_available(copies, ei) && copies->extra_enabled[ei]) {
+          step_in.buttons |= 0x400u;
+          break;
+        }
+      }
     }
 
     if (!dp_save_guard_check_external(&save_guard, err, sizeof err)) {
