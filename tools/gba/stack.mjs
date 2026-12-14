@@ -40,7 +40,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { filesIn, preprocess } from './match.mjs';
-import { compilerPath } from './agbcc.mjs';
+import { buildCompilers, compilerPath, isCompilerBuilt } from './agbcc.mjs';
+import { withBuildTools } from './build.mjs';
 import { routineMap, stackMap } from './stack-map.mjs';
 
 const REGISTER = { r0: 0, r1: 1, r2: 2, r3: 3, r4: 4, r5: 5, r6: 6, r7: 7, r8: 8, r9: 9, r10: 10, r11: 11, ip: 12, r12: 12, lr: 14 };
@@ -1090,6 +1091,11 @@ export async function stackSources({ game, folder, own, args, filesTree, out, re
   // with no function proven by the same bytes, or no compiler to build one with, there's nothing to read the stack from
   if (!bytes.size || !original.compiler) return { sources: own, gaps: [], made: [] };
   const compiler = readCompiler(original, `games/${game.split('/')[0]}/proof/original.json`);
+  // the console's compilers the stack is read with are built here if they aren't yet, as match builds them: a build
+  // without them would leave the stack out and say nothing, and the game would play another way, as the site's did
+  // (#2507)
+  const needed = [...new Set([compiler.name, ...(compiler.stretches ?? []).map(stretch => stretch.name)])].filter(name => !isCompilerBuilt(name));
+  if (needed.length) withBuildTools(console.log, tools => buildCompilers(needed, console.log, tools));
   const { twinsOf, twins, named, libraries } = versionTwins(game);
   const addressOf = name => (twins.get(name)?.size === 1 ? [...twins.get(name)][0] | 1 : null);
   const valueOf = name => named.get(name) ?? null;
@@ -1113,7 +1119,11 @@ export async function stackSources({ game, folder, own, args, filesTree, out, re
     if (map.error) continue;
     for (const t of defined) if (map.functions[t.name]?.leaves?.length) keeps.set(t.name, map.functions[t.name].leaves);
   }
-  for (const file of own) {
+  // one of several runs that make the copies at once makes only its share of them (stackedOf in ../lib/c.mjs), and
+  // the run that started them then finds every copy kept
+  const share = /^(\d+)\/(\d+)$/.exec(process.env.DP_STACK_SHARE ?? '');
+  for (const [at, file] of own.entries()) {
+    if (share && at % Number(share[2]) !== Number(share[1])) continue;
     const defined = (twinsOf.get(file) ?? []).filter(t => t.address !== null);
     const matched = new Set(defined.filter(t => bytes.has(keyOf(t))).map(t => t.name));
     if (!defined.length) {
@@ -1137,6 +1147,6 @@ export async function stackSources({ game, folder, own, args, filesTree, out, re
     sources.push(copied.copy);
     gaps.push(...copied.gaps.map(g => `${basename(file)}: ${g}`));
   }
-  writeFileSync(join(out, 'gaps.txt'), gaps.length ? `${gaps.join('\n')}\n` : '');
+  if (!share) writeFileSync(join(out, 'gaps.txt'), gaps.length ? `${gaps.join('\n')}\n` : '');
   return { sources, gaps, made };
 }

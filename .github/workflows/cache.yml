@@ -45,7 +45,8 @@ jobs:
   warm:
     name: Warm Check caches on Linux
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    # 75 minutes, as the build reads the console's stack from nothing when no game is kept (#2507)
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -72,6 +73,13 @@ jobs:
         with:
           path: .dreamports/c/modules/
           key: c-modules-${{ hashFiles('kit/c/**', 'kit/*/c/**', 'games/*/c/**', 'tools/lib/c.mjs', 'tools/lib/binaryen.mjs', 'package-lock.json') }}
+      # the copies of a game's C with the console's stack's calls in, which take minutes to make from nothing (#2507)
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.c_modules.outputs.cache-hit != 'true'
+        with:
+          path: .dreamports/c/stack/
+          key: c-stack-${{ hashFiles('kit/c/**', 'kit/gba/c/**', 'games/*/c/**', 'games/*/proof/**', 'tools/gba/stack.mjs', 'tools/gba/stack-map.mjs') }}
+          restore-keys: c-stack-
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: gba_mgba
         with:
@@ -180,6 +188,11 @@ jobs:
         with:
           path: .dreamports/c/modules/
           key: c-modules-${{ hashFiles('kit/c/**', 'kit/*/c/**', 'games/*/c/**', 'tools/lib/c.mjs', 'tools/lib/binaryen.mjs', 'package-lock.json') }}
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.c_modules.outputs.cache-hit != 'true' && steps.warm_c.outputs.ready == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          path: .dreamports/c/stack/
+          key: c-stack-${{ hashFiles('kit/c/**', 'kit/gba/c/**', 'games/*/c/**', 'games/*/proof/**', 'tools/gba/stack.mjs', 'tools/gba/stack-map.mjs') }}
 
       - name: Warm FCEUmm
         if: steps.fceumm.outputs.cache-hit != 'true'
