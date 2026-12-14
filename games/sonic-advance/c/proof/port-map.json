@@ -482,7 +482,7 @@
     ["080452D0","src/stage_player_death.c:56"],
     ["080453E4","src/stage_player_death.c:121"],
     ["080454D8","src/stage_player_main.c:38"],
-    ["08045CC8","src/stage_player_main.c:128"],
+    ["08045CC8","src/stage_player_main.c:131"],
     ["08045FD4","src/stage_player_sprite.c:62"],
     ["080462C8","src/stage_player_sprite.c:186"],
     ["08046AC0","src/stage_player_sprite.c:565"],

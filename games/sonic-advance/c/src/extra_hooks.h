@@ -25,6 +25,8 @@ int sa_boost_camera(int cap);
 
 /** Widescreen: the camera a zone's background scrolls by (UpdateCamera), that of a 240 x 160 screen in the view's
  *  middle, which near an act's edges stops where the view does (renderer.js, the background fixed to the view). */
+/** Sonic Advance 2's tricks: moves him in place of his own movement while a trick has him, and says so. */
+int sa_trick_step(struct StagePlayer *p);
 /** Moves a sprite that belongs to the background to where the wide view has the background. */
 void sa_wide_bg_sprite(s16 *x, s16 *y);
 void sa_wide_bg_camera(void (*update)(s32, s32), s32 *x, s32 *y);

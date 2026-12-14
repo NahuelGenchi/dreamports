@@ -78,6 +78,9 @@ void Task_PlayerMain(void) {
     if (!(p->moveState & 0x400000)) {
       switch (p->character) {
         case 0:
+#ifndef MATCHING
+          if (sa_trick_step(p)) break;
+#endif
           PlayerUpdateMovementState(p);
           break;
         case 1:

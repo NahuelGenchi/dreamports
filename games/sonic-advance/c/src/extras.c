@@ -2043,164 +2043,299 @@ static void boost_post_draw(uint32_t *out, int w, int h, int ox, int oy) {
 }
 
 // -----------------------------------------------------------------------------------------------------------------
-// Extra 3: Sonic Advance 2 Mid-air Tricks
+// Extra 3: Sonic Advance 2's mid-air tricks, as the JavaScript game runs them (tryTrick, startTrick, trickStep and
+// trickMove in games/sonic-advance/src/engine/player.js, the effects in trickfx.js). A press of R in the air picks
+// the trick from the d-pad, scores 100 and starts on the next frame. From then on the trick moves him, on Sonic
+// Advance 2's order (the bounds, gravity, then the move), through the game's own air functions, until he lands or
+// something else takes him.
 enum { TRICK_NONE = 0, TRICK_UP, TRICK_FWD, TRICK_BACK, TRICK_BOUND };
-enum { PHASE_WIND = 0, PHASE_ACTIVE, PHASE_FALL, PHASE_DIVE, PHASE_RISE };
+enum { TP_START = 0, TP_WINDUP, TP_TRICK, TP_DIVE, TP_LANDED, TP_UP, TP_FALL };
+#define TRICK_SCORE 100
+#define TRICK_SPIN_FRAMES 45
+#define TRICK_BOUND_START 0x200
+#define TRICK_BOUND_DROP 0x38
+#define TRICK_BOUND_BOUNCE 0x600
+#define TRICK_MAX_FALL 0xF00
+#define TRICK_TRAIL_SPEED 0x200
 
-static int trick_kind, trick_phase, trick_used, trick_spin, trick_fx_active, trick_trail_active;
-static uint16_t trick_prev_keys;
-static SaAnimPlayer trick_ap, trick_fx_ap, trick_trail_ap;
-static int32_t trick_trail_x[16], trick_trail_y[16];
-static int trick_trail_head, trick_trail_back, trick_trail_count;
+void PlayerClampToStageBounds(struct StagePlayer *p);
+void PlayerUpdatePosition(struct StagePlayer *p);
+void PlayerApplyGravity(struct StagePlayer *p);
+void PlayerUpdateAirRotation(struct StagePlayer *p);
+void PlayerAirCollision(struct StagePlayer *p);
+void PlayerAirGravity(struct StagePlayer *p);
+void PlayerSetHeight(struct StagePlayer *p, s32 height);
 
-static int sa_trick_should_hide_sonic(void) {
-  return extra_on[EXTRA_TRICKS] && sa2_art_ok && trick_kind != TRICK_NONE;
+// an animation of the tricks' sheet, stepped as the JavaScript game's animator steps one at the usual speed: a
+// frame shows for its delay, and one that doesn't loop is done on the tick after its last frame's
+typedef struct { const SaAnim *def; int i, q, done; } TrickAnim;
+static void trick_anim_set(TrickAnim *a, const SaAnim *def) {
+  if (a->def == def) return;
+  a->def = def; a->i = -1; a->q = 0; a->done = 0;
+}
+static void trick_anim_tick(TrickAnim *a) {
+  if (a->done || !a->def || a->def->count <= 0) return;
+  if (a->q > 0) { a->q--; return; }
+  if (++a->i >= a->def->count) {
+    if (a->def->oneshot) { a->i = a->def->count - 1; a->done = 1; return; }
+    a->i = a->def->loop;
+  }
+  a->q += a->def->delays[a->i] - 1;
+}
+static const SaSpriteFrame *trick_anim_frame(const TrickAnim *a) {
+  return a->def && a->i >= 0 && a->i < a->def->count ? &a->def->frames[a->i] : NULL;
 }
 
-static void tricks_step(struct StagePlayer *p, uint16_t raw_keys) {
-  int r_now = (raw_keys & KEY_R) != 0;
-  int r_pressed = r_now && !(trick_prev_keys & KEY_R);
-  trick_prev_keys = raw_keys;
+// the trick under way, the animation it has him in (one of TA_), and the state the game had him in when the trick
+// last moved him: once that is another, something else has taken him and the trick is over
+static int trick_kind, trick_phase, trick_used, trick_spin, trick_state = -1, trick_pressed;
+static s8 trick_seen;
+static uint16_t trick_prev_keys;
+static TrickAnim trick_body, trick_fx, trick_trail;
+static int trick_fx_on, trick_trail_on, trick_trail_back;
+// where he was at the end of each of his last 16 frames, newest first
+static int32_t trick_trail_x[16], trick_trail_y[16];
+static int trick_trail_count;
+// what the trick draws: as the last step left it, and as the step before did, which is what the picture shows
+typedef struct {
+  int active;
+  const SaSpriteFrame *body, *fx, *trail;
+  int32_t x, y, trail_x, trail_y, cam_x, cam_y;
+  int right, shown;
+} TrickShow;
+static TrickShow trick_made, trick_drawn;
 
-  if (!extra_on[EXTRA_TRICKS] || !sa2_ensure_loaded() || !gGameStageTask || gGameMode > 1 || (p->moveState & 0x80)) {
-    trick_kind = TRICK_NONE;
+// Sonic's own sprite is out of the list while a trick has him (the frame the list is of is the last step's)
+static int sa_trick_should_hide_sonic(void) {
+  return extra_on[EXTRA_TRICKS] && sa2_art_ok && trick_made.active;
+}
+
+static void trick_end(void) {
+  trick_kind = TRICK_NONE;
+  trick_state = -1;
+}
+
+// his movement in a trick (trickMove): no gravity unless asked, never faster down than Sonic Advance 2 lets him
+static void trick_move(struct StagePlayer *p, int gravity) {
+  PlayerClampToStageBounds(p);
+  if (gravity) PlayerApplyGravity(p);
+  if (p->speedAirY > TRICK_MAX_FALL) p->speedAirY = TRICK_MAX_FALL;
+  PlayerUpdatePosition(p);
+  PlayerUpdateAirRotation(p);
+  PlayerAirCollision(p);
+  if (!(p->moveState & 2)) {
+    // he touched down: a Bound's dive bounces off it, and anything else is over
     trick_used = 0;
-    trick_fx_active = 0;
-    trick_trail_active = 0;
+    if (trick_kind == TRICK_BOUND && trick_phase == TP_DIVE) trick_phase = TP_LANDED;
+    else trick_end();
+  }
+}
+
+// he steers, without turning round unless asked, and while rising loses a 32nd of his speed across (airControl
+// and airDrag, both in the game's PlayerAirGravity)
+static void trick_steer(struct StagePlayer *p, int turn) {
+  u32 facing = p->moveState & 1;
+  PlayerAirGravity(p);
+  if (!turn) p->moveState = (p->moveState & ~1u) | facing;
+}
+
+// the Bound off the ground: back up at 6 px a frame away from the surface, half of its part across kept
+static void trick_bounce(struct StagePlayer *p) {
+  int a = p->unk14, push = -TRICK_BOUND_BOUNCE;
+  int up = (push * boost_cos(a)) >> 8;
+  p->speedAirX = (s16)((-((push * boost_sin(a)) >> 8)) >> 1);
+  p->speedAirY = (s16)-(up < 0 ? -up : up);
+  p->moveState |= 2;
+  p->moveState &= ~(0x8u | 0x20u);
+  trick_used = 1;
+  trick_phase = TP_UP;
+  trick_state = TA_BOUND_1;
+}
+
+static void trick_run(struct StagePlayer *p) {
+  static const int WINDUP[5] = { -1, TA_UP_0, TA_FWD_0, TA_BACK_0, TA_BOUND_0 };
+  static const int THROWN[5] = { -1, TA_UP_1, TA_FWD_1, TA_BACK_1, TA_BOUND_1 };
+  static const s16 SPEED[5][2] = { { 0, 0 }, { 0, -0x600 }, { 0x600, 0 }, { -0x500, -0x380 }, { 0, 0 } };
+  int ended = trick_state == WINDUP[trick_kind] && trick_body.done;
+  switch (trick_phase) {
+    case TP_START:
+      // its first frame: it stops him, and plays the jump's sound (none for the Bound)
+      p->moveState &= ~0x20u;
+      p->speedAirX = 0;
+      p->speedAirY = 0;
+      trick_state = WINDUP[trick_kind];
+      // (he stands up, or curls up for the Bound, his feet staying where they are)
+      {
+        int height = trick_kind == TRICK_BOUND ? 9 : 14;
+        PlayerSetHeight(p, height);
+        p->unkE = 6;
+        p->unkF = (u8)height;
+      }
+      if (trick_kind != TRICK_BOUND) {
+        if (trick_kind == TRICK_FWD) trick_spin = TRICK_SPIN_FRAMES;
+        m4aSongNumStart(SA_SE_JUMP);
+      }
+      trick_phase = TP_WINDUP;
+      ended = 0;
+      if (trick_kind == TRICK_BOUND) { trick_move(p, 0); return; }
+      // falls through: the wind-up's first frame
+    case TP_WINDUP:
+      if (trick_kind == TRICK_BOUND) {
+        // it moves first, then dives at 2 px a frame as the wind-up ends, leaving afterimages
+        trick_move(p, 0);
+        if (trick_kind != TRICK_BOUND || trick_phase != TP_WINDUP || !ended) return;
+        p->speedAirY = TRICK_BOUND_START;
+        trick_state = TA_BOUND_1;
+        trick_phase = TP_DIVE;
+        trick_trail_on = 1;
+        trick_trail_back = 0;
+        trick_trail.def = NULL;
+        trick_anim_set(&trick_trail, &sa2_ta[TA_BOUND_TRAIL]);
+        return;
+      }
+      // as the wind-up ends he is thrown
+      if (ended) {
+        int facing = (p->moveState & 1) ? -1 : 1;
+        p->speedAirX = (s16)(SPEED[trick_kind][0] * facing);
+        p->speedAirY = SPEED[trick_kind][1];
+        trick_state = THROWN[trick_kind];
+        trick_phase = TP_TRICK;
+      }
+      trick_move(p, 0);
+      return;
+    case TP_TRICK:
+      // the Hop Jump turns to its fall once he comes down, and the Humming Top ends in a fall after its spin
+      if (trick_kind == TRICK_UP && trick_state == TA_UP_1 && p->speedAirY > 0) trick_state = TA_UP_2;
+      if (trick_spin != 0) trick_spin--;
+      else if (trick_kind == TRICK_FWD) trick_state = TA_FALL;
+      trick_steer(p, 0);
+      trick_move(p, 1);
+      return;
+    case TP_DIVE:
+      // faster each frame, until he hits the ground and bounces
+      p->speedAirY += TRICK_BOUND_DROP;
+      trick_move(p, 0);
+      if (trick_kind == TRICK_BOUND && trick_phase == TP_LANDED) trick_bounce(p);
+      return;
+    case TP_LANDED:
+      trick_bounce(p);
+      return;
+    case TP_UP:
+      // slowing the same way, and rising, then he falls
+      p->speedAirY += TRICK_BOUND_DROP;
+      if (p->speedAirY >= 0) { trick_state = TA_BOUND_2; trick_phase = TP_FALL; }
+      trick_move(p, 0);
+      return;
+    case TP_FALL:
+      trick_steer(p, 1);
+      trick_move(p, 1);
+      return;
+  }
+}
+
+int sa_trick_step(struct StagePlayer *p) {
+  if (!extra_on[EXTRA_TRICKS] || !sa2_art_ok || p->character != 0) return 0;
+  int air = (p->moveState & 2) != 0;
+  if (trick_kind != TRICK_NONE) {
+    // one that hasn't started is off if he has landed since, and one under way if something else has taken him
+    if (trick_phase == TP_START ? !air : p->unk40 != trick_seen) trick_end();
+  }
+  if (trick_kind == TRICK_NONE) {
+    if (!air) { trick_used = 0; return 0; }
+    if (trick_pressed && !trick_used && (s8)p->unk40 != 15) {
+      // up first, then down, then the way he faces, and otherwise the Back Star; this frame goes on as it would
+      int held = p->unk38, ahead = (p->moveState & 1) ? 0x20 : 0x10;
+      trick_kind = (held & 0x40) ? TRICK_UP : (held & 0x80) ? TRICK_BOUND : (held & ahead) ? TRICK_FWD : TRICK_BACK;
+      trick_phase = TP_START;
+      trick_spin = 0;
+      trick_used = 1;
+      u32 before = gUnknown_03005030;
+      gUnknown_03005030 += TRICK_SCORE;
+      if (gUnknown_03005030 / 50000 != before / 50000 && gGameMode == 0) {
+        gNumLives++;
+        gUnknown_03005040[3] = 0x10;
+      }
+    }
+    return 0;
+  }
+  trick_run(p);
+  trick_seen = (s8)p->unk40;
+  return 1;
+}
+
+// after the frame's tasks: the trick's animations go on a tick and what it draws is kept for the pictures
+static void tricks_step(struct StagePlayer *p, uint16_t raw_keys) {
+  (void)raw_keys;
+  // (the tricks' sheet is read from the player's Sonic Advance 2 the first time an act needs it)
+  if (extra_on[EXTRA_TRICKS] && gGameStageTask && p->character == 0) (void)sa2_ensure_loaded();
+  trick_drawn = trick_made;
+  trick_made.active = 0;
+  trick_made.body = trick_made.fx = trick_made.trail = NULL;
+  trick_made.cam_x = gStageCamera.x;
+  trick_made.cam_y = gStageCamera.y;
+  if (!extra_on[EXTRA_TRICKS] || !sa2_art_ok || !gGameStageTask || p->character != 0) {
+    trick_end();
+    trick_used = 0;
+    trick_fx_on = trick_trail_on = 0;
+    trick_trail_count = 0;
+    trick_body.def = NULL;
     return;
   }
-
-  // Record 16-frame trail for Bound
-  trick_trail_head = (trick_trail_head - 1 + 16) % 16;
-  trick_trail_x[trick_trail_head] = p->x >> 8;
-  trick_trail_y[trick_trail_head] = p->y >> 8;
-  if (trick_trail_count < 16) trick_trail_count++;
-
-  if (!(p->moveState & 2)) {
-    if (trick_kind == TRICK_BOUND && trick_phase == PHASE_DIVE) {
-      // Bound off the ground!
-      p->speedAirY = -0x600;
-      p->y -= 0x200;
-      p->moveState |= 2u;
-      trick_phase = PHASE_RISE;
-      trick_trail_active = 0;
-      anim_start(&trick_ap, &sa2_ta[TA_BOUND_2]);
-      m4aSongNumStart(SA_SE_SPIN);
-    } else {
-      trick_kind = TRICK_NONE;
-      trick_used = 0;
-      trick_fx_active = 0;
-      trick_trail_active = 0;
-    }
-  } else if (trick_kind == TRICK_NONE) {
-    if (!trick_used && r_pressed) {
-      trick_used = 1;
-      int facing_left = (p->moveState & 1) != 0;
-      int forward = facing_left ? ((raw_keys & KEY_LEFT) != 0) : ((raw_keys & KEY_RIGHT) != 0);
-      if (raw_keys & KEY_UP) {
-        trick_kind = TRICK_UP;
-        trick_phase = PHASE_WIND;
-        p->speedAirX = 0;
-        p->speedAirY = -0x600;
-        anim_start(&trick_ap, &sa2_ta[TA_UP_0]);
-        m4aSongNumStart(SA_SE_JUMP);
-      } else if (raw_keys & KEY_DOWN) {
-        trick_kind = TRICK_BOUND;
-        trick_phase = PHASE_WIND;
-        p->speedAirX = 0;
-        if (p->speedAirY < 0x200) p->speedAirY = 0x200;
-        anim_start(&trick_ap, &sa2_ta[TA_BOUND_0]);
-        m4aSongNumStart(SA_SE_JUMP);
-      } else if (forward) {
-        trick_kind = TRICK_FWD;
-        trick_phase = PHASE_WIND;
-        trick_spin = 45;
-        p->speedAirX = (s16)(facing_left ? -0x600 : 0x600);
-        p->speedAirY = 0;
-        anim_start(&trick_ap, &sa2_ta[TA_FWD_0]);
-        m4aSongNumStart(SA_SE_JUMP);
-      } else {
-        trick_kind = TRICK_BACK;
-        trick_phase = PHASE_WIND;
-        p->speedAirX = (s16)(facing_left ? 0x500 : -0x500);
-        p->speedAirY = -0x380;
-        anim_start(&trick_ap, &sa2_ta[TA_BACK_0]);
-        m4aSongNumStart(SA_SE_JUMP);
-      }
-    }
+  int dead = (p->moveState & 0x80) != 0;
+  if (dead) trick_end();
+  if (trick_kind != TRICK_NONE && trick_phase != TP_START && trick_state >= 0) {
+    trick_anim_set(&trick_body, &sa2_ta[trick_state]);
+    trick_anim_tick(&trick_body);
+    trick_made.active = 1;
+    trick_made.body = trick_anim_frame(&trick_body);
+    trick_made.x = p->x >> 8;
+    trick_made.y = p->y >> 8;
+    trick_made.right = !(p->moveState & 1);
+    // (he blinks after a hit as his own sprite does, sa2__sub_8024B10, by the clock his task had)
+    trick_made.shown = (p->moveState & 0x80) || (!(p->moveState & 0x100000) && ((s16)p->unk1C == 0 || ((gUnknown_03005120 - 1) & 2) == 0));
   } else {
-    anim_step(&trick_ap);
-    if (trick_kind == TRICK_UP) {
-      if (trick_phase == PHASE_WIND && trick_ap.index >= trick_ap.anim->count - 1) {
-        trick_phase = PHASE_ACTIVE;
-        anim_start(&trick_ap, &sa2_ta[TA_UP_1]);
-      } else if (trick_phase == PHASE_ACTIVE && p->speedAirY >= 0) {
-        trick_phase = PHASE_FALL;
-        anim_start(&trick_ap, &sa2_ta[TA_UP_2]);
-      }
-    } else if (trick_kind == TRICK_FWD) {
-      if (trick_phase == PHASE_WIND) {
-        p->speedAirY = 0;
-        if (trick_ap.index >= trick_ap.anim->count - 1) {
-          trick_phase = PHASE_ACTIVE;
-          anim_start(&trick_ap, &sa2_ta[TA_FWD_1]);
-          anim_start(&trick_fx_ap, &sa2_ta[TA_FWD_FX]);
-          trick_fx_active = 1;
-        }
-      } else if (trick_phase == PHASE_ACTIVE) {
-        p->speedAirY = 0;
-        if (--trick_spin <= 0) {
-          trick_phase = PHASE_FALL;
-          trick_fx_active = 0;
-          anim_start(&trick_ap, &sa2_ta[TA_FALL]);
-        }
-      }
-    } else if (trick_kind == TRICK_BACK) {
-      if (trick_phase == PHASE_WIND && trick_ap.index >= trick_ap.anim->count - 1) {
-        trick_phase = PHASE_ACTIVE;
-        anim_start(&trick_ap, &sa2_ta[TA_BACK_1]);
-      }
-    } else if (trick_kind == TRICK_BOUND) {
-      if (trick_phase == PHASE_WIND && trick_ap.index >= trick_ap.anim->count - 1) {
-        trick_phase = PHASE_DIVE;
-        anim_start(&trick_ap, &sa2_ta[TA_BOUND_1]);
-        anim_start(&trick_trail_ap, &sa2_ta[TA_BOUND_TRAIL]);
-        trick_trail_active = 1;
-        trick_trail_back = 0;
-      }
-      if (trick_phase == PHASE_DIVE) {
-        p->speedAirY += 0x38;
-        if (p->speedAirY > 0xF00) p->speedAirY = 0xF00;
-      }
-    }
-    if (trick_fx_active) anim_step(&trick_fx_ap);
-    if (trick_trail_active) anim_step(&trick_trail_ap);
+    trick_body.def = NULL;
   }
+  // the Humming Top's spin effect follows him while he is in its spin
+  if (trick_made.active && trick_state == TA_FWD_1) {
+    if (!trick_fx_on) { trick_fx_on = 1; trick_fx.def = NULL; trick_anim_set(&trick_fx, &sa2_ta[TA_FWD_FX]); }
+    trick_anim_tick(&trick_fx);
+    trick_made.fx = trick_anim_frame(&trick_fx);
+  } else trick_fx_on = 0;
+  // the Bound's afterimages: one a frame, where he was 6, 4, 2 and 0 frames before in turn, for as long as he
+  // dives at 2 px a frame or faster
+  if (trick_trail_on) {
+    if (dead || p->speedAirY < TRICK_TRAIL_SPEED || trick_kind != TRICK_BOUND || trick_phase != TP_DIVE) trick_trail_on = 0;
+    else if (trick_trail_count > 0) {
+      trick_anim_tick(&trick_trail);
+      trick_trail_back = (trick_trail_back - 1) & 6;
+      int pick = trick_trail_back < trick_trail_count ? trick_trail_back : trick_trail_count - 1;
+      trick_made.trail = trick_anim_frame(&trick_trail);
+      trick_made.trail_x = trick_trail_x[pick];
+      trick_made.trail_y = trick_trail_y[pick];
+    }
+  }
+  for (int i = 15; i > 0; i--) { trick_trail_x[i] = trick_trail_x[i - 1]; trick_trail_y[i] = trick_trail_y[i - 1]; }
+  trick_trail_x[0] = p->x >> 8;
+  trick_trail_y[0] = p->y >> 8;
+  if (trick_trail_count < 16) trick_trail_count++;
 }
 
 static void tricks_post_draw(uint32_t *out, int w, int h, int ox, int oy) {
-  if (!extra_on[EXTRA_TRICKS] || !sa2_art_ok || !gGameStageTask || trick_kind == TRICK_NONE) return;
-  int cam_x = gStageCamera.x - ox, cam_y = gStageCamera.y - oy;
-  int sx = (int)(gStagePlayer.x >> 8) - cam_x;
-  int sy = (int)(gStagePlayer.y >> 8) - cam_y;
-  int right = (gStagePlayer.moveState & 1) == 0;
-  if (trick_trail_active && trick_trail_ap.anim && trick_trail_ap.anim->count > 0) {
-    trick_trail_back = (trick_trail_back - 1) & 6;
-    int pick = trick_trail_back < trick_trail_count ? trick_trail_back : trick_trail_count - 1;
-    if (pick >= 0) {
-      int idx = (trick_trail_head + pick) % 16;
-      const SaSpriteFrame *tf = &trick_trail_ap.anim->frames[trick_trail_ap.index];
-      draw_sa_frame(out, w, h, tf, (int)trick_trail_x[idx] - cam_x, (int)trick_trail_y[idx] - cam_y, right);
-    }
+  const TrickShow *t = &trick_drawn;
+  if (!extra_on[EXTRA_TRICKS] || !sa2_art_ok || !gGameStageTask) return;
+  int cam_x = t->cam_x - ox, cam_y = t->cam_y - oy;
+  // sprites of Sonic's own priority: behind what the console has in front of that
+  static uint32_t under[GBA_MAX_W * GBA_MAX_H];
+  int n = w * h, any = 0;
+  if (n > GBA_MAX_W * GBA_MAX_H) return;
+  for (int i = 0; i < n; i++) if ((gba_depth[i] >> 1) < 2) { under[i] = out[i]; any = 1; }
+  if (t->trail) draw_sa_frame(out, w, h, t->trail, (int)t->trail_x - cam_x, (int)t->trail_y - cam_y, t->right);
+  if (t->active && t->shown) {
+    if (t->body) draw_sa_frame(out, w, h, t->body, (int)t->x - cam_x, (int)t->y - cam_y, t->right);
+    if (t->fx) draw_sa_frame(out, w, h, t->fx, (int)t->x - cam_x, (int)t->y - cam_y, t->right);
   }
-  if (trick_ap.anim && trick_ap.anim->count > 0) {
-    const SaSpriteFrame *pf = &trick_ap.anim->frames[trick_ap.index];
-    draw_sa_frame(out, w, h, pf, sx, sy, right);
-  }
-  if (trick_fx_active && trick_fx_ap.anim && trick_fx_ap.anim->count > 0) {
-    const SaSpriteFrame *xf = &trick_fx_ap.anim->frames[trick_fx_ap.index];
-    draw_sa_frame(out, w, h, xf, sx, sy, right);
-  }
+  if (any) for (int i = 0; i < n; i++) if ((gba_depth[i] >> 1) < 2) out[i] = under[i];
 }
 
 // -----------------------------------------------------------------------------------------------------------------
@@ -2263,6 +2398,8 @@ void sa_extras_init(void) {
 void sa_extras_before_step(uint16_t *keys) {
   if (!keys) return;
   uint16_t k = *keys;
+  trick_pressed = (k & KEY_R) && !(trick_prev_keys & KEY_R);
+  trick_prev_keys = k;
   *keys = (uint16_t)(k & 0x3FFu);
 }
 
