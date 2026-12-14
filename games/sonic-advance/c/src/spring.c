@@ -6,6 +6,7 @@
 #include "stage_objects.h"
 #include "task.h"
 #include "spring.h"
+#include "extra_hooks.h"
 
 u32 sub_80096B0(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p);
 u32 Coll_AmyHammer_Spring(struct Sprite *s, s16 worldX, s16 worldY, struct StagePlayer *p);
@@ -813,6 +814,9 @@ bool32 sub_80228D0(struct Sprite *s, struct MapEntity *me, struct Spring *spring
         p->speedAirX = -(gUnknown_080B84FC[(s8)me->d[0] & 0x3]);
         p->speedGroundX = -(gUnknown_080B84FC[(s8)me->d[0] & 0x3]);
       }
+#ifndef MATCHING
+      sa_boost_spring(p);
+#endif
 
       Player_TransitionCancelFlyingAndBoost(p);
 
@@ -863,6 +867,9 @@ bool32 sub_80228D0(struct Sprite *s, struct MapEntity *me, struct Spring *spring
         p->speedAirX = +(gUnknown_080B84FC[(s8)me->d[0] & 0x3]);
         p->speedGroundX = +(gUnknown_080B84FC[(s8)me->d[0] & 0x3]);
       }
+#ifndef MATCHING
+      sa_boost_spring(p);
+#endif
 
       Player_TransitionCancelFlyingAndBoost(p);
 

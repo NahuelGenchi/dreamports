@@ -2,6 +2,7 @@
 // moves the stage's own background.
 #include "stage_init.h"
 #include "time.h"
+#include "extra_hooks.h"
 
 #ifndef MATCHING
 static void time_camera_clamp_x(s32 start, s32 minJump, s32 checkStart, s32 storeJump, s32 skipStart, s32 after, s32 v,
@@ -204,6 +205,9 @@ void UpdateCamera(void) {
   if ((cam->unk8 - newX) > cam->unk1E) {
     s32 temp = cam->unk8 - newX - cam->unk1E;
     s32 temp2 = cam->shiftX;
+#ifndef MATCHING
+    temp2 = sa_boost_camera(temp2);
+#endif
     TIME(0x0803E558, 0x0803E560, temp2 > temp ? 0x0803E563 : 0x0803E565, IW);
     if (temp2 > temp) {
       temp2 = temp;
@@ -216,6 +220,9 @@ void UpdateCamera(void) {
     if ((cam->unk8 - newX) < -cam->unk1E) {
       s32 temp = (cam->unk8 - newX) + cam->unk1E;
       s32 temp2 = -cam->shiftX;
+#ifndef MATCHING
+      temp2 = -sa_boost_camera(-temp2);
+#endif
       TIME(0x0803E56C, 0x0803E576, temp2 < temp ? 0x0803E579 : 0x0803E57B, IW);
       if (temp2 < temp) {
         temp2 = temp;
@@ -321,6 +328,9 @@ void UpdateCamera(void) {
   if (cam->fn2C != NULL) {
     TIME(0x0803E67C, 0x0803E682, 0x0809984D);
     TIME(0x0809984C, 0x0809984C, (u32)cam->fn2C);
+#ifndef MATCHING
+    sa_wide_bg_camera(cam->fn2C, &newX, &newY);
+#endif
     CALL(cam->fn2C)(newX, newY);
   }
   TIME(0x0803E684, 0x0803E68C, BACK);

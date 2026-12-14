@@ -6,6 +6,7 @@
 #include "task.h"
 #include "time.h"
 #include "casino_paradise_bg.h"
+#include "extra_hooks.h"
 
 s32 Div(s32 num, s32 denom);
 struct Task *PlayerCreateEffect(s16 x, s16 y, u8 flags, s8 playerId, void (*main)(void),
@@ -142,6 +143,9 @@ void Task_UpdateFireworkAnimation(void) {
 
   s->x = firework->x - cam->unk28;
   s->y = firework->y - cam->unk2A;
+#ifndef MATCHING
+  sa_wide_bg_sprite(&s->x, &s->y);
+#endif
 
   s->frameFlags &= ~(SPRITE_OWN_PALETTE | SPRITE_OWN_TILES);
   TIME(0x0803EA20, 0x0803EA3A, 0x080034CD, IW, IW, IW, IW, IW, IW, IW);

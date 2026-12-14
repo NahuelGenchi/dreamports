@@ -23,6 +23,15 @@ static uint8_t wideOrderAt[128], wideKnownAt[128], wideUiAt[128];
 static int16_t wideXAt[128], wideYAt[128];
 #endif
 
+#ifndef MATCHING
+void WideSpriteAt(int x, int y) {
+  if (gOamFreeIndex == 0 || gOamFreeIndex > 128) return;
+  wideKnownAt[gOamFreeIndex - 1] = 1;
+  wideXAt[gOamFreeIndex - 1] = (int16_t)x;
+  wideYAt[gOamFreeIndex - 1] = (int16_t)y;
+}
+#endif
+
 /** What OamMalloc gives when the list is full. */
 extern void *iwram_end;
 /** Each list entry's place in the list that goes to the console. */
