@@ -7,6 +7,13 @@ import { fileURLToPath } from 'node:url';
 /** The repository Dreamports are made in. */
 export const UPSTREAM = 'NahuelGenchi/dreamports';
 
+// The repository is moving to the Motherbyte organization (#2511). GitHub answers the old name with the new one from
+// then on, as a fork's parent for one, so both are the repository itself.
+const UPSTREAM_NAMES = [UPSTREAM, 'motherbyte/dreamports'].map(name => name.toLowerCase());
+
+/** Whether owner/name is the repository Dreamports are made in, under either of its names. */
+export const isUpstream = name => UPSTREAM_NAMES.includes(String(name ?? '').toLowerCase());
+
 // The tools' own tests give a stand-in for the GitHub CLI, a script for Node.js, by its path in DREAMPORTS_GH. A
 // script named gh put first on the PATH isn't enough: Windows starts no script by a name with no ending, and would
 // start the person's own GitHub CLI, which asks the real GitHub (#1912).
@@ -63,14 +70,14 @@ export function findFork(remotes, wanted, github = FROM_GITHUB) {
   for (const { name: remote, url } of remotes) {
     const repository = repositoryOf(url);
     if (!repository || (wanted && repository.toLowerCase() !== wanted.toLowerCase())) continue;
-    if (repository.toLowerCase() === UPSTREAM.toLowerCase()) {
-      tried.push(`${remote} is ${UPSTREAM} itself, where previews never go`);
+    if (isUpstream(repository)) {
+      tried.push(`${remote} is ${repository} itself, where previews never go`);
       continue;
     }
     const found = github.repository(repository);
     if (!found) continue;
     const forkOf = found.parent?.full_name ?? found.source?.full_name;
-    if (!found.fork || forkOf?.toLowerCase() !== UPSTREAM.toLowerCase()) {
+    if (!found.fork || !isUpstream(forkOf)) {
       tried.push(`${remote} is ${found.full_name}, which isn't a fork of ${UPSTREAM}`);
     } else if (!found.permissions?.push) {
       tried.push(`${remote} is ${found.full_name}, which you can't push to`);
