@@ -2831,8 +2831,8 @@ static void apply_module_view_size(
   int win_w = 0, win_h = 0;
   dp_host_window_size(host, &win_w, &win_h);
   int is_gba = (info->console_id && strcmp(info->console_id, "gba") == 0);
-  int max_w = is_gba ? 368 : (base_w * 3) / 2;
-  int max_h = is_gba ? 208 : (base_h * 4) / 3;
+  int max_w = is_gba ? 480 : (base_w * 3) / 2;
+  int max_h = is_gba ? 270 : (base_h * 4) / 3;
   int vw = base_w, vh = base_h;
   dp_display_wideview_size(win_w, win_h, base_w, base_h, max_w, max_h,
                            opts->display_scale, opts->integer_scale, &vw, &vh);

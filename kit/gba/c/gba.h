@@ -38,7 +38,8 @@ typedef uint16_t (*gba_wide_tile_fn)(int bg_index, int tile_x, int tile_y, int *
 /** A background fixed to the view, as the original's is to its screen: where line `line` of a 240 x 160 screen in the
  *  view's middle scrolls to, for any line, above and below that screen too. `hofs` and `vofs` come holding the
  *  hardware's and are left so when the game has nothing else for them. Returns GBA_WIDE_LINE_MIRROR for a line that
- *  carries on past its map's ends turned round, where it would not repeat cleanly, or 0. */
+ *  carries on past its map's ends turned round, where it would not repeat cleanly, or 0. With a box along x, it turns
+ *  at the box's end, for a map that is drawn on only that far. */
 typedef int (*gba_wide_line_fn)(int bg_index, int line, int *hofs, int *vofs, void *ctx);
 #define GBA_WIDE_LINE_MIRROR 1
 
