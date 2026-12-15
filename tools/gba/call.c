@@ -149,7 +149,7 @@ static uint8_t undo[IMAGE], before[IMAGE], after[IMAGE];
 
 // what a call did
 static int watching;
-static uint32_t hardware, leftFor, stackLow, stackHigh;
+static uint32_t hardware, leftFor, stackLow, stackHigh, stackStart;
 // What the link port received from each console and its serial control register (SIOCNT at 0x04000128), five
 // halfwords the hardware alone writes, so no function can be given them through memory: whether the call read them,
 // which the check then gives other values in later calls
@@ -254,6 +254,8 @@ static struct { uint32_t at, bytes, value; struct origin o, o2; } stored[STORED]
 static size_t storedCount, storedNext;
 static uint32_t lastWrite, lastWriteBytes;
 static int lastWrote;
+// where the instruction that ran last read or wrote the call's own stack, or 0 (#2528)
+static uint32_t lastOnStack;
 static void forgetStored(uint32_t at, uint32_t bytes) {
 	for (size_t i = 0; i < storedCount; i++) if (stored[i].at < at + bytes && at < stored[i].at + stored[i].bytes) stored[i].bytes = 0;
 }
@@ -339,6 +341,16 @@ static void storedThrough(uint32_t pc, uint32_t at, uint32_t bytes, const struct
 	originWords(kept + 4, o);
 }
 
+static long inImage(uint32_t address);
+// whether what came from there is a pointer the console's memory held before the call, that leads somewhere in it other
+// than what the call was given on the stack (#2528). A pointer the function itself stored comes from where the stored
+// one did (readStored), so one that leads to the function's own frame from here was there before the frame was
+static int strayed(const struct origin* o) {
+	if (o->kind != CAME_FROM_MEMORY || o->bytes != 4 || (o->where >= stackLow && o->where < stackHigh)) return 0;
+	uint32_t to = core->rawRead32(core, o->where, -1);
+	return inImage(to) >= 0 && !(to >= stackStart && to < stackHigh);
+}
+
 // what one Thumb instruction did to the registers' origins, given the registers before it, and whether it's one of
 // the called function's own
 static void carry(uint32_t op, const uint32_t* was, uint32_t pc, int mine) {
@@ -374,6 +386,12 @@ static void carry(uint32_t op, const uint32_t* was, uint32_t pc, int mine) {
 		handled = op >> 8 & 7;
 		from[handled] = also[handled] = none;
 	} else if ((op & 0xF000) == 0x5000 || (op & 0xE000) == 0x6000 || (op & 0xF000) == 0x8000) {
+		// its own stack reached through a pointer from before the call, as a number the check changed takes it there: what
+		// the function pushed is there, which a twin has no reason to have, so no twin can follow it (#2528)
+		if (lastOnStack && !left) {
+			int rb = op >> 3 & 7, ro = op >> 6 & 7, two = (op & 0xF000) == 0x5000;
+			if (strayed(&from[rb]) || strayed(&also[rb]) || (two && (strayed(&from[ro]) || strayed(&also[ro])))) { left = 1; leftFor = lastOnStack; }
+		}
 		int loads = (op & 0xF000) == 0x5000 ? ((op & 0x200) ? (op & 0xC00) != 0 : (op & 0x800) != 0) : (op & 0x800) != 0;
 		if (loads) {
 			handled = op & 7;
@@ -690,6 +708,7 @@ static void touched(uint32_t address, int bytes, int write) {
 		left = 1;
 		leftFor = dmaAsked[(gba->performingDMA >> 1) & 3];
 	}
+	if (!gba->performingDMA && !inBios && address >= stackLow && address < stackHigh) lastOnStack = address;
 	long at = inImage(address);
 	if (write && at >= 0 && gba->performingDMA && (gba->memory.dma[gba->performingDMA >> 1].reg >> 12 & 3)) clocked = 1;
 	if (at >= 0 && inImage(address + bytes - 1) >= 0) {
@@ -937,7 +956,7 @@ static void call(void* state) {
 	if (thumb) ThumbWritePC(cpu); else ARMWritePC(cpu);
 
 	hardware = 0; linkRead = 0; left = 0; clocked = 0; leftFor = 0; readCount = 0; numberCount = 0; pairCount = 0; tableReadCount = 0;
-	stackLow = top; stackHigh = top + 4 * onStack;
+	stackLow = stackStart = top; stackHigh = top + 4 * onStack;
 	// the first four arguments come from the call, and r4 and up when the twin says it takes them; the rest from nowhere
 	// the check can change
 	memset(from, 0, sizeof from);
@@ -1013,7 +1032,7 @@ static void call(void* state) {
 			} else if ((arm & 0xFFF00FF0u) == 0xE1500000u) pair(cpu->gprs[arm >> 16 & 15], cpu->gprs[arm & 15]);
 		}
 		memcpy(was, cpu->gprs, sizeof was);
-		lastReadKept = 0; lastWrote = 0;
+		lastReadKept = 0; lastWrote = 0; lastOnStack = 0;
 		ARMRun(cpu);
 		steps++;
 		if (inThumb) carry(opcode, was, pc, pc >= own && pc - own < span);
