@@ -111,6 +111,10 @@ __attribute__((weak)) void game_sound_frame(M4a *m, const SoundCall *calls, int 
 }
 // and nothing of its own to start again when the engine does
 __attribute__((weak)) void game_sound_reset(void) {}
+// and nothing of its own added to what the console's sound makes
+__attribute__((weak)) void game_sound_mix(float *left, float *right, int count, int rate, double gain) {
+  (void)left; (void)right; (void)count; (void)rate; (void)gain;
+}
 
 static void clear_buffers(void) {
   __builtin_memset(playingBuf, 0, sizeof playingBuf);
@@ -522,8 +526,10 @@ EXPORT("dp_sound_gain") void dp_sound_gain(double value) { gain = value; }
  *  RENDER_MAX floats later. */
 EXPORT("dp_sound_render") float *dp_sound_render(int count) {
   if (count > RENDER_MAX) count = RENDER_MAX;
-  if (running) render(count);
-  else for (int j = 0; j < count; j++) rendered[j] = rendered[RENDER_MAX + j] = 0;
+  if (running) {
+    render(count);
+    game_sound_mix(rendered, rendered + RENDER_MAX, count, (int)((double)CPU_HZ / APU_TICK / ticksPerSample + 0.5), gain);
+  } else for (int j = 0; j < count; j++) rendered[j] = rendered[RENDER_MAX + j] = 0;
   return rendered;
 }
 EXPORT("dp_sound_render_max") int dp_sound_render_max(void) { return RENDER_MAX; }
