@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { findFork, isUpstream, UPSTREAM } from '../lib/github.mjs';
 
-const upstream = { full_name: UPSTREAM, name: 'dreamports', fork: false, owner: { login: 'NahuelGenchi' } };
+const upstream = { full_name: UPSTREAM, name: 'dreamports', fork: false, owner: { login: 'motherbyte' } };
 const forkBy = (owner, push = true) => ({
   full_name: `${owner}/dreamports`, name: 'dreamports', fork: true, parent: { full_name: UPSTREAM },
   owner: { login: owner }, permissions: { push }, clone_url: `https://github.com/${owner}/dreamports.git`,
@@ -41,15 +41,16 @@ test('a folder whose only remote is the repository itself finds an organization 
   assert.deepEqual(gh.added, [{ name: 'fork', url: 'https://github.com/dreamports/dreamports.git' }]);
 });
 
-test('once the repository has moved to Motherbyte, a fork GitHub gives the new name for is still one, and a remote by either name is the repository itself', () => {
-  const moved = { ...forkBy('someone'), parent: { full_name: 'motherbyte/dreamports' } };
-  const gh = github({ repositories: [moved], forks: [moved] });
-  for (const origin of [UPSTREAM, 'motherbyte/dreamports', 'Motherbyte/Dreamports']) {
-    const found = findFork([remote('origin', origin), remote('fork', moved.full_name)], undefined, gh);
+test('a folder cloned before the repository moved to Motherbyte has it as a remote by its old name, which is still the repository itself', () => {
+  const mine = forkBy('someone');
+  const gh = github({ repositories: [mine], forks: [mine] });
+  for (const origin of [UPSTREAM, 'NahuelGenchi/dreamports', 'nahuelgenchi/Dreamports']) {
+    const found = findFork([remote('origin', origin), remote('fork', mine.full_name)], undefined, gh);
     assert.deepEqual(found, { remote: 'fork', repository: 'someone/dreamports', owner: 'someone', name: 'dreamports' }, origin);
   }
   assert.deepEqual(gh.added, []);
-  assert.ok(isUpstream(UPSTREAM) && isUpstream('motherbyte/dreamports') && !isUpstream('someone/dreamports') && !isUpstream(null));
+  assert.equal(UPSTREAM, 'motherbyte/dreamports');
+  assert.ok(isUpstream(UPSTREAM) && isUpstream('NahuelGenchi/dreamports') && !isUpstream('someone/dreamports') && !isUpstream(null));
   const other = { ...forkBy('someone'), parent: { full_name: 'stranger/dreamports' } };
   assert.throws(() => findFork([remote('fork', other.full_name)], undefined, github({ repositories: [other] })), /isn't a fork of/);
 });

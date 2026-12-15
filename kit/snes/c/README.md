@@ -1,6 +1,6 @@
 # The Super Nintendo's kit in C
 
-[Back to README](../../../README.md) · [The kits in C](../../c/README.md) · [Other consoles](../../../docs/CONSOLES.md) · [Written in: #1641](https://github.com/NahuelGenchi/dreamports/issues/1641)
+[Back to README](../../../README.md) · [The kits in C](../../c/README.md) · [Other consoles](../../../docs/CONSOLES.md) · [Written in: #1641](https://github.com/motherbyte/dreamports/issues/1641)
 
 A Super Nintendo game in C runs on this kit, on top of what every console's kit in C shares ([`kit/c/`](../../c/README.md)). Its C keeps every value where its original does, at the console's own 24-bit addresses, and reads and writes the console's hardware registers through the kit, as its original's loads and stores do. Like the rest of the kits it's under [GPL-3.0-or-later](../LICENSE), and nothing from any game is in it, nor from the console: the sound processor's start-up program is the kit's own, written as what it does.
 

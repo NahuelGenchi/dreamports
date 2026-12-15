@@ -37,7 +37,7 @@ test('mirrorToCodeberg skips cleanly when Codeberg Issues and PRs are disabled',
     repoInfo: () => ({ has_issues: false, has_pull_requests: false }),
   };
   const stats = await mirrorToCodeberg({
-    source: { repo: 'NahuelGenchi/dreamports' },
+    source: { repo: 'motherbyte/dreamports' },
     target,
     log: () => {},
   });
@@ -97,7 +97,7 @@ test('mirrorToCodeberg creates, updates, matches migrated issues by number, dedu
 
   let prOpen = true;
   const source = {
-    repo: 'NahuelGenchi/dreamports',
+    repo: 'motherbyte/dreamports',
     listIssues: async () => [
       { number: 10, title: 'Migrated issue', body: 'Original body', state: 'closed', labels: [{ name: 'bug' }], comments: 2, user: { login: 'alice' }, created_at: '2026-11-01T00:00:00Z' },
       { number: 20, title: 'Brand new issue', body: 'Details', state: 'open', labels: [{ name: 'sonic-advance' }], milestone: { title: 'M8 — Lighter tools' }, comments: 1, user: { login: 'bob' }, created_at: '2026-12-01T00:00:00Z' },
@@ -156,7 +156,7 @@ test('mirrorToCodeberg stops comment writes gracefully on HTTP 429 and still mir
     },
   };
   const source = {
-    repo: 'NahuelGenchi/dreamports',
+    repo: 'motherbyte/dreamports',
     listIssues: async () => [
       { number: 10, title: 'Busy issue', body: 'Migrated', state: 'open', labels: [], comments: 3, user: { login: 'alice' }, created_at: '2026-12-01T00:00:00Z' },
     ],
@@ -202,7 +202,7 @@ test('mirrorToRadicle backfills issues + open patches, skips duplicates via stat
 
   let prOpen = true;
   const source = {
-    repo: 'NahuelGenchi/dreamports',
+    repo: 'motherbyte/dreamports',
     listIssues: async () => [
       { number: 1, title: 'Closed historical issue', body: 'Old body', state: 'closed', labels: [{ name: 'bug' }], comments: 1, user: { login: 'alice' }, created_at: '2026-01-01T00:00:00Z' },
       { number: 2, title: 'Active task', body: '### Game folder\n\nsonic-advance', state: 'open', labels: [{ name: 'sonic-advance' }], comments: 0, user: { login: 'bob' }, created_at: '2026-12-01T00:00:00Z' },
@@ -257,7 +257,7 @@ test('mirrorToRadicle flushes created issue IDs to state file when a mid-batch e
     sync: () => {},
   };
   const source = {
-    repo: 'NahuelGenchi/dreamports',
+    repo: 'motherbyte/dreamports',
     listIssues: async () => [
       { number: 99, title: 'Closed issue around 08000000', body: 'Body', state: 'closed', labels: [], comments: 0, user: { login: 'alice' }, created_at: '2026-01-01T00:00:00Z' },
     ],

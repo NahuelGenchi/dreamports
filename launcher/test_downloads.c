@@ -227,7 +227,7 @@ static int test_validation_and_redirects(void) {
 
   /* Allowed: HTTPS -> HTTPS CDN redirect */
   CHECK(dp_net_resolve_redirect(
-    "https://github.com", "/NahuelGenchi/dreamports/releases/download/v1/game.so",
+    "https://github.com", "/motherbyte/dreamports/releases/download/v1/game.so",
     "https://objects.githubusercontent.com/github-production-release-asset/123?token=abc",
     orig, sizeof orig, path, sizeof path, err, sizeof err) == 1, "allow HTTPS CDN redirect");
   CHECK(strcmp(orig, "https://objects.githubusercontent.com") == 0, "normalized CDN origin");

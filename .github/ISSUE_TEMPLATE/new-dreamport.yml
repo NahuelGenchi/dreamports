@@ -8,7 +8,7 @@ body:
       value: |
         Opening this issue claims the whole game for you: you lead its Dreamport, build its first playable piece and split what's left into tasks. The Dreamports bot answers in a few seconds. If someone already leads the game, it says so and lists the tasks that are still free.
 
-        A claim with no activity for 14 days is released, and nothing done so far is lost. [Claims and teams](https://github.com/NahuelGenchi/dreamports/blob/main/docs/TEAMS.md) explains the rest, and [the standard](https://github.com/NahuelGenchi/dreamports/blob/main/docs/STANDARD.md) is what every Dreamport keeps.
+        A claim with no activity for 14 days is released, and nothing done so far is lost. [Claims and teams](https://github.com/motherbyte/dreamports/blob/main/docs/TEAMS.md) explains the rest, and [the standard](https://github.com/motherbyte/dreamports/blob/main/docs/STANDARD.md) is what every Dreamport keeps.
 
         Never include ROMs, game files, saves, pictures taken from the game, private email addresses or passwords.
   - type: input

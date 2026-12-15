@@ -33,7 +33,7 @@ test('forge.json loads with all 3 tiers and generates forge-appropriate kit sear
   const config = loadForgeConfig();
   assert.equal(config.active, 'github');
   assert.deepEqual(config.tiers.map(t => t.id), ['github', 'codeberg', 'radicle']);
-  assert.match(issuesSearchUrlFor('kit-gba', { tier: 'github' }), /^https:\/\/github\.com\/NahuelGenchi\/dreamports\/issues\?q=is%3Aissue%20state%3Aopen%20label%3Akit-gba$/);
+  assert.match(issuesSearchUrlFor('kit-gba', { tier: 'github' }), /^https:\/\/github\.com\/motherbyte\/dreamports\/issues\?q=is%3Aissue%20state%3Aopen%20label%3Akit-gba$/);
   assert.equal(issuesSearchUrlFor('kit-gba', { tier: 'codeberg' }), 'https://codeberg.org/dreamports/dreamports/issues?state=open&labels=kit-gba');
 });
 
@@ -193,8 +193,8 @@ test('exportForge, restoreForge, and applyFailover round-trip cleanly without mu
   const source = {
     id: 'github',
     driver: 'github',
-    repo: 'NahuelGenchi/dreamports',
-    webUrl: 'https://github.com/NahuelGenchi/dreamports',
+    repo: 'motherbyte/dreamports',
+    webUrl: 'https://github.com/motherbyte/dreamports',
     listIssues: () => [{ id: '1', number: 1, title: 'Task: Intro in C', body: '### Game folder\n\ngame', state: 'open', labels: [{ name: 'game' }], milestone: { title: 'M8' }, assignees: [] }],
     listComments: () => [{ id: '10', body: '/claim', user: { login: 'alice' }, created_at: new Date().toISOString() }],
     listLabels: () => [{ name: 'game', description: 'Game', color: '2f55c8' }],
@@ -228,7 +228,7 @@ test('exportForge, restoreForge, and applyFailover round-trip cleanly without mu
   const fdir = join(root, 'failover-dir');
   for (const sub of ['kit/gba/c', 'docs', 'games', 'public']) mkdirSync(join(fdir, sub), { recursive: true });
   writeFileSync(join(fdir, 'forge.json'), readFileSync(join(process.cwd(), 'forge.json'), 'utf8'));
-  writeFileSync(join(fdir, 'public/_redirects'), '/code https://github.com/NahuelGenchi/dreamports 302\n');
+  writeFileSync(join(fdir, 'public/_redirects'), '/code https://github.com/motherbyte/dreamports 302\n');
   const tpl = `Top\n\n${TABLE_START}\n\nold\n\n${TABLE_END}\n`;
   for (const f of ['README.md', 'docs/STATUS.md', 'games/README.md']) writeFileSync(join(fdir, f), tpl);
 

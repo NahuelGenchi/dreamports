@@ -1,6 +1,6 @@
 # The Nintendo 64's kit in C
 
-[Back to README](../../../README.md) · [The kits in C](../../c/README.md) · [Other consoles](../../../docs/CONSOLES.md) · [Written in: #1644](https://github.com/NahuelGenchi/dreamports/issues/1644)
+[Back to README](../../../README.md) · [The kits in C](../../c/README.md) · [Other consoles](../../../docs/CONSOLES.md) · [Written in: #1644](https://github.com/motherbyte/dreamports/issues/1644)
 
 A Nintendo 64 game in C runs on this kit, on top of what every console's kit in C shares ([`kit/c/`](../../c/README.md)). It reads and writes the console as its original does, at the same addresses: its memory, RDRAM, and the registers of the chips around the processor. The kit does what those chips do with them. The RSP runs the microcode the game gives it, the very bytes the game copies from the player's cartridge, the RDP draws the commands it's sent into RDRAM, and the video interface shows the part of RDRAM it's told to. Like the rest of the kits it's under [GPL-3.0-or-later](../LICENSE), and nothing from any game is in it.
 
@@ -24,7 +24,7 @@ The chips finish at once. A task the RSP is started on runs whole as SP_STATUS l
 
 ## A twin on it
 
-A function of a game made a function at a time is a twin: the same C is proven against the original by the function check and plays in the game. The check's build has `n64_read32`, `n64_write32` and the others as the processor's own loads and stores at the address, with no chip behind them, and its pass over the built module sends each to where the console has that address, highest byte first, as it does a twin that names an address itself ([The function check on the Nintendo 64](../../../tools/README.md#the-function-check-on-the-nintendo-64)). So a twin written with the kit's reads and writes leaves in the check's memory what its original leaves, a register's last value included, and in the game the chips do their work with the same calls. `npm run test:part-tasks -- n64` proves four such twins and plays them ([#1932](https://github.com/NahuelGenchi/dreamports/issues/1932)).
+A function of a game made a function at a time is a twin: the same C is proven against the original by the function check and plays in the game. The check's build has `n64_read32`, `n64_write32` and the others as the processor's own loads and stores at the address, with no chip behind them, and its pass over the built module sends each to where the console has that address, highest byte first, as it does a twin that names an address itself ([The function check on the Nintendo 64](../../../tools/README.md#the-function-check-on-the-nintendo-64)). So a twin written with the kit's reads and writes leaves in the check's memory what its original leaves, a register's last value included, and in the game the chips do their work with the same calls. `npm run test:part-tasks -- n64` proves four such twins and plays them ([#1932](https://github.com/motherbyte/dreamports/issues/1932)).
 
 ## What the chips do so far
 

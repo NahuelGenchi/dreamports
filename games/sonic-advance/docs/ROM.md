@@ -664,7 +664,7 @@ B going back to the main menu and A coming in again ran with no error, though th
 
 ### Time Attack
 
-The Time Attack menu, its screens and its acts ([#95](https://github.com/NahuelGenchi/dreamports/issues/95)).
+The Time Attack menu, its screens and its acts ([#95](https://github.com/motherbyte/dreamports/issues/95)).
 
 #### The menu
 
@@ -1705,7 +1705,7 @@ The kinds that other zones' acts share came from their branches as they are: spi
 - **Small Barrel of Doom** (57, `Task_BarrelOfDoomMini` in `platform_square.c`, `493`): a barrel that bobs on a spring. Sonic lands on its top from any side while he isn't rising, and landing pushes it down by 6/10 of his falling speed. Off its place it is pulled back at 48/256 px a frame per frame, its speed loses 1% a frame, and it rests when that speed is under 48/256 px a frame within 3 px of its place. A jump from it throws him off at half its speed less 4 px a frame up.
 - **Box that hides Sonic** (70, `toggle_player_visibility.c`): along the tubes. While his centre is inside one, `d2` × 8 px across and `d3` × 8 down, it hides him when `d0` is set and shows him again when it is 0 (`MOVESTATE_100000`). Its task runs at priority `0x2000` plus `d3`. A dead Sonic is always drawn, and the box and the tube tracks show him again.
 
-Kept from the original (issue [#88](https://github.com/NahuelGenchi/dreamports/issues/88)):
+Kept from the original (issue [#88](https://github.com/motherbyte/dreamports/issues/88)):
 
 - A party balloon restarts the partner's animation, not Sonic's (`Task_PartyBalloon` swaps the two branches), so his rise keeps the animation he had.
 - The circling bumper works out its throw from 8 times its own offset, so it doesn't throw Sonic straight away from it.
@@ -1741,7 +1741,7 @@ Read in the code only: the bumpers' sway, the teleport orb's death branch and th
 
 A defeat in Casino Paradise frees a lion (`440`), which sits, a peacock (`439`), which hops away, and a parrot (`442`), which flies off swaying, in turn (`sAnimsTrappedAnimals`, `0x681154` in the USA ROM; [#77](https://github.com/NahuelGenchi/sonic-advance-dreamport/issues/77) built every zone's).
 
-Kept from the original (issue [#88](https://github.com/NahuelGenchi/dreamports/issues/88)): the Hanabii squares its distances to Sonic into 16 bits (`CamCoord`), so from 182 px away along either axis the square wraps negative and it launches as if he were within 100 px.
+Kept from the original (issue [#88](https://github.com/motherbyte/dreamports/issues/88)): the Hanabii squares its distances to Sonic into 16 bits (`CamCoord`), so from 182 px away along either axis the square wraps negative and it launches as if he were within 100 px.
 
 **How it was checked.** mGBA 0.10.5, from act 1 with Sonic placed by memory writes: a Hanabii walking and launching (1000 frames, its own task's memory matching on every frame) and one launching at Sonic held 182 to 199 px away, the 16-bit wrap (900); a Slot dropping coins on Sonic, the coin shattering on the floor and on him (1000 and 880); Pierrots rolling on screen in three runs; and a Slot defeated three times, with the game's next-animal counter (`gTrappedAnimalVariant`, `0x0300501C`) set to each animal (750 frames each). Sonic's state and every screen match.
 
@@ -2294,7 +2294,7 @@ These are the decompilation's EU addresses less `0x7124`.
 - all four characters' unlocked levels are past 12;
 - and not both of: the first unlocked level is 15, and the course select started on level 12.
 
-[`src/engine/unlock.js`](../src/engine/unlock.js) has it as `theMoonOpens(…)`. The stage results' part of the save calls it ([`save.js`](../src/engine/save.js)); the way on after X Zone doesn't yet ([#93](https://github.com/NahuelGenchi/dreamports/issues/93)). `?level=13` starts the Moon Zone directly.
+[`src/engine/unlock.js`](../src/engine/unlock.js) has it as `theMoonOpens(…)`. The stage results' part of the save calls it ([`save.js`](../src/engine/save.js)); the way on after X Zone doesn't yet ([#93](https://github.com/motherbyte/dreamports/issues/93)). `?level=13` starts the Moon Zone directly.
 
 ## The normal ending
 
@@ -2371,7 +2371,7 @@ VS on the main menu leads, for 2 to 4 linked screens, through the original's way
 - *2 players, power-on to the round's start (3924 frames):* every frame of every screen matches.
 - *3 and 4 players, power-on to the stage choice (4160 frames):* every frame matches, which includes the team choice.
 - *After the round starts:* the page blacks the screens while the round loads, so nothing from there is compared; the round itself is checked in [Chao Hunt](#multiplayer-chao-hunt), and the continue screen in the browser.
-- *Team play:* the team screen and the team round are built from the decompilation and start from `&mode=team`, but they are not yet proven frame by frame. The original's character select gives each player a different character, and the port draws everyone as Sonic until the other characters arrive ([#90](https://github.com/NahuelGenchi/dreamports/issues/90)), so a team round's title card and players cannot match until then. A four-player team round was started from `&mode=team` in headless Chromium with the two team counters and the five-minute clock; the team screen's scrolling picture and the round were not compared with linked cores.
+- *Team play:* the team screen and the team round are built from the decompilation and start from `&mode=team`, but they are not yet proven frame by frame. The original's character select gives each player a different character, and the port draws everyone as Sonic until the other characters arrive ([#90](https://github.com/motherbyte/dreamports/issues/90)), so a team round's title card and players cannot match until then. A four-player team round was started from `&mode=team` in headless Chromium with the two team counters and the five-minute clock; the team screen's scrolling picture and the round were not compared with linked cores.
 
 ## Multiplayer: Chao Hunt
 

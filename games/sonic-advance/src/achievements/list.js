@@ -1,4 +1,4 @@
-// The game's achievements. Dreamports reads this list (NahuelGenchi/dreamports#16): an id never changes once
+// The game's achievements. Dreamports reads this list (motherbyte/dreamports#16): an id never changes once
 // shipped, as the accounts keep what was earned by it. The game is Beaten with every achievement marked `beaten`
 // (the zones and the normal ending), and Mastered with all of them.
 

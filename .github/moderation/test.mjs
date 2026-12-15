@@ -18,7 +18,7 @@ const item = (kind, where = 'issue') => ({ node: 'IC_kwDOtest123', kind, where, 
 
 test('a clean post keeps the rules, with nothing for the model', () => {
   for (const text of [
-    'Thanks! Springs bounce as high as in the original now. See https://github.com/NahuelGenchi/dreamports/pull/12.',
+    'Thanks! Springs bounce as high as in the original now. See https://github.com/motherbyte/dreamports/pull/12.',
     'The checksum of my dump is 0x5C3A1F2B, and mGBA shows the same frame at 0x08001234.',
     'Release notes are in release.zip, and the code map lists Player_Update in sa1.json.',
     'My preview: https://someone.github.io/dreamports/sonic-advance/ (made with npm run dp -- share)'
@@ -35,8 +35,8 @@ test('game files are caught in links and attachments, and other files aren\'t', 
   assert.equal(rules('[sa.gba](https://github.com/user-attachments/files/123456/sa.gba)').key, 'game-files');
   assert.equal(rules('Get it at hxxps://share.example[.]xyz/roms/sonic.gbc').key, 'game-files');
   assert.equal(rules('[the dump](https://files.example.xyz/Sonic%20Battle%20%28USA%29.zip), and (https://example.org/x.gba)').key, 'game-files');
-  assert.deepEqual(rules('See [the docs](https://github.com/NahuelGenchi/dreamports/blob/main/docs/STANDARD.md) (or the wiki).').hints, []);
-  // a path about ROMs is fine in the repository itself, under the name it had and the one it moves to, and nowhere else
+  assert.deepEqual(rules('See [the docs](https://github.com/motherbyte/dreamports/blob/main/docs/STANDARD.md) (or the wiki).').hints, []);
+  // a path about ROMs is fine in the repository itself, under the name it has and the one it had, and nowhere else
   for (const owner of ['NahuelGenchi', 'motherbyte'])
     assert.deepEqual(rules(`It's in https://github.com/${owner}/dreamports/blob/main/tools/roms/README.md now.`), { key: null, rule: null, hints: [] }, owner);
   assert.notDeepEqual(rules('It\'s in https://github.com/stranger/dreamports/blob/main/tools/roms/README.md now.'), { key: null, rule: null, hints: [] });

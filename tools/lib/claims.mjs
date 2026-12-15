@@ -223,11 +223,9 @@ export function leadOf(game, claims, entry) {
  */
 export function teamBuildOf(lead, game, named) {
   const branch = teamBranch(game);
-  const owner = UPSTREAM.split('/')[0].toLowerCase();
-  if (!named && lead.toLowerCase() === owner) {
-    if (api(`repos/${UPSTREAM}/branches/${encodeURIComponent(branch)}`)) return { repository: UPSTREAM, branch, url: `https://github.com/${UPSTREAM}/tree/${branch}` };
-  }
-  for (const repository of named ? [named] : forksOf(lead, !named && lead.toLowerCase() === owner)) {
+  // the lead's forks, then the repository itself: it belongs to an organization, so it's nobody's fork, and a lead who
+  // can push to it keeps the team build there (#2513)
+  for (const repository of named ? [named] : [...forksOf(lead), UPSTREAM]) {
     if (api(`repos/${repository}/branches/${encodeURIComponent(branch)}`)) return { repository, branch, url: `https://github.com/${repository}/tree/${branch}` };
   }
   return null;
@@ -249,9 +247,9 @@ export function gatheredIn(build) {
   }
 }
 
-// the repositories of the network an account can hold a team build in: its forks, and the repository itself if it's theirs
-function forksOf(owner, skipUpstream = false) {
-  const found = !skipUpstream && UPSTREAM.split('/')[0].toLowerCase() === owner.toLowerCase() ? [UPSTREAM] : [];
+// an account's forks of the repository, where it can hold a team build
+function forksOf(owner) {
+  const found = [];
   for (let page = 1; ; page++) {
     const batch = api(`repos/${UPSTREAM}/forks?per_page=100&page=${page}`) ?? [];
     found.push(...batch.filter(f => f.owner.login.toLowerCase() === owner.toLowerCase()).map(f => f.full_name));

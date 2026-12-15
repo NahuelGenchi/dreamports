@@ -1,6 +1,6 @@
 # The player's copy, in pieces
 
-[Back to README](../../README.md) · [Other consoles](../../docs/CONSOLES.md) · [The tools](../../tools/README.md) · [Written in: #615](https://github.com/NahuelGenchi/dreamports/issues/615)
+[Back to README](../../README.md) · [Other consoles](../../docs/CONSOLES.md) · [The tools](../../tools/README.md) · [Written in: #615](https://github.com/motherbyte/dreamports/issues/615)
 
 This folder reads a player's copy of a disc a few sectors at a time, as the game asks for them, so a disc of several gigabytes, as a PlayStation 2 game's is, never has to be in a browser's memory, or a computer's. The page reads it from the file the player chose, which stays on their device, and the tools read it from the file on their computer, with the same code. Nothing here unpacks a copy into another file.
 
@@ -31,7 +31,7 @@ A disc's sectors are counted as its drive counts them, from 0 at 00:02:00 on a C
 
 A console whose games come on discs (`disc` in [`kit/consoles.js`](../consoles.js)) gets a start screen whose row for the copy takes a disc's File as it is, never reading it whole ([`rom-setup.js`](../gba/ui/rom-setup.js)'s `pieces`), and a game in C gets its sectors through [`kit/c/disc.h`](../c/README.md#the-players-disc): after each call the page makes, it reads the sectors the game asked for and hands them over, and a frame that needs one it doesn't have yet pauses until it's there. A game in JavaScript reads them itself, with `await disc.read(lba, count)` or `await disc.data(lba, count)`. Which version a copy is shows a moment after it's chosen, once a thread of its own has read the whole disc, and the game can start before that.
 
-A disc over 256 MB, or one in several files, isn't kept in the browser between visits, as a ROM is: copying gigabytes into the browser's storage would fill the device for nothing, so the player adds it again on their next visit ([#1606](https://github.com/NahuelGenchi/dreamports/issues/1606)).
+A disc over 256 MB, or one in several files, isn't kept in the browser between visits, as a ROM is: copying gigabytes into the browser's storage would fill the device for nothing, so the player adds it again on their next visit ([#1606](https://github.com/motherbyte/dreamports/issues/1606)).
 
 ## How it's checked
 

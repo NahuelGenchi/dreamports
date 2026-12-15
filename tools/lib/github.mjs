@@ -5,11 +5,11 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 /** The repository Dreamports are made in. */
-export const UPSTREAM = 'NahuelGenchi/dreamports';
+export const UPSTREAM = 'motherbyte/dreamports';
 
-// The repository is moving to the Motherbyte organization (#2511). GitHub answers the old name with the new one from
-// then on, as a fork's parent for one, so both are the repository itself.
-const UPSTREAM_NAMES = [UPSTREAM, 'motherbyte/dreamports'].map(name => name.toLowerCase());
+// The repository moved to the Motherbyte organization from NahuelGenchi/dreamports (#2511), and GitHub sends the old
+// name on to the new one, so a folder cloned before the move still has the repository itself as a remote.
+const UPSTREAM_NAMES = [UPSTREAM, 'NahuelGenchi/dreamports'].map(name => name.toLowerCase());
 
 /** Whether owner/name is the repository Dreamports are made in, under either of its names. */
 export const isUpstream = name => UPSTREAM_NAMES.includes(String(name ?? '').toLowerCase());

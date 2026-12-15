@@ -31,9 +31,8 @@ concurrency:
 jobs:
   watch:
     name: Check dreamports.net against main
-    # not in a contributor's fork, which has no site of its own to look after; under either name, as the repository
-    # is moving to the Motherbyte organization (#2511)
-    if: github.repository == 'NahuelGenchi/dreamports' || github.repository == 'motherbyte/dreamports'
+    # not in a contributor's fork, which has no site of its own to look after
+    if: github.repository == 'motherbyte/dreamports'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:

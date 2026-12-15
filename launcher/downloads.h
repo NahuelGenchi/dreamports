@@ -97,7 +97,7 @@ typedef struct dp_download_list {
   "https://iris.radicle.xyz\n" \
   "https://seed.radicle.garden"
 #define DP_DOWNLOADS_DEFAULT_SOURCES \
-  "https://github.com/NahuelGenchi/dreamports/releases/latest/download\n" \
+  "https://github.com/motherbyte/dreamports/releases/latest/download\n" \
   "https://codeberg.org/dreamports/dreamports/releases/latest/download\n" \
   "rad:z4RM3Dzp3YbfKwRXg2Y98cVrXn13P\n" \
   "https://dreamports.net/releases"

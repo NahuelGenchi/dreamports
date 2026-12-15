@@ -77,7 +77,7 @@ static const about_block ABOUT_BLOCKS[] = {
   { DP_ABOUT_SEC_RIGHTS, BLK_PARA, 0,
     "If you hold the rights to a game and want something on Dreamports taken down, write to [hello@dreamports.net|mailto:hello@dreamports.net?subject=Rights%20notice], with \"Rights notice\" in the subject. Say which game and what you'd like removed, who you are or whom you act for, and how to reach you. You can also send a notice through [GitHub|https://docs.github.com/en/site-policy/content-removal-policies/guide-to-submitting-a-dmca-takedown-notice], where the source code lives." },
   { DP_ABOUT_SEC_RIGHTS, BLK_PARA, 0,
-    "Every game here lives in a folder of its own, so the Dreamports team can take it off dreamports.net and out of the source code in one change, usually within one business day. The team answers every notice, and never makes the sender's details public. [How a notice is handled|https://github.com/NahuelGenchi/dreamports/blob/main/docs/RIGHTS.md] has the details." },
+    "Every game here lives in a folder of its own, so the Dreamports team can take it off dreamports.net and out of the source code in one change, usually within one business day. The team answers every notice, and never makes the sender's details public. [How a notice is handled|https://github.com/motherbyte/dreamports/blob/main/docs/RIGHTS.md] has the details." },
   { DP_ABOUT_SEC_RIGHTS, BLK_PARA, 0,
     "Clips that show the original game next to a Dreamport, to prove it plays the same, appear only in the source code's pull requests on GitHub, never on dreamports.net. To have one removed, say so on it or write to the address above." },
 
@@ -85,7 +85,7 @@ static const about_block ABOUT_BLOCKS[] = {
   { DP_ABOUT_SEC_PUBLISHERS, BLK_PARA, 0,
     "If you hold the rights to a classic game, the Dreamports team would like to make its Dreamport with you: rebuilt to run on every device strong enough for it, proven to play like the original, and released only under your license and with your approval." },
   { DP_ABOUT_SEC_PUBLISHERS, BLK_PARA, 0,
-    "Write to [hello@dreamports.net|mailto:hello@dreamports.net?subject=Working%20together] with \"Working together\" in the subject. Say which game, who you are or whom you act for, and what you have in mind. Nothing about the conversation is made public until you agree. [Working with publishers|https://github.com/NahuelGenchi/dreamports/blob/main/docs/PUBLISHERS.md] explains what the team offers and how it goes." },
+    "Write to [hello@dreamports.net|mailto:hello@dreamports.net?subject=Working%20together] with \"Working together\" in the subject. Say which game, who you are or whom you act for, and what you have in mind. Nothing about the conversation is made public until you agree. [Working with publishers|https://github.com/motherbyte/dreamports/blob/main/docs/PUBLISHERS.md] explains what the team offers and how it goes." },
 
   { DP_ABOUT_SEC_LABELS, BLK_HEADING, 0, "Labels" },
   { DP_ABOUT_SEC_LABELS, BLK_PARA, 0,
@@ -105,7 +105,7 @@ static const about_block ABOUT_BLOCKS[] = {
 
   { DP_ABOUT_SEC_CREDITS, BLK_HEADING, 0, "Credits" },
   { DP_ABOUT_SEC_CREDITS, BLK_BULLET, 0,
-    "**The site.** Made by [Nahuel Genchi|https://github.com/NahuelGenchi]. Its [source code|https://github.com/NahuelGenchi/dreamports] is free to reuse under the MIT License, with a read-only mirror on [Codeberg|https://codeberg.org/dreamports/dreamports] and a peer-to-peer backup on Radicle." },
+    "**The site.** Made by [Nahuel Genchi|https://github.com/NahuelGenchi]. Its [source code|https://github.com/motherbyte/dreamports] is free to reuse under the MIT License, with a read-only mirror on [Codeberg|https://codeberg.org/dreamports/dreamports] and a peer-to-peer backup on Radicle." },
   { DP_ABOUT_SEC_CREDITS, BLK_BULLET, 0,
     "**Type.** Set in [Monocraft|https://github.com/IdreesInc/Monocraft] by Idrees Hassan, under the [SIL Open Font License|https://dreamports.net/licenses/monocraft-OFL.txt]." },
   { DP_ABOUT_SEC_CREDITS, BLK_BULLET, 0,
@@ -121,7 +121,7 @@ static const about_block ABOUT_BLOCKS[] = {
 
   { DP_ABOUT_SEC_CONTACT, BLK_HEADING, 0, "Get in touch" },
   { DP_ABOUT_SEC_CONTACT, BLK_PARA, 0,
-    "To report a problem or share an idea, open an [issue on GitHub|https://github.com/NahuelGenchi/dreamports/issues/new?template=work-item.yml]. It takes a free GitHub account, and you don't need to be a developer to fill it in. Please never attach game files." },
+    "To report a problem or share an idea, open an [issue on GitHub|https://github.com/motherbyte/dreamports/issues/new?template=work-item.yml]. It takes a free GitHub account, and you don't need to be a developer to fill it in. Please never attach game files." },
   { DP_ABOUT_SEC_CONTACT, BLK_PARA, 0,
     "For anything else, write to [hello@dreamports.net|mailto:hello@dreamports.net]." }
 };

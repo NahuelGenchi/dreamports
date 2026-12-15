@@ -1,6 +1,6 @@
 # Labels
 
-[Back to README](../README.md) · [Contribution workflow](../CONTRIBUTING.md) · [Notices from rights holders](RIGHTS.md) · [Written in: #581](https://github.com/NahuelGenchi/dreamports/issues/581)
+[Back to README](../README.md) · [Contribution workflow](../CONTRIBUTING.md) · [Notices from rights holders](RIGHTS.md) · [Written in: #581](https://github.com/motherbyte/dreamports/issues/581)
 
 ## In plain words
 

@@ -1,6 +1,6 @@
 # Profiles and achievements
 
-[Back to README](../README.md) · [Research: #16](https://github.com/NahuelGenchi/dreamports/issues/16) · [Built in: #68](https://github.com/NahuelGenchi/dreamports/issues/68)
+[Back to README](../README.md) · [Research: #16](https://github.com/motherbyte/dreamports/issues/16) · [Built in: #68](https://github.com/motherbyte/dreamports/issues/68)
 
 ## In plain words
 
