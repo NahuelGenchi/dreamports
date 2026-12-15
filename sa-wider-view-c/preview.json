@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "enh/2517-sonic-advance-wider-view",
+  "commit": "949e1076756f01313650fa0c73e3895c4c330e42",
+  "made": "2026-12-15T19:31:31.112Z",
+  "about": "Widescreen shows more of the act, up to 480 by 270"
+}
