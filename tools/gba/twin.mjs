@@ -1711,10 +1711,13 @@ export async function compareCalls({ original, twins, start, functions, options,
     // to compare with, now and then to one more or less than they hold, or to what another of them holds
     const changed = aim ? aim.changed.map(change => [...change]) : [], used = [];
     // but those whose changes kept ending in calls that couldn't be compared, tried again only now and then
-    const fields = [...f.fields.values()].filter(field => field.lost < BLAMED || !choose.below(50));
+    // and never what was made up for a call made again after the function's own
+    const madeAt = later && made ? new Set(made.flatMap(([address, bytes]) => Array.from({ length: bytes }, (_, i) => address + i))) : null;
+    const fields = [...f.fields.values()].filter(field => (field.lost < BLAMED || !choose.below(50)) && !(madeAt && Array.from({ length: field.bytes }, (_, i) => field.address + i).some(at => madeAt.has(at))));
     // and in a call made again after the function's own with a pointer pointed into its struct, half the time too, as a
-    // copy through that pointer can need another value it reads just so, as how much it copies (#1767)
-    const alongside = Boolean(aim && later && retry?.slot?.targets) && changing && fields.length > 0 && choose.below(2) === 0;
+    // copy through that pointer can need another value it reads just so, as how much it copies (#1767), and in one with a
+    // table of the cartridge made up, as a way can need both a number of the table and a value of the game's (#2534)
+    const alongside = Boolean(aim && later && retry?.slot) && changing && fields.length > 0 && choose.below(2) === 0;
     if ((!aim && changing && !asPlayed && fields.length && choose.below(4)) || alongside) {
       // half the time one the function was seen to compare with something, set to what it was compared with
       const wanting = fields.filter(field => field.wants.length);

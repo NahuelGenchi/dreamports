@@ -15,12 +15,16 @@ struct Level {
 extern const struct Level *gLevel;
 extern u16 gPlace;
 extern u32 gSlid;
+extern u16 gFar;
 
-/** Slide, 0x08001900: adds 1 for a tile of height 5, and 2 instead when its slope is 0xB0, which no tile's is. */
+/** Slide, 0x08001900: adds 1 for a tile of height 5, and 2 instead when its slope is 0xB0, which no tile's is, or 4
+ *  when gFar is 321 as well, which needs a value of the memory's changed beside the number made up (#2534). */
 void Slide(void) {
   u32 tile = gLevel->tiles[gPlace & 7];
   if (gLevel->heights[tile] == 5) {
-    if (gLevel->slopes[tile] == 0xB0) gSlid += 2;
-    else gSlid += 1;
+    if (gLevel->slopes[tile] == 0xB0) {
+      if (gFar == 321) gSlid += 4;
+      else gSlid += 2;
+    } else gSlid += 1;
   }
 }
