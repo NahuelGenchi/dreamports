@@ -151,3 +151,25 @@ test('a branch entered only when a byte is 3 or 5 decides a later test against 1
   const unknown = cartridge([0x1C02, 0x2A03, 0xD002, 0x2A05, 0xD000, 0x4770, 0x2A01, 0xD901, 0x2001, 0x4770, 0x2000, 0x4770]);
   assert.deepEqual(decided(unknown, 0x18), [[0x0E, 'taken']]);
 });
+
+test('a range compared with a number decides higher, lower-or-same, greater and less-or-equal', () => {
+  // mov r2, #0   ldrsh or ldrh r0   ldr r3, =limit   cmp r0, r3   the branch   bx lr   bx lr, then the limit at 0x10
+  const compared = (load, condition, limit) => {
+    const made = cartridge([0x2200, load, 0x4B02, 0x4298, 0xD000 | condition << 8, 0x4770, 0x4770]);
+    made.word(0x10, limit);
+    return decided(made, 0x0E);
+  };
+  const HI = 8, LS = 9, GT = 12, LE = 13, SIGNED = 0x5E88, UNSIGNED = 0x8808;
+  // a signed halfword is -0x8000 to 0x7FFF
+  assert.deepEqual(compared(SIGNED, LE, 0x7FFF), [[0x08, 'not taken']]);
+  assert.deepEqual(compared(SIGNED, GT, 0x7FFF), [[0x08, 'taken']]);
+  assert.deepEqual(compared(SIGNED, LE, -0x8001), [[0x08, 'taken']]);
+  assert.deepEqual(compared(SIGNED, GT, -0x8001), [[0x08, 'not taken']]);
+  for (const limit of [0x7FFE, -0x8000]) for (const way of [LE, GT]) assert.deepEqual(compared(SIGNED, way, limit), [], 'either way');
+  // an unsigned one is 0 to 0xFFFF
+  assert.deepEqual(compared(UNSIGNED, LS, 0xFFFF), [[0x08, 'not taken']]);
+  assert.deepEqual(compared(UNSIGNED, HI, 0xFFFF), [[0x08, 'taken']]);
+  for (const limit of [0xFFFE, 0]) for (const way of [LS, HI]) assert.deepEqual(compared(UNSIGNED, way, limit), [], 'either way');
+  // a signed one as an unsigned number is either small or very big, so it's never ruled out by its signed range
+  for (const way of [LS, HI]) assert.deepEqual(compared(SIGNED, way, 0x7FFF), [], 'either way');
+});

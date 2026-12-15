@@ -222,13 +222,18 @@ function outcome(cond, flags) {
   const u = [view(a, false), view(b, false)], s = [view(a, true), view(b, true)];
   const apart = ([p, q]) => p && q && (p.hi < q.lo || q.hi < p.lo);
   const below = ([p, q]) => (p && q ? (p.hi < q.lo ? true : p.lo >= q.hi ? false : null) : null);
+  const atMost = ([p, q]) => (p && q ? (p.hi <= q.lo ? true : p.lo > q.hi ? false : null) : null);
   switch (cond) {
     case 0x0: return apart(u) ? false : null;
     case 0x1: return apart(u) ? true : null;
     case 0x2: { const l = below(u); return l === null ? null : !l; }
     case 0x3: return below(u);
+    case 0x8: { const l = atMost(u); return l === null ? null : !l; }
+    case 0x9: return atMost(u);
     case 0xB: return below(s);
     case 0xA: { const l = below(s); return l === null ? null : !l; }
+    case 0xC: { const l = atMost(s); return l === null ? null : !l; }
+    case 0xD: return atMost(s);
     default: return null;
   }
 }
