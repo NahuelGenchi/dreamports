@@ -414,6 +414,16 @@ try {
   for (const run of added.runs) run.bytes.copy(answered, run.at);
   check(added.ended === 0 && answered.readUInt32LE(inImage(answerAt)) === (answerWas + 45) >>> 0, `and what a function that divides writes to an answer its caller keeps on the stack is seen: ${added.ended === 0 ? `0x${answered.readUInt32LE(inImage(answerAt)).toString(16)} there, from 0x${answerWas.toString(16)}` : `the call ended with ${added.ended}`}`);
 
+  // and one it keeps where the BIOS's own stack is, which the BIOS writes over as it divides: no twin can know what's
+  // left there, so the call is set aside, named by the place; a little under that stack, it's compared (#2524)
+  const biosPlace = 0x03007FD8, underPlace = 0x03007F40;
+  await original.set(start);
+  const overBios = await original.call({ address: DIVIDES.ShareTo | 1, args: [90, 1, biosPlace], changes: [], limit: 100000 });
+  check(overBios.ended === 2 && overBios.leftFor === biosPlace, `a call that writes where the BIOS kept its own stack is one a twin can't follow: it ended with ${overBios.ended}, for 0x0${overBios.leftFor.toString(16).toUpperCase()}`);
+  await original.set(start);
+  const underBios = await original.call({ address: DIVIDES.ShareTo | 1, args: [90, 1, underPlace], changes: [], limit: 100000 });
+  check(underBios.ended === 0 && underBios.runs.some(run => run.at <= inImage(underPlace) && run.at + run.bytes.length > inImage(underPlace)), `and one that writes under what it used is compared: it ended with ${underBios.ended}`);
+
   console.log('A twin that gives back nothing:');
   // which of the cartridge's functions give back what a caller uses, read from the callers' instructions
   const givesBack = givesBackUsed(readFileSync(copy), [...lengths].map(([address, size]) => ({ address, size })));
@@ -708,6 +718,22 @@ try {
   check(unseen.by.Tally?.kind === 'same', `a twin wrong only past a struct the memory has none of isn't found without them: ${unseen.by.Tally?.line ?? unseen.error}`);
   const seen = await checking(join(past, 'through.c'), {}, { typesOf });
   check(seen.by.Tally?.kind === 'differs' && /at 0x030000B[4-7], in the work memory/.test(seen.by.Tally.line), `and is found with them: ${seen.by.Tally?.line ?? seen.error}`);
+
+  // Tally keeps its caller's registers on the stack, and here the list's one shape starts 4 bytes under them, so the
+  // pointer in it to its size is one of them: a twin has no reason to have it, so the call is set aside, named by the
+  // place, and not followed to wherever that register leads (#2528)
+  const pushed = [];
+  for (let n = 2; n <= 8; n++) {
+    await original.set(start);
+    const shape = stack - 4 * n - 4;
+    const call = await original.call({ address: THROUGH.Tally | 1, args: [], changes: [[NAMED.get('gShapes'), 4, shape], [NAMED.get('gShapeCount'), 1, 1]], limit: 100000 });
+    if (call.ended === 2 && call.leftFor === shape + 4) pushed.push(n);
+  }
+  await original.set(start);
+  const onto = stack - 4 * (pushed[0] ?? 2);
+  const led = await original.call({ address: THROUGH.Tally | 1, args: [], changes: [[NAMED.get('gShapes'), 4, onto], [NAMED.get('gShapeCount'), 1, 1]], limit: 100000 });
+  check(led.ended === 2 && led.leftFor === onto, `and so is one whose pointer leads right there: for 0x0${led.leftFor.toString(16).toUpperCase()}`);
+  check(pushed.length > 0, `a call a pointer takes onto its own stack is one a twin can't follow: with the shape 4 bytes under ${pushed.join(', ') || 'no number of'} words pushed`);
 
   console.log('A pointer the game keeps to a table in the cartridge, a list of pointers to numbers:');
   const kinds = (await typesOf(join(HERE, 'table.c'))).values?.get('gTable');
