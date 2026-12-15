@@ -407,6 +407,16 @@ try {
   for (const run of added.runs) run.bytes.copy(answered, run.at);
   check(added.ended === 0 && answered.readUInt32LE(inImage(answerAt)) === (answerWas + 45) >>> 0, `and what a function that divides writes to an answer its caller keeps on the stack is seen: ${added.ended === 0 ? `0x${answered.readUInt32LE(inImage(answerAt)).toString(16)} there, from 0x${answerWas.toString(16)}` : `the call ended with ${added.ended}`}`);
 
+  // and one it keeps where the BIOS's own stack is, which the BIOS writes over as it divides: no twin can know what's
+  // left there, so the call is set aside, named by the place; a little under that stack, it's compared (#2524)
+  const biosPlace = 0x03007FD8, underPlace = 0x03007F40;
+  await original.set(start);
+  const overBios = await original.call({ address: DIVIDES.ShareTo | 1, args: [90, 1, biosPlace], changes: [], limit: 100000 });
+  check(overBios.ended === 2 && overBios.leftFor === biosPlace, `a call that writes where the BIOS kept its own stack is one a twin can't follow: it ended with ${overBios.ended}, for 0x0${overBios.leftFor.toString(16).toUpperCase()}`);
+  await original.set(start);
+  const underBios = await original.call({ address: DIVIDES.ShareTo | 1, args: [90, 1, underPlace], changes: [], limit: 100000 });
+  check(underBios.ended === 0 && underBios.runs.some(run => run.at <= inImage(underPlace) && run.at + run.bytes.length > inImage(underPlace)), `and one that writes under what it used is compared: it ended with ${underBios.ended}`);
+
   console.log('A twin that gives back nothing:');
   // which of the cartridge's functions give back what a caller uses, read from the callers' instructions
   const givesBack = givesBackUsed(readFileSync(copy), [...lengths].map(([address, size]) => ({ address, size })));
