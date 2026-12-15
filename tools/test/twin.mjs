@@ -702,6 +702,22 @@ try {
   const seen = await checking(join(past, 'through.c'), {}, { typesOf });
   check(seen.by.Tally?.kind === 'differs' && /at 0x030000B[4-7], in the work memory/.test(seen.by.Tally.line), `and is found with them: ${seen.by.Tally?.line ?? seen.error}`);
 
+  // Tally keeps its caller's registers on the stack, and here the list's one shape starts 4 bytes under them, so the
+  // pointer in it to its size is one of them: a twin has no reason to have it, so the call is set aside, named by the
+  // place, and not followed to wherever that register leads (#2528)
+  const pushed = [];
+  for (let n = 2; n <= 8; n++) {
+    await original.set(start);
+    const shape = stack - 4 * n - 4;
+    const call = await original.call({ address: THROUGH.Tally | 1, args: [], changes: [[NAMED.get('gShapes'), 4, shape], [NAMED.get('gShapeCount'), 1, 1]], limit: 100000 });
+    if (call.ended === 2 && call.leftFor === shape + 4) pushed.push(n);
+  }
+  await original.set(start);
+  const onto = stack - 4 * (pushed[0] ?? 2);
+  const led = await original.call({ address: THROUGH.Tally | 1, args: [], changes: [[NAMED.get('gShapes'), 4, onto], [NAMED.get('gShapeCount'), 1, 1]], limit: 100000 });
+  check(led.ended === 2 && led.leftFor === onto, `and so is one whose pointer leads right there: for 0x0${led.leftFor.toString(16).toUpperCase()}`);
+  check(pushed.length > 0, `a call a pointer takes onto its own stack is one a twin can't follow: with the shape 4 bytes under ${pushed.join(', ') || 'no number of'} words pushed`);
+
   console.log('A pointer the game keeps to a table in the cartridge, a list of pointers to numbers:');
   const kinds = (await typesOf(join(HERE, 'table.c'))).values?.get('gTable');
   check(kinds?.kind === 'pointer' && kinds.to?.size === 8 && kinds.to.fields[0]?.type?.to?.kind === 'pointer' && kinds.to.fields[0].type.to.to?.size === 2,
