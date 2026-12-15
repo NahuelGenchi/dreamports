@@ -1,0 +1,26 @@
+{
+  "clip": "dreamports",
+  "recording": "sonic-neo-green-hill-kiki",
+  "recordingFile": "games/sonic-advance/proof/recordings/sonic-neo-green-hill-kiki.json",
+  "recordingSha1": "b9380561f9b687f4c342d1854e9fe4f0ebf2bad9",
+  "commit": "4d8b4feab1d8339ead13dcb469b029c406d6af84",
+  "base": "8909f9911d5b1ef879a43419371128e9ef2bdd03",
+  "sideBySide": true,
+  "video": "6b97ced3f9c1a2dc4b6271c88a8676ffa576f10f",
+  "measures": {
+    "from": 4520,
+    "to": 4819,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 0,
+    "same": 0,
+    "changed": {
+      "frame": 4566,
+      "why": "where the original first runs code main's proof doesn't count, at 0801D650"
+    },
+    "newFrames": 254,
+    "base": "8909f9911d5b1ef879a43419371128e9ef2bdd03"
+  }
+}

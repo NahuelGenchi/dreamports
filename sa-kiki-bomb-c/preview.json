@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "fix/2532-sonic-advance-kiki-bomb",
+  "commit": "4d8b4feab1d8339ead13dcb469b029c406d6af84",
+  "made": "2026-12-15T22:37:34.191Z",
+  "about": "The Kiki's bomb in C"
+}
