@@ -78,6 +78,7 @@
 #include "stage_player_death.h"
 #include "item_tasks.h"
 #include "magnetic_ring.h"
+#include "kiki.h"
 #include "red_flag_left.h"
 #include "bumpers_c.h"
 #include "panel_gate.h"
