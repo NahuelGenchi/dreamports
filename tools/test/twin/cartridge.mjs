@@ -99,6 +99,12 @@ export const CAUGHT = { Catch: 0x08001680 };
 // a function that goes round a loop once for each of two characters, whose inner way only the second pass takes, in a
 // file of its own (looped.c)
 export const LOOPED = { Ride: 0x08001700 };
+// a function that reads a number far into a list a table in the cartridge points to, the pointer to the table, the
+// place it reads and what it adds to, in a file of their own (far.c); the table, its list of tiles, and each tile's
+// height and slope, so far into their lists that the lists start before the numbers they have here
+export const FAR = { Slide: 0x08001900 };
+NAMED.set('gLevel', 0x03000140).set('gPlace', 0x03000144).set('gSlid', 0x03000148);
+export const LEVEL = 0x08001A00, FIRST_TILE = 0x180, TILES = 8;
 
 // The made-up cartridge, from the assembly the compiler wrote: a header and a loop that does nothing, each function's
 // bytes where FUNCTIONS says, with each place the assembler left filled in, and the few bytes the program doesn't define.
@@ -340,4 +346,22 @@ export function withStackArgs(rom, assembly) {
   const stacked = Buffer.from(rom);
   place(stacked, assembly, STACK_ARGS);
   return stacked;
+}
+
+// The same cartridge with the function of twin/far.c, the table it reads, every second tile 5 high and none with the
+// slope its last path needs, and a start that points gLevel to the table too: after withTable's, and before its loop
+// that does nothing, ldr r1, =LEVEL   str r1, [r0, #gLevel - gTable].
+export function withFar(rom, assembly) {
+  const far = Buffer.from(rom);
+  place(far, assembly, FAR);
+  const tiles = LEVEL + 0x10, heights = LEVEL + 0x40, slopes = heights + FIRST_TILE + 0x40;
+  [tiles, heights, slopes].forEach((list, i) => far.writeUInt32LE(list, LEVEL + 4 * i - CARTRIDGE));
+  for (let i = 0; i < TILES; i++) {
+    far.writeUInt16LE(FIRST_TILE + i, tiles + 2 * i - CARTRIDGE);
+    far[heights + FIRST_TILE + i - CARTRIDGE] = i % 2 ? 5 : 3;
+    far[slopes + FIRST_TILE + i - CARTRIDGE] = i;
+  }
+  const pointer = NAMED.get('gTable');
+  [0xE59F0010, 0xE59F1010, 0xE5801000, 0xE59F100C, 0xE5801000 + NAMED.get('gLevel') - pointer, 0xEAFFFFFE, pointer, KINDS, LEVEL].forEach((word, i) => far.writeUInt32LE(word, 0xC0 + 4 * i));
+  return far;
 }
