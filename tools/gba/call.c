@@ -160,6 +160,8 @@ static uint32_t linkRead;
 // lowest the swi took it
 static int inBios;
 static uint32_t biosTop, biosLow;
+// the highest place the game's own writes reached in the room the BIOS's stack has, and where that write was (#2524)
+static uint32_t ownEnd, ownAt;
 static int left;
 // whether a DMA the console's clock started wrote to the image
 static int clocked;
@@ -695,6 +697,10 @@ static void touched(uint32_t address, int bytes, int write) {
 			return;
 		}
 	}
+	if (write && !inBios && address < biosTop && address >= biosTop - STACK_ROOM && address + bytes > ownEnd) {
+		ownEnd = address + (uint32_t) bytes;
+		ownAt = address;
+	}
 	// a DMA given a source it can't read, the BIOS or below the work memory, copies what the bus last held, which
 	// mGBA keeps without reading anything: no twin can know it, so the call is one a twin can't follow, left for the
 	// source the channel was given
@@ -940,6 +946,7 @@ static void call(void* state) {
 	cpu->executionMode = thumb ? MODE_THUMB : MODE_ARM;
 	for (int i = 0; i < 4; i++) cpu->gprs[i] = r[i];
 	for (uint32_t i = 0; i < highCount; i++) cpu->gprs[4 + i] = high[i];
+	ownEnd = ownAt = 0;
 	biosTop = biosLow = (uint32_t) cpu->bankedRegisters[BANK_SUPERVISOR][0] & ~3u;
 	inBios = 0;
 	cpu->gprs[ARM_SP] = top;
@@ -1041,6 +1048,9 @@ static void call(void* state) {
 		// a stack that deep is a function calling itself for ever, over the rest of the memory
 		else if (sp < top - STACK_ROOM && !left) { left = 1; leftFor = sp; }
 	}
+	// a write of the game's own where the BIOS kept its stack in this call: what's left there goes by which wrote last, and
+	// it's put back below as the BIOS's, which a twin's write isn't, so no twin can follow it (#2524)
+	if (!left && ended == CAME_BACK && biosLow < biosTop && ownEnd > (biosLow & ~3u)) { left = 1; leftFor = ownAt; }
 	if (left) ended = LEFT;
 	else if (ended == CAME_BACK && clocked) ended = CLOCKED;
 	else if (ended == CAME_BACK && codeChanged) ended = CODE_CHANGED;
