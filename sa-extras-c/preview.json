@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "fix/2505-sonic-advance-rush-boost-leftovers",
+  "commit": "9b64e00c1d0c00cb49bb0470e5c83d4d15400da2",
+  "made": "2026-12-15T14:29:47.540Z",
+  "about": ""
+}
