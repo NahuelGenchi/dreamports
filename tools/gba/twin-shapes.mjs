@@ -15,6 +15,9 @@
 // made up, and its lists of numbers or pointers made up too (#1759). A pointer in a struct made up points now and then
 // into a struct made up for the same call, the one being made among them, to a value of what it points to, as C allows
 // a pointer to any value of its kind, so a call whose copy writes over the struct it copies for is had too (#1767).
+// A number far into one of such a table's lists, as a tile's slope by the tile's number, is past any list made up, so
+// half the time the table stays as the cartridge has it but for one list the call read: that one's pointer is moved so
+// the stretch the call read falls in the work memory, as the cartridge has it, with what the call read of it made up (#2521).
 
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -41,6 +44,20 @@ const INSIDE = 64;
 // one pointer in how many of a struct made up, of those that a value in a struct made up for the same call could be
 // pointed to by, points to one (#1767)
 const WITHIN = 8;
+// how many bytes of a list are copied to each side of the number made up in it, and how far past where a list starts a
+// number the call read is taken for one of its own (#2521)
+const AROUND = 16, REACH = 0x40000;
+// what `work` gives, worked out the first time it's asked for
+const once = work => {
+  let done = null;
+  return () => (done ??= work());
+};
+// `bytes` written from `at` on, where a word starts, as changes a word at a time and a byte at a time for what's left
+const copied = (bytes, at, changes) => {
+  const words = bytes.length & ~3;
+  for (let i = 0; i < words; i += 4) changes.push([at + i, 4, bytes.readUInt32LE(i)]);
+  for (let i = words; i < bytes.length; i++) changes.push([at + i, 1, bytes[i]]);
+};
 const read = (bytes, at, size) => (size === 1 ? bytes[at] : size === 2 ? bytes.readUInt16LE(at) : bytes.readUInt32LE(at));
 
 /** The version's types in `file`'s C, as agbcc lays them out ({ values, structs }, stack-map.mjs typesOf), or { error }.
@@ -53,7 +70,10 @@ export async function typesOfFile({ file, root, includes, compiler, work }) {
   } catch (error) {
     return { error: error.message };
   }
-  writeFileSync(`${work}.i`, preprocessed);
+  // the compiler leaves a value the file declares and never uses out of its records, as a table's pointer that only a
+  // function the file calls reads, so each pointer to a struct its headers declare is used once, after its own code (#2521)
+  const declared = [...new Set([...preprocessed.toString('latin1').matchAll(/^extern\s+(?:const\s+)?struct\s+\w+\s*\*\s*(?:const\s+)?(\w+)\s*;/gm)].map(([, name]) => name))];
+  writeFileSync(`${work}.i`, Buffer.concat([Buffer.from(preprocessed), Buffer.from(`\n${declared.map((name, i) => `const void *dp_declared_${i}(void) { return (const void *)&${name}; }`).join('\n')}\n`)]));
   const cc = spawnSync(compilerPath(compiler.name), [...compiler.flags, '-g', '-fhex-asm', '-o', `${work}.s`, `${work}.i`], { encoding: 'utf8' });
   if (cc.error || cc.status !== 0) return { error: `${compiler.name} didn't build ${basename(file)} with its debugging records.` };
   return typesOf(readFileSync(`${work}.s`, 'utf8'));
@@ -235,6 +255,46 @@ export function shapesOf(types, addressOf) {
     return found;
   };
   let pointers = null;
+  // the lists of numbers a struct of `to`'s kind at `held` in the cartridge points to that the call read, each with
+  // what it read of it, as [address, bytes, wants]: each read is the list's that starts nearest before it, and `wants`
+  // are the numbers the call compared one like it with, by `pairs` (#2521)
+  const listsOf = (to, held, tableReads, cartridge, pairs) => {
+    if (!tableReads.length || cartridge?.(held, to.size).length !== to.size) return [];
+    const lists = leavesOf(to).filter(leaf => itemsOf(leaf.type)).map(leaf => ({ offset: leaf.offset, at: read(cartridge(held + leaf.offset, 4), 0, 4), reads: [] }))
+      .filter(list => list.at >= CARTRIDGE.from && list.at < CARTRIDGE.to);
+    for (const [address, bytes] of tableReads) {
+      // the struct's own values aren't a list's
+      if (address >= held && address < held + to.size) continue;
+      const list = lists.reduce((best, each) => (each.at <= address && address - each.at < REACH && (!best || each.at > best.at) ? each : best), null);
+      if (!list || list.reads.some(([at]) => at === address)) continue;
+      const value = read(cartridge(address, bytes), 0, bytes);
+      list.reads.push([address, bytes, pairs.flatMap(([a, b]) => (a === value ? [b] : b === value ? [a] : []))]);
+    }
+    return lists.filter(list => list.reads.length);
+  };
+  // The cartridge's struct `slot` holds, copied to the work memory with one list the call read moved there too, for the
+  // stretch around a number the call read of it: that number made up, half the time as one the call compared it with,
+  // and half of the others it read there. The list's pointer goes as far before the stretch as the number was into the
+  // list, so the code reads it by the same number.
+  // Its changes, as makeUp gives them, or null with no room (#2521).
+  const moved = (slot, { image, avoid, choose, code, cartridge }) => {
+    const list = choose.from(slot.lists()), [picked, size] = choose.from(list.reads);
+    const from = Math.max(list.at & ~3, (picked - AROUND) & ~3), length = ((picked + size + AROUND + 3) & ~3) - from;
+    const stretch = cartridge(from, length), struct = cartridge(slot.held, slot.to.size), room = (slot.to.size + 3) & ~3;
+    const at = stretch.length === length && struct.length === slot.to.size ? freeIn(image, room + length, avoid) : null;
+    // a pointer below 0 is none
+    if (at === null || at + room - (from - list.at) < 0) return null;
+    const changes = [[slot.address, 4, at]];
+    copied(struct, at, changes);
+    changes.push([at + list.offset, 4, at + room - (from - list.at)]);
+    copied(stretch, at + room, changes);
+    for (const [address, bytes, wants] of list.reads) {
+      if (address < from || address + bytes > from + length || (address !== picked && choose.below(2))) continue;
+      const value = wants.length && choose.below(2) ? choose.from(wants) : choose.value({ bits: bytes * 8, signed: false }, code);
+      changes.push([at + room + address - from, bytes, (value & (bytes === 4 ? 0xFFFFFFFF : (1 << bytes * 8) - 1)) >>> 0]);
+    }
+    return changes;
+  };
   return {
     /**
      * For a call that left for `leftFor`, which a twin can't follow, after it read `reads` ([address, bytes]) from
@@ -262,9 +322,13 @@ export function shapesOf(types, addressOf) {
      * For a call that came back, after it read `reads` ([address, bytes]) from `image`, the memory it started from with
      * what was changed for it: each pointer it read that the C says points to a struct and that held an address in the
      * cartridge, as a pointer to one of the game's own tables does, which no change to the work memory can vary, as
-     * { address, to, held }.
+     * { address, to, held }. With `tableReads`, what it read of the cartridge ([address, bytes]), read with
+     * `cartridge(address, bytes)`, each also has `lists`, which gives, worked out only once asked for,
+     * its struct's pointers to numbers the call read through, as
+     * { offset, at, reads }: where in the struct, where the list is, and what the call read of it, with the numbers it
+     * compared each with, by its `pairs` of numbers compared (#2521).
      */
-    readThrough({ reads, image }) {
+    readThrough({ reads, image, tableReads = [], cartridge = null, pairs = [] }) {
       // the C's own values' pointers to structs by their addresses, found once, and the structs in the work memory
       // the call's reads led to so far, which a few calls read many of: what a call reads is looked up in them alone
       if (!pointers) pointers = pointersOfValues();
@@ -280,7 +344,7 @@ export function shapesOf(types, addressOf) {
         const value = image.readUInt32LE(inImage(address));
         if (inImage(value) >= 0 && inImage(value + to.size - 1) >= 0) {
           if (inside.length < INSIDE) inside.push({ at: value, type: to, size: to.size });
-        } else if (value >= CARTRIDGE.from && value + to.size <= CARTRIDGE.to && !found.some(slot => slot.address === address)) found.push({ address, to, held: value });
+        } else if (value >= CARTRIDGE.from && value + to.size <= CARTRIDGE.to && !found.some(slot => slot.address === address)) found.push({ address, to, held: value, lists: once(() => listsOf(to, value, tableReads, cartridge, pairs)) });
       }
       return found;
     },
@@ -313,10 +377,12 @@ export function shapesOf(types, addressOf) {
      * A struct made up for `slot`, in `image`, the memory a call starts from with what was changed for it: in a
      * stretch of the work memory that holds nothing and none of whose words are in `avoid` (a Set), with each value as
      * makeUp above makes it up, from the struct in the cartridge the slot held, read with `cartridge(address, bytes)`,
-     * when readThrough found it. Its changes, the pointer's first, as [address, bytes, value], or null with no room,
-     * as for a struct longer than a stretch.
+     * when readThrough found it; or half the time, where the call read its lists, that struct with one
+     * of them moved (#2521). Its changes, the pointer's first, as [address, bytes, value], or null with no room, as for a struct longer than a stretch.
      */
     makeUp(slot, { image, avoid = new Set(), choose, code, cartridge = null }) {
+      const far = cartridge && slot.lists?.().length && choose.below(2) ? moved(slot, { image, avoid, choose, code, cartridge }) : null;
+      if (far) return far;
       const at = slot.to.size <= STRETCH ? freeIn(image, STRETCH, avoid) : null;
       if (at === null) return null;
       let used = 0;
