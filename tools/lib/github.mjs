@@ -13,8 +13,7 @@ const UPSTREAM_NAMES = [UPSTREAM, 'NahuelGenchi/dreamports'].map(name => name.to
 
 /**
  * The lead whose team builds are in the repository itself, on a branch there: it was theirs until it moved to the
- * organization, which is nobody's account, and GitHub lets someone who can push to a repository fork it only to an
- * organization, so they have no fork of their own to keep one in.
+ * organization, which is nobody's account, and they keep no fork of it.
  */
 export const HOME_LEAD = 'NahuelGenchi';
 
@@ -68,17 +67,23 @@ export function repositoryOf(url) {
 /**
  * The contributor's fork: the first of the folder's remotes ([{ name, url }]) that is one, or the one named `wanted`; or,
  * when none of them is, a fork of the repository on GitHub that they can push to, theirs before an organization's, which
- * it adds to the folder as a remote, so a folder cloned from the repository itself finds a fork made elsewhere. Returns
+ * it adds to the folder as a remote, so a folder cloned from the repository itself finds a fork made elsewhere. With no
+ * fork of theirs, someone who can push to the repository itself gets it, and `wanted` can name it. Returns
  * { remote, repository, owner, name }, or throws with what to run when they have none. `github` is what it asks GitHub
  * and the folder, for tests: { repository(name), forks(), login(), addRemote(name, url) }.
  */
 export function findFork(remotes, wanted, github = FROM_GITHUB) {
   const tried = [];
+  // the remote that is the repository itself, and whether --fork names it
+  let home = null;
+  const wantsHome = isUpstream(wanted);
   for (const { name: remote, url } of remotes) {
     const repository = repositoryOf(url);
-    if (!repository || (wanted && repository.toLowerCase() !== wanted.toLowerCase())) continue;
+    if (!repository || (wanted && !wantsHome && repository.toLowerCase() !== wanted.toLowerCase())) continue;
+    if (wantsHome && !isUpstream(repository)) continue;
     if (isUpstream(repository)) {
-      tried.push(`${remote} is ${repository} itself, where previews never go`);
+      // kept for the end: the repository itself is where whoever can push to it shares from, with no fork of their own
+      home ??= remote;
       continue;
     }
     const found = github.repository(repository);
@@ -95,7 +100,7 @@ export function findFork(remotes, wanted, github = FROM_GITHUB) {
 
   // none of the remotes is: a fork on GitHub they can push to, which becomes one
   const login = github.login();
-  const mine = github.forks()
+  const mine = (wantsHome ? [] : github.forks())
     .filter(f => f.permissions?.push && (!wanted || f.full_name.toLowerCase() === wanted.toLowerCase()))
     .sort((a, b) => (b.owner.login === login) - (a.owner.login === login));
   if (mine.length) {
@@ -108,14 +113,26 @@ export function findFork(remotes, wanted, github = FROM_GITHUB) {
     return { remote, repository: found.full_name, owner: found.owner.login, name: found.name };
   }
 
+  // no fork of theirs: whoever can push to the repository itself shares from it, on a branch of its own, as the owner
+  // decided once the organization their fork was in became the one that holds the repository (#2515)
+  const upstream = !wanted || wantsHome ? github.repository(UPSTREAM) : null;
+  if (upstream?.permissions?.push) {
+    let remote = home;
+    if (!remote) {
+      const taken = new Set(remotes.map(r => r.name));
+      remote = 'upstream';
+      for (let n = 2; taken.has(remote); n++) remote = `upstream-${n}`;
+      github.addRemote(remote, upstream.clone_url ?? `https://github.com/${upstream.full_name}.git`);
+      console.log(`${upstream.full_name} isn't one of this folder's remotes, so it is now, as ${remote}.`);
+    }
+    return { remote, repository: upstream.full_name, owner: upstream.owner.login, name: upstream.name };
+  }
+
+  if (home) tried.push(`${home} is ${UPSTREAM} itself, which you can't push to`);
   const why = tried.length ? ` (${tried.join('; ')})` : '';
   if (wanted) throw new Error(`${wanted} isn't a fork of ${UPSTREAM} you can push to${why}.`);
-  // GitHub doesn't let someone who can push to the repository itself fork it to their own account, only to an organization
-  const canPush = github.repository(UPSTREAM)?.permissions?.push;
   throw new Error(`This needs your own fork of ${UPSTREAM}, and you have none yet${why}. `
-    + (canPush
-      ? `You can push to ${UPSTREAM} itself, so GitHub only lets you fork it to an organization: make one at https://github.com/organizations/plan if you have none, then, in this folder, run gh repo fork --org <the organization> --remote --remote-name fork, and run this again.`
-      : 'Run gh repo fork --remote, which makes it and adds it to this folder, and run this again.'));
+    + 'Run gh repo fork --remote, which makes it and adds it to this folder, and run this again.');
 }
 
 // GitHub as the GitHub CLI sees it, and this folder's git
