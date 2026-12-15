@@ -164,7 +164,7 @@ const isAttachment = link => link.host === 'github.com' && /^\/(?:user-attachmen
 const isMedia = link => (link.host === 'github.com' && link.path.startsWith('/user-attachments/assets/'))
   || /(?:^|\.)user-images\.githubusercontent\.com$/.test(link.host) || /\.(?:png|jpe?g|gif|webp|mp4|webm|mov)$/i.test(link.path);
 // a path about ROMs on a known site, such as a repository named gba-roms, except in the upstream Dreamports repo,
-// under the name it had and the one it moves to (#2511)
+// under the name it has and the one it had before it moved (#2511)
 const isRomish = link => !(link.host === 'github.com' && /^\/(?:nahuelgenchi|motherbyte)\/dreamports(?:\/|$)/i.test(link.path))
   && /(?:^|[^a-z])(?:roms?|romsets?|no-?intro|redump|isos)(?:[^a-z]|$)/i.test(link.path);
 

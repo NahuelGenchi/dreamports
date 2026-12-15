@@ -1,6 +1,6 @@
 # Game Boy Advance kit
 
-[Back to README](../../README.md) · [Games](../../games/README.md) · [The Dreamport standard](../../docs/STANDARD.md) · [Written in: #76](https://github.com/NahuelGenchi/dreamports/issues/76)
+[Back to README](../../README.md) · [Games](../../games/README.md) · [The Dreamport standard](../../docs/STANDARD.md) · [Written in: #76](https://github.com/motherbyte/dreamports/issues/76)
 
 This folder holds what every Game Boy Advance Dreamport shares, so a new one starts with the console already working: reading and checking the player's copy, drawing and sound that work the way the console did, keyboard, controller and touch, settings and saves, achievements, the asset viewer, and what the proof tools need. It came out of [Sonic Advance Dreamport](../../games/sonic-advance/README.md), which runs on it.
 

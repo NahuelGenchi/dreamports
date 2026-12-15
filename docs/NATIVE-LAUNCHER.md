@@ -1,6 +1,6 @@
 # A launcher in C, with no browser
 
-[Back to README](../README.md) · [The kits in C](../kit/c/README.md) · [The Dreamport standard](STANDARD.md) · [Written in: #2194](https://github.com/NahuelGenchi/dreamports/issues/2194)
+[Back to README](../README.md) · [The kits in C](../kit/c/README.md) · [The Dreamport standard](STANDARD.md) · [Written in: #2194](https://github.com/motherbyte/dreamports/issues/2194)
 
 ## In plain words
 
@@ -68,7 +68,7 @@ Mapping at the console's real addresses stays as a faster path for a 32-bit syst
 
 ### The module turned into C: wasm2c
 
-[#2196](https://github.com/NahuelGenchi/dreamports/issues/2196) tried both tools on Linux on x86_64, with the module of the same-memory test's program ([`tools/test/same-memory.mjs`](../tools/test/same-memory.mjs)): work memory at the console's addresses, pointers kept there in 32 bits, a function called through its address in the cartridge, and waits from inside functions. Each tool's C was built as a 64-bit program with GCC 15.2 and with Clang 21.1.
+[#2196](https://github.com/motherbyte/dreamports/issues/2196) tried both tools on Linux on x86_64, with the module of the same-memory test's program ([`tools/test/same-memory.mjs`](../tools/test/same-memory.mjs)): work memory at the console's addresses, pointers kept there in 32 bits, a function called through its address in the cartridge, and waits from inside functions. Each tool's C was built as a 64-bit program with GCC 15.2 and with Clang 21.1.
 
 **Both work.** All four programs gave every byte WebAssembly in Node gave over 600 frames: 5,266,800 bytes of sound, 92,160,000 of picture and 176,947,200 of work memory. Against a module with one wait a frame short, each found the difference at frame 354, in the picture and in the memory. The 64-bit problem is gone: the module's memory is one stretch the program asks the system for, and the console's `0x03000000` is that far into it.
 

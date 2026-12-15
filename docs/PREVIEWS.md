@@ -1,6 +1,6 @@
 # Previews
 
-[Back to README](../README.md) · [Contribution workflow](../CONTRIBUTING.md) · [The Dreamport standard](STANDARD.md) · [The proof tools](../tools/README.md) · [Written in: #78](https://github.com/NahuelGenchi/dreamports/issues/78) · [Posts left out in: #144](https://github.com/NahuelGenchi/dreamports/issues/144)
+[Back to README](../README.md) · [Contribution workflow](../CONTRIBUTING.md) · [The Dreamport standard](STANDARD.md) · [The proof tools](../tools/README.md) · [Written in: #78](https://github.com/motherbyte/dreamports/issues/78) · [Posts left out in: #144](https://github.com/motherbyte/dreamports/issues/144)
 
 ## In plain words
 
@@ -20,7 +20,7 @@ A preview is someone's work in progress, at an address like `https://<name>.gith
 
 ## For contributors: sharing a preview
 
-You need your own fork of this repository, with your work committed on a branch of it, and the [GitHub CLI](https://cli.github.com) signed in with `gh auth login`. If you cloned this repository rather than your fork, `share` finds a fork you already have on GitHub and adds it to the folder as a remote, and if you have none, `gh repo fork --remote` makes it and adds it. Someone who can push to this repository itself can only fork it to an organization, which `share` explains when it comes to that. With a coding agent, [`/dreamport`](../README.md#make-a-dreamport) does all of this for you.
+You need your own fork of this repository, with your work committed on a branch of it, and the [GitHub CLI](https://cli.github.com) signed in with `gh auth login`. If you cloned this repository rather than your fork, `share` finds a fork you already have on GitHub and adds it to the folder as a remote, and if you have none, `gh repo fork --remote` makes it and adds it. Someone who can push to this repository itself needs no fork: with none of their own, `share` publishes from the repository, on the same branch, at `motherbyte.github.io/dreamports/`. With a coding agent, [`/dreamport`](../README.md#make-a-dreamport) does all of this for you.
 
 ```sh
 npm run dp -- share sonic-advance

@@ -8,7 +8,7 @@ body:
       value: |
         A console's kit is what every Dreamport on that console is made on, in `kit/`. It grows by what a game needs: open a task when a game meets something the kit can't do yet, or when a console has no kit at all. The task lands under its kit's issue, which lists every piece and who has it.
 
-        One person works on a task at a time. To take a free one, comment `/claim` on it, and `/release` gives it back. A claim with no activity for 14 days is released, and nothing done so far is lost. [Claims and teams](https://github.com/NahuelGenchi/dreamports/blob/main/docs/TEAMS.md#a-consoles-kit) explains the rest.
+        One person works on a task at a time. To take a free one, comment `/claim` on it, and `/release` gives it back. A claim with no activity for 14 days is released, and nothing done so far is lost. [Claims and teams](https://github.com/motherbyte/dreamports/blob/main/docs/TEAMS.md#a-consoles-kit) explains the rest.
 
         Nothing of a game goes in a kit. Never include ROMs, game files, saves, pictures taken from a game, private email addresses or passwords.
   - type: input

@@ -80,12 +80,12 @@ test('a pull request that isn\'t a draft has the tasks it closes in review', () 
   const pulls = [
     { number: 20, draft: false, body: 'Closes #5\n\nAlso fixes: #6, and refs #1.' },
     { number: 21, draft: true, body: 'Closes #4' },
-    { number: 22, draft: false, body: 'Resolves NahuelGenchi/dreamports#3 and closes other/repo#2' },
+    { number: 22, draft: false, body: 'Resolves motherbyte/dreamports#3 and closes other/repo#2' },
     { number: 19, draft: false, body: 'closes #5' },
     { number: 23, draft: false, state: 'closed', body: 'Closes #7' },
     { number: 24, draft: false, body: null },
   ];
-  assert.deepEqual([...inReview(pulls, 'NahuelGenchi/dreamports')], [[5, 19], [6, 20], [3, 22]], 'the first pull request for a task, no draft, no other repository, no "refs"');
+  assert.deepEqual([...inReview(pulls, 'motherbyte/dreamports')], [[5, 19], [6, 20], [3, 22]], 'the first pull request for a task, no draft, no other repository, no "refs"');
 });
 
 test('a piece whose unfinished needs are all in review is free, on top of their pull requests', () => {

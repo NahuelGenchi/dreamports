@@ -1,6 +1,6 @@
 # Game Boy kit in C
 
-[Back to the kits in C](../../c/README.md) · [Other consoles](../../../docs/CONSOLES.md) · [The Dreamport standard](../../../docs/STANDARD.md) · [Written in: #1911](https://github.com/NahuelGenchi/dreamports/issues/1911)
+[Back to the kits in C](../../c/README.md) · [Other consoles](../../../docs/CONSOLES.md) · [The Dreamport standard](../../../docs/STANDARD.md) · [Written in: #1911](https://github.com/motherbyte/dreamports/issues/1911)
 
 This folder is the kit for Game Boy and Game Boy Color games written in C, on what [every console's kit in C](../../c/README.md) shares. The two consoles share a processor and nearly all their hardware, so they share one kit, which is the Game Boy Color's when the player's copy says it's a Game Boy Color game, as the console itself decides. It's the console around its processor: its memory with the cartridge's banks, the screen, the sound's four channels, the buttons, the timer and the interrupts, written from how the console is documented to behave, so a game in C draws and sounds as the console does by writing the hardware as its original does. A game in C runs in the browser with nothing to install: it's built to WebAssembly, and its page is the one every console's games share, with the same start screen, settings, controller drawn on touch screens and proof mode. The same C also builds for a computer, with no browser.
 

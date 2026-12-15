@@ -1,6 +1,6 @@
 # NES kit in C
 
-[Back to the kits in C](../../c/README.md) · [Other consoles](../../../docs/CONSOLES.md) · [The Dreamport standard](../../../docs/STANDARD.md) · [Written in: #619](https://github.com/NahuelGenchi/dreamports/issues/619)
+[Back to the kits in C](../../c/README.md) · [Other consoles](../../../docs/CONSOLES.md) · [The Dreamport standard](../../../docs/STANDARD.md) · [Written in: #619](https://github.com/motherbyte/dreamports/issues/619)
 
 This folder is the NES's kit for games written in C, on what [every console's kit in C](../../c/README.md) shares. It's the console's picture and sound hardware, the PPU and the APU, with the cartridge and the controller, written from how the console is documented to behave, so a game in C draws and sounds as the console does by writing the hardware as its original does. A game in C runs in the browser with nothing to install: it's built to WebAssembly, and its page is the one every console's games share, with the same start screen, settings, controller drawn on touch screens and proof mode. The same C also builds for a computer, with no browser.
 

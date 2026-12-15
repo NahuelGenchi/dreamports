@@ -1,6 +1,6 @@
 # Moderation
 
-[Back to README](../README.md) · [Contribution workflow](../CONTRIBUTING.md) · [Previews](PREVIEWS.md) · [Written in: #129](https://github.com/NahuelGenchi/dreamports/issues/129)
+[Back to README](../README.md) · [Contribution workflow](../CONTRIBUTING.md) · [Previews](PREVIEWS.md) · [Written in: #129](https://github.com/motherbyte/dreamports/issues/129)
 
 ## In plain words
 
@@ -76,7 +76,7 @@ When neither OpenCode's free models nor DeepSeek give a verdict, nothing happens
 
 These stay with GitHub's own tools, for the account that owns the repository:
 
-- **Deleting other posts.** The bot deletes only comments in which the plain rules find a game file or a site that shares them, as the Dreamports team decided in [#129](https://github.com/NahuelGenchi/dreamports/issues/129). What else it hides or closes stays readable, and deleting that is up to the account that owns the repository: GitHub only lets admins delete an issue, and a pull request can't be deleted.
+- **Deleting other posts.** The bot deletes only comments in which the plain rules find a game file or a site that shares them, as the Dreamports team decided in [#129](https://github.com/motherbyte/dreamports/issues/129). What else it hides or closes stays readable, and deleting that is up to the account that owns the repository: GitHub only lets admins delete an issue, and a pull request can't be deleted.
 - **Blocking someone** who keeps breaking the rules, which keeps them out of the repository's issues, pull requests and Discussions, and reporting them to GitHub.
 - **Limiting interactions** during a wave of spam, from 24 hours to 6 months, in the repository's settings under *Moderation options*: to accounts older than a day, to people who have contributed before, or to collaborators.
 - **Reporting a preview** that misbehaves to GitHub, which can take a Pages site down.

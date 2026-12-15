@@ -117,18 +117,18 @@ Every Dreamport is made on its console's kit, the code all the games of one cons
 
 | Console | Its kit | Help with it |
 | :--- | :--- | :--- |
-| Game Boy Advance | [`kit/gba/`](kit/gba/README.md) | [Open tasks](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-gba) |
-| NES | [`kit/nes/`](kit/nes/c/README.md) | [Open tasks](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-nes) |
-| Super Nintendo | [`kit/snes/`](kit/snes/c/README.md) | [Open tasks](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-snes) |
-| Game Boy | [`kit/gbc/`](kit/gbc/c/README.md), the Game Boy Color's | [Open tasks](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-gbc) |
-| Game Boy Color | [`kit/gbc/`](kit/gbc/c/README.md) | [Open tasks](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-gbc) |
-| Mega Drive | Not started yet | [Open tasks](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-md) |
-| Nintendo 64 | [`kit/n64/`](kit/n64/c/README.md) | [Open tasks](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-n64) |
-| PlayStation | [`kit/ps1/`](kit/ps1/c/README.md) | [Open tasks](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-ps1) |
-| PlayStation 2 | [`kit/ps2/`](kit/ps2/c/README.md) | [Open tasks](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-ps2) |
-| Nintendo GameCube | [`kit/gamecube/`](kit/gamecube/c/README.md) | [Open tasks](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-gamecube) |
-| Nintendo DS | [`kit/nds/`](kit/nds/c/README.md) | [Open tasks](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-nds) |
-| PlayStation Portable | [`kit/psp/`](kit/psp/c/README.md) | [Open tasks](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-psp) |
+| Game Boy Advance | [`kit/gba/`](kit/gba/README.md) | [Open tasks](https://github.com/motherbyte/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-gba) |
+| NES | [`kit/nes/`](kit/nes/c/README.md) | [Open tasks](https://github.com/motherbyte/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-nes) |
+| Super Nintendo | [`kit/snes/`](kit/snes/c/README.md) | [Open tasks](https://github.com/motherbyte/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-snes) |
+| Game Boy | [`kit/gbc/`](kit/gbc/c/README.md), the Game Boy Color's | [Open tasks](https://github.com/motherbyte/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-gbc) |
+| Game Boy Color | [`kit/gbc/`](kit/gbc/c/README.md) | [Open tasks](https://github.com/motherbyte/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-gbc) |
+| Mega Drive | Not started yet | [Open tasks](https://github.com/motherbyte/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-md) |
+| Nintendo 64 | [`kit/n64/`](kit/n64/c/README.md) | [Open tasks](https://github.com/motherbyte/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-n64) |
+| PlayStation | [`kit/ps1/`](kit/ps1/c/README.md) | [Open tasks](https://github.com/motherbyte/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-ps1) |
+| PlayStation 2 | [`kit/ps2/`](kit/ps2/c/README.md) | [Open tasks](https://github.com/motherbyte/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-ps2) |
+| Nintendo GameCube | [`kit/gamecube/`](kit/gamecube/c/README.md) | [Open tasks](https://github.com/motherbyte/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-gamecube) |
+| Nintendo DS | [`kit/nds/`](kit/nds/c/README.md) | [Open tasks](https://github.com/motherbyte/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-nds) |
+| PlayStation Portable | [`kit/psp/`](kit/psp/c/README.md) | [Open tasks](https://github.com/motherbyte/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-psp) |
 
 <!-- End of the table of kits. -->
 
@@ -199,7 +199,7 @@ Privately, please. [SECURITY.md](SECURITY.md) explains how to reach the team dir
 
 ## Mirrors and backup
 
-Dreamports is kept in three places so an outage on one host never stops the project: [GitHub](https://github.com/NahuelGenchi/dreamports) (primary), [Codeberg](https://codeberg.org/dreamports/dreamports) (read-only failover mirror), and [Radicle](https://app.radicle.xyz/nodes/iris.radicle.xyz/rad:z4RM3Dzp3YbfKwRXg2Y98cVrXn13P) (peer-to-peer copy, ID `rad:z4RM3Dzp3YbfKwRXg2Y98cVrXn13P`). To clone and seed the Radicle copy on your own computer, run `rad clone rad:z4RM3Dzp3YbfKwRXg2Y98cVrXn13P`. [Mirrors and backup](docs/MIRRORS.md) explains how syncing, failover and rights-holder removals work across all three.
+Dreamports is kept in three places so an outage on one host never stops the project: [GitHub](https://github.com/motherbyte/dreamports) (primary), [Codeberg](https://codeberg.org/dreamports/dreamports) (read-only failover mirror), and [Radicle](https://app.radicle.xyz/nodes/iris.radicle.xyz/rad:z4RM3Dzp3YbfKwRXg2Y98cVrXn13P) (peer-to-peer copy, ID `rad:z4RM3Dzp3YbfKwRXg2Y98cVrXn13P`). To clone and seed the Radicle copy on your own computer, run `rad clone rad:z4RM3Dzp3YbfKwRXg2Y98cVrXn13P`. [Mirrors and backup](docs/MIRRORS.md) explains how syncing, failover and rights-holder removals work across all three.
 
 ## License and credits
 

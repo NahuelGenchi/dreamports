@@ -18,9 +18,9 @@ export const DEFAULT_FORGE_CONFIG = {
     {
       id: 'github',
       driver: 'github',
-      repo: 'NahuelGenchi/dreamports',
-      web: 'https://github.com/NahuelGenchi/dreamports',
-      git: 'https://github.com/NahuelGenchi/dreamports.git',
+      repo: 'motherbyte/dreamports',
+      web: 'https://github.com/motherbyte/dreamports',
+      git: 'https://github.com/motherbyte/dreamports.git',
       remote: 'origin',
     },
     {

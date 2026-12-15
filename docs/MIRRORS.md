@@ -1,6 +1,6 @@
 # Mirrors and backup
 
-[Back to README](../README.md) · [Notices from rights holders](RIGHTS.md) · [Working with publishers](PUBLISHERS.md) · [Written in: #2192](https://github.com/NahuelGenchi/dreamports/issues/2192)
+[Back to README](../README.md) · [Notices from rights holders](RIGHTS.md) · [Working with publishers](PUBLISHERS.md) · [Written in: #2192](https://github.com/motherbyte/dreamports/issues/2192)
 
 ## In plain words
 
@@ -8,7 +8,7 @@ Dreamports keeps its source code in three places so no outage, account lockout o
 
 | Tier | Where it lives | Role |
 | :--- | :--- | :--- |
-| **Tier 1 (primary)** | [GitHub](https://github.com/NahuelGenchi/dreamports) | Active home for code, issues, pull requests and automated checks |
+| **Tier 1 (primary)** | [GitHub](https://github.com/motherbyte/dreamports) | Active home for code, issues, pull requests and automated checks |
 | **Tier 2 (failover mirror)** | [Codeberg](https://codeberg.org/dreamports/dreamports) | Read-only mirror on an EU non-profit Forgejo host, with Issues and Pull Requests switched off while GitHub is active so discussions never split |
 | **Tier 3 (peer-to-peer)** | [Radicle](https://app.radicle.xyz/nodes/iris.radicle.xyz/rad:z4RM3Dzp3YbfKwRXg2Y98cVrXn13P) (`rad:z4RM3Dzp3YbfKwRXg2Y98cVrXn13P`) | Cryptographically signed peer-to-peer Git repository (`rad clone rad:z4RM3Dzp3YbfKwRXg2Y98cVrXn13P`) with delegate threshold `1` protecting `main` and `refs/tags/*`, seeded to public Radicle nodes |
 
