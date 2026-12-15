@@ -36,6 +36,10 @@ test('game files are caught in links and attachments, and other files aren\'t', 
   assert.equal(rules('Get it at hxxps://share.example[.]xyz/roms/sonic.gbc').key, 'game-files');
   assert.equal(rules('[the dump](https://files.example.xyz/Sonic%20Battle%20%28USA%29.zip), and (https://example.org/x.gba)').key, 'game-files');
   assert.deepEqual(rules('See [the docs](https://github.com/NahuelGenchi/dreamports/blob/main/docs/STANDARD.md) (or the wiki).').hints, []);
+  // a path about ROMs is fine in the repository itself, under the name it had and the one it moves to, and nowhere else
+  for (const owner of ['NahuelGenchi', 'motherbyte'])
+    assert.deepEqual(rules(`It's in https://github.com/${owner}/dreamports/blob/main/tools/roms/README.md now.`), { key: null, rule: null, hints: [] }, owner);
+  assert.notDeepEqual(rules('It\'s in https://github.com/stranger/dreamports/blob/main/tools/roms/README.md now.'), { key: null, rule: null, hints: [] });
   assert.equal(rules('https://github.com/user-attachments/files/123456/notes.txt').key, null);
   assert.deepEqual(rules('https://github.com/user-attachments/files/123456/notes.txt').hints, ['attachment']);
   for (const name of ['sa.gba', 'Sonic Advance (USA) (En,Ja).7z', 'game.nds', 'disc.iso', 'my.sav', 'state.ss1', 'Pack.gba.zip', 'set [!].zip'])
