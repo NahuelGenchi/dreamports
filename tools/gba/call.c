@@ -182,6 +182,10 @@ static long changeMarks[CHANGE_MARKS];
 static size_t changeMarkCount;
 static uint32_t reads[NOTED][2], numbers[NOTED], pairs[NOTED][2];
 static size_t readCount, numberCount, pairCount;
+// what its instructions read of the cartridge besides the constants the code keeps beside itself, as of a table's
+// lists: which of a list's numbers decide where a call goes, to make those up (twin-shapes.mjs, #2521)
+static uint32_t tableReads[NOTED][2];
+static size_t tableReadCount;
 // which of the called function's own instructions ran in this call, a place for every two bytes of it, and how each
 // went on, so the check can say which of the original's paths its calls took (twin.mjs)
 #define PLACES 0x8000
@@ -713,7 +717,13 @@ static void touched(uint32_t address, int bytes, int write) {
 		if (!write && address < LINK_AT + LINK_BYTES && address + bytes > LINK_AT) linkRead = 1;
 		return;
 	}
-	if (!write && address >= CARTRIDGE && address - CARTRIDGE + bytes <= romSize) return;
+	if (!write && address >= CARTRIDGE && address - CARTRIDGE + bytes <= romSize) {
+		if (!gba->performingDMA && !inBios && tableReadCount < NOTED && !besideTheCode(address)) {
+			tableReads[tableReadCount][0] = address;
+			tableReads[tableReadCount++][1] = (uint32_t) bytes;
+		}
+		return;
+	}
 	if (!left) {
 		left = 1;
 		leftFor = address;
@@ -919,7 +929,7 @@ static void call(void* state) {
 	cpu->gprs[ARM_PC] = address & ~1u;
 	if (thumb) ThumbWritePC(cpu); else ARMWritePC(cpu);
 
-	hardware = 0; linkRead = 0; left = 0; clocked = 0; leftFor = 0; readCount = 0; numberCount = 0; pairCount = 0;
+	hardware = 0; linkRead = 0; left = 0; clocked = 0; leftFor = 0; readCount = 0; numberCount = 0; pairCount = 0; tableReadCount = 0;
 	stackLow = top; stackHigh = top + 4 * onStack;
 	// the first four arguments come from the call, and r4 and up when the twin says it takes them; the rest from nowhere
 	// the check can change
@@ -1053,10 +1063,11 @@ static void call(void* state) {
 
 	out32((uint32_t) ended); out32(gave); out32(steps); out32(hardware); out32(leftFor);
 	size_t runsAt = replied + 12, runs = 0;
-	out32((uint32_t) readCount); out32((uint32_t) numberCount); out32((uint32_t) pairCount); out32(0);
+	out32((uint32_t) readCount); out32((uint32_t) numberCount); out32((uint32_t) pairCount); out32(0); out32((uint32_t) tableReadCount);
 	for (size_t i = 0; i < readCount; i++) { out32(reads[i][0]); out32(reads[i][1]); }
 	for (size_t i = 0; i < numberCount; i++) out32(numbers[i]);
 	for (size_t i = 0; i < pairCount; i++) { out32(pairs[i][0]); out32(pairs[i][1]); }
+	for (size_t i = 0; i < tableReadCount; i++) { out32(tableReads[i][0]); out32(tableReads[i][1]); }
 	if (ended == CAME_BACK) {
 		for (size_t i = 0; i < IMAGE; i++) {
 			if (before[i] == after[i]) continue;

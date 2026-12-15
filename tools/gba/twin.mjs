@@ -303,12 +303,14 @@ class Original {
     }
     const registers = [0, 1, 2, 3].map(i => args[i] ?? spare[i] ?? 0), onStack = takes > 4 ? [] : args.slice(4);
     this.ask('c', [address, span, ...registers, limit, onStack.length, ...onStack, changes.length, ...changes.flat()]);
-    const head = await this.take(36);
-    const [ended, gave, steps, hardware, leftFor, readCount, numberCount, pairCount, runCount] = Array.from({ length: 9 }, (_, i) => head.readUInt32LE(i * 4));
-    const lists = await this.take(readCount * 8 + numberCount * 4 + pairCount * 8);
+    const head = await this.take(40);
+    const [ended, gave, steps, hardware, leftFor, readCount, numberCount, pairCount, runCount, tableCount] = Array.from({ length: 10 }, (_, i) => head.readUInt32LE(i * 4));
+    const lists = await this.take(readCount * 8 + numberCount * 4 + pairCount * 8 + tableCount * 8);
     const reads = Array.from({ length: readCount }, (_, i) => [lists.readUInt32LE(i * 8), lists.readUInt32LE(i * 8 + 4)]);
     const numbers = Array.from({ length: numberCount }, (_, i) => lists.readUInt32LE(readCount * 8 + i * 4));
     const pairs = Array.from({ length: pairCount }, (_, i) => [lists.readUInt32LE(readCount * 8 + numberCount * 4 + i * 8), lists.readUInt32LE(readCount * 8 + numberCount * 4 + i * 8 + 4)]);
+    // and what it read of the cartridge, besides its code's own constants
+    const tableReads = Array.from({ length: tableCount }, (_, i) => [0, 4].map(half => lists.readUInt32LE(readCount * 8 + numberCount * 4 + pairCount * 8 + i * 8 + half)));
     const runs = [];
     for (let i = 0; i < runCount; i++) {
       const run = await this.take(8);
@@ -378,7 +380,7 @@ class Original {
     }
     // whether it read what the link port received (call.c)
     const link = (await this.take(4)).readUInt32LE(0) === 1;
-    return { ended, gave, steps, hardware, link, leftFor, reads, numbers, pairs, runs, ran, compares, stores, loads, beneath: below };
+    return { ended, gave, steps, hardware, link, leftFor, reads, tableReads, numbers, pairs, runs, ran, compares, stores, loads, beneath: below };
   }
 
   close() {
@@ -1872,7 +1874,7 @@ export async function compareCalls({ original, twins, start, functions, options,
     // the same call to be made again with one of them pointing to a struct made up in the work memory, once it's
     // compared; and the pointers to numbers or pointers in the structs it read, for it to be made again with one of
     // them pointing into one of those structs, as a copy through it then writes over one (#1767)
-    const through = tablesOn && (retry?.depth ?? 0) < MADE_UP ? [...shapes.readThrough({ reads: theirs.reads, image: expected }), ...shapes.pointsInto({ reads: theirs.reads, image: expected })] : [];
+    const through = tablesOn && (retry?.depth ?? 0) < MADE_UP ? [...shapes.readThrough({ reads: theirs.reads, image: expected, tableReads: theirs.tableReads, cartridge: bytesOf, pairs: theirs.pairs }), ...shapes.pointsInto({ reads: theirs.reads, image: expected })] : [];
     for (const run of theirs.runs) run.bytes.copy(expected, run.at);
     // a hand-written routine that takes r4 and up starts with those in them (#1728)
     const begins = stacked && about && { kept: about.kept.map((value, i) => (f.registers && 4 + i < f.params.length ? args[4 + i] ?? 0 : value)), back: about.back };
