@@ -160,7 +160,9 @@ static void draw_sa_frame(uint32_t *out, int w, int h, const SaSpriteFrame *f, i
 }
 
 // -----------------------------------------------------------------------------------------------------------------
-// Extra 0: Widescreen view (up to 368 x 208)
+// Extra 0: Widescreen view (up to 480 x 270)
+#define WIDE_MAX_W 480
+#define WIDE_MAX_H 270
 #define WIDE_SPRITES_MAX 192
 static GbaWideSprite wide_sprites_buf[WIDE_SPRITES_MAX];
 
@@ -210,8 +212,8 @@ static int sa_wide_size(int *w, int *h) {
   if (!extras_initialized || !extra_on[EXTRA_WIDESCREEN] || !gGameStageTask || gGameMode > 1) return 0;
   int vw = gba_view_width(), vh = gba_view_height();
   if (vw <= SCREEN_W && vh <= SCREEN_H) return 0;
-  if (vw > 368) vw = 368;
-  if (vh > 208) vh = 208;
+  if (vw > WIDE_MAX_W) vw = WIDE_MAX_W;
+  if (vh > WIDE_MAX_H) vh = WIDE_MAX_H;
   if (vw < SCREEN_W) vw = SCREEN_W;
   if (vh < SCREEN_H) vh = SCREEN_H;
   *w = vw & ~1;
@@ -242,6 +244,7 @@ void StageBgUpdate_Zone1Acts12(s32 x, s32 y);
 void StageBgUpdate_Zone2Act1(s32 x, s32 y);
 void StageBgUpdate_Zone2Act2(s32 x, s32 y);
 void StageBgUpdate_Zone3Acts12(s32 x, s32 y);
+void StageBgUpdate_Zone5Acts12(s32 x, s32 y);
 
 // What a zone's background scrolls by, kept as its update had it: the frame shown is the one before the one the
 // tasks are making, so what the update makes waits a frame (`bg_made` to `bg_shown`, sa_extras_after_step)
@@ -397,6 +400,13 @@ static int sa_bg_line_hardware(int bg_index, int line, int *hofs, int *vofs, voi
   return 0;
 }
 
+// Angel Island (StageBgUpdate_Zone5Acts12, drawCloudBackground in renderer.js): the sky stands still and carries on
+// turned round past its own columns
+static int sa_bg_line_angel_island(int bg_index, int line, int *hofs, int *vofs, void *ctx) {
+  (void)bg_index; (void)line; (void)hofs; (void)vofs; (void)ctx;
+  return GBA_WIDE_LINE_MIRROR;
+}
+
 static void sa_wide_prepare(GbaWideView *view) {
   // the list as the game left it, put back once the frame is drawn (sa_post_draw)
   for (int i = 0; i < 512; i++) oam_before[i] = gba_oam[i];
@@ -481,6 +491,16 @@ static void sa_wide_prepare(GbaWideView *view) {
         view->layers[3].line_scroll = u == StageBgUpdate_Zone1Acts12 ? sa_bg_line_zone1 : by_row ? by_row : sa_bg_line_hardware;
         // (these maps go round both ways, as the console has them)
         if (by_row) view->layers[3].y.once = view->layers[3].y.edge = view->layers[3].y.has_box = 0;
+        if (u == StageBgUpdate_Zone5Acts12) {
+          view->layers[3].line_scroll = sa_bg_line_angel_island;
+          view->layers[3].x.has_box = 1;
+          view->layers[3].x.box_to = bg->xTiles * 8;
+          // the clouds over it, background 0, go round across, and are drawn on its screen's lines only: the rest of
+          // their map holds other things
+          view->layers[0].line_scroll = sa_bg_line_hardware;
+          view->layers[0].y.once = view->layers[0].y.has_box = 1;
+          view->layers[0].y.box_to = SCREEN_H;
+        }
       }
     }
   }
@@ -1729,7 +1749,7 @@ static void rush_shake_done(void) {
 // semi-transparent sprites in front of it, blended at 12/16 over 14/16 of what is below them: the trail's own colour
 // where it shows, otherwise the frame. Sonic stands between the two. All of it is behind what the console has in
 // front of Sonic.
-#define RUSH_VIEW_MAX (368 * 208)
+#define RUSH_VIEW_MAX (WIDE_MAX_W * WIDE_MAX_H)
 static int rush_to6(uint32_t v) { return (int)((v >> 3) << 1); }
 static uint32_t rush_out8(int c) { return (uint32_t)((c << 2) | (c >> 4)); }
 static void rush_post_draw(uint32_t *out, int w, int h, int ox, int oy) {
@@ -2411,7 +2431,7 @@ static void boost_replay_tick(BoostReplay *a) {
 
 // the pixels an afterimage has drawn, so that an earlier sprite of its frame stays in front of a later one, and the
 // frame's lines they are on
-static uint8_t boost_layer[368 * 208];
+static uint8_t boost_layer[WIDE_MAX_W * WIDE_MAX_H];
 
 // One sprite of a frame through the rotation hardware at (ox, oy), sampled line by line as the console's own
 // renderer does: 8.8 steps from the sprite's centre, the nearest texel, the line's run stopping at the first one
@@ -2637,7 +2657,7 @@ static void boost_post_draw(uint32_t *out, int w, int h, int ox, int oy, int par
   if (part == 0 && f->after && f->after->rgba && w * h <= (int)sizeof boost_layer) {
     // a sprite of Sonic's own priority just behind him: over the backgrounds of that priority and the ones behind,
     // and behind everything else, as the console would have it
-    static uint8_t hide[368 * 208];
+    static uint8_t hide[WIDE_MAX_W * WIDE_MAX_H];
     for (int i = 0; i < w * h; i++) {
       hide[i] = !((gba_depth[i] & 1) && (gba_depth[i] >> 1) >= 2);
       boost_layer[i] = 0;

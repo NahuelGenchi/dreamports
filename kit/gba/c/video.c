@@ -613,12 +613,14 @@ static void draw_text_wide(const Bg *bg, int y, int start, int end, int ctl) {
   }
   int in_y = wide_along(line + vofs, map_h, wy);
   if (in_y < 0) return;
+  // where a line that carries on turned round turns: its map's end, or where what is drawn on the map ends
+  int turn = wx && wx->has_box && wx->box_to > 0 && wx->box_to < map_w ? wx->box_to : map_w;
   int row_base = (screen_base >> 1) + (in_y >= 256 ? (size == 3 ? 2048 : 1024) : 0) + ((in_y & 0xF8) << 2);
   for (int at = start; at < end; at++) {
     int in_x = at - left + hofs;
-    if (mirror && (in_x < 0 || in_x >= map_w)) {
-      in_x = wrap_mod(in_x, 2 * map_w);
-      if (in_x >= map_w) in_x = 2 * map_w - 1 - in_x;
+    if (mirror && (in_x < 0 || in_x >= turn)) {
+      in_x = wrap_mod(in_x, 2 * turn);
+      if (in_x >= turn) in_x = 2 * turn - 1 - in_x;
     } else in_x = wide_along(in_x, map_w, wx);
     if (in_x < 0) continue;
     uint16_t map = vram16((uint32_t)(row_base + (in_x >= 256 ? 1024 : 0) + ((in_x & 0xF8) >> 3)) & 0xFFFF);

@@ -183,7 +183,7 @@ compare('a line at a time, as WebAssembly', n => lineFrames[n], expected);
 
 // widescreen view: 60 scenes across multiple sizes, window shapes, layer edge/wrap rules, margin sprites and H-blank scroll deltas
 const WIDE_SCENES = Number(process.env.WIDE_SCENES || 60);
-const WIDE_SIZES = [[368, 208], [320, 180], [288, 160], [240, 208]];
+const WIDE_SIZES = [[480, 270], [368, 208], [320, 180], [288, 160], [240, 208]];
 const NO_TRUE_SCROLL = -0x80000000;
 function makeWideScene(rn, n) {
   const base = makeScene(rn, n);
