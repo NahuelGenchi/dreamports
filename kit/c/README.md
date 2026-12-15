@@ -1,6 +1,6 @@
 # The kits in C
 
-[Back to README](../../README.md) · [Other consoles](../../docs/CONSOLES.md) · [The Dreamport standard](../../docs/STANDARD.md) · [Written in: #613](https://github.com/NahuelGenchi/dreamports/issues/613)
+[Back to README](../../README.md) · [Other consoles](../../docs/CONSOLES.md) · [The Dreamport standard](../../docs/STANDARD.md) · [Written in: #613](https://github.com/motherbyte/dreamports/issues/613)
 
 This folder is what every console's kit in C shares, so a game can be written in C on any console in [`kit/consoles.js`](../consoles.js). A game in C runs in the browser with nothing to install: it's built to WebAssembly, and its page is the one every console's games share, with the same start screen, settings, controller drawn on touch screens and proof mode. The same C also builds for a computer, with no browser.
 

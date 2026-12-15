@@ -1,6 +1,6 @@
 # Games
 
-[Back to README](../README.md) · [Contribution workflow](../CONTRIBUTING.md) · [The Dreamport standard](../docs/STANDARD.md) · [Written in: #74](https://github.com/NahuelGenchi/dreamports/issues/74)
+[Back to README](../README.md) · [Contribution workflow](../CONTRIBUTING.md) · [The Dreamport standard](../docs/STANDARD.md) · [Written in: #74](https://github.com/motherbyte/dreamports/issues/74)
 
 Every Dreamport made in this repository lives in this folder, one folder per game. A game plays on dreamports.net at the address that matches its folder's name, so `games/sonic-advance/` plays at `dreamports.net/play/sonic-advance/`, on the same site as the player's profile. Every game here keeps the rules in [the Dreamport standard](../docs/STANDARD.md).
 
@@ -22,7 +22,7 @@ A version's folder holds its `index.html`, its code in `src/`, with its C in `.c
 
 The proof tools name a version by its folder, as in `npm run dp -- prove sonic-battle/c`. `npm run dp -- new sonic-battle/c` starts one, with the game's first files too in a game that hasn't started, and `npm run dp -- tasks sonic-battle/c` opens its tasks, each named after the part with the language after it, as *Task: Title screen in C*. A game's **main version** is its JavaScript one when it has one, or else its version in C, which is also what a game counts as before its first files reach `main`. Its numbers are the game's first, named after their language when it's C, as **Code ported in C**. Every version is written from the original, so a task in one language never waits for the same part in another ([What a task needs](../docs/TEAMS.md#what-a-task-needs)), and a version in C can follow the JavaScript where it has a part already. It keeps the player's copy and touch layout with the JavaScript version's, and its saves apart, unless its save is the same bytes as the JavaScript version's, as Sonic Advance's is, when the two share it so a player keeps theirs whichever they play. A game's card plays its C version first, as C is the default language, and the player can pick another beside the box to tick, which the card keeps.
 
-A **trial** is a second version in a language a game already has one in, kept beside it while a new way of making it is tried, as Sonic Advance's made [the stricter way](../docs/STANDARD.md) was, in `games/sonic-advance/strict/`, until it became the game's version in C ([#1790](https://github.com/NahuelGenchi/dreamports/issues/1790)). It shares the game's `proof/` as any version does, and only the proof tools know it, by its name, as in `npm run dp -- match <game>/strict`. Nothing else lists it: it has no card, no numbers, no row in `docs/STATUS.md`, no tasks and no claims, the site leaves its folder out, and the game's other versions read as if it weren't there. Its own `proof/` may hold two more files: `original.json` with only the `workMemory` it asks `prove` to compare, and `addresses.json` with the names it gives the original's values, read after the game's. Which trials there are is in `TRIALS`, in `src/lib/languages.mjs`.
+A **trial** is a second version in a language a game already has one in, kept beside it while a new way of making it is tried, as Sonic Advance's made [the stricter way](../docs/STANDARD.md) was, in `games/sonic-advance/strict/`, until it became the game's version in C ([#1790](https://github.com/motherbyte/dreamports/issues/1790)). It shares the game's `proof/` as any version does, and only the proof tools know it, by its name, as in `npm run dp -- match <game>/strict`. Nothing else lists it: it has no card, no numbers, no row in `docs/STATUS.md`, no tasks and no claims, the site leaves its folder out, and the game's other versions read as if it weren't there. Its own `proof/` may hold two more files: `original.json` with only the `workMemory` it asks `prove` to compare, and `addresses.json` with the names it gives the original's values, read after the game's. Which trials there are is in `TRIALS`, in `src/lib/languages.mjs`.
 
 ## The entry
 
@@ -73,18 +73,18 @@ What every game on the same console shares, such as reading the player's copy, d
 
 | Console | Its kit | Help with it |
 | :--- | :--- | :--- |
-| Game Boy Advance | [`kit/gba/`](../kit/gba/README.md) | [Open tasks](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-gba) |
-| NES | [`kit/nes/`](../kit/nes/c/README.md) | [Open tasks](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-nes) |
-| Super Nintendo | [`kit/snes/`](../kit/snes/c/README.md) | [Open tasks](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-snes) |
-| Game Boy | [`kit/gbc/`](../kit/gbc/c/README.md), the Game Boy Color's | [Open tasks](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-gbc) |
-| Game Boy Color | [`kit/gbc/`](../kit/gbc/c/README.md) | [Open tasks](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-gbc) |
-| Mega Drive | Not started yet | [Open tasks](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-md) |
-| Nintendo 64 | [`kit/n64/`](../kit/n64/c/README.md) | [Open tasks](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-n64) |
-| PlayStation | [`kit/ps1/`](../kit/ps1/c/README.md) | [Open tasks](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-ps1) |
-| PlayStation 2 | [`kit/ps2/`](../kit/ps2/c/README.md) | [Open tasks](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-ps2) |
-| Nintendo GameCube | [`kit/gamecube/`](../kit/gamecube/c/README.md) | [Open tasks](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-gamecube) |
-| Nintendo DS | [`kit/nds/`](../kit/nds/c/README.md) | [Open tasks](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-nds) |
-| PlayStation Portable | [`kit/psp/`](../kit/psp/c/README.md) | [Open tasks](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-psp) |
+| Game Boy Advance | [`kit/gba/`](../kit/gba/README.md) | [Open tasks](https://github.com/motherbyte/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-gba) |
+| NES | [`kit/nes/`](../kit/nes/c/README.md) | [Open tasks](https://github.com/motherbyte/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-nes) |
+| Super Nintendo | [`kit/snes/`](../kit/snes/c/README.md) | [Open tasks](https://github.com/motherbyte/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-snes) |
+| Game Boy | [`kit/gbc/`](../kit/gbc/c/README.md), the Game Boy Color's | [Open tasks](https://github.com/motherbyte/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-gbc) |
+| Game Boy Color | [`kit/gbc/`](../kit/gbc/c/README.md) | [Open tasks](https://github.com/motherbyte/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-gbc) |
+| Mega Drive | Not started yet | [Open tasks](https://github.com/motherbyte/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-md) |
+| Nintendo 64 | [`kit/n64/`](../kit/n64/c/README.md) | [Open tasks](https://github.com/motherbyte/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-n64) |
+| PlayStation | [`kit/ps1/`](../kit/ps1/c/README.md) | [Open tasks](https://github.com/motherbyte/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-ps1) |
+| PlayStation 2 | [`kit/ps2/`](../kit/ps2/c/README.md) | [Open tasks](https://github.com/motherbyte/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-ps2) |
+| Nintendo GameCube | [`kit/gamecube/`](../kit/gamecube/c/README.md) | [Open tasks](https://github.com/motherbyte/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-gamecube) |
+| Nintendo DS | [`kit/nds/`](../kit/nds/c/README.md) | [Open tasks](https://github.com/motherbyte/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-nds) |
+| PlayStation Portable | [`kit/psp/`](../kit/psp/c/README.md) | [Open tasks](https://github.com/motherbyte/dreamports/issues?q=is%3Aissue%20state%3Aopen%20label%3Akit-psp) |
 
 <!-- End of the table of kits. -->
 

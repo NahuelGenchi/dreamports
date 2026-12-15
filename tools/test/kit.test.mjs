@@ -174,7 +174,7 @@ test('the table of kits is written between its marks from kit/ alone, and --chec
   for (const file of ['README.md', 'docs/STATUS.md', 'games/README.md']) writeFileSync(join(folder, file), marked);
 
   const table = kitsTable('../', folder);
-  assert.match(table, /^\| Console \| Its kit \| Help with it \|\n\| :--- \| :--- \| :--- \|\n\| Game Boy Advance \| \[`kit\/gba\/`\]\(\.\.\/kit\/gba\/README\.md\) \| \[Open tasks\]\(https:\/\/github\.com\/NahuelGenchi\/dreamports\/issues\?q=is%3Aissue%20state%3Aopen%20label%3Akit-gba\) \|\n/);
+  assert.match(table, /^\| Console \| Its kit \| Help with it \|\n\| :--- \| :--- \| :--- \|\n\| Game Boy Advance \| \[`kit\/gba\/`\]\(\.\.\/kit\/gba\/README\.md\) \| \[Open tasks\]\(https:\/\/github\.com\/motherbyte\/dreamports\/issues\?q=is%3Aissue%20state%3Aopen%20label%3Akit-gba\) \|\n/);
   assert.match(table, /^\| NES \| \[`kit\/nes\/`\]\(\.\.\/kit\/nes\/c\/README\.md\) \|/m, 'a kit with no guide of its own links its kit in C\'s');
   assert.match(table, /^\| Game Boy \| `kit\/gbc\/`, the Game Boy Color's \| .*label%3Akit-gbc\) \|$/m, 'a console on another\'s kit, and a kit with no guide yet');
   assert.match(table, /^\| Mega Drive \| Not started yet \| .*label%3Akit-md\) \|$/m);

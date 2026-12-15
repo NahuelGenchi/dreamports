@@ -157,7 +157,7 @@ Choose Knuckles on the character select. Adding `?character=2` to the game's add
 The goal is a game that behaves *exactly* like the original, not one that looks roughly like it.
 
 - **Rules from the source.** Sonic's speed, jumps and rolls, the camera and every object follow the original game's rules, as worked out by [SAT-R](https://github.com/SAT-R), the community project that turned Sonic Advance's program back into readable code.
-- **Checked against the real thing.** The results are compared with the original game running in an emulator. Even the original's own bugs are kept, so the two match; they are [listed](https://github.com/NahuelGenchi/dreamports/issues/88) for an optional fix later.
+- **Checked against the real thing.** The results are compared with the original game running in an emulator. Even the original's own bugs are kept, so the two match; they are [listed](https://github.com/motherbyte/dreamports/issues/88) for an optional fix later.
 - **The game's own sound.** The music and sound effects are played by a rebuilt copy of the cartridge's sound engine, whose output matches the original's byte for byte.
 - **Sharp pixels.** The game draws at the Game Boy Advance's own 240 × 160 and scales up in whole steps, so every pixel stays crisp on any screen.
 
@@ -426,7 +426,7 @@ With *BUTTON CONFIG.* on *REVERSE*, every player's jump and attack swap in the s
 
 Players 1 and 2 share the keyboard. Controllers go to the players without keys first: with 3 or 4 players, the first controller is player 3's and the second player 4's, and any more go to players 1 and 2. With 2 players, the first controller is player 1's and the second player 2's. <kbd>H</kbd> and <kbd>M</kbd> work as usual; the widescreen view and the Rush boost are for single player only.
 
-For now everyone plays Sonic, which the original doesn't allow. Each results strip shows its player's name from that cartridge's save, and the round counts each player's wins, losses and draws in their save's VS record, as the original does. After the results the continue screen asks whether to play another round, and `?level=14` opens it too once its round ends. A team round's screens have not been proven frame by frame yet: the original's players choose different characters, and the port draws everyone as Sonic, so a team round's title card and players differ until the other characters arrive ([issue #90](https://github.com/NahuelGenchi/dreamports/issues/90)). For testing, `&seed=` sets the random number the players share at the start and `&chao=` (0 to 7) which of the stage's eight places the Chao starts at.
+For now everyone plays Sonic, which the original doesn't allow. Each results strip shows its player's name from that cartridge's save, and the round counts each player's wins, losses and draws in their save's VS record, as the original does. After the results the continue screen asks whether to play another round, and `?level=14` opens it too once its round ends. A team round's screens have not been proven frame by frame yet: the original's players choose different characters, and the port draws everyone as Sonic, so a team round's title card and players differ until the other characters arrive ([issue #90](https://github.com/motherbyte/dreamports/issues/90)). For testing, `&seed=` sets the random number the players share at the start and `&chao=` (0 to 7) which of the stage's eight places the Chao starts at.
 
 ## Where it's at
 
@@ -459,7 +459,7 @@ Also on the way: the menu's other modes.
 <summary><b>Milestones</b></summary>
 <br>
 
-Until October 2026 the game had a repository of its own, [NahuelGenchi/sonic-advance-dreamport](https://github.com/NahuelGenchi/sonic-advance-dreamport), which keeps its first milestones (M0 to M3) with their closed issues and pull requests. Its open issues moved here with the game, and carry the [`sonic-advance`](https://github.com/NahuelGenchi/dreamports/issues?q=is%3Aissue%20label%3Asonic-advance) label.
+Until October 2026 the game had a repository of its own, [NahuelGenchi/sonic-advance-dreamport](https://github.com/NahuelGenchi/sonic-advance-dreamport), which keeps its first milestones (M0 to M3) with their closed issues and pull requests. Its open issues moved here with the game, and carry the [`sonic-advance`](https://github.com/motherbyte/dreamports/issues?q=is%3Aissue%20label%3Asonic-advance) label.
 
 The game is [live at dreamports.net](https://dreamports.net/play/sonic-advance/); versioned releases are planned.
 
@@ -565,10 +565,10 @@ What every Game Boy Advance Dreamport shares, such as the model of the video har
 
 ## Run it on your own computer
 
-There is no build step. The pages use JavaScript modules, which browsers only load over HTTP, so serve the [Dreamports repository](https://github.com/NahuelGenchi/dreamports)'s folder with any static file server and open the game's folder, `games/sonic-advance/`, on `localhost`. The server runs in the repository's folder, not the game's, because the game loads the [Game Boy Advance kit](../../kit/gba/README.md) from `kit/gba/`:
+There is no build step. The pages use JavaScript modules, which browsers only load over HTTP, so serve the [Dreamports repository](https://github.com/motherbyte/dreamports)'s folder with any static file server and open the game's folder, `games/sonic-advance/`, on `localhost`. The server runs in the repository's folder, not the game's, because the game loads the [Game Boy Advance kit](../../kit/gba/README.md) from `kit/gba/`:
 
 ```sh
-git clone https://github.com/NahuelGenchi/dreamports.git
+git clone https://github.com/motherbyte/dreamports.git
 cd dreamports
 python -m http.server 8000
 ```
@@ -585,7 +585,7 @@ The page also loads `/dreamports.js` from the site's root, which saves achieveme
 
 ## Contributing
 
-The game is part of the Dreamports repository, and every change to it follows that repository's trail: **issue → branch → milestone → pull request**. Read its [CONTRIBUTING.md](../../CONTRIBUTING.md) and [the Dreamport standard](../../docs/STANDARD.md) before opening work. Bugs and ideas start as an [issue](https://github.com/NahuelGenchi/dreamports/issues/new/choose) there. Never attach ROMs, save files or extracted game assets.
+The game is part of the Dreamports repository, and every change to it follows that repository's trail: **issue → branch → milestone → pull request**. Read its [CONTRIBUTING.md](../../CONTRIBUTING.md) and [the Dreamport standard](../../docs/STANDARD.md) before opening work. Bugs and ideas start as an [issue](https://github.com/motherbyte/dreamports/issues/new/choose) there. Never attach ROMs, save files or extracted game assets.
 
 Contributions to the game are accepted under its license, [GPL-3.0-or-later](LICENSE). The SAT-R decompilation is a research reference only: none of its code or data is copied here. Anything bundled from elsewhere, such as fonts or sounds, needs a license compatible with GPL-3.0-or-later, its notices kept next to the files, and a line in [Thanks](#thanks).
 
@@ -629,6 +629,6 @@ The project's own code, documentation and artwork are licensed under [GPL-3.0-or
 | C | [`c/`](c/) | 49.29% | 31.79% (14 of 40 parts) |
 | JavaScript | `./` | 32.75% | 61.1% (18 of 40 parts) |
 
-Lead: NahuelGenchi · [▶&nbsp;Play](https://dreamports.net/play/sonic-advance/) · [Tracking issue #146](https://github.com/NahuelGenchi/dreamports/issues/146) · [All Dreamports](../../docs/STATUS.md)
+Lead: NahuelGenchi · [▶&nbsp;Play](https://dreamports.net/play/sonic-advance/) · [Tracking issue #146](https://github.com/motherbyte/dreamports/issues/146) · [All Dreamports](../../docs/STATUS.md)
 
 <!-- /dreamports-status -->

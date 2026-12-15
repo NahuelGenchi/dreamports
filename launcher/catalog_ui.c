@@ -1383,8 +1383,8 @@ enum {
 #define INS_MAX_TOKENS 48
 #define INS_MAX_LINES 16
 #define INS_WHEEL_STEP 48
-#define DP_SOURCE_URL "https://github.com/NahuelGenchi/dreamports"
-#define DP_MAKE_GUIDE_URL "https://github.com/NahuelGenchi/dreamports#make-a-dreamport"
+#define DP_SOURCE_URL "https://github.com/motherbyte/dreamports"
+#define DP_MAKE_GUIDE_URL "https://github.com/motherbyte/dreamports#make-a-dreamport"
 #define DP_CODE_URL "https://dreamports.net/code"
 
 /* what only the launcher has, as links at the end of The game, as the site's own links are */

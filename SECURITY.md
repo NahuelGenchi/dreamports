@@ -15,7 +15,7 @@ Dreamports is served from Cloudflare Static Assets alongside a small Cloudflare 
 
 If you find a security issue in the live site, the Worker API, a Dreamport under `/play/`, the local contributor tools, repository workflows, or a leaked credential, please report it privately:
 
-1. Open the [**Security** tab](https://github.com/NahuelGenchi/dreamports/security) of this repository.
+1. Open the [**Security** tab](https://github.com/motherbyte/dreamports/security) of this repository.
 2. Choose **Report a vulnerability** and describe what you found and how to reproduce it.
 
 Please do not open a public issue or pull request with exploit details. Only the repository owner can see private vulnerability reports.

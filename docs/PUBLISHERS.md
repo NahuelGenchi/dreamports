@@ -1,6 +1,6 @@
 # Working with publishers
 
-[Back to README](../README.md) · [Notices from rights holders](RIGHTS.md) · [The Dreamport standard](STANDARD.md) · [Written in: #584](https://github.com/NahuelGenchi/dreamports/issues/584)
+[Back to README](../README.md) · [Notices from rights holders](RIGHTS.md) · [The Dreamport standard](STANDARD.md) · [Written in: #584](https://github.com/motherbyte/dreamports/issues/584)
 
 ## In plain words
 

@@ -4,7 +4,7 @@ For the `/dreamport` command.
 
 ## Too big
 
-If the task is far too big for one session, such as a whole story mode, give it back with `/release` on its issue and open a smaller one, its first piece, with `gh issue create --repo NahuelGenchi/dreamports --title "Task: <what it is>" --body-file <file>`, under the headings `### Game folder`, `### Kind`, `### What it is`, `### Done when` and `### Taking it`, with `- [X] I'm taking this task myself.` under the last. `Kind` is one of `Foundation`, `Character`, `Level`, `Mode`, `Achievement`, `Extra`, `A difference from the original` or `Something else`. Make that one instead.
+If the task is far too big for one session, such as a whole story mode, give it back with `/release` on its issue and open a smaller one, its first piece, with `gh issue create --repo motherbyte/dreamports --title "Task: <what it is>" --body-file <file>`, under the headings `### Game folder`, `### Kind`, `### What it is`, `### Done when` and `### Taking it`, with `- [X] I'm taking this task myself.` under the last. `Kind` is one of `Foundation`, `Character`, `Level`, `Mode`, `Achievement`, `Extra`, `A difference from the original` or `Something else`. Make that one instead.
 
 ## Not finished
 

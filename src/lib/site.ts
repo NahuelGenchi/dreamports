@@ -17,8 +17,8 @@ const codebergTier = forgeTiers.find((t) => t.id === 'codeberg');
 const radicleTier = forgeTiers.find((t) => t.id === 'radicle');
 
 export const SUGGEST_URL =
-  'https://github.com/NahuelGenchi/dreamports/issues/new?template=work-item.yml';
-export const SOURCE_URL = 'https://github.com/NahuelGenchi/dreamports';
+  'https://github.com/motherbyte/dreamports/issues/new?template=work-item.yml';
+export const SOURCE_URL = 'https://github.com/motherbyte/dreamports';
 export const CODEBERG_URL = codebergTier?.web ?? 'https://codeberg.org/dreamports/dreamports';
 export const RADICLE_ID: string | null = radicleTier?.rid ?? null;
 export const RADICLE_URL: string | null =
