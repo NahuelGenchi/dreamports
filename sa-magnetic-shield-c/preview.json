@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "fix/2523-sonic-advance-magnetic-shield",
+  "commit": "b50678a7a0c7d514b6c96dcca232591b5156cafb",
+  "made": "2026-12-15T20:57:26.311Z",
+  "about": "The magnetic shield in C"
+}
