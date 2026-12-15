@@ -5400,7 +5400,7 @@ void game_sound(float *left, float *right, int count) {
     assert.equal(softRaw.readUInt32LE(8), 0xFF000001);
     assert.equal(softRaw.readUInt32LE(12), 0xFF00000F);
 
-    // (d) Wideview module support + literal 1x default: --extra widescreen=1 resizes the module viewport to 368x208 in a 1280x760 window.
+    // (d) Wideview module support + literal 1x default: --extra widescreen=1 resizes the module viewport to 480x270 in a 1280x760 window.
     const wideDump = join(work, 'game-wide.bin');
     const wideRun = spawnSync(launcher, [
       modPath, copyPath,
@@ -5410,10 +5410,10 @@ void game_sound(float *left, float *right, int count) {
     ], { encoding: 'utf8', env: envDummy, timeout: 15000 });
     assert.equal(wideRun.status, 0, wideRun.stderr);
     const wideRaw = readFileSync(wideDump);
-    const wideFrameBytes = 8 + 368 * 208 * 4;
+    const wideFrameBytes = 8 + 480 * 270 * 4;
     assert.equal(wideRaw.length, 2 * wideFrameBytes);
-    assert.equal(wideRaw.readUInt32LE(0), 368);
-    assert.equal(wideRaw.readUInt32LE(4), 208);
+    assert.equal(wideRaw.readUInt32LE(0), 480);
+    assert.equal(wideRaw.readUInt32LE(4), 270);
 
     // (e) Extras-support symbol accurately distinguishes modules implementing dp_extra_set from unfinished C ports.
     if (process.platform !== 'win32') {

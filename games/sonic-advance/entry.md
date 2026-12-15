@@ -30,7 +30,7 @@ ownCopy:
 extras:
   - name: Widescreen
     icon: aspect-ratio
-    text: See more of each act, up to 368 × 208, with every pixel still sharp.
+    text: See more of each act around the original screen, with every pixel still sharp.
     screen:
       clip: /media/sonic-widescreen
       still: /media/sonic-widescreen-still.webp
