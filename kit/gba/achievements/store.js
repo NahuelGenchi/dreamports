@@ -2,8 +2,8 @@
 // browser, under a key named after the game, by id with the time it was earned, and nothing else: on dreamports.net a
 // profile claims that map when its player signs in here, so it must hold only what was earned here. There the
 // page loads the site's /dreamports.js, which saves each new unlock to the signed-in player's profile through its
-// unlock(id) (motherbyte/dreamports#68), and whose earned() gives what the profile holds from every device
-// (motherbyte/dreamports#70), kept for this visit only. Elsewhere it 404s and the unlocks stay here.
+// unlock(id) (NahuelGenchi/dreamports#68), and whose earned() gives what the profile holds from every device
+// (NahuelGenchi/dreamports#70), kept for this visit only. Elsewhere it 404s and the unlocks stay here.
 
 function read(key) {
   try {

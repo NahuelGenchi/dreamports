@@ -3,7 +3,7 @@
 // /claim comment resolution (no GitHub Sub-issues or bot required); the tasks open pull requests have in review; and
 // the lead's team build, a branch of their fork that gathers the team's finished pieces.
 
-import { UPSTREAM, api } from './github.mjs';
+import { HOME_LEAD, UPSTREAM, api } from './github.mjs';
 import { createForge, loadForgeConfig, resolveLiveForge } from './forge.mjs';
 import { effectiveAssignees, resolveClaim } from '../../src/lib/claims-state.mjs';
 import { holdsTasks, inReview } from '../../src/lib/pieces.mjs';
@@ -223,9 +223,11 @@ export function leadOf(game, claims, entry) {
  */
 export function teamBuildOf(lead, game, named) {
   const branch = teamBranch(game);
-  // the lead's forks, then the repository itself: it belongs to an organization, so it's nobody's fork, and a lead who
-  // can push to it keeps the team build there (#2513)
-  for (const repository of named ? [named] : [...forksOf(lead), UPSTREAM]) {
+  const owner = HOME_LEAD.toLowerCase();
+  if (!named && lead.toLowerCase() === owner) {
+    if (api(`repos/${UPSTREAM}/branches/${encodeURIComponent(branch)}`)) return { repository: UPSTREAM, branch, url: `https://github.com/${UPSTREAM}/tree/${branch}` };
+  }
+  for (const repository of named ? [named] : forksOf(lead, !named && lead.toLowerCase() === owner)) {
     if (api(`repos/${repository}/branches/${encodeURIComponent(branch)}`)) return { repository, branch, url: `https://github.com/${repository}/tree/${branch}` };
   }
   return null;
@@ -247,9 +249,9 @@ export function gatheredIn(build) {
   }
 }
 
-// an account's forks of the repository, where it can hold a team build
-function forksOf(owner) {
-  const found = [];
+// the repositories of the network an account can hold a team build in: its forks, and the repository itself if it's theirs
+function forksOf(owner, skipUpstream = false) {
+  const found = !skipUpstream && HOME_LEAD.toLowerCase() === owner.toLowerCase() ? [UPSTREAM] : [];
   for (let page = 1; ; page++) {
     const batch = api(`repos/${UPSTREAM}/forks?per_page=100&page=${page}`) ?? [];
     found.push(...batch.filter(f => f.owner.login.toLowerCase() === owner.toLowerCase()).map(f => f.full_name));

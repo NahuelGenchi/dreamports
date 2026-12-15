@@ -11,6 +11,13 @@ export const UPSTREAM = 'motherbyte/dreamports';
 // name on to the new one, so a folder cloned before the move still has the repository itself as a remote.
 const UPSTREAM_NAMES = [UPSTREAM, 'NahuelGenchi/dreamports'].map(name => name.toLowerCase());
 
+/**
+ * The lead whose team builds are in the repository itself, on a branch there: it was theirs until it moved to the
+ * organization, which is nobody's account, and GitHub lets someone who can push to a repository fork it only to an
+ * organization, so they have no fork of their own to keep one in.
+ */
+export const HOME_LEAD = 'NahuelGenchi';
+
 /** Whether owner/name is the repository Dreamports are made in, under either of its names. */
 export const isUpstream = name => UPSTREAM_NAMES.includes(String(name ?? '').toLowerCase());
 
