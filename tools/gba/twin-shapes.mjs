@@ -70,7 +70,10 @@ export async function typesOfFile({ file, root, includes, compiler, work }) {
   } catch (error) {
     return { error: error.message };
   }
-  writeFileSync(`${work}.i`, preprocessed);
+  // the compiler leaves a value the file declares and never uses out of its records, as a table's pointer that only a
+  // function the file calls reads, so each pointer to a struct its headers declare is used once, after its own code (#2521)
+  const declared = [...new Set([...preprocessed.toString('latin1').matchAll(/^extern\s+(?:const\s+)?struct\s+\w+\s*\*\s*(?:const\s+)?(\w+)\s*;/gm)].map(([, name]) => name))];
+  writeFileSync(`${work}.i`, Buffer.concat([Buffer.from(preprocessed), Buffer.from(`\n${declared.map((name, i) => `const void *dp_declared_${i}(void) { return (const void *)&${name}; }`).join('\n')}\n`)]));
   const cc = spawnSync(compilerPath(compiler.name), [...compiler.flags, '-g', '-fhex-asm', '-o', `${work}.s`, `${work}.i`], { encoding: 'utf8' });
   if (cc.error || cc.status !== 0) return { error: `${compiler.name} didn't build ${basename(file)} with its debugging records.` };
   return typesOf(readFileSync(`${work}.s`, 'utf8'));
