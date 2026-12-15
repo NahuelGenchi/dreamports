@@ -12,6 +12,8 @@
 #include "extra_hooks.h"
 #include "animation.h"
 #include "rush_tables.h"
+#include "rush_sound.h"
+#include "sound.h"
 
 extern u8 gOamMallocCopiedOrder[128];
 #include "page.h"
@@ -281,11 +283,18 @@ static void rush_shake_offset(int k, int vx, int vy, int w, int h, int *dx, int 
   }
 }
 
+// What the far background's update was last given, before the shake: something that breaks later in the frame starts
+// the shake again after the camera has run, so the update runs once more with the shake the picture is drawn with
+// (sa_bg_shake_again)
+static struct { void (*update)(s32, s32); s32 x, y; int k, wide; } bg_asked;
+
 void sa_wide_bg_camera(void (*update)(s32, s32), s32 *x, s32 *y) {
   int w, h, vx, vy;
   int dx = 0, dy = 0, k = extra_on[EXTRA_RUSH_BOOST] ? rush_shake : -1;
   bg_made.update = NULL;
+  bg_asked.update = update; bg_asked.k = k;
   if (!sa_wide_size(&w, &h)) {
+    bg_asked.wide = 0; bg_asked.x = *x; bg_asked.y = *y;
     // the far background goes by the view the Rush boost's shake has moved (renderer.js)
     rush_shake_offset(k, *x, *y, SCREEN_W, SCREEN_H, &dx, &dy);
     *x += dx;
@@ -293,6 +302,7 @@ void sa_wide_bg_camera(void (*update)(s32, s32), s32 *x, s32 *y) {
     return;
   }
   sa_wide_view_at(w, h, *x, *y, &vx, &vy);
+  bg_asked.wide = 1; bg_asked.x = vx; bg_asked.y = vy;
   rush_shake_offset(k, vx, vy, w, h, &dx, &dy);
   *x = vx + dx + ((w - SCREEN_W) >> 1);
   *y = vy + dy + ((h - SCREEN_H) >> 1);
@@ -300,6 +310,24 @@ void sa_wide_bg_camera(void (*update)(s32, s32), s32 *x, s32 *y) {
   bg_made.x = *x - gStageCamera.unk10;
   bg_made.y = *y - gStageCamera.unk12;
   bg_made.tick = (s32)gUnknown_03005120;
+}
+
+/** The far background's update once more, when the shake the frame ends with isn't the one the camera's task had. */
+static void sa_bg_shake_again(int k) {
+  int w, h, dx = 0, dy = 0;
+  if (!bg_asked.update || !extra_on[EXTRA_RUSH_BOOST] || k == bg_asked.k) return;
+  bg_asked.k = k;
+  if (!bg_asked.wide) {
+    rush_shake_offset(k, bg_asked.x, bg_asked.y, SCREEN_W, SCREEN_H, &dx, &dy);
+    bg_asked.update(bg_asked.x + dx, bg_asked.y + dy);
+    return;
+  }
+  if (!sa_wide_size(&w, &h)) return;
+  rush_shake_offset(k, bg_asked.x, bg_asked.y, w, h, &dx, &dy);
+  s32 x = bg_asked.x + dx + ((w - SCREEN_W) >> 1), y = bg_asked.y + dy + ((h - SCREEN_H) >> 1);
+  bg_made.x = x - gStageCamera.unk10;
+  bg_made.y = y - gStageCamera.unk12;
+  bg_asked.update(x, y);
 }
 
 // Neo Green Hill's background a line at a time (StageBgUpdate_Zone1Acts12, and backgroundOffset in renderer.js): three
@@ -879,15 +907,14 @@ static int decode_bac(const uint8_t *bac, uint32_t bac_len, int anim_id, BacAnim
   return 0;
 }
 
-static int nds_find_file(uint32_t slot, uint32_t rom_size, const char *p1, const char *p2, uint32_t *out_start, uint32_t *out_size) {
+static int nds_find_file(uint32_t slot, uint32_t rom_size, const char *const *parts, int count, uint32_t *out_start, uint32_t *out_size) {
   int ok = 1;
   uint32_t fnt = opt_u32(slot, 0x40, &ok);
   uint32_t fat = opt_u32(slot, 0x48, &ok);
   if (!ok || fnt + 8 > rom_size || fat > rom_size) return 0;
-  const char *parts[2] = { p1, p2 };
   int dir = 0;
-  for (int p = 0; p < 2; p++) {
-    int last = (p == 1);
+  for (int p = 0; p < count; p++) {
+    int last = (p == count - 1);
     const char *want = parts[p];
     size_t want_len = 0;
     while (want[want_len]) want_len++;
@@ -928,6 +955,7 @@ static int nds_find_file(uint32_t slot, uint32_t rom_size, const char *p1, const
   return 0;
 }
 
+static void rush_sound_load(uint32_t rom_size, const uint8_t *hdr);
 static int rush_ensure_loaded(void) {
   if (rush_art_ok) return 1;
   if (rush_load_tried) return 0;
@@ -939,14 +967,86 @@ static int rush_ensure_loaded(void) {
   if (rd16(hdr + 0x15C) != 0xCF56) return 0;
   if (!mem_eq(hdr, "SONIC RUSH", 10) || !mem_eq(hdr + 0x0C, "ASC", 3)) return 0;
   uint32_t off = 0, sz = 0;
-  if (!nds_find_file(RUSH_SLOT, rom_size, "act", "ac_eff_boost.bac", &off, &sz)) return 0;
+  static const char *const boost_file[] = { "act", "ac_eff_boost.bac" };
+  if (!nds_find_file(RUSH_SLOT, rom_size, boost_file, 2, &off, &sz)) return 0;
   if (sz > 512u * 1024u) return 0;
   uint8_t *bac = (uint8_t *)kit_alloc(sz);
   if (kit_optional_read(RUSH_SLOT, off, bac, sz) != sz) return 0;
   if (!decode_bac(bac, sz, 4, &rush_aura)) return 0;
   if (!decode_bac(bac, sz, 5, &rush_burst)) return 0;
   rush_art_ok = 1;
+  rush_sound_load(rom_size, hdr);
   return 1;
+}
+
+// Sonic Rush's own boost sound (rush_sound.c, and rush.js): Leaf Storm's sound archive, the stage the boost was checked
+// in, and the SDK's sound tables, each found in the copy's ARM7 or ARM9 program by its first values. The game counts
+// each time it asks for the sound, and where the sound runs starts it as many times (game_sound_mix); Sonic Advance's
+// booster sound plays when the copy's sound isn't there to play.
+static volatile uint32_t rush_sound_asked;
+static uint32_t rush_sound_played;
+static const uint8_t *rush_sdat;
+static uint32_t rush_sdat_size;
+static uint8_t rush_tab_dbsq[256], rush_tab_sine[33], rush_tab_attack[19], rush_tab_decibel[256];
+static volatile int rush_sound_ready, rush_sound_rate;
+
+static int rush_find_table(uint32_t start, uint32_t size, const uint8_t *head, uint32_t head_n, uint32_t step, uint8_t *out, uint32_t out_n) {
+  static uint8_t buf[4096 + 16];
+  if (size < out_n) return 0;
+  for (uint32_t at = 0; at < size; at += 4096) {
+    uint32_t n = size - at < sizeof buf ? size - at : (uint32_t)sizeof buf;
+    if (kit_optional_read(RUSH_SLOT, start + at, buf, n) != n) return 0;
+    for (uint32_t i = 0; i < 4096 && i + head_n <= n; i += step) {
+      if (!mem_eq(buf + i, head, head_n) || at + i + out_n > size) continue;
+      return kit_optional_read(RUSH_SLOT, start + at + i, out, out_n) == out_n;
+    }
+  }
+  return 0;
+}
+
+static void rush_sound_load(uint32_t rom_size, const uint8_t *hdr) {
+  static const uint8_t dbsq[] = { 0x2D, 0xFD, 0x2E, 0xFD, 0x2F, 0xFD, 0x75, 0xFD };       // -723, -722, -721, -651
+  static const uint8_t sine[] = { 0, 6, 12, 19, 25, 31 };
+  static const uint8_t attack[] = { 0, 1, 5, 14, 26, 38, 51, 63 };
+  static const uint8_t decibel[] = { 0x2D, 0xFD, 0x5B, 0xFE, 0x97, 0xFE, 0xBB, 0xFE };    // -723, -421, -361, -325
+  uint32_t a9 = rd32(hdr + 0x20), a9n = rd32(hdr + 0x2C), a7 = rd32(hdr + 0x30), a7n = rd32(hdr + 0x3C);
+  if (a9 > rom_size || a9n > rom_size - a9 || a7 > rom_size || a7n > rom_size - a7) return;
+  if (!rush_find_table(a7, a7n, dbsq, sizeof dbsq, 2, rush_tab_dbsq, 256)) return;
+  if (!rush_find_table(a7, a7n, sine, sizeof sine, 1, rush_tab_sine, 33)) return;
+  if (!rush_find_table(a7, a7n, attack, sizeof attack, 1, rush_tab_attack, 19)) return;
+  if (!rush_find_table(a9, a9n, decibel, sizeof decibel, 2, rush_tab_decibel, 256)) return;
+  uint32_t off = 0, sz = 0;
+  static const char *const sound_file[] = { "snd", "z1s", "sound_data.sdat" };
+  if (!nds_find_file(RUSH_SLOT, rom_size, sound_file, 3, &off, &sz)) return;
+  if (sz > 2u * 1024u * 1024u) return;
+  uint8_t *bytes = (uint8_t *)kit_alloc(sz);
+  if (kit_optional_read(RUSH_SLOT, off, bytes, sz) != sz) return;
+  rush_sdat = bytes;
+  rush_sdat_size = sz;
+  rush_sound_ready = 1;
+}
+
+/** Where the sound runs: the archive opened for the output's rate, once it is known or when it changes. */
+static int rush_sound_opened(int rate) {
+  if (!rush_sound_ready) return 0;
+  if (rush_sound_rate == rate) return 1;
+  RushSoundTables t = { (const int16_t *)(const void *)rush_tab_dbsq, rush_tab_sine, rush_tab_attack, (const int16_t *)(const void *)rush_tab_decibel };
+  if (rate <= 0 || !rush_sound_open(rush_sdat, rush_sdat_size, &t, rate)) { rush_sound_ready = 0; return 0; }
+  rush_sound_rate = rate;
+  return 1;
+}
+
+/** Sonic Rush's sound added to the console's (the kit's game_sound_mix, and `mix` in sound/worklet.js). */
+void game_sound_mix(float *left, float *right, int count, int rate, double gain) {
+  if (!rush_sound_opened(rate)) return;
+  for (; rush_sound_played != rush_sound_asked; rush_sound_played++) rush_sound_start(0, 10);   // SE_Superboast (RUSH_BOOST_SE in rush.js)
+  rush_sound_render(left, right, count, gain);
+}
+
+/** The boost's sound: Sonic Rush's own where the sound runs, once it has opened the archive, or Sonic Advance's booster. */
+static void rush_boost_sound(void) {
+  if (rush_sound_ready && rush_sound_rate > 0) rush_sound_asked++;
+  else m4aSongNumStart(SA_SE_BOOSTER);
 }
 
 // FX_SinCosTable_ (4096 steps a turn, 4.12) and FX_Atan2Idx, as rushfx.js has them
@@ -1160,8 +1260,8 @@ void sa_rush_state(struct StagePlayer *p) {
       p->moveState &= ~0x20u;
       if (!(p->moveState & 0x8000)) p->unk40 = 4;
       rush_fx_start(p);
-      // (the JavaScript game plays Sonic Rush's own boost sound through that game's sound engine)
-      m4aSongNumStart(SA_SE_BOOSTER);
+      // Sonic Rush's own boost sound, on that game's sound engine (game.js boosted)
+      rush_boost_sound();
       rush_shake = 0;
       rush_scroll = 8;
     }
@@ -2934,9 +3034,11 @@ void sa_extras_after_step(uint16_t raw_keys) {
   for (int i = 0; i < EXTRA_COUNT; i++) if (extra_on[i]) { any = 1; break; }
   if (!any) return;
 
-  bg_shown = bg_made;
   fixes_step(&gStagePlayer);
   rush_step(&gStagePlayer);
+  sa_bg_shake_again(rush_made.shake);
+  bg_asked.update = NULL;
+  bg_shown = bg_made;
   boost_mode_step(&gStagePlayer);
   tricks_step(&gStagePlayer, raw_keys);
 }

@@ -268,6 +268,11 @@ void game_sound_frame(M4a *m, const SoundCall *calls, int count);
  *  engine, as the JavaScript kit makes its manager anew (sound/synth.js restart). */
 void game_sound_reset(void);
 
+/** A sound of the game's own that isn't the console's, such as an optional extra's from another console, as the
+ *  JavaScript kit's `mix` in sound/processor.js: it adds its next `count` samples, at `rate` a second, each -1 to 1 times
+ *  `gain`, to what the console's sound made. It runs where the sound does. By default nothing is added. */
+void game_sound_mix(float *left, float *right, int count, int rate, double gain);
+
 /** The end of one of the game's frames, which the kit calls after game_step: the cycle counter's frame. */
 void gba_sound_frame_done(void);
 
