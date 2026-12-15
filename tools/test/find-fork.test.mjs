@@ -73,7 +73,29 @@ test('a fork named with --fork is found on GitHub too', () => {
   assert.throws(() => findFork([remote('origin', UPSTREAM)], 'nobody/dreamports', github()), /nobody\/dreamports isn't a fork/);
 });
 
-test('with no fork anywhere, the message says what to run: a fork for anyone, an organization fork for who can push to the repository', () => {
+test('with no fork anywhere, someone who can\'t push to the repository is told what to run', () => {
   assert.throws(() => findFork([remote('origin', UPSTREAM)], undefined, github()), /gh repo fork --remote,/);
-  assert.throws(() => findFork([remote('origin', UPSTREAM)], undefined, github({ canPush: true })), /only lets you fork it to an organization.*--org/);
+  assert.throws(() => findFork([remote('origin', UPSTREAM)], undefined, github()), /origin is motherbyte\/dreamports itself, which you can't push to/);
+});
+
+test('with no fork anywhere, someone who can push to the repository shares from it, by the remote that is it', () => {
+  const home = { remote: 'origin', repository: 'motherbyte/dreamports', owner: 'motherbyte', name: 'dreamports' };
+  const gh = github({ canPush: true });
+  assert.deepEqual(findFork([remote('origin', UPSTREAM)], undefined, gh), home);
+  assert.deepEqual(findFork([remote('fork', 'gone/dreamports'), remote('origin', 'NahuelGenchi/dreamports')], undefined, gh), home, 'by its old name too, past a fork that is gone');
+  assert.deepEqual(gh.added, []);
+  // a folder with no remote that is it gets one, by a name none has
+  const found = findFork([remote('upstream', 'x/y')], undefined, gh);
+  assert.deepEqual(found, { ...home, remote: 'upstream-2' });
+  assert.deepEqual(gh.added, [{ name: 'upstream-2', url: 'https://github.com/motherbyte/dreamports.git' }]);
+});
+
+test('a fork still comes before the repository itself, and --fork can name the repository for who can push to it', () => {
+  const mine = forkBy('someone');
+  const gh = github({ repositories: [mine], forks: [mine], canPush: true });
+  assert.equal(findFork([remote('origin', UPSTREAM), remote('fork', mine.full_name)], undefined, gh).repository, 'someone/dreamports');
+  assert.equal(findFork([remote('origin', UPSTREAM)], undefined, gh).repository, 'someone/dreamports');
+  assert.deepEqual(findFork([remote('origin', UPSTREAM), remote('fork', mine.full_name)], 'motherbyte/dreamports', gh),
+    { remote: 'origin', repository: 'motherbyte/dreamports', owner: 'motherbyte', name: 'dreamports' });
+  assert.throws(() => findFork([remote('origin', UPSTREAM)], 'motherbyte/dreamports', github({ forks: [mine] })), /motherbyte\/dreamports isn't a fork of motherbyte\/dreamports you can push to \(origin is/);
 });
