@@ -187,7 +187,6 @@ void CreateEntity_Yukimaru(struct MapEntity *me, u16 regionX, u16 regionY, u8 id
   yukimaru->walked = 0;
   yukimaru->groundY = 0;
   yukimaru->throwTimer = 0;
-  yukimaru->reload = 0;
 
   s2 = &yukimaru->s2;
   s2->x = TO_WORLD_POS(me->x, regionX);
