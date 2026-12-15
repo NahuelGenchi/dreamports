@@ -726,6 +726,11 @@ try {
   check(widened.by.Measure?.kind === 'differs' && /at 0x030000C[89AB], in the work memory/.test(widened.by.Measure.line), `and is found with them: ${widened.by.Measure?.line ?? widened.error}`);
 
   console.log('A number far into one of the lists a table in the cartridge points to:');
+  const unused = join(work, `changed-${++variants}`);
+  cpSync(HERE, unused, { recursive: true });
+  const farText = readFileSync(join(HERE, 'far.c'), 'utf8');
+  writeFileSync(join(unused, 'far.c'), `${farText.slice(0, farText.indexOf('/** Slide'))}void Slide(void) {}\n`);
+  check((await typesOf(join(unused, 'far.c'))).values?.get('gLevel')?.to?.fields?.length === 3, 'a table\'s pointer the file only declares, as one that only a function it calls reads, is known all the same');
   const farTyped = await checking(join(HERE, 'far.c'), {}, { typesOf });
   check(farTyped.by.Slide?.kind === 'same' && farTyped.by.Slide.whole === true, `the stretch of a list the call read is moved to the work memory with its numbers made up, the rest of the table as the cartridge has it, and the calls take every path: ${farTyped.by.Slide?.line ?? farTyped.error}`);
   const steeper = join(work, `changed-${++variants}`);
