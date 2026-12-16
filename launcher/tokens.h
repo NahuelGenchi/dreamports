@@ -662,6 +662,11 @@
 #define DP_TOK_MS_SWAP_OUT 170
 #define DP_TOK_MS_SWAP_IN 450
 #define DP_TOK_MS_SWAP_FADE 300
+#define DP_TOK_MS_LIFT_FADE 300    /* .lift's opacity: a card brightening as it is chosen, dimming to 0.55 as it is left */
+#define DP_TOK_MS_TAB_COLOUR 200   /* .tab's colour */
+#define DP_TOK_MS_TAB_GONE 260     /* a tab going on out of sight as the ring wraps (tabGoesOn()) */
+#define DP_TOK_MS_SHOULDER_PRESS 100 /* L and R going down 2 px as they are pressed (.shoulder's transform) */
+#define DP_TOK_MS_SHOULDER_HELD 130  /* and how long a key that turned the ring keeps one down (press()) */
 
 #define DP_TOK_MS_HERO_IN 560
 #define DP_TOK_MS_HERO_OUT 380
@@ -689,6 +694,26 @@
 #define DP_TOK_MS_OTHERS_BAR 760
 #define DP_TOK_MS_OTHERS_BAR_WAIT 180
 #define DP_TOK_MS_OTHERS_ROW_STAGGER 70
+
+/* a game's progress moving to another language's numbers (progressOf() in src/scripts/launcher.ts): each bar glides
+   on cubic-bezier(.4, 0, .2, 1), the second this long after the first, and each number counts with its bar */
+#define DP_TOK_MS_PROGRESS_GLIDE 700
+#define DP_TOK_MS_PROGRESS_STAGGER 90
+#define DP_TOK_PROGRESS_X1_PM 400
+#define DP_TOK_PROGRESS_Y1_PM 0
+#define DP_TOK_PROGRESS_X2_PM 200
+#define DP_TOK_PROGRESS_Y2_PM 1000
+
+/* a fold's triangle turning as it opens or shuts (.parts summary::before, .mk-earlier summary svg: rotate 0.2s ease;
+   .mk-others > summary svg turns on --glide over DP_TOK_MS_VIEW_PART_IN) */
+#define DP_TOK_MS_FOLD_TURN 200
+#define DP_TOK_MS_COPY_ICON 150 /* the Make page's copy icon fading in and out (.mk-icon, linear) */
+#define DP_TOK_MS_INSIDE_IN 300  /* Back and a system's name fading in as the system is entered (showInside()), ease */
+#define DP_TOK_MS_INSIDE_OUT 170 /* and fading out as it is left, Back standing where it was */
+#define DP_TOK_MS_CORNER_GLIDE 300 /* Settings and About gliding over for Back, cubic-bezier(.2,.9,.3,1) */
+#define DP_TOK_MS_WAKE_WAIT 150 /* a game's screen waking a moment after the row settles on it (wakeRow()) */
+#define DP_TOK_MS_SCAN 540      /* and the one pass of light down it as it does, cubic-bezier(.4,0,.3,1) (scan()) */
+#define DP_TOK_MS_CORNER_HOVER 150 /* a corner button's colour as the pointer comes and goes (.corner's background) */
 
 #define DP_TOK_MS_FX_PIXELS 460
 #define DP_TOK_MS_FX_POWER_COVER 190
