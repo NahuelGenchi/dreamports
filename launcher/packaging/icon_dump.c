@@ -1,104 +1,107 @@
 /*
- * Renders the Dreamports La Plata dolphin mark as a rounded-square RGBA app
- * icon at any square resolution using launcher/mark.c. Pure C11, zero SDL3.
+ * Renders the Dreamports app icon as RGBA at any size: the web app's Home Screen tile (`tile()` in
+ * src/lib/mark-icons.ts), the whole La Plata dolphin mark in the light theme's Leap in Deep colours on white,
+ * its box 0.6 * 1.07 of the tile and centred. The mark is the site's own outlines and gradients, through
+ * `dp_mark_morph` in launcher/mark.c. Pure C11, zero SDL3.
+ *
+ *   icon_dump <size> <out.rgba>                       a rounded tile, for a computer's or a phone's app list
+ *   icon_dump <width> <height> <out.rgba> rounded|full
+ *
+ * A phone rounds the web app's square for it; a computer doesn't, so `rounded` draws iOS's corners itself, with
+ * a margin of 4% at 32 pixels and up as a computer's own icons have. `full` fills the whole picture, for a
+ * console that crops or frames the icon itself.
  *
  * SPDX-License-Identifier: MIT
  */
 
 #include "mark.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-static uint32_t pack_rgba(uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
-  return ((uint32_t)a << 24) | ((uint32_t)b << 16) | ((uint32_t)g << 8) | (uint32_t)r;
+/* The share of the tile the mark's drawing takes, and its box's margin of 3.5% each side (TILES and BOX). */
+#define ICON_SHARE 0.6
+#define ICON_BOX 1.07
+/* iOS's corner, as a share of the tile's side. */
+#define ICON_CORNER 0.2237
+#define ICON_SUB 4
+
+static int inside_rounded(double fx, double fy, double x0, double y0, double x1, double y1, double r) {
+  if (fx < x0 || fx > x1 || fy < y0 || fy > y1) return 0;
+  double cx = fx < x0 + r ? x0 + r : (fx > x1 - r ? x1 - r : fx);
+  double cy = fy < y0 + r ? y0 + r : (fy > y1 - r ? y1 - r : fy);
+  double dx = fx - cx;
+  double dy = fy - cy;
+  return dx * dx + dy * dy <= r * r;
 }
 
-static uint32_t blend_pixel(uint32_t dst, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
-  uint32_t dr = dst & 0xFFu;
-  uint32_t dg = (dst >> 8) & 0xFFu;
-  uint32_t db = (dst >> 16) & 0xFFu;
-  uint32_t ia = 255u - (uint32_t)a;
-  uint8_t rr = (uint8_t)(((uint32_t)r * a + dr * ia + 127u) / 255u);
-  uint8_t gg = (uint8_t)(((uint32_t)g * a + dg * ia + 127u) / 255u);
-  uint8_t bb = (uint8_t)(((uint32_t)b * a + db * ia + 127u) / 255u);
-  return pack_rgba(rr, gg, bb, 255u);
-}
-
-static void draw_rounded_tile(uint32_t *px, int size) {
-  double margin = size >= 32 ? (double)size * 0.04 : 0.0;
-  double r = (double)size * 0.22;
-  double cx0 = margin + r;
-  double cy0 = margin + r;
-  double cx1 = (double)size - margin - r;
-  double cy1 = (double)size - margin - r;
-  double border = size >= 48 ? (double)size * 0.035 : 1.0;
-
-  for (int y = 0; y < size; y++) {
-    for (int x = 0; x < size; x++) {
-      double fx = (double)x + 0.5;
-      double fy = (double)y + 0.5;
-      double dx = fx < cx0 ? (cx0 - fx) : (fx > cx1 ? (fx - cx1) : 0.0);
-      double dy = fy < cy0 ? (cy0 - fy) : (fy > cy1 ? (fy - cy1) : 0.0);
-      double dist_corner = dx * dx + dy * dy;
-      if (fx >= cx0 && fx <= cx1 && fy >= margin && fy <= (double)size - margin) {
-        dist_corner = 0.0;
-      } else if (fy >= cy0 && fy <= cy1 && fx >= margin && fx <= (double)size - margin) {
-        dist_corner = 0.0;
+/* White where the tile is, with its corners' edges softened by how much of each pixel they cover. */
+static void draw_tile(uint32_t *px, int w, int h, double x0, double y0, double x1, double y1, double r) {
+  for (int y = 0; y < h; y++) {
+    for (int x = 0; x < w; x++) {
+      int hits = 0;
+      for (int sy = 0; sy < ICON_SUB; sy++) {
+        for (int sx = 0; sx < ICON_SUB; sx++) {
+          double fx = (double)x + ((double)sx + 0.5) / ICON_SUB;
+          double fy = (double)y + ((double)sy + 0.5) / ICON_SUB;
+          hits += inside_rounded(fx, fy, x0, y0, x1, y1, r);
+        }
       }
-      double max_r2 = r * r;
-      if (fx < margin || fx > (double)size - margin || fy < margin || fy > (double)size - margin || dist_corner > max_r2) {
-        px[y * size + x] = 0u;
-        continue;
-      }
-
-      /* Deep Dreamports twilight gradient (#050a24 to #0b1947). */
-      double ty = (double)y / (double)(size > 1 ? size - 1 : 1);
-      uint8_t br = (uint8_t)(5.0 + ty * 6.0);
-      uint8_t bg = (uint8_t)(10.0 + ty * 15.0);
-      uint8_t bb = (uint8_t)(36.0 + ty * 35.0);
-      uint32_t col = pack_rgba(br, bg, bb, 255u);
-
-      double inner_r = r - border;
-      int on_edge = (fx < margin + border || fx > (double)size - margin - border ||
-                     fy < margin + border || fy > (double)size - margin - border ||
-                     (inner_r > 0.0 && dist_corner > inner_r * inner_r));
-      if (on_edge) {
-        col = blend_pixel(col, 0x62u, 0xB4u, 0xFFu, 150u);
-      }
-      px[y * size + x] = col;
+      uint32_t a = (uint32_t)((hits * 255 + (ICON_SUB * ICON_SUB) / 2) / (ICON_SUB * ICON_SUB));
+      px[(size_t)y * (size_t)w + (size_t)x] = a ? ((a << 24) | 0x00FFFFFFu) : 0u;
     }
   }
 }
 
 int main(int argc, char **argv) {
-  if (argc != 3) {
-    fprintf(stderr, "Usage: %s <size> <out.rgba>\n", argc > 0 ? argv[0] : "icon_dump");
+  int w = 0;
+  int h = 0;
+  int rounded = 1;
+  const char *out = NULL;
+  if (argc == 3) {
+    w = h = atoi(argv[1]);
+    out = argv[2];
+  } else if (argc == 5 && (strcmp(argv[4], "rounded") == 0 || strcmp(argv[4], "full") == 0)) {
+    w = atoi(argv[1]);
+    h = atoi(argv[2]);
+    out = argv[3];
+    rounded = strcmp(argv[4], "rounded") == 0;
+  } else {
+    fprintf(stderr, "Usage: %s <size> <out.rgba> | <width> <height> <out.rgba> rounded|full\n",
+            argc > 0 ? argv[0] : "icon_dump");
     return 2;
   }
-  int size = atoi(argv[1]);
-  if (size < 16 || size > 1024) {
-    fprintf(stderr, "Icon size must be between 16 and 1024.\n");
+  if (w < 16 || w > 1024 || h < 16 || h > 1024) {
+    fprintf(stderr, "Icon sides must be between 16 and 1024.\n");
     return 2;
   }
 
-  size_t count = (size_t)size * (size_t)size;
+  size_t count = (size_t)w * (size_t)h;
   uint32_t *px = (uint32_t *)calloc(count, sizeof(uint32_t));
   uint8_t *bytes = (uint8_t *)malloc(count * 4u);
-  if (!px || !bytes) {
+  dp_mark_morph *mark = dp_mark_morph_create(DP_LOGO_POSE_LEAP, DP_LOGO_COLOUR_DEEP, DP_THEME_MODE_LIGHT);
+  if (!px || !bytes || !mark) {
     free(px);
     free(bytes);
+    dp_mark_morph_destroy(mark);
     return 1;
   }
 
-  draw_rounded_tile(px, size);
-  int pad = size >= 32 ? (size * 10) / 100 : 1;
-  int mark_sz = size - pad * 2;
-  dp_mark_draw(
-    px, size, size, pad, pad, mark_sz,
-    DP_LOGO_POSE_LEAP, DP_LOGO_COLOUR_DEEP, DP_THEME_MODE_DARK, size < 48 ? 1 : 0
-  );
+  int small = w < h ? w : h;
+  double margin = rounded && small >= 32 ? (double)small * 0.04 : 0.0;
+  double x0 = margin;
+  double y0 = margin;
+  double x1 = (double)w - margin;
+  double y1 = (double)h - margin;
+  double side = (x1 - x0) < (y1 - y0) ? (x1 - x0) : (y1 - y0);
+  draw_tile(px, w, h, x0, y0, x1, y1, rounded ? side * ICON_CORNER : 0.0);
+
+  int box = (int)lround(side * ICON_SHARE * ICON_BOX);
+  int bx = (int)lround((x0 + x1 - (double)box) / 2.0);
+  int by = (int)lround((y0 + y1 - (double)box) / 2.0);
+  dp_mark_morph_draw(mark, px, w, h, bx, by, box);
 
   for (size_t i = 0; i < count; i++) {
     uint32_t v = px[i];
@@ -108,15 +111,14 @@ int main(int argc, char **argv) {
     bytes[i * 4u + 3u] = (uint8_t)((v >> 24) & 0xFFu);
   }
 
-  FILE *f = fopen(argv[2], "wb");
-  if (!f) {
-    free(px);
-    free(bytes);
-    return 1;
+  FILE *f = fopen(out, "wb");
+  int bad = !f;
+  if (f) {
+    size_t wrote = fwrite(bytes, 1u, count * 4u, f);
+    bad = fclose(f) != 0 || wrote != count * 4u;
   }
-  size_t wrote = fwrite(bytes, 1u, count * 4u, f);
-  int bad = fclose(f) != 0 || wrote != count * 4u;
   free(px);
   free(bytes);
+  dp_mark_morph_destroy(mark);
   return bad ? 1 : 0;
 }
