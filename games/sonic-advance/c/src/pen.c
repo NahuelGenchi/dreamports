@@ -139,7 +139,8 @@ void Task_PenMk1Snowball(void) {
     if (d < 0) snowball->air = 0;
 
     if (!snowball->air) {
-      s32 turn;
+      // a signed byte all through, as the original keeps it: a half turn, 128, is -128 both ways round
+      s8 turn;
 
       if (d < 0) {
         snowball->qY += d << 8;
@@ -148,7 +149,7 @@ void Task_PenMk1Snowball(void) {
         snowball->velY += d << 6;
       }
 
-      turn = (s8)(snowball->angle - rotation);
+      turn = snowball->angle - rotation;
       if (turn < 0) turn = -turn;
       if (turn > 0x3F) goto burst2;
 
