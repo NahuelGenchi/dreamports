@@ -19,11 +19,12 @@ import {
 } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { deflateRawSync, deflateSync, inflateRawSync } from 'node:zlib';
+import { deflateRawSync, inflateRawSync } from 'node:zlib';
 import { buildGameModule } from '../../tools/lib/c.mjs';
 import { fetchChecked } from '../../tools/lib/download.mjs';
 import { buildJobs } from '../../tools/lib/jobs.mjs';
 import { LOCAL, REPO } from '../../tools/lib/paths.mjs';
+import { renderIconPng } from '../packaging/icons.mjs';
 import { SDL3_SOURCE_SHA256, SDL3_SOURCE_URL, SDL3_VERSION } from '../sdl3.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -309,70 +310,9 @@ export function checkAndroidNeededLibs(needed, allowExtra = []) {
   return { ok: disallowed.length === 0, disallowed };
 }
 
-/** Generates a crisp valid RGBA PNG icon of the Dreamports La Plata mark for Android launcher mipmaps. */
+/** The app icon for Android's launcher mipmaps: the web app's Home Screen tile, as on every computer. */
 export function makeIconPng(size) {
-  const rgba = Buffer.alloc(size * size * 4);
-  const r = size * 0.22;
-  const cx = size * 0.5;
-  const cy = size * 0.54;
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const dx = Math.max(Math.abs(x + 0.5 - size * 0.5) - (size * 0.5 - r), 0);
-      const dy = Math.max(Math.abs(y + 0.5 - size * 0.5) - (size * 0.5 - r), 0);
-      if (Math.hypot(dx, dy) > r) continue;
-
-      const t = y / size;
-      let pr = Math.round(14 + t * 24);
-      let pg = Math.round(28 + t * 44);
-      let pb = Math.round(80 + t * 62);
-      const nx = (x + 0.5 - cx) / (size * 0.34);
-      const ny = (y + 0.5 - cy) / (size * 0.24);
-      const arch = nx * nx + (ny + 0.22 * (1 - nx * nx)) * (ny + 0.22 * (1 - nx * nx));
-      const fin = Math.hypot((nx - 0.05) * 1.9, ny + 0.72) < 0.48 && ny > -0.95;
-      const tail = nx < -0.58 && Math.abs(ny + 0.15) < 0.42 && nx > -1.08;
-      if (arch < 0.68 || fin || tail) {
-        pr = 143;
-        pg = 209;
-        pb = 255;
-        if (ny < 0.08 && !tail) {
-          pr = 238;
-          pg = 244;
-          pb = 255;
-        }
-      }
-      const off = (y * size + x) * 4;
-      rgba[off] = pr;
-      rgba[off + 1] = pg;
-      rgba[off + 2] = pb;
-      rgba[off + 3] = 255;
-    }
-  }
-
-  const raw = Buffer.alloc(size * (1 + size * 4));
-  for (let y = 0; y < size; y++) {
-    const rowStart = y * (1 + size * 4);
-    raw[rowStart] = 0;
-    rgba.copy(raw, rowStart + 1, y * size * 4, (y + 1) * size * 4);
-  }
-  const chunk = (type, payload) => {
-    const typeBuf = Buffer.from(type, 'ascii');
-    const len = Buffer.alloc(4);
-    len.writeUInt32BE(payload.length, 0);
-    const crcBuf = Buffer.alloc(4);
-    crcBuf.writeUInt32BE(crc32(Buffer.concat([typeBuf, payload])), 0);
-    return Buffer.concat([len, typeBuf, payload, crcBuf]);
-  };
-  const ihdr = Buffer.alloc(13);
-  ihdr.writeUInt32BE(size, 0);
-  ihdr.writeUInt32BE(size, 4);
-  ihdr[8] = 8;
-  ihdr[9] = 6;
-  return Buffer.concat([
-    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-    chunk('IHDR', ihdr),
-    chunk('IDAT', deflateSync(raw)),
-    chunk('IEND', Buffer.alloc(0)),
-  ]);
+  return renderIconPng(size, size, 'rounded');
 }
 
 function readZipEntries(buf) {
