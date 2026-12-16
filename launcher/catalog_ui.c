@@ -35,12 +35,14 @@ typedef struct catalog_layout {
   int row_y, center_x;
   double d1, dn; /* how far the first neighbour's centre is from the middle, and each one after it */
 
+  int shoulders; /* whether L and R show beside the tabs */
   int btn_l_x, btn_l_y, btn_l_w, btn_l_h;
   int btn_r_x, btn_r_y, btn_r_w, btn_r_h;
   int tab0_x, tab0_y, tab0_w, tab0_h;
   int tab1_x, tab1_y, tab1_w, tab1_h;
   int tabs_x, tabs_y, tabs_w, tabs_h, tabs_step, tabs_fade;
   double tabs_ch;
+  int tabs_small; /* 560 wide or less: the tabs' words at 12px, 5px each side (.tabs and .tab on a narrow screen) */
 
   int search_x, search_y, search_w, search_h;
   int search_end_x, search_end_y, search_end_w, search_end_h;
@@ -413,7 +415,8 @@ static void compute_layout(
    * The tabs stand on a ring measured in the width of one letter, as the font is monospaced (.tabs in the
    * site's styles): the ring, the step from one tab to the next, and how far in its outer edge fades.
    */
-  double chw = dp_font_ch(DP_FONT_13_5);
+  lay->tabs_small = w <= DP_TOK_BP_NARROW_W;
+  double chw = dp_font_ch(lay->tabs_small ? DP_FONT_SM : DP_FONT_13_5);
   if (chw < 1.0) chw = 1.0;
   double ring = 35.0, step = 12.0, fade = 7.5;
   if (w <= DP_TOK_BP_COMPACT_W) { ring = 27.0; step = 10.0; fade = 5.5; }
@@ -426,18 +429,25 @@ static void compute_layout(
   lay->tabs_x = cx - lay->tabs_w / 2;
   lay->tabs_y = (lay->top_h - lay->tabs_h) / 2;
 
-  lay->btn_l_w = 32;
-  lay->btn_l_h = 26;
-  lay->btn_l_x = lay->tabs_x - 8 - lay->btn_l_w;
+  /* L and R beside the tabs (.shoulder): 28 by 22 with 2 px round them, 26 by 20 and 6 px from the tabs once the window
+     is 560 wide or less, and gone at 509 or less, where a phone keeps the top bar's room for the dolphin and the
+     speaker and the tabs can be pressed themselves */
+  int sh_gap = lay->tabs_small ? 6 : 8;
+  lay->shoulders = w > 509;
+  lay->btn_l_w = lay->tabs_small ? 30 : 32;
+  lay->btn_l_h = lay->tabs_small ? 24 : 26;
+  lay->btn_l_x = lay->tabs_x - sh_gap - lay->btn_l_w;
   lay->btn_l_y = (lay->top_h - lay->btn_l_h) / 2;
 
-  lay->btn_r_w = 32;
-  lay->btn_r_h = 26;
-  lay->btn_r_x = lay->tabs_x + lay->tabs_w + 8;
+  lay->btn_r_w = lay->btn_l_w;
+  lay->btn_r_h = lay->btn_l_h;
+  lay->btn_r_x = lay->tabs_x + lay->tabs_w + sh_gap;
   lay->btn_r_y = lay->btn_l_y;
 
-  int t0_w = dp_font_measure(DP_FONT_13_5_BOLD, "Dreamports") + 14;
-  int t1_w = dp_font_measure(DP_FONT_13_5_BOLD, "Make") + 14;
+  dp_font_style tab_face = lay->tabs_small ? DP_FONT_12_BOLD : DP_FONT_13_5_BOLD;
+  int tab_pad = lay->tabs_small ? 10 : 14;
+  int t0_w = dp_font_measure(tab_face, "Dreamports") + tab_pad;
+  int t1_w = dp_font_measure(tab_face, "Make") + tab_pad;
   float slide = ui->tab_anim_offset;
   int shift = (int)(((float)(-ui->tab_idx) + slide) * (float)lay->tabs_step);
   lay->tab0_w = t0_w;
@@ -1338,28 +1348,30 @@ static void render_topbar(
                               lay->search_end_y + (lay->search_end_h - 11) / 2, 11, 11, DP_ICON_CLOSE,
                               end_hov ? pal->ink : pal->dim);
   } else {
-    /* each goes down 2 px as it is pressed, by a click or as its key turns the ring, in 0.1 s (.shoulder) */
-    int l_dy = js_round(2.0 * turn_level(&ui->shoulder[0], ui->shoulder[0].aim, ease_css));
-    int r_dy = js_round(2.0 * turn_level(&ui->shoulder[1], ui->shoulder[1].aim, ease_css));
-    int l_hov = point_in_box(ui->hover_x, ui->hover_y, lay->btn_l_x, lay->btn_l_y, lay->btn_l_w, lay->btn_l_h);
-    dp_ui_draw_notched_box(fb, lay->w, lay->h, lay->btn_l_x + 2, lay->btn_l_y + 2 + l_dy,
-                           lay->btn_l_w - 4, lay->btn_l_h - 4,
-                           l_hov ? pal->sky : pal->chip,
-                           l_hov ? pal->sky : pal->chip, 2);
-    int lw = dp_font_measure(DP_FONT_12_BOLD, "L");
-    dp_font_draw(fb, lay->w, lay->h, lay->btn_l_x + (lay->btn_l_w - lw) / 2,
-                 lay->btn_l_y + l_dy + (lay->btn_l_h - 12) / 2 + dp_font_line_top(DP_FONT_12_BOLD, 12),
-                 DP_FONT_12_BOLD, l_hov ? DP_NAVY_INK : pal->on_chip, "L");
+    if (lay->shoulders) {
+      /* each goes down 2 px as it is pressed, by a click or as its key turns the ring, in 0.1 s (.shoulder) */
+      int l_dy = js_round(2.0 * turn_level(&ui->shoulder[0], ui->shoulder[0].aim, ease_css));
+      int r_dy = js_round(2.0 * turn_level(&ui->shoulder[1], ui->shoulder[1].aim, ease_css));
+      int l_hov = point_in_box(ui->hover_x, ui->hover_y, lay->btn_l_x, lay->btn_l_y, lay->btn_l_w, lay->btn_l_h);
+      dp_ui_draw_notched_box(fb, lay->w, lay->h, lay->btn_l_x + 2, lay->btn_l_y + 2 + l_dy,
+                             lay->btn_l_w - 4, lay->btn_l_h - 4,
+                             l_hov ? pal->sky : pal->chip,
+                             l_hov ? pal->sky : pal->chip, 2);
+      int lw = dp_font_measure(DP_FONT_12_BOLD, "L");
+      dp_font_draw(fb, lay->w, lay->h, lay->btn_l_x + (lay->btn_l_w - lw) / 2,
+                   lay->btn_l_y + l_dy + (lay->btn_l_h - 12) / 2 + dp_font_line_top(DP_FONT_12_BOLD, 12),
+                   DP_FONT_12_BOLD, l_hov ? DP_NAVY_INK : pal->on_chip, "L");
 
-    int r_hov = point_in_box(ui->hover_x, ui->hover_y, lay->btn_r_x, lay->btn_r_y, lay->btn_r_w, lay->btn_r_h);
-    dp_ui_draw_notched_box(fb, lay->w, lay->h, lay->btn_r_x + 2, lay->btn_r_y + 2 + r_dy,
-                           lay->btn_r_w - 4, lay->btn_r_h - 4,
-                           r_hov ? pal->sky : pal->chip,
-                           r_hov ? pal->sky : pal->chip, 2);
-    int rw = dp_font_measure(DP_FONT_12_BOLD, "R");
-    dp_font_draw(fb, lay->w, lay->h, lay->btn_r_x + (lay->btn_r_w - rw) / 2,
-                 lay->btn_r_y + r_dy + (lay->btn_r_h - 12) / 2 + dp_font_line_top(DP_FONT_12_BOLD, 12),
-                 DP_FONT_12_BOLD, r_hov ? DP_NAVY_INK : pal->on_chip, "R");
+      int r_hov = point_in_box(ui->hover_x, ui->hover_y, lay->btn_r_x, lay->btn_r_y, lay->btn_r_w, lay->btn_r_h);
+      dp_ui_draw_notched_box(fb, lay->w, lay->h, lay->btn_r_x + 2, lay->btn_r_y + 2 + r_dy,
+                             lay->btn_r_w - 4, lay->btn_r_h - 4,
+                             r_hov ? pal->sky : pal->chip,
+                             r_hov ? pal->sky : pal->chip, 2);
+      int rw = dp_font_measure(DP_FONT_12_BOLD, "R");
+      dp_font_draw(fb, lay->w, lay->h, lay->btn_r_x + (lay->btn_r_w - rw) / 2,
+                   lay->btn_r_y + r_dy + (lay->btn_r_h - 12) / 2 + dp_font_line_top(DP_FONT_12_BOLD, 12),
+                   DP_FONT_12_BOLD, r_hov ? DP_NAVY_INK : pal->on_chip, "R");
+    }
 
     int tx[2] = { lay->tab0_x, lay->tab1_x };
     int tw_arr[2] = { lay->tab0_w, lay->tab1_w };
@@ -1375,13 +1387,13 @@ static void render_topbar(
       for (int t = 0; t < 2; t++) {
         double at = (double)(t - ui->tab_from) - (double)ui->tab_dir * turned;
         int cx_g = lay->w / 2 + (int)floor(at * (double)lay->tabs_step + 0.5);
-        draw_tab_word(fb, lay, cx_g, ty_arr[t], th_arr[t], TAB_NAMES[t], DP_FONT_13_5,
+        draw_tab_word(fb, lay, cx_g, ty_arr[t], th_arr[t], TAB_NAMES[t], lay->tabs_small ? DP_FONT_SM : DP_FONT_13_5,
                       rgba_with_alpha(pal->dim, (uint8_t)gone_a));
       }
     }
     for (int t = 0; t < 2; t++) {
       int sel = (ui->tab_idx == t);
-      dp_font_style fst = sel ? DP_FONT_13_5_BOLD : DP_FONT_13_5;
+      dp_font_style fst = lay->tabs_small ? (sel ? DP_FONT_12_BOLD : DP_FONT_SM) : (sel ? DP_FONT_13_5_BOLD : DP_FONT_13_5);
       int hov = point_in_box(ui->hover_x, ui->hover_y, tx[t], ty_arr[t], tw_arr[t], th_arr[t]);
       /* its colour fades to ink as it is chosen or pointed at, and back, in 0.2 s (.tab) */
       double lit = ui->tab_ink[t].ready ? turn_level(&ui->tab_ink[t], ui->tab_ink[t].aim, ease_css) : ((sel || hov) ? 1.0 : 0.0);
@@ -2443,21 +2455,45 @@ static double ins_clamp(double v, double lo, double hi) {
   return v < lo ? lo : (v > hi ? hi : v);
 }
 
-/* the switch an extra's words show beside its name, which only the launcher has: 36 by 20 */
+/* the switch beside an extra's words, which only the launcher has. It is the site's own (.switch in
+   src/styles/global.css): a 32 by 16 track in a 2 px frame, 36 by 20 as it shows, with 2 px of the button on each
+   side of it. It stands in a column of its own at the right of the words, 18 px from them, as a switch with words
+   under its name does on the site (.set-row and .set-text, ProfileCard.astro), so no line of them runs under it, and
+   its frame stays level with the name's first line whichever extra is picked */
 #define INS_SWITCH_W 36
 #define INS_SWITCH_H 20
+#define INS_SWITCH_PAD 2.0
+#define INS_SWITCH_GAP 18.0
 
 static const char *ins_extra_needs(const dp_catalog_extra *ex) {
   return ex->needs[0] ? ex->needs : ex->needs_copy_label;
 }
 
+/* how wide an extra's words go: all of the box, or what its switch leaves */
+static double ins_extra_text_w(const ins_layout *L, const dp_catalog_extra *ex) {
+  double w = L->in_w - (ex->available ? INS_SWITCH_W + 2.0 * INS_SWITCH_PAD + INS_SWITCH_GAP : 0.0);
+  return w > 1.0 ? w : 1.0;
+}
+
+/* the Needs tag's lines: one, or as many as its words take when they don't fit on one, as an inline-block's do */
+static int ins_needs_lines(const char *chip, double text_w, int st[INS_MAX_LINES], int ln[INS_MAX_LINES]) {
+  int n = ins_wrap(DP_FONT_12_5, chip, text_w - 16.0, st, ln);
+  return n > 0 ? n : 1;
+}
+
 static double ins_extra_panel_h(const ins_layout *L, const dp_catalog_extra *ex) {
   int st[INS_MAX_LINES], ln[INS_MAX_LINES];
-  int name_lines = ins_wrap(DP_FONT_15, ex->name, L->in_w - (ex->available ? INS_SWITCH_W + 12 : 0), st, ln);
+  double tw = ins_extra_text_w(L, ex);
+  int name_lines = ins_wrap(DP_FONT_15, ex->name, tw, st, ln);
   if (name_lines < 1) name_lines = 1;
-  int text_lines = ins_wrap(DP_FONT_14, ex->description, L->in_w, st, ln);
+  int text_lines = ins_wrap(DP_FONT_14, ex->description, tw, st, ln);
   double h = 24.0 * name_lines + 4.0 + 22.0 * text_lines;
-  if (ins_extra_needs(ex)[0]) h += 10.0 + 24.0;
+  const char *needs = ins_extra_needs(ex);
+  if (needs[0]) {
+    char chip[180];
+    snprintf(chip, sizeof chip, "Needs %s", needs);
+    h += 10.0 + 4.0 + 20.0 * ins_needs_lines(chip, tw, st, ln);
+  }
   return h;
 }
 
@@ -3088,7 +3124,7 @@ static int ins_stop_box(const ins_layout *L, const dp_catalog_game *g, ins_stop 
       return 1;
     case STOP_SWITCH: {
       if (!L->has_extras) return 0;
-      *x = L->in_x + L->in_w - INS_SWITCH_W; *y = L->ex_panel_y + 2.0; *bw = INS_SWITCH_W; *bh = INS_SWITCH_H;
+      *x = L->in_x + L->in_w - INS_SWITCH_PAD - INS_SWITCH_W; *y = L->ex_panel_y + 2.0; *bw = INS_SWITCH_W; *bh = INS_SWITCH_H;
       return 1;
     }
     default:
@@ -3384,10 +3420,10 @@ static void ins_draw_words(dp_catalog_ui *ui, const dp_catalog_game *g, const in
       ex_a = (uint8_t)(e * 255.0 + 0.5);
     }
     double py = L->ex_panel_y + oy + ex_dy;
-    double name_w = L->in_w - (ex->available ? INS_SWITCH_W + 12 : 0);
+    double text_w = ins_extra_text_w(L, ex);
     int st[INS_MAX_LINES], ln[INS_MAX_LINES];
-    int name_lines = ins_wrap(DP_FONT_15, ex->name, name_w, st, ln);
-    ins_draw_wrapped(cb, W, CH, L->in_x, py, name_w, 24.0, DP_FONT_15, col_with_alpha(pal->ink, ex_a), ex->name);
+    int name_lines = ins_wrap(DP_FONT_15, ex->name, text_w, st, ln);
+    ins_draw_wrapped(cb, W, CH, L->in_x, py, text_w, 24.0, DP_FONT_15, col_with_alpha(pal->ink, ex_a), ex->name);
     if (ex->available) {
       ins_stop sw = { STOP_SWITCH, 0 };
       double sx = 0.0, sy = 0.0, sww = 0.0, shh = 0.0;
@@ -3395,19 +3431,24 @@ static void ins_draw_words(dp_catalog_ui *ui, const dp_catalog_game *g, const in
       dp_ui_draw_switch(cb, W, CH, js_round(sx), js_round(sy + oy + ex_dy), ex->enabled, pal);
     }
     py += 24.0 * (name_lines > 0 ? name_lines : 1) + 4.0;
-    int text_lines = ins_wrap(DP_FONT_14, ex->description, L->in_w, st, ln);
-    ins_draw_wrapped(cb, W, CH, L->in_x, py, L->in_w, 22.0, DP_FONT_14, col_with_alpha(pal->dim, ex_a), ex->description);
+    int text_lines = ins_wrap(DP_FONT_14, ex->description, text_w, st, ln);
+    ins_draw_wrapped(cb, W, CH, L->in_x, py, text_w, 22.0, DP_FONT_14, col_with_alpha(pal->dim, ex_a), ex->description);
     py += 22.0 * text_lines;
     const char *needs = ins_extra_needs(ex);
     if (needs[0]) {
+      /* .x-needs: an inline-block 2 px over and under its 20 px lines and 8 px beside them, as wide as its words
+         or, once they wrap, as the words beside the switch */
       char chip[180];
       snprintf(chip, sizeof chip, "Needs %s", needs);
+      int chip_lines = ins_needs_lines(chip, text_w, st, ln);
       double cw = 16.0 + (double)dp_font_measure(DP_FONT_12_5, chip);
-      if (cw > L->in_w) cw = L->in_w;
-      ins_box_px(L->in_x, py + 10.0, cw, 24.0, &x0, &y0, &w0, &h0);
+      if (cw > text_w) cw = text_w;
+      ins_box_px(L->in_x, py + 10.0, cw, 4.0 + 20.0 * chip_lines, &x0, &y0, &w0, &h0);
       dp_ui_fill_rect(cb, W, CH, x0, y0, w0, h0, col_with_alpha(pal->chip, ex_a));
-      dp_font_draw_clipped(cb, W, CH, js_round(L->in_x + 8.0), js_round(py + 12.0) + ins_line_top(DP_FONT_12_5, 20.0),
-                           w0 - 16, DP_FONT_12_5, col_with_alpha(pal->on_chip, ex_a), chip);
+      for (int i = 0; i < chip_lines; i++) {
+        ins_draw_n(cb, W, CH, js_round(L->in_x + 8.0), js_round(py + 12.0 + 20.0 * i) + ins_line_top(DP_FONT_12_5, 20.0),
+                   DP_FONT_12_5, col_with_alpha(pal->on_chip, ex_a), chip + st[i], ln[i]);
+      }
     }
   }
 
@@ -4833,6 +4874,13 @@ static void ins_show_stop(dp_catalog_ui *ui, const ins_layout *L, const dp_catal
   double x, y, bw, bh, top, bottom;
   if (!ins_stop_box(L, g, s, &x, &y, &bw, &bh)) return;
   ins_room(L, s.kind, &top, &bottom);
+  /* the words fade in and out at the ends of their box (.ins-text's mask): the stop moved to lands clear of both, so
+     its words and its ring show whole, which the room the words keep over and under them always leaves */
+  if (L->faded && !L->scroll_all && s.kind != STOP_OWN && s.kind != STOP_PLAY && s.kind != STOP_MK_PLAY &&
+      bottom - top > L->fade_top + L->fade_bottom + bh) {
+    top += L->fade_top;
+    bottom -= L->fade_bottom;
+  }
   double scroll = (double)L->scroll;
   if (y - scroll < top) scroll = y - top;
   else if (y + bh - scroll > bottom) scroll = y + bh - bottom;
@@ -5205,11 +5253,11 @@ int dp_catalog_ui_step_input(
       return DP_CATALOG_ACT_TOGGLE_SOUND;
     }
     if (!ui->search_active && ui->pane == DP_CATALOG_VIEW_ROW) {
-      if (point_in_box(mouse_x, mouse_y, lay.btn_l_x, lay.btn_l_y, lay.btn_l_w, lay.btn_l_h)) {
+      if (lay.shoulders && point_in_box(mouse_x, mouse_y, lay.btn_l_x, lay.btn_l_y, lay.btn_l_w, lay.btn_l_h)) {
         switch_carousel_tab(ui, cat, (ui->tab_idx + 1) % 2, -1);
         return DP_CATALOG_ACT_NONE;
       }
-      if (point_in_box(mouse_x, mouse_y, lay.btn_r_x, lay.btn_r_y, lay.btn_r_w, lay.btn_r_h)) {
+      if (lay.shoulders && point_in_box(mouse_x, mouse_y, lay.btn_r_x, lay.btn_r_y, lay.btn_r_w, lay.btn_r_h)) {
         switch_carousel_tab(ui, cat, (ui->tab_idx + 1) % 2, 1);
         return DP_CATALOG_ACT_NONE;
       }

@@ -36,6 +36,9 @@ enum {
 };
 
 #define MAX_PAUSE_STOPS (16 + (int)DP_CATALOG_MAX_EXTRAS)
+/* a switch as it shows, the 32 by 16 track in its 2 px frame (dp_ui_draw_switch) */
+#define SHEET_SWITCH_W (DP_TOK_SWITCH_W + 2 * DP_TOK_FRAME_PX)
+#define SHEET_SWITCH_H (DP_TOK_SWITCH_H + 2 * DP_TOK_FRAME_PX)
 
 typedef struct pause_stop {
   int kind;
@@ -978,6 +981,26 @@ static void render_sheet_contents(
   int clip_bot = body_top + L->body_h;
   uint32_t navy_ink = DP_TOK_RGBA(DP_TOK_LIGHT_INK);
 
+  /* the body scrolls between the header and the foot of the sheet and shows under neither: what they hold is kept
+     before the body is drawn and put back over it after */
+  int keep_x0 = clamp_int(ox, 0, fw), keep_x1 = clamp_int(ox + sw, 0, fw);
+  int keep_cols = keep_x1 - keep_x0;
+  int keep_y0 = clamp_int(oy, 0, fh), keep_y1 = clamp_int(clip_bot, 0, fh);
+  int keep_top = clamp_int(clip_top, 0, fh) - keep_y0;
+  int keep_bot = clamp_int(oy + sh, 0, fh) - keep_y1;
+  if (keep_top < 0) keep_top = 0;
+  if (keep_bot < 0) keep_bot = 0;
+  uint32_t *kept = (keep_cols > 0 && keep_top + keep_bot > 0)
+    ? (uint32_t *)malloc((size_t)keep_cols * (size_t)(keep_top + keep_bot) * sizeof(uint32_t)) : NULL;
+  if (kept) {
+    for (int r = 0; r < keep_top; r++) {
+      memcpy(kept + (size_t)r * keep_cols, fb + (size_t)(keep_y0 + r) * fw + keep_x0, (size_t)keep_cols * sizeof(uint32_t));
+    }
+    for (int r = 0; r < keep_bot; r++) {
+      memcpy(kept + (size_t)(keep_top + r) * keep_cols, fb + (size_t)(keep_y1 + r) * fw + keep_x0, (size_t)keep_cols * sizeof(uint32_t));
+    }
+  }
+
   if (ui->view == DP_PAUSE_VIEW_QUIT) {
     int wy = body_top + L->warn_y - ui->scroll_top;
     if (wy + L->warn_h > clip_top && wy < clip_bot) {
@@ -1122,8 +1145,10 @@ static void render_sheet_contents(
       if (!s->is_last_in_group) {
         dp_ui_fill_rect(fb, fw, fh, sx + 2, sy + s->h, s->w - 4, 2, pal->line);
       }
-      int sw_x = sx + s->w - 14 - 32;
-      int sw_y = sy + (s->h - 16) / 2;
+      /* the switch's frame ends 14 px in, where the resolution's choice and the opacity slider end, its middle on
+         the row's */
+      int sw_x = sx + s->w - 14 - SHEET_SWITCH_W;
+      int sw_y = sy + (s->h - SHEET_SWITCH_H) / 2;
       dp_ui_draw_switch(fb, fw, fh, sw_x, sw_y, usable && ex->enabled, pal);
       int tw_max = sw_x - (sx + 14) - 10;
       const char *sub = !ui->extras_implemented ? "Not yet in C port"
@@ -1139,8 +1164,8 @@ static void render_sheet_contents(
     } else if (s->kind == STOP_SOUND) {
       if (hov) dp_ui_fill_rect(fb, fw, fh, sx + 2, sy + 2, s->w - 4, s->h - 2, pal->hover);
       dp_ui_fill_rect(fb, fw, fh, sx + 2, sy + s->h, s->w - 4, 2, pal->line);
-      int sw_x = sx + s->w - 14 - 32;
-      int sw_y = sy + (s->h - 16) / 2;
+      int sw_x = sx + s->w - 14 - SHEET_SWITCH_W;
+      int sw_y = sy + (s->h - SHEET_SWITCH_H) / 2;
       int kw = (ui->input_mode == DP_UI_INPUT_KEYS) ? dp_ui_key_width("M") : 0;
       if (kw > 0) (void)dp_ui_draw_keycap(fb, fw, fh, sw_x - 8 - kw, sy + (s->h - 20) / 2, "M", pal, 0);
       dp_ui_draw_switch(fb, fw, fh, sw_x, sw_y, ui->sound_on, pal);
@@ -1202,6 +1227,16 @@ static void render_sheet_contents(
       dp_font_draw_clipped(fb, fw, fh, ox + L->body_x, ny, L->body_w, DP_FONT_13_5,
                            ui->note_is_error ? pal->err : pal->dim, ui->note);
     }
+  }
+
+  if (kept) {
+    for (int r = 0; r < keep_top; r++) {
+      memcpy(fb + (size_t)(keep_y0 + r) * fw + keep_x0, kept + (size_t)r * keep_cols, (size_t)keep_cols * sizeof(uint32_t));
+    }
+    for (int r = 0; r < keep_bot; r++) {
+      memcpy(fb + (size_t)(keep_y1 + r) * fw + keep_x0, kept + (size_t)(keep_top + r) * keep_cols, (size_t)keep_cols * sizeof(uint32_t));
+    }
+    free(kept);
   }
 
   draw_footer(ui, L, fb, fw, fh, ox, oy, sw, sh, pal);

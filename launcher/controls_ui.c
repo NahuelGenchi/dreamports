@@ -80,6 +80,27 @@ static uint32_t *controls_fb(dp_controls_ui *ui, int *out_w, int *out_h) {
   return ui->dyn_pixels;
 }
 
+/* the line under the title: the console, and how to change a key */
+static void controls_sub(const dp_console_controls *cc, char *out, size_t out_size) {
+  const char *cname = (cc && cc->console_name[0]) ? cc->console_name : "Console";
+  snprintf(out, out_size, "%s  \xC2\xB7  Select Keyboard or Controller to rebind", cname);
+}
+
+static int sub_gap(void) {
+  int gap = SUB_LINE - dp_font_line_height(DP_FONT_13_5);
+  return gap > 0 ? gap : 0;
+}
+
+/* how many lines of 20px it takes at `max_w`: on a phone it wraps rather than being cut */
+static int sub_lines(const dp_console_controls *cc, int max_w) {
+  char sub[200];
+  controls_sub(cc, sub, sizeof sub);
+  int hgt = dp_font_draw_wrapped(NULL, 0, 0, 0, 0, max_w, 0, sub_gap(), DP_FONT_13_5, 0, sub);
+  int step = dp_font_line_height(DP_FONT_13_5) + sub_gap();
+  int n = step > 0 ? (hgt + sub_gap() + step - 1) / step : 1;
+  return n > 0 ? n : 1;
+}
+
 static void compute_layout(const dp_controls_ui *ui, const dp_console_controls *cc, controls_layout *lay) {
   int w = (ui && ui->vp_w > 0) ? ui->vp_w : DP_CONTROLS_WIDTH;
   int h = (ui && ui->vp_h > 0) ? ui->vp_h : DP_CONTROLS_HEIGHT;
@@ -105,7 +126,7 @@ static void compute_layout(const dp_controls_ui *ui, const dp_console_controls *
 
   lay->title_y = compact ? 14 : (phone ? 22 : 30);
   lay->sub_y = lay->title_y + TITLE_LINE + 6;
-  lay->col_lbl_y = lay->sub_y + SUB_LINE + (compact ? 10 : 16);
+  lay->col_lbl_y = lay->sub_y + sub_lines(cc, lay->cw) * SUB_LINE + (compact ? 10 : 16);
   lay->list_y = lay->col_lbl_y + SUB_LINE + 6;
 
   lay->row_pad = compact ? 6 : ((w >= 700 && h <= 820) ? 10 : 12);
@@ -115,7 +136,17 @@ static void compute_layout(const dp_controls_ui *ui, const dp_console_controls *
   int count = cc ? (int)cc->button_count : 0;
   lay->list_h = (count > 0) ? (count * lay->row_h + (count - 1) * 2) : (lay->row_pad * 2 + LABEL_LINE);
 
-  int col_space = (lay->list_w >= 620) ? 200 : ((lay->list_w - 170) / 2);
+  /* the two key columns share what the buttons' names leave, each name whole and 12px from its keys, so a key's
+     longest words (Arrow Right, D-Pad Right) fit on a phone */
+  int name_need = 0;
+  for (int i = 0; cc && i < (int)cc->button_count; i++) {
+    char blabel[64];
+    dp_button_label(cc->buttons[i].name, blabel, sizeof blabel);
+    int nw = dp_font_measure(DP_FONT_15, blabel);
+    if (nw > name_need) name_need = nw;
+  }
+  int col_space = (lay->list_w - 38 - name_need) / 2;
+  if (col_space > 200) col_space = 200;
   if (col_space < 96) col_space = 96;
   lay->pad_w = col_space - 8;
   lay->pad_x = lay->list_x + lay->list_w - 16 - lay->pad_w;
@@ -307,13 +338,12 @@ void dp_controls_ui_render(dp_controls_ui *ui, const dp_console_controls *cc, dp
       ? (ui->hover_y - lay.band_y - oy) : -100000;
     int show_focus = ui->keyed;
 
-    const char *cname = (cc && cc->console_name[0]) ? cc->console_name : "Console";
     dp_font_draw(band, W, BH, lay.x0, text_y(lay.title_y + oy, TITLE_LINE, DP_FONT_24),
                  DP_FONT_24, pal->ink, "Controls");
     char sub[200];
-    snprintf(sub, sizeof sub, "%s  \xC2\xB7  Select Keyboard or Controller to rebind", cname);
-    dp_font_draw_clipped(band, W, BH, lay.x0, text_y(lay.sub_y + oy, SUB_LINE, DP_FONT_13_5),
-                         lay.cw, DP_FONT_13_5, pal->dim, sub);
+    controls_sub(cc, sub, sizeof sub);
+    dp_font_draw_wrapped(band, W, BH, lay.x0, text_y(lay.sub_y + oy, SUB_LINE, DP_FONT_13_5), lay.cw, 0, sub_gap(),
+                         DP_FONT_13_5, pal->dim, sub);
 
     dp_font_draw(band, W, BH, lay.list_x + 16, text_y(lay.col_lbl_y + oy, SUB_LINE, DP_FONT_13_5),
                  DP_FONT_13_5, pal->dim, "Button");

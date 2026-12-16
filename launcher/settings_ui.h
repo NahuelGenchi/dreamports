@@ -120,6 +120,8 @@ typedef struct dp_settings_ui {
   int hover_y;
   int mouse_down;
   char note[256];
+  /* the words under the box as last drawn, so the links below them sit after every line (.card-note wraps) */
+  char note_shown[256];
   int note_is_error;
   dp_theme_pref theme_pref;
   dp_theme_mode theme_mode;

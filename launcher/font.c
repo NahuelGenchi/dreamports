@@ -281,6 +281,7 @@ int dp_font_draw_wrapped(uint32_t *fb, int fb_w, int fb_h, int x, int y,
     const char *fit_end = p;
     int width = 0;
     int hit_nl = 0;
+    int broke = 0;
 
     while (scan < end && *scan != '\0') {
       const char *cur = scan;
@@ -299,6 +300,7 @@ int dp_font_draw_wrapped(uint32_t *fb, int fb_w, int fb_h, int x, int y,
       const dp_monocraft_glyph *g = resolve_glyph(face, cp);
       int adv = g ? (int)g->x_adv_q6 : 0;
       if (width + adv > max_w * 64 && cur > line_start) {
+        broke = 1;
         if (last_space && last_space > line_start) {
           fit_end = last_space;
           p = after_space;
@@ -316,7 +318,8 @@ int dp_font_draw_wrapped(uint32_t *fb, int fb_w, int fb_h, int x, int y,
       }
     }
 
-    if (!hit_nl && scan >= end) p = end;
+    /* the words ran out on this line, unless it broke at its last letter, whose word starts the next line */
+    if (!hit_nl && !broke && scan >= end) p = end;
     /* Trim trailing spaces when wrapping mid-line. */
     if (!hit_nl && p == scan && scan < end) {
       while (fit_end > line_start && fit_end[-1] == ' ') fit_end--;
