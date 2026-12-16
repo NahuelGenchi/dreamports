@@ -24,7 +24,7 @@
 import { existsSync, mkdirSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { basename, join, relative } from 'node:path';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
-import { REPO, LOCAL, gameFolder, resultFolder } from './lib/paths.mjs';
+import { REPO, LOCAL, gameFolder, resultFolder, proofFolder } from './lib/paths.mjs';
 import { readOriginal, readRecordings, readCodeMap, readProgress, writeProgress, readParts, watchesOf, cartridgeOf, prepareCopy, otherVersions } from './lib/proof-files.mjs';
 import { copyWith } from './lib/copies.mjs';
 import { originalPlay, namesNeverInPlay, readRecording, startSavesOf } from './lib/recording.mjs';
@@ -41,6 +41,7 @@ import { fromStartPoint, gameplayText, leftToDo, measure, percentText } from '..
 import { readProof } from './readme.mjs';
 import { keepPartFunctions, PART_FUNCTIONS, readPartFunctions } from './lib/part-functions.mjs';
 import { referenceOf } from './lib/reference.mjs';
+import { compareTimes, describeTimes, instructionsOf } from './lib/time-check.mjs';
 import { CONSOLES } from '../kit/consoles.js';
 import { compareCardSaves, compareSaves, fromFrame, readLeftover } from './lib/saves.mjs';
 import { cellsOf, contentIn, finderOf, layoutOf, outsideIn, playedIn, startedIn, writePlayed } from './lib/played.mjs';
@@ -104,15 +105,40 @@ export async function proveReports(game, files, { log = () => {}, say = () => {}
 // that doesn't answers no function for any frame, which must never be read as a part that runs none
 const saysFunctions = reference => reference.seesFunctions ?? reference.seesInstructions === true;
 
+// --time's frame, compared: the original's instructions there and those the Dreamport's clock was told, each named by
+// the function of the code map it's in and the twin the port map gives it
+function timesOf(game, name, frame) {
+  const out = resultFolder(game, name), files = ['time-original.bin', 'time-clock.bin'].map(file => join(out, file));
+  const missing = files.find(file => !existsSync(file));
+  if (missing) return [`\n${basename(missing)} wasn't written: ${missing.endsWith('clock.bin') ? "the game's C doesn't keep the console's time, or the recording didn't reach the frame" : "the program that plays the original didn't reach the frame: npm run dp -- setup builds it again"}.`];
+  const [original, told] = files.map(file => { const bytes = readFileSync(file); return instructionsOf(new Uint32Array(bytes.buffer, bytes.byteOffset, bytes.length >> 2)); });
+  const codeMap = readCodeMap(game), portMapFile = join(proofFolder(game), 'port-map.json');
+  const twins = new Map(existsSync(portMapFile) ? JSON.parse(readFileSync(portMapFile, 'utf8')).functions : []);
+  const starts = (codeMap?.functions ?? []).filter(f => !f.program && !f.vu).sort((a, b) => a.address - b.address);
+  const functionOf = at => {
+    let low = 0, high = starts.length - 1, found = null;
+    while (low <= high) {
+      const middle = (low + high) >> 1;
+      if (starts[middle].address <= at) { found = starts[middle]; low = middle + 1; } else high = middle - 1;
+    }
+    return found && at < found.address + found.size ? { ...found, twin: twins.get(found.key) ?? null } : null;
+  };
+  return ['', ...describeTimes(compareTimes(original, told, functionOf), frame, functionOf)];
+}
+
 export async function run(args) {
   const stillsAt = args.indexOf('--stills'), stateAt = args.indexOf('--state');
   const askedState = stateAt >= 0 ? framesIn(args[stateAt + 1], '--state', STATES) : [];
   // a frame whose state is asked for gets its picture too
   const asked = [...new Set([...(stillsAt >= 0 ? framesIn(args[stillsAt + 1], '--stills', STILLS) : []), ...askedState])].sort((x, y) => x - y);
-  const atOnceAt = args.indexOf('--at-once');
-  const [game, ...names] = args.filter((a, i) => !a.startsWith('--') && [stillsAt, stateAt, atOnceAt].every(at => at < 0 || i !== at + 1));
-  if (!game) throw new Error('Usage: npm run dp -- prove <game> [recording…] [--computer] [--quick] [--stills <frames>] [--state <frames>] [--all] [--at-once <how many>]');
+  const atOnceAt = args.indexOf('--at-once'), timeAt = args.indexOf('--time');
+  const [game, ...names] = args.filter((a, i) => !a.startsWith('--') && [stillsAt, stateAt, atOnceAt, timeAt].every(at => at < 0 || i !== at + 1));
+  if (!game) throw new Error('Usage: npm run dp -- prove <game> [recording…] [--computer] [--quick] [--stills <frames>] [--state <frames>] [--time <frame>] [--all] [--at-once <how many>]');
   const quick = args.includes('--quick'), computer = args.includes('--computer'), paced = args.includes('--paced');
+  // a frame's instructions, the original's and those the Dreamport's clock was told (lib/time-check.mjs)
+  const time = timeAt >= 0 ? Number(args[timeAt + 1]) : null;
+  if (time !== null && !(Number.isInteger(time) && time >= 0)) throw new Error('--time takes a frame of the recording, such as --time 4870.');
+  if (time !== null && (!computer || names.length !== 1)) throw new Error('--time plays one recording on this computer: npm run dp -- prove <version> <recording> --computer --time <frame>.');
   const original = readOriginal(game);
   const reference = await referenceOf(original);
   const recordings = readRecordings(game, names);
@@ -141,7 +167,7 @@ export async function run(args) {
   const summing = !names.length && !quick && !asked.length && !args.includes('--all');
   const asBefore = (result, name) => !result.changed && !result.wrong && !result.neverInPlay.length && !result.unreached?.length && JSON.stringify(keptOf(result)) === JSON.stringify(progress.recordings[name]);
   // what every lane plays with: what was asked, and what each recording found when last proven
-  const setup = { game, quick, paced, computer, asked, askedState, before: progress.recordings, prepared: true };
+  const setup = { game, quick, paced, computer, asked, askedState, time, before: progress.recordings, prepared: true };
   // how many play at the same time. One held to the console's speed plays alone, as its page does the timing
   const lanes = atOnce({ wanted: recordings.length, asked: paced ? 1 : atOnceAt >= 0 ? args[atOnceAt + 1] : undefined });
   // each recording's result, kept with what it said until every one before it has ended, so they print and are
@@ -218,6 +244,10 @@ export async function run(args) {
     console.log("\nA start point played here, and this game's code never names dreamportsProof.neverInPlay. If the game's opening holds its character, such as a countdown, add the line that makes prove stop a recording no player could ever see (npm run dp -- help start points). If it has no such opening, a comment naming neverInPlay that says why ends this reminder.");
   }
 
+  if (time !== null) {
+    for (const line of timesOf(game, recordings[0].name, time)) console.log(line);
+    return failed ? 1 : 0;
+  }
   if (quick) return failed ? 1 : 0;
 
   // the code that ran in matching play, from every recording there is, the ones not played now as they were last proven
@@ -337,7 +367,7 @@ export function partsItCouldProve(name, parts) {
  * `wrong`, how many things its name says that the original doesn't show. `log` takes each line it has to say, and
  * `say` what it's doing now. `close()` ends it.
  */
-async function laneFor({ game, quick, paced, computer = false, program = null, asked, askedState, before, prepared = false }) {
+async function laneFor({ game, quick, paced, computer = false, program = null, asked, askedState, time = null, before, prepared = false }) {
   const original = readOriginal(game);
   // what main's proof had, which tells the frames this step changed, where each clip starts (lib/clips.mjs)
   const main = quick ? null : mainProof(game);
@@ -361,7 +391,7 @@ async function laneFor({ game, quick, paced, computer = false, program = null, a
         if (recording.players && own.some(part => part.reaches !== undefined)) throw new Error('A recording that links several consoles can\'t prove a part that names what it reaches yet, as only one console\'s memory is read.');
         if (recording.players && memory) log(`\n${name} links several consoles, whose work memory isn't compared yet: only its pictures and sound are.`);
         const result = recording.players ? await proveLinked({ page, game, recording, copy, server, main, quick, asked, codeMap: reference.seesInstructions === true ? codeMap : null, log, say })
-          : await prove({ page, computer, program, reference, game, recording, copy, server, codeMap, main, before: before[name], asked, askedState, parts: own, couldProve: partsItCouldProve(name, parts), kinds, route, memory, keysLate: original.keysAfterVBlank === true, drawLists: (original.provenBy ?? reference.machine.provenBy) === 'draw lists', soundLists: (original.soundBy ?? reference.machine.soundBy) === 'sound lists', paced, quick, log, say });
+          : await prove({ page, computer, program, reference, game, recording, copy, server, codeMap, main, before: before[name], asked, askedState, parts: own, couldProve: partsItCouldProve(name, parts), kinds, route, memory, keysLate: original.keysAfterVBlank === true, drawLists: (original.provenBy ?? reference.machine.provenBy) === 'draw lists', soundLists: (original.soundBy ?? reference.machine.soundBy) === 'sound lists', paced, quick, time, log, say });
         // what the original shows is checked however the frames compare, and a linked recording, played by more than one
         // console, isn't read
         const wrong = showsProblems(name, result.shows, recording.players ? [] : kinds);
@@ -468,7 +498,7 @@ async function pageRunner(page, server, machine, { CLIP_RATE, CLIP_TARGET, CLIP_
   };
 }
 
-async function prove({ page, computer = false, program = null, reference, game, recording, copy, server, codeMap, main, before, asked, askedState, parts, couldProve, kinds, route, memory, keysLate, drawLists, soundLists, paced, quick, log, say }) {
+async function prove({ page, computer = false, program = null, reference, game, recording, copy, server, codeMap, main, before, asked, askedState, parts, couldProve, kinds, route, memory, keysLate, drawLists, soundLists, paced, quick, time = null, log, say }) {
   const { name, frames } = recording;
   const { machine, KEY, runOriginal } = reference;
   const out = resultFolder(game, name);
@@ -476,6 +506,14 @@ async function prove({ page, computer = false, program = null, reference, game, 
   mkdirSync(out, { recursive: true });
   // which of the original's frames is each of the Dreamport's: the same, but for the frames only the original has
   const { held, originalOf, originalHeld, sets } = originalPlay(recording, { keysLate });
+  // the asked frame's instructions, as the original ran them and as the Dreamport's clock was told them: the original's
+  // frame that's the Dreamport's, and the clock's, one on from the Dreamport's, whose picture shows the frame's work
+  if (time !== null) {
+    if (time >= frames) throw new Error(`${name} has ${frames} frames, and --time asks for frame ${time}.`);
+    process.env.DP_TIME = `${originalOf[time] + 1} ${join(out, 'time-original.bin')}`;
+    process.env.DP_TIME_CLOCK = `${time + 1} ${join(out, 'time-clock.bin')}`;
+    for (const file of ['time-original.bin', 'time-clock.bin']) rmSync(join(out, file), { force: true });
+  }
   // a player's report starts from the saves it carries (docs/REPORTS.md): the Dreamport from each, by its key, and
   // the original from the one that is a cartridge's save memory, where the program that plays it can take one
   const startSaves = startSavesOf(recording);
