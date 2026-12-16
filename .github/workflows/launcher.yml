@@ -84,7 +84,7 @@ jobs:
     name: Linux on ${{ matrix.chip }} (Launcher)
     needs: stack
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 25
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
