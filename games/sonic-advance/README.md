@@ -615,7 +615,7 @@ The project's own code, documentation and artwork are licensed under [GPL-3.0-or
 
 <!-- dreamports-status -->
 
-![Sonic Advance Dreamport’s progress in C. Code ported: 51% (348,934/684,228 bytes). Gameplay proven: 32.57% (127,786/317,397 instructions and branch ways, 14/40 parts).](../../docs/progress/sonic-advance-c.svg)
+![Sonic Advance Dreamport’s progress in C. Code ported: 51% (348,934/684,228 bytes). Gameplay proven: 32.57% (127,786/317,393 instructions and branch ways, 14/40 parts).](../../docs/progress/sonic-advance-c.svg)
 
 <details>
 <summary>JavaScript version: code ported 32.75%, gameplay proven 61.1%</summary>
