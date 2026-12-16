@@ -171,6 +171,26 @@ static int control_h(int kind) {
   }
 }
 
+/* .card-note: as many lines of 20px as its words take at the column's width */
+static int note_gap(void) {
+  int gap = NOTE_LINE - dp_font_line_height(DP_FONT_13_5);
+  return gap > 0 ? gap : 0;
+}
+
+static const char *note_words(const dp_settings_ui *ui) {
+  if (!ui) return "";
+  return ui->note[0] ? ui->note : ui->note_shown;
+}
+
+static int note_lines(const dp_settings_ui *ui, int max_w) {
+  const char *words = note_words(ui);
+  if (!words[0] || max_w <= 0) return 1;
+  int hgt = dp_font_draw_wrapped(NULL, 0, 0, 0, 0, max_w, 0, note_gap(), DP_FONT_13_5, 0, words);
+  int step = dp_font_line_height(DP_FONT_13_5) + note_gap();
+  int n = step > 0 ? (hgt + note_gap() + step - 1) / step : 1;
+  return n > 0 ? n : 1;
+}
+
 static void compute_layout(const dp_settings_ui *ui, settings_layout *lay) {
   int w = (ui && ui->vp_w > 0) ? ui->vp_w : DP_SETTINGS_UI_WIDTH;
   int h = (ui && ui->vp_h > 0) ? ui->vp_h : DP_SETTINGS_UI_HEIGHT;
@@ -226,7 +246,7 @@ static void compute_layout(const dp_settings_ui *ui, settings_layout *lay) {
 
   /* .card-settings .card-note: 14px under the box; .card-links 10px under that */
   lay->note_y = lay->list_y + lay->list_h + 14;
-  lay->links_y = lay->note_y + NOTE_LINE + 10;
+  lay->links_y = lay->note_y + note_lines(ui, lay->cw - 4) * NOTE_LINE + 10;
   lay->content_h = lay->links_y + NOTE_LINE + 4 + pad_bottom;
   lay->max_scroll = lay->content_h - lay->band_h;
   if (lay->max_scroll < 0) lay->max_scroll = 0;
@@ -839,6 +859,20 @@ static void row_control_of(const settings_layout *lay, int box, const row_text *
     case KIND_SEG:
     case KIND_STEP:
       c->w = seg_width(t->labels, t->count, c->widths, kind == KIND_STEP ? 1 : -1);
+      /* on a narrow screen the choices give up some of their 12px each side, down to 6, before the name would be
+         cut: the name stays whole and 18px from them */
+      if (t->label && t->count > 0) {
+        int over = dp_font_measure(DP_FONT_15, t->label) + 18 + c->w + 2 - (lay->content_r - lay->content_x);
+        if (over > 0) {
+          int each = (over + t->count - 1) / t->count;
+          if (each > 2 * (SEG_PAD - 6)) each = 2 * (SEG_PAD - 6);
+          c->w = 0;
+          for (int i = 0; i < t->count; i++) {
+            c->widths[i] -= each;
+            c->w += c->widths[i];
+          }
+        }
+      }
       c->h = SEG_H;
       c->x = lay->content_r - 2 - c->w;
       c->y = mid - SEG_H / 2;
@@ -1086,15 +1120,10 @@ static void draw_part_note(
   const dp_theme_palette *pal
 ) {
   if (ui->flow_active) return;
-  if (ui->note[0]) {
-    dp_font_draw_clipped(band, W, BH, lay->x0 + 2, text_y(lay->note_y + oy, NOTE_LINE, DP_FONT_13_5), lay->cw - 4,
-                         DP_FONT_13_5, ui->note_is_error ? pal->err : pal->ok, ui->note);
-  } else {
-    char mem[256];
-    format_memory_note(ui, v, mem, sizeof mem);
-    dp_font_draw_clipped(band, W, BH, lay->x0 + 2, text_y(lay->note_y + oy, NOTE_LINE, DP_FONT_13_5), lay->cw - 4,
-                         DP_FONT_13_5, pal->dim, mem);
-  }
+  (void)v;
+  dp_font_draw_wrapped(band, W, BH, lay->x0 + 2, text_y(lay->note_y + oy, NOTE_LINE, DP_FONT_13_5), lay->cw - 4, 0,
+                       note_gap(), DP_FONT_13_5,
+                       ui->note[0] ? (ui->note_is_error ? pal->err : pal->ok) : pal->dim, note_words(ui));
   const char *forget = "Forget my choices";
   const char *sep = " \xC2\xB7 ";
   const char *priv = "Your privacy";
@@ -1206,6 +1235,7 @@ void dp_settings_ui_render(
   ui->last_colour = v->logo_colour;
   ui->has_choices = settings_has_choices(ui, v);
   ui->view_synced = 1;
+  format_memory_note(ui, v, ui->note_shown, sizeof ui->note_shown);
   if (!settings_forget_visible(ui) && ui->focus == ROW_FORGET) ui->focus = ROW_PRIVACY;
 
   settings_layout lay;
