@@ -80,6 +80,7 @@
 #include "magnetic_ring.h"
 #include "kiki.h"
 #include "pause_menu.h"
+#include "game_over.h"
 #include "red_flag_left.h"
 #include "bumpers_c.h"
 #include "panel_gate.h"

@@ -1,0 +1,74 @@
+{
+  "about": "From power-on with nothing saved, as sonic-neo-green-hill-run, to Neo Green Hill Zone act 1, where Sonic is left standing until the time runs out at ten minutes: he loses a life, TIME OVER comes in, the screen fades and the act starts again.",
+  "frames": 39000,
+  "clip": {
+    "at": 38120,
+    "frames": 400
+  },
+  "held": [
+    [
+      0,
+      []
+    ],
+    [
+      150,
+      [
+        "A"
+      ]
+    ],
+    [
+      156,
+      []
+    ],
+    [
+      900,
+      [
+        "START"
+      ]
+    ],
+    [
+      906,
+      []
+    ],
+    [
+      1250,
+      [
+        "START"
+      ]
+    ],
+    [
+      1256,
+      []
+    ],
+    [
+      1500,
+      [
+        "START"
+      ]
+    ],
+    [
+      1506,
+      []
+    ],
+    [
+      1600,
+      [
+        "A"
+      ]
+    ],
+    [
+      1606,
+      []
+    ],
+    [
+      1720,
+      [
+        "A"
+      ]
+    ],
+    [
+      1726,
+      []
+    ]
+  ]
+}
