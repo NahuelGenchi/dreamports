@@ -83,6 +83,16 @@ typedef struct {
   char search_query[64];
 } dp_catalog_row_state;
 
+/* something moving between two ends as a CSS transition does, such as a fold's arrow turning as it opens or shuts: from
+   where it was when pressed to where it rests, a press halfway turning it back over the part of the way it had come */
+typedef struct {
+  float from;   /* where this turn started, 0 pointing right (shut) to 1 pointing down (open) */
+  uint32_t ms;  /* how far into it, plus one; 0 at rest */
+  uint32_t dur; /* how long this turn takes */
+  int aim;      /* for one that follows a state rather than a press: the end it is heading to */
+  int ready;    /* it has been aimed once, so its first state shows at once */
+} dp_catalog_turn;
+
 typedef struct dp_catalog_ui {
   uint32_t pixels[DP_CATALOG_WIDTH * DP_CATALOG_HEIGHT];
   int selected;
@@ -103,6 +113,14 @@ typedef struct dp_catalog_ui {
   uint32_t shake_ms;             /* empty/unopenable card horizontal shake (300 ms) */
   uint32_t mk_others_ms;         /* Make page Other languages smooth glide clock */
   int mk_others_dir;             /* 0 settled, 1 opening (520 ms), -1 closing (320 ms) */
+  dp_catalog_turn turn_parts;    /* Gameplay proven's arrow (game page and Make page) */
+  dp_catalog_turn turn_built;    /* Built with's arrow */
+  dp_catalog_turn turn_others;   /* Other languages' arrow on a Make page */
+  dp_catalog_turn turn_other_parts[DP_PROOF_MAX_VERSIONS]; /* each other language's Gameplay proven arrow */
+  dp_catalog_turn copy_icon;     /* the Make page's copy icon showing on hover, focus or a copy (0.15 s linear) */
+  uint32_t lang_glide_ms;        /* Progress gliding to the picked language's numbers (700 ms, the second bar 90 ms
+                                    after the first); 0 at rest, 1 as it starts */
+  int lang_from[2];              /* what it glides from: Code ported and Gameplay proven, in hundredths, -1 unmeasured */
   int mouse_down;                /* 1 while primary mouse button is held down (:active press) */
   char open_url[512]; /* external URL requested by DP_CATALOG_ACT_OPEN_URL */
   char copy_text[320];/* prompt text requested by DP_CATALOG_ACT_COPY_TEXT */
@@ -184,6 +202,23 @@ typedef struct dp_catalog_ui {
   int move_key, move_row;           /* what was chosen and in which row when last looked at */
   uint32_t grab_ms;                 /* the cursor's corners pinching in, 380 ms; 0 when at rest */
   uint32_t glow_ms;                 /* how long the chosen card has had its light: 80 ms dark, then 450 ms fading in */
+  uint32_t lift_ms;                 /* since another card was chosen in the row: it brightens and the one left dims to
+                                       0.55 over 300 ms (.lift), Calm motion too; 0 at rest */
+  int lift_old;                     /* the card left, as its place in the row, or -1 */
+  int lift_from[2];                 /* where the chosen card's and the left card's strength started, of 255 */
+  dp_catalog_turn tab_ink[2];       /* each tab's colour, dim to ink as it is chosen or pointed at (0.2 s) */
+  int tab_from;                     /* the tab the ring turned from, to tell a turn that wraps round */
+  uint32_t shoulder_ms[2];          /* L and R held down for 130 ms after they turn the ring (press()), plus one */
+  dp_catalog_turn shoulder[2];      /* L and R going down 2 px and back up in 0.1 s (.shoulder.is-pressed) */
+  /* Back and a system's name fading in as a system is entered, or out as it is left, while Settings and About glide
+     over for Back (showInside()) */
+  uint32_t inside_ms;      /* since they began, plus one; 0 at rest */
+  int inside_aim;          /* whether they show, or are on their way to; -1 before the first frame, which shows at once */
+  float inside_from;       /* how strong they showed when the fade began */
+  float inside_dx_from;    /* how far from their place Settings and About stood when they began to glide */
+  int inside_back_w;       /* how wide Back was, so it fades where it stood */
+  char inside_cid[24];     /* the system whose name fades */
+  char inside_name[64];
   int glow_old;                     /* the card whose light is fading out, or -1 */
   uint32_t glow_old_ms;
   int glow_old_from;                /* that light's strength when it was left, of 256 */
