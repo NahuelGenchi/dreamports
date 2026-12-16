@@ -1,6 +1,6 @@
 # The water line's interrupt can come before the frame's work is over, and gFlagsPreVBlank shows which came first.
 
-About: Ice Mountain Zone act 1; sonic-ice-mountain; sonic-ice-mountain-act-2; the water; gFlagsPreVBlank
+About: Ice Mountain Zone act 1; sonic-ice-mountain; sonic-ice-mountain-act-2; 0x0804C9A0
 
 Proof: #1888; sonic-ice-mountain
 
