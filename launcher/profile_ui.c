@@ -236,17 +236,19 @@ static int pf_box_pass(
   int pad_x = 18;
   int pad_y = 14;
   int row_y[8], row_h[8];
+  /* .set-row: 18 px between a row's words and its control; a switch is its 40 by 32 button (.switch) */
+  enum { PF_ROW_GAP = 18 };
   int cy = y;
   for (int i = 0; i < row_count && i < 8; i++) {
     int ctrl_w = 0;
     if (rows[i].kind == 2) ctrl_w = 40;
     else if (rows[i].kind == 3) ctrl_w = 180;
     else ctrl_w = dp_font_measure(DP_FONT_13_5, rows[i].btn_text) + 28;
-    int text_w = col_w - pad_x * 2 - ctrl_w - 16;
+    int text_w = col_w - pad_x * 2 - ctrl_w - PF_ROW_GAP;
     if (text_w < 100) text_w = 100;
     int dlines = (rows[i].desc && rows[i].desc[0]) ? pf_draw_wrapped(NULL, 0, 0, 0, 0, text_w, 20, DP_FONT_13_5, 0, rows[i].desc) : 0;
     int th = 20 + (dlines > 0 ? 4 + dlines * 20 : 0);
-    int ch = (rows[i].kind == 2) ? 24 : 38;
+    int ch = (rows[i].kind == 2) ? 32 : 38;
     int body = th > ch ? th : ch;
     row_y[i] = cy;
     row_h[i] = pad_y * 2 + body;
@@ -261,12 +263,12 @@ static int pf_box_pass(
       dp_ui_fill_rect(cb, W, CH, col_x + 2, row_y[i] + sy_off, col_w - 4, 2, pal->line);
     }
     int ctrl_w = 0, ctrl_h = 0;
-    if (rows[i].kind == 2) { ctrl_w = 36; ctrl_h = 20; }
+    if (rows[i].kind == 2) { ctrl_w = 40; ctrl_h = 32; }
     else if (rows[i].kind == 3) { ctrl_w = 180; ctrl_h = 34; }
     else { ctrl_w = dp_font_measure(DP_FONT_13_5, rows[i].btn_text) + 28; ctrl_h = 36; }
     int cx = col_x + col_w - pad_x - ctrl_w;
     int cy_ctrl = row_y[i] + (row_h[i] - ctrl_h) / 2;
-    int text_w = cx - (col_x + pad_x) - 16;
+    int text_w = cx - (col_x + pad_x) - PF_ROW_GAP;
     if (text_w < 100) text_w = 100;
 
     if (record_stops) {
@@ -283,7 +285,8 @@ static int pf_box_pass(
       }
       int hov = pf_pt_in(ui->hover_x, ui->hover_y - ui->last_band_y, cx, cy_ctrl + sy_off, ctrl_w, ctrl_h);
       if (rows[i].kind == 2) {
-        dp_ui_draw_switch(cb, W, CH, cx, cy_ctrl + sy_off, rows[i].sw_on, pal);
+        /* .switch: its frame 2 px in from the button's sides and 6 px from its top and bottom */
+        dp_ui_draw_switch(cb, W, CH, cx + 2, cy_ctrl + 6 + sy_off, rows[i].sw_on, pal);
       } else if (rows[i].kind == 3) {
         uint32_t br = ui->lookup_editing ? pal->blue : (hov ? pal->sky : pal->line);
         dp_ui_draw_notched_box(cb, W, CH, cx, cy_ctrl + sy_off, ctrl_w, ctrl_h, pal->hollow, br, 2);
@@ -482,30 +485,39 @@ static int pf_draw_link_row(
   const char *const *labels, const int *acts, int count,
   const dp_theme_palette *pal, int record_stops
 ) {
+  /* links in a line with dots between them, as words are: one that doesn't fit goes on to a new line, 4 px under,
+     with no dot at the end of the one before, so a narrow window never cuts one off at its edge */
   const char *sep = " \xC2\xB7 ";
   int sep_w = dp_font_measure(DP_FONT_13_5, sep);
   int widths[8];
-  int total_w = 0;
-  for (int i = 0; i < count && i < 8; i++) {
-    widths[i] = dp_font_measure(DP_FONT_13_5, labels[i]);
-    total_w += widths[i] + (i > 0 ? sep_w : 0);
-  }
-  int lx = centered ? (x0 + (max_w - total_w) / 2) : x0;
-  if (lx < x0) lx = x0;
-  int dy = cy + sy_off + dp_font_line_top(DP_FONT_13_5, 20);
-  for (int i = 0; i < count && i < 8; i++) {
-    if (i > 0) {
-      if (cb && pal) dp_font_draw(cb, W, CH, lx, dy, DP_FONT_13_5, pal->dim, sep);
-      lx += sep_w;
+  if (count > 8) count = 8;
+  for (int i = 0; i < count; i++) widths[i] = dp_font_measure(DP_FONT_13_5, labels[i]);
+  int lines = 0;
+  for (int first = 0; first < count; lines++) {
+    int last = first, line_w = widths[first];
+    while (last + 1 < count && line_w + sep_w + widths[last + 1] <= max_w) {
+      last++;
+      line_w += sep_w + widths[last];
     }
-    if (record_stops) pf_add_stop(ui, acts[i], 0, lx, cy, widths[i], 20);
-    if (cb && pal) {
-      dp_font_draw(cb, W, CH, lx, dy, DP_FONT_13_5, pal->blue, labels[i]);
-      dp_ui_fill_rect(cb, W, CH, lx, dy + dp_font_baseline(DP_FONT_13_5) + 3, widths[i], 1, pal->blue);
+    int ly = cy + lines * 24;
+    int lx = centered ? (x0 + (max_w - line_w) / 2) : x0;
+    if (lx < x0) lx = x0;
+    int dy = ly + sy_off + dp_font_line_top(DP_FONT_13_5, 20);
+    for (int i = first; i <= last; i++) {
+      if (i > first) {
+        if (cb && pal) dp_font_draw(cb, W, CH, lx, dy, DP_FONT_13_5, pal->dim, sep);
+        lx += sep_w;
+      }
+      if (record_stops) pf_add_stop(ui, acts[i], 0, lx, ly, widths[i], 20);
+      if (cb && pal) {
+        dp_font_draw(cb, W, CH, lx, dy, DP_FONT_13_5, pal->blue, labels[i]);
+        dp_ui_fill_rect(cb, W, CH, lx, dy + dp_font_baseline(DP_FONT_13_5) + 3, widths[i], 1, pal->blue);
+      }
+      lx += widths[i];
     }
-    lx += widths[i];
+    first = last + 1;
   }
-  return 20;
+  return lines > 0 ? 20 + (lines - 1) * 24 : 20;
 }
 
 /* Own ProfileCard.astro view */
