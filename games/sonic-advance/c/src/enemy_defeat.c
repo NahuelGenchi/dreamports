@@ -31,6 +31,11 @@ int Div(int num, int denom);
 #define ANIMAL_GRAVITY 0x30
 #define ANIMAL_JUMP_SPEED 0x400
 #define ANIMAL_HOP_SPEED 0x200
+// a flying animal's way: how much it turns a frame, the highest it swings to, level, and what its speed is divided by
+#define ANIMAL_FLY_TURN 6
+#define ANIMAL_FLY_HIGHEST 640
+#define ANIMAL_FLY_LEVEL 512
+#define ANIMAL_FLY_SLOWER 20
 // how far off the screen a freed animal goes before it's gone
 #define IS_ANIMAL_OUT_OF_CAM_RANGE(x, y) ((x) < -32 || (x) > 240 + 32 || (y) + 32 < 0 || (y) > 160 + 32)
 
@@ -70,13 +75,14 @@ struct AnimalHopping {
   /* 0x3D */ u8 airTime;
 };
 
-/** An animal that flies away: its sprite, where it is in 1/256 pixels, how fast it goes, and which way. */
+/** An animal that flies away: its sprite, where it is in 1/256 pixels, the way it goes, of the sine table's 1024, and
+ *  whether that is swinging up. */
 struct AnimalFlying {
   /* 0x00 */ struct Sprite s;
   /* 0x30 */ s32 qX;
   /* 0x34 */ s32 qY;
-  /* 0x38 */ s16 speedX;
-  /* 0x3A */ u8 rising;
+  /* 0x38 */ s16 heading;
+  /* 0x3A */ s8 rising;
 };
 
 /** An animal that jumps on the spot first: its sprite, where it is in 1/256 pixels, how fast it goes, and how many
@@ -93,6 +99,8 @@ struct AnimalJumping {
 extern const s32 gUnknown_08681154[][ANIMALS_PER_ZONE][ANIMAL_VALUES];   // each zone's animals
 extern const u16 gUnknown_080B82BC[];                                   // the points of each enemy in a run
 
+extern const s16 gSineTable[];
+s32 Div(s32 num, s32 denom);
 s32 EntitySensorCast(s32 pos, s32 other, s32 layer, s32 step, u8 *outRotation,
                      s32 (*func)(s32 pos, s32 other, u32 layer, u8 *outRotation));
 void Task_DustCloud(void);
@@ -265,7 +273,7 @@ void Task_DustCloud(void) {
   s->y = y;
 }
 
-/** CreateAnimalFlying, 0x08054460: a freed animal that flies away, at two and a quarter pixels a frame. */
+/** CreateAnimalFlying, 0x08054460: a freed animal that flies away, half way up its swing. */
 void CreateAnimalFlying(struct AnimalInit *init) {
   struct Task *t = TaskCreate(CODE(Task_AnimalFlying), sizeof(struct AnimalFlying), 0x2000, 0, NULL);
   struct AnimalFlying *animal = TASK_DATA(t);
@@ -273,7 +281,7 @@ void CreateAnimalFlying(struct AnimalInit *init) {
 
   animal->qX = init->x << 8;
   animal->qY = init->y << 8;
-  animal->speedX = 0x240;
+  animal->heading = 0x240;
   animal->rising = 1;
 
   s->x = init->x;
@@ -289,6 +297,44 @@ void CreateAnimalFlying(struct AnimalInit *init) {
   s->animSpeed = SPRITE_ANIM_SPEED_1;
   s->palId = 0;
   s->frameFlags = SPRITE_PRIORITY(2);
+}
+
+/** Task_AnimalFlying, 0x0805450C: a frame of a flying animal: it goes the way it faces, which swings up and down between
+ *  an eighth of a turn and none, and off the screen it goes. */
+void Task_AnimalFlying(void) {
+  struct AnimalFlying *animal = TASK_DATA(gCurTask);
+  struct Sprite *s = &animal->s;
+  s32 x = animal->qX;
+  s32 y = animal->qY;
+
+  if (animal->rising) {
+    animal->heading += ANIMAL_FLY_TURN;
+    if (animal->heading > ANIMAL_FLY_HIGHEST) {
+      animal->rising = FALSE;
+    }
+  } else {
+    animal->heading -= ANIMAL_FLY_TURN;
+    if (animal->heading < ANIMAL_FLY_LEVEL) {
+      animal->rising = TRUE;
+    }
+  }
+
+  x += Div(gSineTable[(animal->heading & 0x3FF) + 256], ANIMAL_FLY_SLOWER);
+  y += Div(gSineTable[animal->heading & 0x3FF], ANIMAL_FLY_SLOWER);
+
+  animal->qX = x;
+  animal->qY = y;
+
+  s->x = (x >> 8) - gStageCamera.x;
+  s->y = (y >> 8) - gStageCamera.y;
+
+  if (IS_ANIMAL_OUT_OF_CAM_RANGE(s->x, s->y)) {
+    TaskDestroy(gCurTask);
+    return;
+  }
+
+  UpdateSpriteAnimation(s);
+  DisplaySprite(s);
 }
 
 /** CreateAnimalHopping, 0x08054608: a freed animal that hops away, thrown up at four pixels a frame. */

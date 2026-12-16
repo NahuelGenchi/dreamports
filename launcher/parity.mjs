@@ -29,9 +29,10 @@ export const PARITY_HEIGHT = 760;
  * Coordinates assume a 1280x760 viewport (the launcher's own desktop reference size).
  */
 export const STEPS = [
-  // Empty Dreamports row -> Make tab systems navigation -> back to Dreamports
-  { kind: 'key', key: 'Enter', label: 'Enter on empty Dreamports row stays empty' },
-  { kind: 'mouse', x: 640, y: 359, label: 'Click empty Dreamports slot stays on catalog' },
+  // Dreamports row, with the games half ported or more (PORTED_ENOUGH) -> Make tab systems navigation -> back
+  { kind: 'key', key: 'Enter', label: 'Enter on the first system opens its games' },
+  { kind: 'key', key: 'Escape', label: 'Escape back to the systems' },
+  { kind: 'mouse', x: 1100, y: 359, label: 'Click beside the Dreamports slots stays on catalog' },
   { kind: 'key', key: 'r', label: 'Switch to Make tab via R key' },
   { kind: 'key', key: 'ArrowRight', label: 'Make systems: gba -> nes' },
   { kind: 'key', key: 'ArrowRight', label: 'Make systems: nes -> ps2' },
