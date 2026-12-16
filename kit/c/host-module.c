@@ -522,6 +522,33 @@ uint8_t *dp_console_memory(uint32_t memory, uint32_t address, uint32_t bytes) {
 #endif
 }
 
+void kit_module_time_ask(uint32_t frame, uint32_t most) {
+#ifdef MODULE_dp_time_ask
+  ENTER()
+  MODULE_dp_time_ask(&game, frame, most);
+#else
+  (void)frame;
+  (void)most;
+#endif
+}
+
+const uint32_t *kit_module_time_trace(uint32_t *words) {
+#ifdef MODULE_dp_time_trace
+  ENTER(NULL)
+  uint32_t at = MODULE_dp_time_trace(&game), count;
+  const uint8_t *head = at ? kit_module_memory(at, 4) : NULL;
+  if (!head) return NULL;
+  memcpy(&count, head, 4);
+  const uint8_t *body = kit_module_memory(at + 4, count * 4u);
+  if (!body) return NULL;
+  *words = count;
+  return (const uint32_t *)body;
+#else
+  (void)words;
+  return NULL;
+#endif
+}
+
 void dp_extra_set(uint32_t index, int32_t enabled) {
 #ifdef MODULE_dp_extra_set
   ENTER()
