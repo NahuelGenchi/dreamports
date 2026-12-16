@@ -84,11 +84,24 @@ function playedAt(version, commit) {
  * how a game saves changes no frame, and its proof still stands in for a clip. Nor do the instructions and branch ways
  * there are to play, `played.total`, and what share of them was, which the ways the game's unreachable.json rules out
  * take out of: what was played in matching frames, `played.played`, stays, as a frame that changes changes it (#2160).
+ * Nor which of the frames that differ differ in sound too, `soundDiffers`, as a frame that differs does whatever its
+ * sound and a clip shows only frames that match: a frame that differs in its sound alone is one of `differs` too, and
+ * counts there (#2566).
  */
 export function framesOf(text) {
   try {
     const progress = JSON.parse(text);
-    for (const row of Object.values(progress.recordings ?? {})) delete row.saves;
+    for (const row of Object.values(progress.recordings ?? {})) {
+      delete row.saves;
+      // which of the frames that differ also differ in sound, which a frame that differs does whatever its sound,
+      // and no clip shows: only one outside the frames that differ, which prove never lists, would say more
+      if (Array.isArray(row.soundDiffers)) {
+        const differs = Array.isArray(row.differs) ? row.differs : [];
+        const outside = row.soundDiffers.flatMap(([from, to]) => outsideOf(from, to, differs));
+        if (outside.length) row.soundDiffers = outside;
+        else delete row.soundDiffers;
+      }
+    }
     if (progress.played && typeof progress.played === 'object') {
       delete progress.played.total;
       delete progress.played.percent;
@@ -97,6 +110,13 @@ export function framesOf(text) {
   } catch {
     return text;
   }
+}
+
+// the stretches of frames from `from` to `to` that none of `stretches` holds
+function outsideOf(from, to, stretches) {
+  let left = [[from, to]];
+  for (const [a, b] of stretches) left = left.flatMap(([x, y]) => (b < x || a > y ? [[x, y]] : [...(x < a ? [[x, a - 1]] : []), ...(b < y ? [[b + 1, y]] : [])]));
+  return left;
 }
 
 /**

@@ -4634,7 +4634,9 @@ static void render_page_back(const dp_catalog_ui *ui, const catalog_layout *lay,
 static void render_scene(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t *fb, int W, int H, int parts, int hide_game) {
   catalog_layout lay;
   compute_layout(ui, cat, &lay);
-  const dp_theme_palette *pal = dp_theme_palette_for(ui->theme_mode);
+  dp_theme_palette tinted = *dp_theme_palette_for(ui->theme_mode);
+  dp_mark_tint_palette(&tinted, ui->logo_colour, ui->theme_mode);
+  const dp_theme_palette *pal = &tinted;
 
   if (ui->managed_allocs && !ui->labels_bg) {
     ui->labels_bg = dp_labels_bg_create();
@@ -4914,7 +4916,9 @@ static void page_layer(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t *fb, i
   page_state_put(ui, &was);
   catalog_layout lay;
   compute_layout(ui, cat, &lay);
-  const dp_theme_palette *pal = dp_theme_palette_for(ui->theme_mode);
+  dp_theme_palette tinted = *dp_theme_palette_for(ui->theme_mode);
+  dp_mark_tint_palette(&tinted, ui->logo_colour, ui->theme_mode);
+  const dp_theme_palette *pal = &tinted;
   if (parts & (PAGE_HERO | PAGE_GATE | PAGE_WORDS)) render_inspect_view(ui, cat, &lay, pal, S, parts, from, flown);
   if (parts & PAGE_BACK) render_page_back(ui, &lay, pal, S);
   page_state_back(ui, &was);

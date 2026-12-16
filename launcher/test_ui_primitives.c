@@ -7,6 +7,7 @@
  */
 
 #include "font.h"
+#include "mark.h"
 #include "media.h"
 #include "theme.h"
 #include "ui_draw.h"
@@ -233,6 +234,33 @@ static void test_theme_and_ui_primitives(void) {
     fill_bg(fb, n, light->page);
     CHECK(dp_ui_draw_system_icon(fb, W, H, 16, 16, 96, CONSOLES[i], light), "draw 96px system icon");
     CHECK(count_diff(fb, n, light->page) > 200u, "96px system icon non-empty");
+  }
+
+  /* A system's drawing takes the picked logo colour's blues, as `.sys-icon` does on the site (#2549). */
+  {
+    dp_theme_palette deep_l = *light;
+    dp_theme_palette deep_d = *dark;
+    dp_theme_palette lagoon = *light;
+    dp_mark_tint_palette(&deep_l, DP_LOGO_COLOUR_DEEP, DP_THEME_MODE_LIGHT);
+    dp_mark_tint_palette(&deep_d, DP_LOGO_COLOUR_DEEP, DP_THEME_MODE_DARK);
+    dp_mark_tint_palette(&lagoon, DP_LOGO_COLOUR_LAGOON, DP_THEME_MODE_LIGHT);
+    CHECK(deep_l.mk_b1 == light->mk_b1 && deep_l.mk_b2 == light->mk_b2 && deep_l.mk_b3 == light->mk_b3,
+          "Deep keeps the light theme's blues");
+    CHECK(deep_d.mk_b1 == dark->mk_b1 && deep_d.mk_b2 == dark->mk_b2 && deep_d.mk_b3 == dark->mk_b3,
+          "Deep keeps the dark theme's blues");
+    CHECK(lagoon.mk_b2 != light->mk_b2, "Lagoon has blues of its own");
+    uint32_t *deep_fb = (uint32_t *)malloc(n * sizeof(uint32_t));
+    CHECK(deep_fb != NULL, "second buffer");
+    if (deep_fb) {
+      fill_bg(deep_fb, n, light->page);
+      CHECK(dp_ui_draw_system_icon(deep_fb, W, H, 16, 16, 96, "gba", &deep_l), "draw Deep system icon");
+      fill_bg(fb, n, light->page);
+      CHECK(dp_ui_draw_system_icon(fb, W, H, 16, 16, 96, "gba", &lagoon), "draw Lagoon system icon");
+      size_t differ = 0u;
+      for (size_t i = 0u; i < n; i++) differ += fb[i] != deep_fb[i];
+      CHECK(differ > 200u, "Lagoon's system drawing differs from Deep's");
+      free(deep_fb);
+    }
   }
 
   free(fb);

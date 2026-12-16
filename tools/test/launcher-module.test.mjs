@@ -4731,6 +4731,7 @@ test('launcher UI primitives, Monocraft font, baked icons, VP8L WebP stills, and
       '-o', out,
       join(LAUNCHER_DIR, 'test_ui_primitives.c'),
       join(LAUNCHER_DIR, 'font.c'),
+      join(LAUNCHER_DIR, 'mark.c'),
       join(LAUNCHER_DIR, 'media.c'),
       join(LAUNCHER_DIR, 'theme.c'),
       join(LAUNCHER_DIR, 'ui_draw.c'),

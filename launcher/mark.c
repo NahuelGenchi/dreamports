@@ -146,6 +146,15 @@ static void get_mark_palette(dp_logo_colour colour, dp_theme_mode mode, mark_pal
   }
 }
 
+void dp_mark_tint_palette(dp_theme_palette *pal, dp_logo_colour colour, dp_theme_mode mode) {
+  if (!pal) return;
+  mark_palette mp;
+  get_mark_palette(colour, mode, &mp);
+  pal->mk_b1 = mp.b1;
+  pal->mk_b2 = mp.b2;
+  pal->mk_b3 = mp.b3;
+}
+
 static uint32_t lerp_rgba(uint32_t a, uint32_t b, float t) {
   if (t <= 0.0f) return a;
   if (t >= 1.0f) return b;

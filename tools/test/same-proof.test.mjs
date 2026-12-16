@@ -35,6 +35,14 @@ test('ways ruled out, which lower only the total there is to play, change no fra
   assert.equal(framesOf(progress(10, 5)), JSON.stringify({ played: { played: 5 }, recordings: { a: { frames: 3 } } }));
 });
 
+test('sound that moves only inside frames that already differ changes no frame, and which frames differ still does', () => {
+  const progress = (soundDiffers, differs = [[100, 400]]) => JSON.stringify({ recordings: { a: { frames: 500, matched: 199, differs, ...(soundDiffers ? { soundDiffers } : {}) } } });
+  assert.equal(framesOf(progress([[120, 128], [300, 310]])), framesOf(progress([[121, 128], [300, 309], [350, 350]])), 'the sound of differing frames moved');
+  assert.equal(framesOf(progress([[120, 128]])), framesOf(progress(null)), 'and none of it is compared');
+  assert.notEqual(framesOf(progress([[120, 128]], [[100, 110], [125, 400]])), framesOf(progress(null, [[100, 110], [125, 400]])), 'a sound difference outside the differing frames, which prove never lists, still counts');
+  assert.notEqual(framesOf(progress([[120, 128]])), framesOf(progress([[120, 128]], [[100, 401]])), 'and which frames differ still counts');
+});
+
 test('a record of other files, another proof or fewer recordings doesn\'t stand, and neither does none', () => {
   assert.match(recordProblems(record({ trees: { game: 'g0', kit: 'k1' } }), V, state())[0], /aren't as they were when a-game\/c was last proven whole/);
   assert.match(recordProblems(record({ trees: { game: 'g1', kit: 'k0' } }), V, state())[0], /console's kit/);
