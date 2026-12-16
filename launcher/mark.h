@@ -99,6 +99,12 @@ void dp_mark_draw(
 );
 
 /**
+ * Gives `pal` the picked logo colour's blues, as `:root[data-logo-colour]` in `src/styles/tokens.css` gives the
+ * whole page the logo's colours: the systems' drawings in the row take them (`.sys-icon` in `src/styles/global.css`).
+ */
+void dp_mark_tint_palette(dp_theme_palette *pal, dp_logo_colour colour, dp_theme_mode mode);
+
+/**
  * Settings dolphin shape-morph and colour-flow engine matching `src/scripts/mark-morph.ts`
  * (760 ms edge-angle body bend + inner-part riding + eye-to-lid close + tail fluke rigid fit
  * on Full motion, 150 ms fade-out / 140 ms fade-in on Calm motion) and `src/styles/global.css`
