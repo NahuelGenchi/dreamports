@@ -1,0 +1,26 @@
+{
+  "clip": "dreamports",
+  "recording": "secret-base-act-1-animals",
+  "recordingFile": "games/sonic-advance/proof/recordings/secret-base-act-1-animals.json",
+  "recordingSha1": "c51056843fb6cb05aa0f609428cad704a1b921ea",
+  "commit": "6558299c68059711428d9c7919ed18fce1017113",
+  "base": "bb2670d25507b161a6229bde961f7ab58add40a0",
+  "sideBySide": true,
+  "video": "35a95dd682ca479361f64fdcb1f65141ccbcfc45",
+  "measures": {
+    "from": 7890,
+    "to": 8189,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 0,
+    "same": 0,
+    "changed": {
+      "frame": 7419,
+      "why": "where the original first runs code main's proof doesn't count, at 080475C8"
+    },
+    "newFrames": 300,
+    "base": "bb2670d25507b161a6229bde961f7ab58add40a0"
+  }
+}

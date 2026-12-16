@@ -1,0 +1,26 @@
+{
+  "clip": "dreamports",
+  "recording": "sonic-neo-green-hill-pause",
+  "recordingFile": "games/sonic-advance/proof/recordings/sonic-neo-green-hill-pause.json",
+  "recordingSha1": "7628d127712c2da8ef5f8a4b17b6fd67f1d27101",
+  "commit": "6558299c68059711428d9c7919ed18fce1017113",
+  "base": "bb2670d25507b161a6229bde961f7ab58add40a0",
+  "sideBySide": true,
+  "video": "0f26d0254e940e9fb8f3143723585987e793ae19",
+  "measures": {
+    "from": 2340,
+    "to": 2739,
+    "frames": 400,
+    "seconds": 6.7,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 0,
+    "same": 117,
+    "changed": {
+      "frame": 2361,
+      "why": "where the original first runs code main's proof doesn't count, at 0801A348"
+    },
+    "newFrames": 379,
+    "base": "bb2670d25507b161a6229bde961f7ab58add40a0"
+  }
+}

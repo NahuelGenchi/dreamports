@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "fix/2536-sonic-advance-pause-animals-drowning",
+  "commit": "6558299c68059711428d9c7919ed18fce1017113",
+  "made": "2026-12-16T00:57:07.442Z",
+  "about": "Pausing, drowning, the somersault, grind rails, the flying animal and a beaten Mole work in C"
+}
