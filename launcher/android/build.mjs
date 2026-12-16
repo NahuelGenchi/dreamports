@@ -574,6 +574,8 @@ function buildMainSharedLib(tools, sdlInfo, outSo) {
     'controls_ui.c',
     'catalog.c',
     'catalog_ui.c',
+    'video.c',
+    'h264.c',
     'media.c',
     'mark.c',
     'font.c',

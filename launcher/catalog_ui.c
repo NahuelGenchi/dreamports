@@ -1031,6 +1031,193 @@ static void blit_thumb_opacity(
   }
 }
 
+/* ---------- The chosen game wakes up: its recording plays over its still (wakeRow(), play(), stop(), scan() and
+   showExtra() in src/scripts/launcher.ts; .screen .clip and .scan in src/styles/global.css) ---------- */
+
+#define CLIP_WAKE_MS 150u       /* wakeRow(): a moment after the row settles on a game */
+#define CLIP_FIRST_WAKE_MS 400u /* the first, once the menu is ready: wakeRow(400) */
+#define CLIP_DRAG_WAKE_MS 320u  /* while a finger drags the row: wakeRow(320) */
+#define CLIP_EXTRA_MS 180u      /* showExtra(): the picked extra's recording plays this long after the pick */
+#define CLIP_FADE_MS 180u       /* .screen .clip { transition: opacity 0.18s linear } */
+#define CLIP_LIFT_MS 70u        /* .view .show-tile .screen:not(.is-awake) .clip: a page's recording leaves faster */
+#define CLIP_DROP_MS 240u       /* stop() lets it go this long after it starts to fade */
+#define CLIP_SCAN_MS 540u       /* scan() */
+#define CLIP_STEPS 4            /* frames decoded at most in one look, so a slow moment skips ahead rather than stalls */
+#define CLIP_NONE 0xFFFFFFFFu   /* clip_wait_ms: the screen waiting has no recording this launcher plays */
+
+static void clip_free(dp_ui_clip *c) {
+  dp_video_close(c->video);
+  free(c->rgba);
+  memset(c, 0, sizeof *c);
+  c->game = -1;
+}
+
+static void clip_move(dp_ui_clip *to, dp_ui_clip *from) {
+  clip_free(to);
+  *to = *from;
+  memset(from, 0, sizeof *from);
+  from->game = -1;
+}
+
+static int clip_is(const dp_ui_clip *c, int game, int page, const char *name) {
+  return c->video && c->game == game && c->page == page && strcmp(c->name, name) == 0;
+}
+
+/* starts a recording from its first frame, not showing until it wakes */
+static int clip_open(const dp_catalog *cat, dp_ui_clip *c, int game, int page, const char *name) {
+  clip_free(c);
+  char path[DP_CATALOG_PATH_MAX];
+  if (!dp_catalog_media_path(cat, name, ".h264.mp4", path, sizeof path)) return 0;
+  dp_video *v = dp_video_open(path, NULL, 0u);
+  if (!v) return 0;
+  uint32_t *px = (uint32_t *)malloc((size_t)dp_video_width(v) * (size_t)dp_video_height(v) * sizeof(uint32_t));
+  if (!px) {
+    dp_video_close(v);
+    return 0;
+  }
+  c->video = v;
+  c->rgba = px;
+  c->rgba_frame = -1;
+  c->game = game;
+  c->page = page;
+  snprintf(c->name, sizeof c->name, "%s", name);
+  c->fade_ms = CLIP_FADE_MS;
+  return 1;
+}
+
+static void clip_wake(dp_ui_clip *c, int scan) {
+  c->awake = 1;
+  c->fade_ms = CLIP_FADE_MS;
+  c->asleep_ms = 0u;
+  if (scan) c->scan_ms = 1u;
+}
+
+/* fades out over `fade_ms`, or with 0 stays as it is until it goes */
+static void clip_sleep(dp_ui_clip *c, uint32_t fade_ms) {
+  if (!c->video || c->asleep_ms) return;
+  c->awake = 0;
+  c->fade_ms = fade_ms;
+  c->asleep_ms = 1u;
+  c->scan_ms = 0u;
+}
+
+static void clip_step(dp_ui_clip *c, uint32_t dt_ms) {
+  if (!c->video) return;
+  if (!c->frozen) {
+    c->t_ms += dt_ms;
+    (void)dp_video_seek(c->video, dp_video_frame_at(c->video, c->t_ms), CLIP_STEPS);
+  }
+  float d = c->fade_ms ? (float)dt_ms / (float)c->fade_ms : 1.0f;
+  if (c->awake) c->level = c->level + d > 1.0f ? 1.0f : c->level + d;
+  else if (c->asleep_ms && c->fade_ms) c->level = c->level - d < 0.0f ? 0.0f : c->level - d;
+  if (c->scan_ms && (c->scan_ms += dt_ms) >= CLIP_SCAN_MS) c->scan_ms = 0u;
+  if (c->asleep_ms && (c->asleep_ms += dt_ms) > CLIP_DROP_MS) clip_free(c);
+}
+
+/* the frame on show, as pixels the way a still is */
+static const dp_media_frame *clip_frame(dp_ui_clip *c, dp_media_frame *out) {
+  int cur = c->video ? dp_video_current(c->video) : -1;
+  if (cur < 0) return NULL;
+  if (c->rgba_frame != cur) {
+    dp_video_to_rgba(c->video, c->rgba, dp_video_width(c->video));
+    c->rgba_frame = cur;
+  }
+  out->pixels = c->rgba;
+  out->width = dp_video_width(c->video);
+  out->height = dp_video_height(c->video);
+  return out;
+}
+
+/* draws a frame as blit_thumb_opacity() draws a still in the same place, sample for sample, so it sits on its still */
+static void blit_live(uint32_t *fb, int fb_w, int fb_h, int dx, int dy, int dw, int dh, const dp_media_frame *src,
+                      int opacity) {
+  if (!src || !src->pixels || dw <= 0 || dh <= 0 || opacity <= 0) return;
+  int x0 = dx < 0 ? 0 : dx;
+  int y0 = dy < 0 ? 0 : dy;
+  int x1 = dx + dw > fb_w ? fb_w : dx + dw;
+  int y1 = dy + dh > fb_h ? fb_h : dy + dh;
+  for (int y = y0; y < y1; y++) {
+    int sy = ((y - dy) * src->height) / dh;
+    if (sy >= src->height) sy = src->height - 1;
+    const uint32_t *srow = src->pixels + (size_t)sy * (size_t)src->width;
+    uint32_t *drow = fb + (size_t)y * (size_t)fb_w;
+    for (int x = x0; x < x1; x++) {
+      int sx = ((x - dx) * src->width) / dw;
+      if (sx >= src->width) sx = src->width - 1;
+      uint32_t sp = srow[sx];
+      if (opacity >= 255) drow[x] = sp | 0xFF000000u;
+      else drow[x] = blend_over(drow[x], sp, (uint8_t)opacity);
+    }
+  }
+}
+
+/* object-fit: cover, as ins_draw_cover() takes a still: the middle of a taller picture */
+static dp_media_frame cover_view(const dp_media_frame *src, int sw, int sh) {
+  dp_media_frame view = *src;
+  if (sw <= 0 || sh <= 0 || src->width <= 0 || src->height <= 0) return view;
+  double want = (double)sh / (double)sw;
+  double has = (double)src->height / (double)src->width;
+  if (has > want) {
+    int keep = js_round((double)src->width * want);
+    if (keep < 1) keep = 1;
+    int cut = (src->height - keep) / 2;
+    view.pixels = src->pixels + (size_t)cut * (size_t)src->width;
+    view.height = keep;
+  }
+  return view;
+}
+
+/* .scan: a band 22% of the screen high, clear at its top, 0.34 white at 90% of the way down and 0.9 below that,
+   from just above the screen to past its foot in 540 ms on cubic-bezier(.4,0,.3,1), fading over the last 18% */
+static void draw_scan(uint32_t *fb, int fb_w, int fb_h, int sx, int sy, int sw, int sh, uint32_t ms, int opacity) {
+  if (!ms || ms >= CLIP_SCAN_MS || sw <= 0 || sh <= 0) return;
+  double p = ease_bezier(0.4, 0.0, 0.3, 1.0, (double)ms / (double)CLIP_SCAN_MS);
+  double band = (double)sh * 0.22;
+  double shift, alpha = 1.0;
+  if (p <= 0.82) {
+    shift = -1.0 + 5.2 * (p / 0.82);
+  } else {
+    shift = 4.2 + 0.35 * ((p - 0.82) / 0.18);
+    alpha = 1.0 - (p - 0.82) / 0.18;
+  }
+  double top = (double)sy + shift * band;
+  int y0 = (int)floor(top) < sy ? sy : (int)floor(top);
+  int y1 = (int)ceil(top + band) > sy + sh ? sy + sh : (int)ceil(top + band);
+  if (y0 < 0) y0 = 0;
+  if (y1 > fb_h) y1 = fb_h;
+  int x0 = sx < 0 ? 0 : sx;
+  int x1 = sx + sw > fb_w ? fb_w : sx + sw;
+  for (int y = y0; y < y1; y++) {
+    double f = ((double)y + 0.5 - top) / band; /* 0 at the band's top, 1 at its foot */
+    if (f < 0.0 || f >= 1.0) continue;
+    double a = f < 0.9 ? 0.34 * (f / 0.9) : 0.9;
+    int ai = (int)(a * alpha * (double)opacity + 0.5);
+    if (ai <= 0) continue;
+    uint32_t *row = fb + (size_t)y * (size_t)fb_w;
+    for (int x = x0; x < x1; x++) row[x] = blend_over(row[x], 0xFFFFFFFFu, (uint8_t)(ai > 255 ? 255 : ai));
+  }
+}
+
+/* what plays on a screen: the recordings for that game's card (page 0) or page (page 1), over whatever is under them */
+static void draw_clips(dp_catalog_ui *ui, uint32_t *fb, int fb_w, int fb_h, int game, int page, int sx, int sy,
+                       int sw, int sh, int opacity, int cover) {
+  dp_ui_clip *order[3] = { &ui->clip_held, &ui->clip_old, &ui->clip_now };
+  for (int i = 0; i < 3; i++) {
+    dp_ui_clip *c = order[i];
+    /* the row's recording, carried with the picture, shows on the page */
+    int here = c->video && c->game == game && (c->page == page || (page && c == &ui->clip_held));
+    if (!here || c->level <= 0.0f) continue;
+    dp_media_frame f;
+    if (!clip_frame(c, &f)) continue;
+    dp_media_frame view = cover ? cover_view(&f, sw, sh) : f;
+    blit_live(fb, fb_w, fb_h, sx, sy, sw, sh, &view, (int)(c->level * (float)opacity + 0.5f));
+  }
+  for (int i = 0; i < 3; i++) {
+    dp_ui_clip *c = order[i];
+    if (c->video && c->game == game && c->page == page && c->scan_ms) draw_scan(fb, fb_w, fb_h, sx, sy, sw, sh, c->scan_ms, opacity);
+  }
+}
+
 static void draw_emblem_screen(
   uint32_t *fb,
   int fb_w,
@@ -1066,6 +1253,7 @@ static void draw_game_tile(
   const catalog_layout *lay,
   const dp_theme_palette *pal,
   const dp_catalog_game *g,
+  int game_idx,
   const slot_box *box,
   int is_focused,
   int opacity,
@@ -1100,20 +1288,11 @@ static void draw_game_tile(
       fi = (uint32_t)((ui->anim_ms / (uint64_t)d) % (uint64_t)g->preview.frame_count);
     }
     blit_thumb_opacity(ui, fb, lay->w, lay->h, sx, sy, sw, sh, &g->preview.frames[fi], opacity);
-
-    if (is_focused && ui->motion == DP_MOTION_FULL && ui->wake_ms > 0u && ui->wake_ms < 420u) {
-      float p = (float)ui->wake_ms / 420.0f;
-      int band_h = sh / 5;
-      int band_y = sy - band_h + (int)((float)(sh + band_h) * p);
-      if (band_y + band_h > sy && band_y < sy + sh) {
-        int y0 = band_y < sy ? sy : band_y;
-        int y1 = band_y + band_h > sy + sh ? sy + sh : band_y + band_h;
-        dp_ui_blend_rect(fb, lay->w, lay->h, sx, y0, sw, y1 - y0, 0x3CFFFFFFu);
-      }
-    }
   } else {
     draw_emblem_screen(fb, lay->w, lay->h, sx, sy, sw, sh, opacity);
   }
+  /* its recording, once it has woken, and the light passing down it */
+  draw_clips(ui, fb, lay->w, lay->h, game_idx, 0, sx, sy, sw, sh, opacity, 0);
 }
 
 static void draw_system_tile(
@@ -3380,7 +3559,10 @@ static void ins_draw_show(dp_catalog_ui *ui, const dp_catalog_game *g, const ins
   ui->show_w = sw;
   ui->show_h = sh;
   dp_ui_fill_rect(cb, W, CH, sx, sy, sw, sh, DP_NAVY_INK);
-  if (g->preview.frame_count > 0u) {
+  if (ui->clip_still.pixels && ui->clip_still_game == ui->selected) {
+    /* a picked extra's own still (showExtra()) */
+    ins_draw_cover(ui, cb, W, CH, sx, sy, sw, sh, &ui->clip_still);
+  } else if (g->preview.frame_count > 0u) {
     uint32_t fi = 0u;
     if (ui->motion == DP_MOTION_FULL && g->preview.frame_count > 1u) {
       uint32_t d = g->preview.frame_delay_ms ? g->preview.frame_delay_ms : 110u;
@@ -3390,6 +3572,8 @@ static void ins_draw_show(dp_catalog_ui *ui, const dp_catalog_game *g, const ins
   } else {
     draw_emblem_screen(cb, W, CH, sx, sy, sw, sh, 255);
   }
+  /* the recording the page plays, and the row's it flew in with */
+  draw_clips(ui, cb, W, CH, ui->selected, 1, sx, sy, sw, sh, 255, 1);
   }
   if (!(parts & PAGE_GATE)) return;
 
@@ -3577,6 +3761,10 @@ void dp_catalog_ui_init(dp_catalog_ui *ui, const dp_catalog *cat) {
   ui->card_rect_y = 64;
   ui->card_rect_w = 196;
   ui->card_rect_h = 126;
+  ui->clip_now.game = ui->clip_old.game = ui->clip_held.game = -1;
+  ui->clip_want_game = -1;
+  ui->clip_still_game = -1;
+  ui->clip_page_extra = -1;
   clamp_state(ui, cat);
 }
 
@@ -3593,6 +3781,9 @@ void dp_catalog_ui_free(dp_catalog_ui *ui) {
   dp_labels_bg_destroy(ui->labels_bg);
   ui->labels_bg = NULL;
   ui->managed_allocs = 0;
+  dp_catalog_ui_clips_off(ui);
+  dp_media_frame_free(&ui->clip_still);
+  memset(&ui->clip_still, 0, sizeof ui->clip_still);
 }
 
 void dp_catalog_ui_set_size(dp_catalog_ui *ui, int width, int height) {
@@ -3655,13 +3846,181 @@ void dp_catalog_ui_set_look(
   }
 }
 
+/* The still a game's page shows under its recording (showExtra() and ownStill()): its own, or a picked extra's. */
+static void clip_still_set(dp_catalog_ui *ui, const dp_catalog *cat, int game, const char *name) {
+  const dp_catalog_game *g = &cat->games[game];
+  if (!name || !name[0] || strcmp(name, g->still) == 0) name = ""; /* its own, which its card has already */
+  if (strcmp(ui->clip_still_name, name) == 0 && ui->clip_still_game == game) return;
+  dp_media_frame_free(&ui->clip_still);
+  memset(&ui->clip_still, 0, sizeof ui->clip_still);
+  snprintf(ui->clip_still_name, sizeof ui->clip_still_name, "%s", name);
+  ui->clip_still_game = game;
+  char path[DP_CATALOG_PATH_MAX];
+  if (name[0] && dp_catalog_media_path(cat, name, "", path, sizeof path)) {
+    if (!dp_media_load_image_file(path, &ui->clip_still, NULL, 0u)) memset(&ui->clip_still, 0, sizeof ui->clip_still);
+  }
+}
+
+/* the extra a page shows, and the recording it plays: the picked extra's, or the game's own (InspectCard.astro) */
+static int page_extra_of(const dp_catalog_ui *ui, const dp_catalog_game *g) {
+  if (!g->extra_count) return -1;
+  return (ui->extra_sel >= 0 && (uint32_t)ui->extra_sel < g->extra_count) ? ui->extra_sel : 0;
+}
+
+/* Which screen should be playing and what, as wakeRow(), startShow() and showExtra() decide: the chosen game's card
+   in the row, once the row is at rest and no page is open, or the open page's picture; nothing with calm motion. */
+static void clips_want(dp_catalog_ui *ui, const dp_catalog *cat, int *game, int *page, const char **name) {
+  *game = -1;
+  *page = 0;
+  *name = "";
+  if (!cat || ui->selected < 0 || (uint32_t)ui->selected >= cat->count) return;
+  const dp_catalog_game *g = &cat->games[ui->selected];
+  if (ui->pane == DP_CATALOG_VIEW_INSPECT) {
+    if (ui->motion == DP_MOTION_CALM || !ui->clip_page_name[0]) return;
+    *game = ui->selected;
+    *page = 1;
+    *name = ui->clip_page_name;
+    return;
+  }
+  if (ui->motion == DP_MOTION_CALM || ui->page_phase != 0 || !g->clip[0]) return;
+  console_entry systems[MAX_FILTER_CONSOLES];
+  int sys_count = 0;
+  if (is_at_systems_level(ui, cat, systems, &sys_count)) return;
+  int vis[256];
+  int vis_count = collect_visible_games(ui, cat, vis, 256);
+  if (find_visible_pos(vis, vis_count, ui->selected) < 0) return;
+  *game = ui->selected;
+  *name = g->clip;
+}
+
+static void clips_tick(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t dt_ms) {
+  clip_step(&ui->clip_now, dt_ms);
+  clip_step(&ui->clip_old, dt_ms);
+  clip_step(&ui->clip_held, dt_ms);
+  if (!cat || !cat->count) return;
+  /* the first look: the menu is ready, and a game chosen as it opens wakes a little later than after a move */
+  int first = !ui->clip_ready;
+  ui->clip_ready = 1;
+
+  int calm = (ui->motion == DP_MOTION_CALM);
+  int opened = ui->page_phase == 1 && ui->clip_page_was != 1;
+  int closed = ui->pane != DP_CATALOG_VIEW_INSPECT && ui->clip_page_was == 1;
+  if (ui->page_phase == 1 || ui->pane == DP_CATALOG_VIEW_INSPECT) ui->clip_page_was = 1;
+  else ui->clip_page_was = 0;
+
+  /* a page opening: it plays the first extra's recording, over the game's own still, or with calm motion over that
+     extra's still (resetExtras()) */
+  if (opened && ui->selected >= 0 && (uint32_t)ui->selected < cat->count) {
+    const dp_catalog_game *g = &cat->games[ui->selected];
+    int x = g->extra_count ? 0 : -1;
+    snprintf(ui->clip_page_name, sizeof ui->clip_page_name, "%s", x >= 0 ? g->extras[x].clip : g->clip);
+    ui->clip_page_extra = x;
+    clip_still_set(ui, cat, ui->selected, calm && x >= 0 ? g->extras[x].still : "");
+  } else if (ui->pane == DP_CATALOG_VIEW_INSPECT && ui->selected >= 0 && (uint32_t)ui->selected < cat->count) {
+    /* another extra picked: its still at once, and its recording once the last has faded (showExtra()) */
+    const dp_catalog_game *g = &cat->games[ui->selected];
+    int x = page_extra_of(ui, g);
+    if (x != ui->clip_page_extra) {
+      ui->clip_page_extra = x;
+      const char *base = x >= 0 ? g->extras[x].clip : g->clip;
+      if (strcmp(base, ui->clip_page_name) != 0) {
+        snprintf(ui->clip_page_name, sizeof ui->clip_page_name, "%s", base);
+        clip_still_set(ui, cat, ui->selected, x >= 0 ? g->extras[x].still : "");
+      }
+    }
+  }
+  if (closed) {
+    /* the picture flies back with the game's own still, and what the page played leaves as it lifts off
+       (closeView(): endFlight(), stop(showScr), ownStill()) */
+    clip_free(&ui->clip_held);
+    if (ui->clip_now.video && ui->clip_now.page) {
+      clip_sleep(&ui->clip_now, CLIP_LIFT_MS);
+      clip_move(&ui->clip_old, &ui->clip_now);
+    }
+    if (!calm) clip_still_set(ui, cat, ui->clip_still_game >= 0 ? ui->clip_still_game : 0, "");
+    ui->clip_want_game = -1;
+  }
+
+  int game, page;
+  const char *name;
+  clips_want(ui, cat, &game, &page, &name);
+  int landed = ui->page_phase != 1 || ui->page_ms >= PAGE_HERO_IN_MS;
+
+  /* the row's recording, carried with the picture, stops where it lands, and goes once the page's has woken */
+  if (ui->clip_held.video && landed) ui->clip_held.frozen = 1;
+
+  if (game < 0) {
+    if (ui->clip_now.video) {
+      clip_sleep(&ui->clip_now, ui->clip_now.page ? CLIP_LIFT_MS : CLIP_FADE_MS);
+      clip_move(&ui->clip_old, &ui->clip_now);
+    }
+    ui->clip_want_game = -1;
+    return;
+  }
+
+  if (clip_is(&ui->clip_now, game, page, name)) {
+    ui->clip_want_game = -1;
+    /* the page's recording, playing since the page opened, wakes over the row's once the picture has landed */
+    if (page && !ui->clip_now.awake && !ui->clip_now.asleep_ms && landed) {
+      clip_wake(&ui->clip_now, 1);
+      clip_sleep(&ui->clip_held, 0u);
+    }
+    return;
+  }
+
+  if (opened && page) {
+    /* sleepRow(keep): the row's recording goes on playing on the picture flying to the page, and the page's own
+       starts now, to wake once it has landed (startShow()) */
+    if (ui->clip_now.video && !ui->clip_now.page && ui->clip_now.game == game && ui->clip_now.awake) {
+      clip_move(&ui->clip_held, &ui->clip_now);
+    } else if (ui->clip_now.video) {
+      clip_sleep(&ui->clip_now, CLIP_FADE_MS);
+      clip_move(&ui->clip_old, &ui->clip_now);
+    }
+    if (!clip_open(cat, &ui->clip_now, game, page, name)) clip_free(&ui->clip_held);
+    ui->clip_want_game = -1;
+    return;
+  }
+
+  if (ui->clip_want_game != game || ui->clip_want_page != page || strcmp(ui->clip_want_name, name) != 0) {
+    /* what showed fades out (stop()), and the new one wakes after its wait */
+    if (ui->clip_now.video) {
+      clip_sleep(&ui->clip_now, ui->clip_now.page ? CLIP_LIFT_MS : CLIP_FADE_MS);
+      clip_move(&ui->clip_old, &ui->clip_now);
+    }
+    ui->clip_want_game = game;
+    ui->clip_want_page = page;
+    snprintf(ui->clip_want_name, sizeof ui->clip_want_name, "%s", name);
+    ui->clip_want_scan = !page;
+    ui->clip_wait_ms = page ? CLIP_EXTRA_MS
+      : (first ? CLIP_FIRST_WAKE_MS : (ui->drag_active ? CLIP_DRAG_WAKE_MS : CLIP_WAKE_MS));
+    return;
+  }
+  if (ui->clip_wait_ms == CLIP_NONE) return;
+  if (ui->clip_wait_ms > dt_ms) {
+    ui->clip_wait_ms -= dt_ms;
+    return;
+  }
+  if (clip_open(cat, &ui->clip_now, game, page, name)) {
+    ui->clip_want_game = -1;
+    clip_wake(&ui->clip_now, ui->clip_want_scan);
+    if (page) clip_sleep(&ui->clip_held, 0u);
+  } else {
+    ui->clip_wait_ms = CLIP_NONE; /* a recording this launcher can't play: its still stays */
+  }
+}
+
+void dp_catalog_ui_clips_off(dp_catalog_ui *ui) {
+  if (!ui) return;
+  clip_free(&ui->clip_now);
+  clip_free(&ui->clip_old);
+  clip_free(&ui->clip_held);
+  ui->clip_want_game = -1;
+}
+
 void dp_catalog_ui_tick(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t dt_ms) {
   if (!ui) return;
   ui->anim_ms += (uint64_t)dt_ms;
-  if (ui->wake_ms > 0u) {
-    ui->wake_ms += dt_ms;
-    if (ui->wake_ms >= 420u) ui->wake_ms = 0u;
-  }
   if (ui->ins_copied_ms > 0u) {
     ui->ins_copied_ms = (dt_ms >= ui->ins_copied_ms) ? 0u : (ui->ins_copied_ms - dt_ms);
   }
@@ -3721,6 +4080,9 @@ void dp_catalog_ui_tick(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t dt_ms
       ui->page_phase = 0;
     }
   }
+
+  /* the chosen screen's recording */
+  clips_tick(ui, cat, dt_ms);
 
   if (ui->grab_ms > 0u && (ui->grab_ms += dt_ms) > MOVE_GRAB_MS) ui->grab_ms = 0u;
   if (ui->bump_ms > 0u && (ui->bump_ms += dt_ms) > MOVE_BUMP_MS) ui->bump_ms = 0u;
@@ -4000,7 +4362,7 @@ static void render_scene(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t *fb,
         int op = (is_foc ? 255 : edge_opacity(box.x + box.w / 2, W, 140)) * row_opacity / 255;
         if (op <= 0) continue;
         int light = (is_foc ? glow_level(ui) : (vi == ui->glow_old ? glow_old_level(ui) : 0)) * row_opacity / 255;
-        if (vis[vi] != hide_game) draw_game_tile(ui, fb, &lay, pal, g, &box, is_foc, op, light);
+        if (vis[vi] != hide_game) draw_game_tile(ui, fb, &lay, pal, g, vis[vi], &box, is_foc, op, light);
         if (is_foc) {
           ui->card_rect_x = box.x;
           ui->card_rect_y = box.y;
@@ -4942,7 +5304,6 @@ int dp_catalog_ui_step_input(
       snprintf(ui->filter_console, sizeof ui->filter_console, "%.23s", systems[ui->sys_sel].id);
       ui->selected = systems[ui->sys_sel].first_game_idx;
       ui->cam_x = 0.0f;
-      ui->wake_ms = 1u;
       clamp_state(ui, cat);
       ui->last_sound = DP_UI_SND_SELECT;
       return DP_CATALOG_ACT_NONE;
@@ -4958,7 +5319,6 @@ int dp_catalog_ui_step_input(
         snprintf(ui->filter_console, sizeof ui->filter_console, "%.23s", systems[ui->sys_sel].id);
         ui->selected = systems[ui->sys_sel].first_game_idx;
         ui->cam_x = 0.0f;
-        ui->wake_ms = 1u;
         clamp_state(ui, cat);
         ui->last_sound = DP_UI_SND_SELECT;
         return DP_CATALOG_ACT_NONE;
@@ -4977,7 +5337,6 @@ int dp_catalog_ui_step_input(
             snprintf(ui->filter_console, sizeof ui->filter_console, "%.23s", systems[si].id);
             ui->selected = systems[si].first_game_idx;
             ui->cam_x = 0.0f;
-            ui->wake_ms = 1u;
             clamp_state(ui, cat);
             ui->last_sound = DP_UI_SND_SELECT;
           } else {
@@ -5044,7 +5403,6 @@ int dp_catalog_ui_step_input(
         ui->detail_item = 0;
         ui->extra_sel = 0;
         ui->ins_scroll = 0;
-        ui->wake_ms = 1u;
         dp_catalog_ui_set_note(ui, "", 0);
         ui->last_sound = DP_UI_SND_MOVE;
       }
@@ -5056,7 +5414,6 @@ int dp_catalog_ui_step_input(
         ui->detail_item = 0;
         ui->extra_sel = 0;
         ui->ins_scroll = 0;
-        ui->wake_ms = 1u;
         dp_catalog_ui_set_note(ui, "", 0);
         ui->last_sound = DP_UI_SND_MOVE;
       }
@@ -5079,7 +5436,6 @@ int dp_catalog_ui_step_input(
             ui->detail_item = 0;
             ui->extra_sel = 0;
             ui->ins_scroll = 0;
-            ui->wake_ms = 1u;
             dp_catalog_ui_set_note(ui, "", 0);
             ui->last_sound = DP_UI_SND_MOVE;
           }
@@ -5112,7 +5468,6 @@ int dp_catalog_ui_step_input(
       ui->detail_item = 0;
       ui->extra_sel = 0;
       ui->ins_scroll = 0;
-      ui->wake_ms = 1u;
       dp_catalog_ui_set_note(ui, "", 0);
       ui->last_sound = DP_UI_SND_MOVE;
       return DP_CATALOG_ACT_NONE;
@@ -5278,7 +5633,6 @@ int dp_catalog_ui_scroll_wheel(dp_catalog_ui *ui, const dp_catalog *cat, int whe
   ui->detail_item = 0;
   ui->extra_sel = 0;
   ui->ins_scroll = 0;
-  ui->wake_ms = 1u;
   dp_catalog_ui_set_note(ui, "", 0);
   ui->last_sound = DP_UI_SND_MOVE;
   return 1;
@@ -5374,7 +5728,6 @@ int dp_catalog_ui_drag(
         ui->detail_item = 0;
         ui->extra_sel = 0;
         ui->ins_scroll = 0;
-        ui->wake_ms = 1u;
         dp_catalog_ui_set_note(ui, "", 0);
       }
       ui->last_sound = DP_UI_SND_MOVE;
@@ -5404,7 +5757,6 @@ int dp_catalog_ui_drag(
           ui->detail_item = 0;
           ui->extra_sel = 0;
           ui->ins_scroll = 0;
-          ui->wake_ms = 1u;
           dp_catalog_ui_set_note(ui, "", 0);
         }
         ui->last_sound = DP_UI_SND_MOVE;

@@ -31,6 +31,8 @@ typedef struct dp_entry_extra {
   char text[512];
   char needs[128];
   char icon[32]; /* the site's pixel icon for it (src/lib/icons.ts) */
+  char clip[128];  /* its own recording, `screen.clip`, as the entry writes it (/media/<name>) */
+  char still[160]; /* and the still it shows under it, `screen.still` */
 } dp_entry_extra;
 
 typedef struct dp_entry_fact {
@@ -93,6 +95,8 @@ typedef struct dp_entry_meta {
   int has_glow;
   int is_early;
   int has_screen; /* its entry names a real capture for its card */
+  char clip[128];  /* that capture's recording, `screen.clip` (/media/<name>), played in its .h264.mp4 form */
+  char still[160]; /* and its still, `screen.still` */
   dp_entry_extra extras[DP_ENTRY_MAX_EXTRAS];
   uint32_t extra_count;
   dp_entry_fact facts[DP_ENTRY_MAX_FACTS];
@@ -110,6 +114,8 @@ typedef struct dp_catalog_extra {
   char needs_copy_label[256];
   char needs[128]; /* what its entry says it needs, as the site's game page shows it */
   char icon[32];   /* its entry's pixel icon */
+  char clip[96];   /* its recording's name in the media folder, without .h264.mp4, or the game's own when it has none */
+  char still[128]; /* and its still's file name there */
   int default_on;
   int enabled;
   int available;
@@ -159,6 +165,8 @@ typedef struct dp_catalog_game {
   char module_path[DP_CATALOG_PATH_MAX];
   char entry_path[DP_CATALOG_PATH_MAX];
   dp_media_clip preview;
+  char clip[96];   /* its card's recording's name in the media folder, without .h264.mp4; empty with none */
+  char still[128]; /* and its still's file name there */
   int screen_width;
   int screen_height;
   uint32_t copy_count;
@@ -252,6 +260,9 @@ void dp_catalog_free(dp_catalog *cat);
 
 /** Sets optional capture media directory used by subsequent scans on `cat`. */
 void dp_catalog_set_media_dir(dp_catalog *cat, const char *media_dir);
+
+/** The path of `name` + `suffix` (a capture named by an entry, as dp_catalog_game.clip) in the catalog's media folder. */
+int dp_catalog_media_path(const dp_catalog *cat, const char *name, const char *suffix, char *out, size_t n);
 
 /**
  * Scans `module_dirs[0..dir_count-1]` for game modules, checks DP_MODULE_ABI_VERSION,
