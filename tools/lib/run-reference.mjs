@@ -206,13 +206,15 @@ export async function runReference({ program, args, env, width, height, stateByt
     }
     // where play sent the processor, and what it held as functions started (libretro/ran.h)
     const wordsOf = file => new Uint32Array(new Uint8Array(readFileSync(file)).buffer);
-    const sent = !entries ? null : Array.from({ length: Math.floor(wordsOf(files.entries).length / 3) }, (_, i) => {
-      const [address, way, frame] = wordsOf(files.entries).subarray(i * 3, i * 3 + 3);
+    const entryWords = entries ? wordsOf(files.entries) : null;
+    const sent = !entryWords ? null : Array.from({ length: Math.floor(entryWords.length / 3) }, (_, i) => {
+      const [address, way, frame] = entryWords.subarray(i * 3, i * 3 + 3);
       // above the way's lowest byte, the processor's mode there, on a console whose processor has modes (the Super Nintendo's)
       return { address, way: [null, 'called', 'jumped', 'returned'][way & 0xFF], mode: way >>> 8, frame };
     });
-    const heldAt = !registers ? null : Array.from({ length: Math.floor(wordsOf(files.registers).length / 3) }, (_, i) => {
-      const [index, axys, rest] = wordsOf(files.registers).subarray(i * 3, i * 3 + 3);
+    const registerWords = registers ? wordsOf(files.registers) : null;
+    const heldAt = !registerWords ? null : Array.from({ length: Math.floor(registerWords.length / 3) }, (_, i) => {
+      const [index, axys, rest] = registerWords.subarray(i * 3, i * 3 + 3);
       return { index, a: axys & 0xFF, x: axys >> 8 & 0xFF, y: axys >> 16 & 0xFF, s: axys >>> 24, p: rest & 0xFF, frame: rest >>> 8 };
     });
     return { ...(sent ? { entries: sent } : {}), ...(heldAt ? { registers: heldAt } : {}), ...(workMemory ? { memory: workMemory } : {}), ...(saved ? { saves: saved } : {}), ...(whatPlayed ? { played: whatPlayed } : {}), hashes, plain, ran, pictures: shown, states: held, sound: sound ? soundIn(files.sound, frames) : null, draws: drawn, ...(heard ? { soundLists: heard } : {}), ...(codeInRam ? { ramCode: codeInRam, unpacks: unpacked } : {}), outside: JSON.parse(stderr.split('\n').pop()) };

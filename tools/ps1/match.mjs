@@ -20,7 +20,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve as resolvePath, sep } from 'node:path';
 import { LOCAL, REPO } from '../lib/paths.mjs';
 import { hex, inBootProgram, readCodeMap } from '../lib/proof-files.mjs';
-import { copyWith } from '../lib/copies.mjs';
+import { copyWith, verifyCopySha1 } from '../lib/copies.mjs';
 import { readAnyCopy } from '../lib/read-copy.mjs';
 import { versionTwins } from '../lib/twins.mjs';
 import { asksForProofs, keepProofs, keptText } from '../lib/proofs.mjs';
@@ -415,7 +415,7 @@ export async function matchGameOn(on, { game, what = null, more = null, whole = 
   if (!codeMap) throw new Error(`games/${base}/proof/ has no code map yet: npm run dp -- codemap ${base} makes one.`);
   const copy = copyWith(original.sha1);
   if (!copy) throw new Error(`match compares with ${original.name}. Show the tools your copy first: npm run dp -- rom <file>.`);
-  if ((await readAnyCopy(copy.path, original.console))?.sha1 !== original.sha1) throw new Error(`${copy.path} isn't ${original.name} any more: npm run dp -- rom checks it again.`);
+  if (!(await verifyCopySha1(copy, original.sha1, path => readAnyCopy(path, original.console)))) throw new Error(`${copy.path} isn't ${original.name} any more: npm run dp -- rom checks it again.`);
   const { program, gp } = await on.programOf(copy.path, original.sha1);
 
   const sizes = new Map(codeMap.functions.filter(inBootProgram).map(f => [f.address, f.size]));

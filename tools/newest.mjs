@@ -22,10 +22,13 @@ const COMMAND = 'tools/commands', PACKAGES = 'package-lock.json';
 function fetchMain(git, target, refName = target) {
   let fetched;
   for (let tries = 0; tries < 2; tries++) {
-    fetched = git(['fetch', '--quiet', '--no-tags', target, `+refs/heads/main:refs/remotes/${refName}/main`]);
+    fetched = git(['fetch', '--quiet', '--no-tags', target, `+refs/heads/main:refs/remotes/${refName}/main`], {
+      timeout: 15000,
+      env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND || 'ssh -o BatchMode=yes -o ConnectTimeout=5' },
+    });
     if (fetched.status === 0) return null;
   }
-  return (fetched.stderr || '').trim().split('\n').pop() || 'git fetch failed';
+  return (fetched.stderr || '').trim().split('\n').pop() || (fetched.error?.code === 'ETIMEDOUT' ? 'git fetch timed out' : 'git fetch failed');
 }
 
 /**
@@ -38,7 +41,7 @@ function fetchMain(git, target, refName = target) {
  * another session makes in this folder, or null, and `fetch(git, remote)` fetches main, which the tests give.
  */
 export function bringNewest({ folder = REPO, here = () => null, fetch = fetchMain, checkAllConfigured = false } = {}) {
-  const git = args => spawnSync('git', args, { cwd: folder, encoding: 'utf8' });
+  const git = (args, opts = {}) => spawnSync('git', args, { cwd: folder, encoding: 'utf8', ...opts });
   const said = args => {
     const ran = git(args);
     return ran.status === 0 ? ran.stdout.trim() : null;

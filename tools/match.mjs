@@ -48,14 +48,14 @@ import { spawnSync } from 'node:child_process';
 import { basename, dirname, isAbsolute, join, relative, resolve as resolvePath, sep } from 'node:path';
 import { LOCAL, REPO } from './lib/paths.mjs';
 import { cartridgeOf, hex, inBootProgram, readCodeMap, readOriginal } from './lib/proof-files.mjs';
-import { copyWith } from './lib/copies.mjs';
+import { copyWith, verifyCopySha1 } from './lib/copies.mjs';
 import { versionOf, writtenIn } from '../src/lib/languages.mjs';
 import { percentText, playedPercent } from '../src/lib/entries.mjs';
 import { readCopy } from './gba/header.mjs';
 import { READER, withBuildTools } from './gba/build.mjs';
 import { ensureOriginal } from './gba/original.mjs';
 import { buildCompilers, isCompilerBuilt } from './gba/agbcc.mjs';
-import { addressFinder, compilerAt, matchFile, readCompiler, runIn, throughOf } from './gba/match.mjs';
+import { addressFinder, compilerAt, filesIn, matchFile, readCompiler, runIn, throughOf } from './gba/match.mjs';
 import { readAddresses, versionTwins } from './lib/twins.mjs';
 import { asksForProofs, keepProofs, keptText, originalMarks, stateOf } from './lib/proofs.mjs';
 import { rebuildOf } from './lib/rebuild.mjs';
@@ -139,7 +139,7 @@ export async function run(args) {
   if (!codeMap) throw new Error(`games/${base}/proof/ has no code map yet: npm run dp -- codemap ${base} makes one.`);
   const copy = copyWith(original.sha1);
   if (!copy) throw new Error(`match compares with ${original.name}. Show the tools your copy first: npm run dp -- rom <file>.`);
-  if ((await readCopy(copy.path))?.sha1 !== original.sha1) throw new Error(`${copy.path} isn't ${original.name} any more: npm run dp -- rom checks it again.`);
+  if (!(await verifyCopySha1(copy, original.sha1, readCopy))) throw new Error(`${copy.path} isn't ${original.name} any more: npm run dp -- rom checks it again.`);
 
   const sizes = new Map(codeMap.functions.filter(inBootProgram).map(f => [f.address, f.size]));
   // every twin of the version, by name, as a file calls the others' by theirs, and every name with an address
@@ -216,6 +216,12 @@ export async function run(args) {
   const proven = [], differing = [];
   // with --whole, each twin built, for the cartridge rebuilt
   const laid = [];
+  // Cache filesIn(root) once per root across multi-file match runs to avoid crawling the full source tree per file.
+  const rootTrees = new Map();
+  const treeFor = root => {
+    if (!rootTrees.has(root)) rootTrees.set(root, filesIn(root));
+    return rootTrees.get(root);
+  };
   for (const file of chosen) {
     const library = libraryOf.get(file)?.library ?? null;
     const inside = library !== null || (!relative(folder, file).startsWith('..') && !isAbsolute(relative(folder, file)));
@@ -230,10 +236,11 @@ export async function run(args) {
       continue;
     }
     const compiler = builtWith.get(file);
+    const root = library ? library.folder : inside ? folder : dirname(file);
     // a library's file is built from its own folder alone, as it's the same in every game that has it
     const result = await matchFile({
       file, compiler, shifts, addressOf, original: fastRead, given: givenOf(file),
-      root: library ? library.folder : inside ? folder : dirname(file),
+      root, files: treeFor(root),
       includes: library ? [library.folder] : [dirname(file), ...(inside && existsSync(join(folder, 'src')) ? [join(folder, 'src')] : [])],
       work: join(LOCAL, 'match', game, library ? join('lib', ...library.id.split('/'), basename(file, '.c')) : inside ? relative(folder, file).replace(/\.c$/, '') : join('elsewhere', relative(dirname(file), file).replace(/\.c$/, ''))),
       sizeOf: address => sizes.get(address) ?? null,

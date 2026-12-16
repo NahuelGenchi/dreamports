@@ -6,23 +6,34 @@
 // may differ as long as no frame that matched before does (lib/as-before.mjs). It prints what prove found and, of the rest, only what's wrong, with
 // the whole of it kept in .dreamports/ready/, as their full output costs an agent thousands of tokens on every request after it.
 
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { REPO, LOCAL } from './lib/paths.mjs';
 import { gameAt, mainBase, stepClips } from './lib/clips.mjs';
+import { loadForgeConfig } from './lib/forge.mjs';
 import { merging } from './lib/merge-main.mjs';
 import { DIFFERS_AS_BEFORE } from './lib/as-before.mjs';
 import { asksForProofs, groupNamed } from './lib/proofs.mjs';
 import { tasksOf } from './lib/part-functions.mjs';
-import { readCodeMap } from './lib/proof-files.mjs';
+import { readCodeMap, readRecordings } from './lib/proof-files.mjs';
 import { readProof } from './readme.mjs';
-import { readRecordings } from './lib/proof-files.mjs';
 
 const KEPT_LINES = 30;
 
 const npm = script => (process.env.npm_execpath ? [process.execPath, [process.env.npm_execpath, 'run', script]] : ['npm', ['run', script], { shell: process.platform === 'win32' }]);
 const tool = (...args) => [process.execPath, [join(REPO, 'tools', 'dp.mjs'), ...args]];
+
+function runAsync(program, list, options = {}) {
+  return new Promise(resolve => {
+    const child = spawn(program, list, { cwd: REPO, stdio: ['ignore', 'pipe', 'pipe'], ...options });
+    const out = [], err = [];
+    child.stdout.on('data', chunk => out.push(chunk));
+    child.stderr.on('data', chunk => err.push(chunk));
+    child.on('error', error => resolve({ status: 1, stdout: '', stderr: error.message }));
+    child.on('close', code => resolve({ status: code ?? 1, stdout: Buffer.concat(out).toString('utf8'), stderr: Buffer.concat(err).toString('utf8') }));
+  });
+}
 
 // the report prove wrote beside each recording's clip, in .dreamports/results/<game>/<recording>/
 function reportsOf(game) {
@@ -55,14 +66,14 @@ const waysAt = (commit, game) => listedWays(spawnSync('git', ['show', `${commit}
 export async function run(args) {
   const at = args.indexOf('--task'), task = at < 0 ? null : args[at + 1];
   const [game] = args.filter((arg, i) => !arg.startsWith('--') && (at < 0 || i !== at + 1));
-  if (!game || (at >= 0 && !task)) throw new Error('Usage: npm run dp -- ready <game> [--no-worse] [--task <function or task>]');
+  if (!game || (at >= 0 && !task)) throw new Error('Usage: npm run dp -- ready <game> [--no-worse] [--skip-prove] [--task <function or task>]');
   if (task && !asksForProofs(game)) throw new Error(`${game} keeps no proofs, so it has no task of functions: its tasks are its parts.`);
   const noWorse = args.includes('--no-worse');
+  const skipProve = args.includes('--skip-prove');
   const folder = join(LOCAL, 'ready');
   mkdirSync(folder, { recursive: true });
   const failed = [];
-  const step = (name, [program, list, options = {}]) => {
-    const { status, stdout, stderr } = spawnSync(program, list, { cwd: REPO, encoding: 'utf8', maxBuffer: 2 ** 28, ...options });
+  const recordStep = (name, { status, stdout, stderr }) => {
     const log = join(folder, `${name.replaceAll(' ', '-')}.log`);
     writeFileSync(log, `${stdout}\n${stderr}`);
     if (status === 0) {
@@ -72,15 +83,21 @@ export async function run(args) {
     failed.push(name);
     const lines = `${stdout}\n${stderr}`.trimEnd().split('\n');
     console.log(`${name}: failed. Its last ${Math.min(lines.length, KEPT_LINES)} lines, of ${lines.length} kept in .dreamports/ready/:\n${lines.slice(-KEPT_LINES).join('\n')}`);
+    return null;
   };
-  step('port map', tool('portmap', game));
-  // a version made a function at a time: its proofs hold, and its task's functions each have one
-  if (asksForProofs(game)) step('proofs', tool('proofs', game, '--check', ...(task ? ['--task', task] : [])));
-  // a note the notes check refuses fails `npm run check` at the end, once every recording has played, and the proof
-  // then runs a second time. It takes a second and nothing the proof writes changes what it finds, so it's said here,
-  // and nothing is played until the notes are right (#2062)
-  step('notes', tool('notes', '--check'));
-  if (failed.includes('notes') || failed.includes('port map') || (!task && failed.includes('proofs'))) {
+  const step = (name, [program, list, options = {}]) => recordStep(name, spawnSync(program, list, { cwd: REPO, encoding: 'utf8', maxBuffer: 2 ** 28, ...options }));
+
+  // Run fast pre-prove checks (port map, proofs, notes, credit) concurrently before playing any recordings.
+  const main = mainBase();
+  const preTasks = [
+    ['port map', tool('portmap', game)],
+    ...(asksForProofs(game) ? [['proofs', tool('proofs', game, '--check', ...(task ? ['--task', task] : []))]] : []),
+    ['notes', tool('notes', '--check')],
+    ...(main ? [['credit', [process.execPath, [join(REPO, '.github', 'credit', 'credit.mjs'), main]]]] : []),
+  ];
+  const preResults = await Promise.all(preTasks.map(([, spec]) => runAsync(spec[0], spec[1], spec[2])));
+  preTasks.forEach(([name], i) => recordStep(name, preResults[i]));
+  if (failed.includes('notes') || failed.includes('port map') || failed.includes('credit') || (!task && failed.includes('proofs'))) {
     console.log('Nothing was played: fix what failed above and run it again.');
     console.log(`Not ready: ${failed.join(', ')}.`);
     return 1;
@@ -88,7 +105,7 @@ export async function run(args) {
   // a step that changes the branch ways the game's unreachable.json rules out has them worked out again from the copy
   // (untouched.mjs --check, #2189), as nobody can check one in the tools' words by reading it: those in other words are
   // named, for a person to read in the pull request
-  const ways = waysOf(game), main = mainBase();
+  const ways = waysOf(game);
   if (ways && main && ways !== waysAt(main, game)) {
     const said = step('ways ruled out', tool('untouched', game, '--decided', '--check'));
     for (const line of (said ?? '').split('\n').filter(line => /in other words/.test(line))) console.log(`  ${line}`);
@@ -98,13 +115,14 @@ export async function run(args) {
   // a game made a function at a time can have functions proven before any of it plays, and then nothing to play yet
   const nothingToPlay = asksForProofs(game) && !readRecordings(game).length;
   if (nothingToPlay) console.log('recordings: the game has none yet, so nothing was played. Its functions\' proofs are what this step has.');
-  const proved = nothingToPlay ? { status: 0 } : spawnSync(...tool('prove', game), { cwd: REPO, stdio: 'inherit' });
+  else if (skipProve) console.log('recordings: skipped (merged main commits did not touch this game, its kit, or tools, and the proof record already matches).');
+  const proved = nothingToPlay || skipProve ? { status: 0 } : spawnSync(...tool('prove', game), { cwd: REPO, stdio: 'inherit' });
   const asBefore = (noWorse || asksForProofs(game)) && proved.status === DIFFERS_AS_BEFORE;
   if (proved.status !== 0 && !asBefore) failed.push('prove');
   // a step whose every clip of what it changed breaks a rule has nothing share would publish, which share says only
   // after the work is committed and main brought in, a whole proof later: said here, from prove's own measures (#2082)
   // only for a game main has already, as share asks no clip of a game's first entry, which nobody can play yet (#1032)
-  const base = nothingToPlay ? null : mainBase();
+  const base = nothingToPlay ? null : main;
   if (base && gameAt(base, game.split('/')[0])) {
     const clips = stepClips(reportsOf(game), file => (existsSync(join(REPO, file)) ? readFileSync(join(REPO, file), 'utf8') : null));
     if (clips.none) {
@@ -120,11 +138,28 @@ export async function run(args) {
     failed.push('the part');
     console.log(`the part: ${part.name} isn't proven by its recording yet, so its task isn't done: its functions' proofs can go out as they are, in a pull request that names the task with Refs.`);
   }
-  step('check', npm('check'));
-  step('build', npm('build'));
+  // Fast-fail before running site checks and build if prove, clips, ways, or task requirements already failed.
+  if (failed.length) {
+    console.log('Skipping check and build until what failed above is fixed.');
+    console.log(`Not ready: ${failed.join(', ')}.`);
+    return 1;
+  }
+  // Run `check` (skipping notes which just passed) before `build` so unit tests' timing assertions
+  // never compete with Astro's build workers on small CI runners.
+  const checkCmd = [process.execPath, [join(REPO, 'tools', 'check.mjs'), '--skip=notes']];
+  step('check', checkCmd);
+  if (!failed.length) step('build', npm('build'));
+  if (!failed.length) {
+    const headSha = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: REPO, encoding: 'utf8' }).stdout?.trim() || null;
+    try {
+      writeFileSync(join(folder, 'last.json'), JSON.stringify({ commit: headSha, game, check: true, build: true, at: new Date().toISOString() }, null, 2) + '\n');
+    } catch {}
+  }
   console.log(failed.length ? `Not ready: ${failed.join(', ')}.` : asBefore ? 'Ready: no frame that matched before differs.' : 'Ready.');
   // only a note, as a piece of a team build is built on that and not on main, and this may be run with no network
-  const onMain = ['upstream', 'origin'].map(remote => spawnSync('git', ['rev-list', '--count', `HEAD..${remote}/main`], { cwd: REPO, encoding: 'utf8' })).find(({ status }) => status === 0);
+  const tierRemotes = (loadForgeConfig(REPO).tiers ?? []).map(t => t.remote || t.id);
+  const checkRemotes = [...new Set(['upstream', ...tierRemotes, 'origin', 'codeberg', 'rad'])];
+  const onMain = checkRemotes.map(remote => spawnSync('git', ['rev-list', '--count', `HEAD..${remote}/main`], { cwd: REPO, encoding: 'utf8' })).find(({ status }) => status === 0);
   if (!failed.length && !merging(REPO) && Number(onMain?.stdout) > 0) console.log(`main has ${Number(onMain.stdout)} newer commits as far as this computer knows: npm run dp -- update ${game} brings them in before it goes out.`);
   return failed.length ? 1 : 0;
 }

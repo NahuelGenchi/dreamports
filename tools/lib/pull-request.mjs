@@ -4,12 +4,14 @@
 // has any, so a pull request never goes out half filled in.
 
 import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { proofOf, percentText } from '../../src/lib/entries.mjs';
 import { languageOf, versionOf } from '../../src/lib/languages.mjs';
 import { notesIn } from '../../src/lib/notes.mjs';
 import { UPSTREAM, api, signedInAs } from './github.mjs';
 import { createForge, loadForgeConfig, resolveLiveForge } from './forge.mjs';
-import { REPO } from './paths.mjs';
+import { LOCAL, REPO } from './paths.mjs';
 import { parseCodeMap } from './proof-files.mjs';
 import { parsePartFunctions, partGroups } from './part-functions.mjs';
 import { groupNamed, groupsOf, parseProofs } from './proofs.mjs';
@@ -100,18 +102,20 @@ export function taskCloses(title, { codeMap = null, parts = [], partFunctions = 
  * the notes and the preview.
  */
 export function pullRequestText(template, known, earlier = null) {
-  const { issue, closes = true, milestone, branch, buildsOn = [], about, lead, clips, numbers, notes, preview } = known;
+  const { issue, closes = true, milestone, branch, buildsOn = [], about, lead, clips, numbers, notes, preview, siteBuild, startPoints } = known;
   // each line the tools write, by the label it starts with
   const own = {
     Clips: clips === undefined ? undefined : clips ? `Clips:\n\n${clips}\n` : 'Clips: none',
     'Code ported': numbers?.ported,
     'Gameplay proven': numbers?.gameplay,
     Notes: notes ? `Notes: ${notes.length ? notes.map(title => `"${title}"`).join(', ') : 'none'}` : undefined,
+    'Site build': siteBuild ? `Site build: ${siteBuild}` : undefined,
     Preview: preview ? `Preview: ${preview}` : undefined,
   };
   const once = {
     Milestone: milestone ? `Milestone: ${milestone}` : undefined,
     Branch: branch ? `Branch: ${branch}, new from the latest main and used only for this issue` : undefined,
+    'Start points': startPoints ? `Start points: ${startPoints}` : undefined,
   };
   const lines = (earlier ?? withoutComments(template)).split('\n'), out = [];
   for (let at = 0; at < lines.length; at++) {
@@ -235,9 +239,15 @@ export function knownOf({ game, branch, commit, base, about, preview, clips, log
       title = item?.title ?? null;
       lead = (home ? api(`repos/${UPSTREAM}/issues/${home}`)?.assignees?.[0]?.login : null) ?? lead;
       if (lead && lead.toLowerCase() === (login ?? signedInAs()).toLowerCase()) lead = null;
-      // the pull requests in review whose commits the branch carries and main doesn't have, as a piece on top of one starts from it
+      // the pull requests in review whose commits the branch carries and main doesn't have, as a piece on top of one starts from it (paginated)
       const carried = sha => has(['merge-base', '--is-ancestor', sha, commit]) && !(base && has(['merge-base', '--is-ancestor', sha, base]));
-      buildsOn = (api(`repos/${UPSTREAM}/pulls?state=open&per_page=100`) ?? []).filter(pull => !pull.draft && pull.head.ref !== branch && carried(pull.head.sha)).map(pull => pull.number);
+      const openPulls = [];
+      for (let page = 1; ; page++) {
+        const batch = api(`repos/${UPSTREAM}/pulls?state=open&per_page=100&page=${page}`) ?? [];
+        openPulls.push(...batch);
+        if (batch.length < 100) break;
+      }
+      buildsOn = openPulls.filter(pull => !pull.draft && pull.head.ref !== branch && carried(pull.head.sha)).map(pull => pull.number);
     }
   } catch {
     if (!activeForge && !process.env.DREAMPORTS_GH) {
@@ -266,11 +276,39 @@ export function knownOf({ game, branch, commit, base, about, preview, clips, log
   } catch {
     // leave Closes when the proof files can't be read
   }
-  // the notes the step adds or changes, by their titles
+  // the notes the step adds or changes, by their titles (caching notesIn per folder)
   const changed = base ? git(['diff', '--name-only', '--diff-filter=d', base, commit, '--', 'games/*/notes/*.md', 'kit/*/notes/*.md']).split('\n').filter(Boolean) : [];
+  const notesCache = new Map();
   const notes = changed.map(path => {
     const [top, name] = path.split('/');
-    return notesIn(REPO, top, name).find(note => note.path === path)?.title;
+    const cacheKey = `${top}/${name}`;
+    if (!notesCache.has(cacheKey)) notesCache.set(cacheKey, notesIn(REPO, top, name));
+    return notesCache.get(cacheKey).find(note => note.path === path)?.title;
   }).filter(Boolean);
-  return { issue, closes, milestone, branch, buildsOn, about, lead, clips, numbers: numberLines(game, before, after), notes, preview };
+  // Auto-fill Site build when `ready` already verified this exact commit, and Start points when no added/changed recording uses a start point.
+  let siteBuild = null;
+  const readyStamp = join(LOCAL, 'ready', 'last.json');
+  if (existsSync(readyStamp)) {
+    try {
+      const stamp = JSON.parse(readFileSync(readyStamp, 'utf8'));
+      if (stamp?.commit === commit && stamp.check && stamp.build) {
+        siteBuild = `\`npm run dp -- ready ${stamp.game ?? game}\` (\`npm run check\` and \`npm run build\` passed)`;
+      }
+    } catch {}
+  }
+  let startPoints = null;
+  if (base) {
+    const baseGame = versionOf(game).game;
+    const changedRecs = git(['diff', '--name-only', '--diff-filter=d', base, commit, '--', `games/${baseGame}/proof/recordings/*.json`]).split('\n').filter(Boolean);
+    const hasStart = changedRecs.some(path => {
+      try {
+        const text = atCommit[0](path);
+        return Boolean(text && JSON.parse(text).start);
+      } catch {
+        return true;
+      }
+    });
+    if (!hasStart) startPoints = 'none';
+  }
+  return { issue, closes, milestone, branch, buildsOn, about, lead, clips, numbers: numberLines(game, before, after), notes, preview, ...(siteBuild ? { siteBuild } : {}), ...(startPoints ? { startPoints } : {}) };
 }

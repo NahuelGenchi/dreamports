@@ -16,8 +16,10 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { availableParallelism } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { Worker } from 'node:worker_threads';
 import { buildJobs } from './jobs.mjs';
 import { CONSOLES } from '../../kit/consoles.js';
 import { LOCAL, REPO } from './paths.mjs';
@@ -251,7 +253,9 @@ function remember(key, row) {
   built[key] = row;
   for (const other of Object.keys(built)) if (!existsSync(join(REPO, other))) delete built[other];
   mkdirSync(dirname(BUILT), { recursive: true });
-  writeFileSync(BUILT, `${JSON.stringify(built, null, 2)}\n`);
+  const part = `${BUILT}.${process.pid}.part`;
+  writeFileSync(part, `${JSON.stringify(built, null, 2)}\n`);
+  renameSync(part, BUILT);
 }
 
 // the compiler's own version, or null when it isn't installed
@@ -288,17 +292,80 @@ const OBJECTS = join(LOCAL, 'c', 'objects');
 const MODULES = join(LOCAL, 'c', 'modules');
 const KEPT_DAYS = 14;
 
+const prunedFolders = new Set();
+
 function writeKeptFile(folder, file, bytes) {
   mkdirSync(folder, { recursive: true });
   const part = `${file}.${process.pid}.part`;
   writeFileSync(part, bytes);
   renameSync(part, file);
+  if (prunedFolders.has(folder)) return;
+  prunedFolders.add(folder);
   const old = Date.now() - KEPT_DAYS * 24 * 3600 * 1000;
   for (const name of readdirSync(folder)) {
     try {
       if (statSync(join(folder, name)).mtimeMs < old) rmSync(join(folder, name), { force: true });
     } catch {}
   }
+}
+
+// Flatten a nested filesFor tree into a Map<repoRelPath, Buffer>.
+function flattenTree(tree, prefix = '', out = new Map()) {
+  for (const [name, value] of Object.entries(tree)) {
+    const at = prefix ? `${prefix}/${name}` : name;
+    if (Buffer.isBuffer(value)) out.set(at, value);
+    else flattenTree(value, at, out);
+  }
+  return out;
+}
+
+// Conservative set of files in `flat` reachable from `start` via #include / #embed / __has_include.
+// Mirrors tools/gba/stack.mjs reachedFrom: matches by basename (superset of what clang can include),
+// falling back to all files if a dynamic macro include is present.
+function reachedFromFiles(start, flat) {
+  const named = new Map();
+  for (const path of flat.keys()) {
+    const name = path.split('/').pop();
+    if (!named.has(name)) named.set(name, []);
+    named.get(name).push(path);
+  }
+  const found = new Set([start]), queue = [start];
+  while (queue.length) {
+    const buf = flat.get(queue.pop());
+    if (!buf) continue;
+    const text = buf.toString('latin1').replace(/\\\r?\n/g, '');
+    const take = target => {
+      for (const path of named.get((target[1] ?? target[2]).split(/[\\/]/).pop()) ?? []) {
+        if (found.has(path)) continue;
+        found.add(path);
+        queue.push(path);
+      }
+    };
+    for (const [code, strict] of [[text, false], [text.replace(/\/\*[^]*?\*\/|\/\/[^\n]*/g, ' '), true]]) {
+      for (const [, rest] of code.matchAll(/(?:#|%:)[ \t]*(?:include_next|include|import|embed)\b([^\n]*)/g)) {
+        const target = /^[ \t]*(?:"([^"\n]+)"|<([^>\n]+)>)/.exec(rest);
+        if (target) take(target);
+        else if (strict) return [...flat.keys()].sort();
+      }
+      for (const asked of code.matchAll(/__has_(?:include_next|include|embed)\b/g)) {
+        const target = /^\s*\(\s*(?:"([^"\n]+)"|<([^>\n]+)>)/.exec(code.slice(asked.index + asked[0].length));
+        if (target) take(target);
+        else if (strict && !/(?:defined\s*\(?\s*|(?:#|%:)\s*ifn?def\s+)$/.test(code.slice(Math.max(0, asked.index - 40), asked.index))) return [...flat.keys()].sort();
+      }
+    }
+  }
+  return [...found].sort();
+}
+
+function subsetTree(paths, flat) {
+  const tree = {};
+  for (const path of paths) {
+    const parts = path.split('/');
+    let place = tree;
+    for (let i = 0; i < parts.length - 1; i++) place = place[parts[i]] ??= {};
+    place[parts.at(-1)] = flat.get(path);
+  }
+  return tree;
 }
 
 /** The object `make()` builds, `{ made }`, or what went wrong, `{ error }`, from the compiler's file tree `files` and
@@ -370,38 +437,113 @@ async function build(sources, out, { folders, flags = [], addressOf = null, code
   await runLLVM(null, {}, { fetchProgress: () => {} });
   let made, said = '';
   const stderr = bytes => { if (bytes) said += Buffer.from(bytes).toString('utf8'); };
-  // the kit's own sources each from its kept object, built as the whole build would build it
+  // Every C source (kit, shared library, and game) is compiled to its own cached object keyed only by
+  // the file itself plus headers it can include, so editing one C file in a 169-file game compiles only 1 file.
+  // When multiple files miss the disk cache (e.g. cold build or header edit), compile misses in parallel workers.
   const compileArgs = [...WASM_FLAGS.filter(flag => flag !== '-nostdlib'), ...FLAGS, ...flags.filter(flag => !flag.startsWith('-Wl,')), ...folders.flatMap(folder => ['-I', inRepo(folder)])];
+  const flatFiles = flattenTree(files);
+  const forcedInclude = compileArgs.some(arg => /^-(include|imacros)/.test(arg));
   const objects = {}, own = [];
   // the functions the kit's sources that never wait define, as many times as each name is defined there
   const never = new Map(), neverFrom = new Map(), waitless = neverWait.map(source => resolve(source));
+  const units = [];
+  const misses = [];
+  const now = new Date();
   for (const source of sources) {
-    if (!ofKit(source)) {
-      own.push(inRepo(source));
+    const rel = inRepo(source);
+    if (!flatFiles.has(rel)) {
+      own.push(rel);
       continue;
     }
-    const tree = filesFor([source], folders), ask = ['clang', ...compileArgs, '-c', inRepo(source), '-o', 'object.o'];
-    const built = await keptObject(tree, ask, async () => {
-      let object;
-      try {
-        object = await runClang(ask, tree, { stdout: stderr, stderr });
-      } catch (error) {
-        return { error: said.trim() || String(error.message ?? error).trim() };
+    const tree = forcedInclude ? files : subsetTree(reachedFromFiles(rel, flatFiles), flatFiles);
+    const ask = ['clang', ...compileArgs, '-c', rel, '-o', 'object.o'];
+    const cacheFile = compiler ? join(OBJECTS, `${buildFingerprint(tree, ask, compiler)}.o`) : null;
+    const slot = units.length;
+    if (cacheFile && existsSync(cacheFile)) {
+      try { utimesSync(cacheFile, now, now); } catch {}
+      units.push({ source, rel, made: readFileSync(cacheFile), cacheFile });
+    } else {
+      const entry = { source, rel, tree, ask, cacheFile, made: null, error: null, said: '' };
+      units.push(entry);
+      misses.push(slot);
+    }
+  }
+  if (misses.length >= 4) {
+    const workersCount = Math.min(misses.length, Math.max(2, Math.min(6, availableParallelism())));
+    const workerUrl = new URL('./wasm-compile-worker.mjs', import.meta.url);
+    const queue = [...misses];
+    await new Promise((resolveAll, rejectAll) => {
+      const pool = [];
+      let remaining = misses.length, done = false;
+      const cleanup = () => { for (const w of pool) w.terminate(); };
+      for (let i = 0; i < workersCount; i++) {
+        const w = new Worker(workerUrl);
+        pool.push(w);
+        const dispatch = () => {
+          if (done || !queue.length) return;
+          const idx = queue.shift();
+          const u = units[idx];
+          w.postMessage({ index: idx, ask: u.ask, tree: u.tree });
+        };
+        w.on('message', msg => {
+          if (msg.ready) return dispatch();
+          const u = units[msg.index];
+          if (msg.error) u.error = msg.error;
+          else {
+            u.made = Buffer.from(msg.made);
+            u.said = msg.said || '';
+            if (u.cacheFile) writeKeptFile(OBJECTS, u.cacheFile, u.made);
+          }
+          remaining--;
+          if (remaining === 0) {
+            done = true;
+            cleanup();
+            resolveAll();
+          } else dispatch();
+        });
+        w.on('error', err => {
+          if (done) return;
+          done = true;
+          cleanup();
+          rejectAll(err);
+        });
       }
-      return object?.['object.o'] ? { made: object['object.o'] } : { error: said.trim() || 'the compiler wrote nothing.' };
     });
-    if (built.error) throw new Error(`The C didn't build to WebAssembly:\n${built.error}`);
-    objects[`${Object.keys(objects).length}.o`] = built.made;
-    if (waitless.includes(resolve(source))) {
-      for (const name of definedFunctions(built.made)) {
+  } else {
+    for (const idx of misses) {
+      const u = units[idx];
+      let object, unitSaid = '';
+      const unitStderr = bytes => { if (bytes) unitSaid += Buffer.from(bytes).toString('utf8'); };
+      try {
+        object = await runClang(u.ask, u.tree, { stdout: unitStderr, stderr: unitStderr });
+      } catch (error) {
+        u.error = unitSaid.trim() || String(error.message ?? error).trim();
+        continue;
+      }
+      u.said = unitSaid.trim();
+      if (object?.['object.o']) {
+        u.made = Buffer.from(object['object.o']);
+        if (u.cacheFile) writeKeptFile(OBJECTS, u.cacheFile, u.made);
+      } else {
+        u.error = unitSaid.trim() || 'the compiler wrote nothing.';
+      }
+    }
+  }
+  for (const u of units) {
+    if (u.error) throw new Error(`The C didn't build to WebAssembly:\n${u.error}`);
+    if (u.said) said += `${u.said}\n`;
+    objects[`${Object.keys(objects).length}.o`] = u.made;
+    if (waitless.includes(resolve(u.source))) {
+      for (const name of definedFunctions(u.made)) {
         never.set(name, (never.get(name) ?? 0) + 1);
-        neverFrom.set(name, inRepo(source));
+        neverFrom.set(name, u.rel);
       }
     }
   }
   const link = [...args.slice(0, args.length - sources.length), ...own, ...Object.keys(objects).map(object => `__kit_objects/${object}`)];
+  const linkTree = own.length ? { ...files, __kit_objects: objects } : { __kit_objects: objects };
   try {
-    made = await runClang(link, { ...files, __kit_objects: objects }, { stdout: stderr, stderr });
+    made = await runClang(link, linkTree, { stdout: stderr, stderr });
   } catch (error) {
     throw new Error(`The C didn't build to WebAssembly:\n${said.trim() || String(error.message ?? error).trim()}`);
   }
@@ -412,7 +554,7 @@ async function build(sources, out, { folders, flags = [], addressOf = null, code
   let module = linked;
   if (waits && never.size) {
     // the pass finds the functions by their names, which the linker drops, so the module is linked again with them
-    const named = addressOf ? linked : (await runClang(link.filter(arg => arg !== '-Wl,--strip-all'), { ...files, __kit_objects: objects }, { stdout: stderr, stderr }))[name];
+    const named = addressOf ? linked : (await runClang(link.filter(arg => arg !== '-Wl,--strip-all'), linkTree, { stdout: stderr, stderr }))[name];
     // a name defined anywhere else too, in the game's own C, isn't left out, as that function may wait
     const graph = callGraph(named), counts = functionNames(graph);
     const leftOut = [...never].filter(([each, times]) => counts.get(each) === times).map(([each]) => each);
@@ -736,18 +878,55 @@ function compile(args) {
 // stopping and going on (#2196). `paused` is the module's function that says the game is paused partway through its
 // frame. Its files are made in a folder beside `out`.
 async function fromModule(module, sources, out, { folders, computerFlags, paused }) {
+  const compiler = process.env.CC || (process.platform === 'win32' ? 'gcc' : 'cc');
+  const metaFile = `${out}.meta.json`;
+  const rtSources = runtimeSources();
+  const computeFingerprint = () => {
+    const h = createHash('sha1').update(JSON.stringify([compiler, FLAGS, COMPUTER_FLAGS, computerFlags, paused]));
+    h.update(readFileSync(module));
+    for (const file of [...sources, ...rtSources].sort()) h.update(`\0${file}\0`).update(readFileSync(file));
+    for (const folder of folders) {
+      if (!existsSync(folder)) continue;
+      for (const name of readdirSync(folder).filter(n => n.endsWith('.h')).sort()) {
+        h.update(`\0${folder}/${name}\0`).update(readFileSync(join(folder, name)));
+      }
+    }
+    return h.digest('hex');
+  };
+  let fingerprint = existsSync(out) && existsSync(metaFile) && rtSources.every(existsSync) ? computeFingerprint() : null;
+  if (fingerprint) {
+    try {
+      const prev = JSON.parse(readFileSync(metaFile, 'utf8'));
+      if (prev.fingerprint === fingerprint) return out;
+    } catch {}
+  }
   const work = `${out}.module`;
   rmSync(work, { recursive: true, force: true });
   mkdirSync(work, { recursive: true });
   await wasm2c(module, join(work, 'game.c'));
+  if (!fingerprint) fingerprint = computeFingerprint();
   writeFileSync(join(work, 'module-names.h'), moduleNames(readFileSync(join(work, 'game.h'), 'utf8'), { paused }));
-  const objects = [join(work, 'game.c'), ...runtimeSources()].map(source => {
-    const object = join(work, `${basename(source, '.c')}.o`);
-    compile([...SAME_FLAGS, ...COMPUTER_FLAGS, '-w', '-I', WASM2C_RUNTIME, '-I', work, '-c', source, '-o', object]);
-    return object;
+  const rtCacheDir = join(LOCAL, 'c', 'wasm2c-rt');
+  mkdirSync(rtCacheDir, { recursive: true });
+  const gameObj = join(work, 'game.o');
+  compile([...SAME_FLAGS, ...COMPUTER_FLAGS, '-w', '-I', WASM2C_RUNTIME, '-I', work, '-c', join(work, 'game.c'), '-o', gameObj]);
+  const rtObjects = rtSources.map(source => {
+    const rtKey = sha1(JSON.stringify([compiler, SAME_FLAGS, COMPUTER_FLAGS, basename(source)]) + sha1(readFileSync(source)));
+    const cachedObj = join(rtCacheDir, `${rtKey}.o`);
+    if (existsSync(cachedObj)) return cachedObj;
+    const tmpObj = `${cachedObj}.${process.pid}.part`;
+    compile([...SAME_FLAGS, ...COMPUTER_FLAGS, '-w', '-I', WASM2C_RUNTIME, '-c', source, '-o', tmpObj]);
+    try {
+      renameSync(tmpObj, cachedObj);
+    } catch (error) {
+      rmSync(tmpObj, { force: true });
+      if (!existsSync(cachedObj)) throw error;
+    }
+    return cachedObj;
   });
   compile([...FLAGS, ...COMPUTER_FLAGS, ...computerFlags, '-DKIT_MODULE', ...folders.flatMap(folder => ['-I', folder]), '-isystem', WASM2C_RUNTIME, '-isystem', work,
-    '-o', out, ...sources, ...objects, '-lm']);
+    '-o', out, ...sources, gameObj, ...rtObjects, '-lm']);
+  writeFileSync(metaFile, JSON.stringify({ fingerprint }) + '\n');
   return out;
 }
 
@@ -1275,7 +1454,23 @@ async function stackedOf(folder, { kit, own, libraries, sources, flags, all }) {
   // A copy takes seconds to make, nearly all of them one compiler writing the file's syntax tree, and a game has
   // well over a hundred files, so from nothing they are made several at once, each run of this taking its share
   // (DP_STACK_SHARE, read by stackSources), and this run then finds each one kept (#2507).
-  const jobs = process.env.DP_STACK_SHARE ? 1 : Math.min(buildJobs(), Math.floor(stackable.length / 8));
+  // Only spawn parallel child processes when many copies are missing or potentially stale (newer source/header/tool
+  // than kept record); when warm or editing 1-3 files, running in-process avoids spawning N full Node + agbcc passes.
+  const stackOut = join(LOCAL, 'c', 'stack', ...game.split('/'));
+  const keptDir = join(stackOut, 'kept');
+  const newestInputMtime = Math.max(
+    statSync(join(REPO, 'tools', 'gba', 'stack.mjs')).mtimeMs,
+    ...withSrc.flatMap(dir => (existsSync(dir) ? readdirSync(dir).filter(n => n.endsWith('.h')).map(n => statSync(join(dir, n)).mtimeMs) : [])),
+  );
+  let staleCount = 0;
+  for (const file of stackable) {
+    const rec = join(keptDir, `${basename(file)}.json`);
+    if (!existsSync(rec)) { staleCount++; continue; }
+    const recMtime = statSync(rec).mtimeMs;
+    if (statSync(file).mtimeMs > recMtime || newestInputMtime > recMtime) staleCount++;
+  }
+  const needsParallel = staleCount >= 4;
+  const jobs = process.env.DP_STACK_SHARE || !needsParallel ? 1 : Math.min(buildJobs(), Math.floor(stackable.length / 8));
   if (jobs > 1) {
     const { buildCompilers, isCompilerBuilt } = await import('../gba/agbcc.mjs');
     const { withBuildTools } = await import('../gba/build.mjs');

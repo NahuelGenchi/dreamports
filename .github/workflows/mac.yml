@@ -137,6 +137,7 @@ on:
       - 'tools/rom.mjs'
       - 'tools/route.mjs'
       - 'tools/setup.mjs'
+      - 'tools/start.mjs'
       - 'tools/tasks.mjs'
       - 'tools/test/gs-reference.mjs'
       - 'tools/test/made-up-ps2-cards.mjs'

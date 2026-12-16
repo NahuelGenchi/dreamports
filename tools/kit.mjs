@@ -18,7 +18,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { CONSOLES, consoleOf } from './consoles.mjs';
-import { UPSTREAM, api as github } from './lib/github.mjs';
+import { UPSTREAM, api as github, graphqlAsync, useDirectHttp } from './lib/github.mjs';
 import { createForge, issuesSearchUrlFor, loadForgeConfig } from './lib/forge.mjs';
 import { REPO } from './lib/paths.mjs';
 import { effectiveAssignees } from '../src/lib/claims-state.mjs';
@@ -49,7 +49,7 @@ export async function run(args, { api = github, folder = REPO, log = console.log
           ? { ...issue, assignees: effectiveAssignees(issue, activeForge.listComments(issue.id ?? issue.number)) }
           : issue
       )))
-      : readKits(repo, api);
+      : await readKitsAsync(repo, api);
   } catch (error) {
     const target = activeForge ? activeForge.repo : repo;
     if (task) throw new Error(`A kit's tasks need ${target}'s issues, which couldn't be read: ${error.message}`);
@@ -117,6 +117,62 @@ export function readKits(repository, api = github) {
     return { ...issue, assignees: effectiveAssignees(issue, comments) };
   });
   return kitsIn(enriched);
+}
+
+/** Async fast path for `readKits` using one GraphQL query when live GitHub HTTP is available. */
+export async function readKitsAsync(repository, api = github) {
+  if (api !== github || !useDirectHttp() || !repository.includes('/')) return readKits(repository, api);
+  const [owner, name] = repository.split('/');
+  const query = `query($owner: String!, $name: String!, $label: String!, $cursor: String) {
+    repository(owner: $owner, name: $name) {
+      issues(labels: [$label], states: [OPEN], first: 100, after: $cursor, orderBy: {field: CREATED_AT, direction: ASC}) {
+        pageInfo { hasNextPage endCursor }
+        nodes {
+          number title body state url author { login }
+          labels(first: 20) { nodes { name } }
+          assignees(first: 10) { nodes { login } }
+          comments(first: 50) { totalCount nodes { body createdAt author { login } } }
+        }
+      }
+    }
+  }`;
+  try {
+    const issues = [];
+    let cursor = null;
+    for (;;) {
+      const data = await graphqlAsync(query, { owner, name, label: KIT, cursor });
+      const conn = data?.repository?.issues;
+      if (!conn) return readKits(repository, api);
+      for (const node of conn.nodes ?? []) {
+        if (!node) continue;
+        const issue = {
+          number: node.number,
+          title: node.title ?? '',
+          body: node.body ?? '',
+          state: 'open',
+          html_url: node.url ?? `https://github.com/${repository}/issues/${node.number}`,
+          user: node.author?.login ? { login: node.author.login } : null,
+          labels: (node.labels?.nodes ?? []).filter(Boolean).map(l => ({ name: l.name })),
+          assignees: (node.assignees?.nodes ?? []).filter(Boolean).map(a => ({ login: a.login })),
+          comments: node.comments?.totalCount ?? 0,
+        };
+        if (!issue.assignees.length && issue.comments > 0) {
+          const comments = (node.comments?.nodes ?? []).filter(Boolean).map(c => ({
+            body: c.body ?? '',
+            created_at: c.createdAt ?? '',
+            user: c.author?.login ? { login: c.author.login } : null,
+          }));
+          issue.assignees = effectiveAssignees(issue, comments);
+        }
+        issues.push(issue);
+      }
+      if (!conn.pageInfo?.hasNextPage) break;
+      cursor = conn.pageInfo.endCursor;
+    }
+    return kitsIn(issues);
+  } catch {
+    return readKits(repository, api);
+  }
 }
 
 /**

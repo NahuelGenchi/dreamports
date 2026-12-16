@@ -1,8 +1,11 @@
 // What share needs from GitHub, through the GitHub CLI (gh) signed in as the contributor: their fork of the
 // repository and its GitHub Pages site. Everything it publishes goes out under the contributor's own account.
 
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+
+const execFileAsync = promisify(execFile);
 
 /** The repository Dreamports are made in. */
 export const UPSTREAM = 'motherbyte/dreamports';
@@ -25,6 +28,39 @@ export const isUpstream = name => UPSTREAM_NAMES.includes(String(name ?? '').toL
 // start the person's own GitHub CLI, which asks the real GitHub (#1912).
 const STAND_IN = process.env.DREAMPORTS_GH || null;
 
+// Cached in-memory only (never logged or written to disk) so read-heavy flows like `find` and `kit`
+// can use Node's native HTTP keep-alive fetch / GraphQL instead of spawning dozens of `gh` subprocesses.
+let tokenResolved = false;
+let cachedToken = null;
+let cachedLogin = null;
+
+/** Returns the active GitHub CLI auth token in memory when no test stand-in is set, or null. */
+export function githubToken() {
+  if (STAND_IN) return null;
+  if (tokenResolved) return cachedToken;
+  tokenResolved = true;
+  const fromEnv = process.env.GH_TOKEN || process.env.GITHUB_TOKEN;
+  if (fromEnv && fromEnv.trim()) {
+    cachedToken = fromEnv.trim();
+    return cachedToken;
+  }
+  try {
+    const out = execFileSync('gh', ['auth', 'token'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 }).trim();
+    cachedToken = out || null;
+  } catch {
+    cachedToken = null;
+  }
+  return cachedToken;
+}
+
+/** Whether fast direct HTTPS/GraphQL requests to GitHub can be used instead of spawning `gh` per call. */
+export const useDirectHttp = () => Boolean(!STAND_IN && githubToken());
+
+/** Seeds the in-process GitHub login cache (e.g. from GraphQL `viewer.login`). */
+export function setSignedInCache(login) {
+  if (!STAND_IN && typeof login === 'string' && login.trim()) cachedLogin = login.trim();
+}
+
 function gh(args, input) {
   try {
     return execFileSync(STAND_IN ? process.execPath : 'gh', STAND_IN ? [STAND_IN, ...args] : args, { encoding: 'utf8', input, stdio: ['pipe', 'pipe', 'pipe'], maxBuffer: 64 << 20 });
@@ -34,6 +70,92 @@ function gh(args, input) {
     const failure = new Error(message);
     failure.status = Number(/\(HTTP (\d{3})\)/.exec(message)?.[1] ?? 0);
     throw failure;
+  }
+}
+
+async function ghAsync(args) {
+  try {
+    const { stdout } = await execFileAsync(STAND_IN ? process.execPath : 'gh', STAND_IN ? [STAND_IN, ...args] : args, { encoding: 'utf8', maxBuffer: 64 << 20 });
+    return stdout;
+  } catch (error) {
+    if (error.code === 'ENOENT') throw new Error('share needs the GitHub CLI: install it from https://cli.github.com, then sign in with gh auth login.');
+    const message = (error.stderr || error.message).trim();
+    const failure = new Error(message);
+    failure.status = Number(/\(HTTP (\d{3})\)/.exec(message)?.[1] ?? 0);
+    throw failure;
+  }
+}
+
+/** Async GitHub REST API call using native keep-alive fetch when available, else async `gh api`. */
+export async function apiAsync(path, { method = 'GET', body, timeout = 15000 } = {}) {
+  const token = githubToken();
+  if (token) {
+    const url = path.startsWith('http') ? path : `https://api.github.com/${path.replace(/^\//, '')}`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeout);
+    try {
+      const res = await fetch(url, {
+        method,
+        headers: {
+          Accept: 'application/vnd.github+json',
+          Authorization: `Bearer ${token}`,
+          'User-Agent': 'dreamports-cli',
+          ...(body ? { 'Content-Type': 'application/json' } : {}),
+        },
+        body: body ? JSON.stringify(body) : undefined,
+        signal: controller.signal,
+      });
+      if (res.status === 404) return null;
+      const text = await res.text();
+      if (!res.ok) {
+        const failure = new Error(`GitHub API ${path} failed (HTTP ${res.status}): ${text.slice(0, 200)}`);
+        failure.status = res.status;
+        throw failure;
+      }
+      return text.trim() ? JSON.parse(text) : {};
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  try {
+    const out = await ghAsync(['api', '-X', method, '-H', 'Accept: application/vnd.github+json', path]);
+    return out.trim() ? JSON.parse(out) : {};
+  } catch (error) {
+    if (error.status === 404) return null;
+    throw error;
+  }
+}
+
+/** Async GitHub GraphQL call using native fetch when a token is available; returns `data` or throws. */
+export async function graphqlAsync(query, variables = {}, { timeout = 20000 } = {}) {
+  const token = githubToken();
+  if (!token) throw new Error('No GitHub token available for GraphQL.');
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeout);
+  try {
+    const res = await fetch('https://api.github.com/graphql', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+        'User-Agent': 'dreamports-cli',
+      },
+      body: JSON.stringify({ query, variables }),
+      signal: controller.signal,
+    });
+    const text = await res.text();
+    if (!res.ok) {
+      const failure = new Error(`GitHub GraphQL failed (HTTP ${res.status}): ${text.slice(0, 200)}`);
+      failure.status = res.status;
+      throw failure;
+    }
+    const json = JSON.parse(text);
+    if (json.errors?.length && !json.data) {
+      throw new Error(json.errors.map(e => e.message).join('; '));
+    }
+    return json.data;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -50,8 +172,11 @@ export function api(path, { method = 'GET', body } = {}) {
 
 /** The contributor's GitHub name, or an error saying how to sign in. */
 export function signedInAs() {
+  if (!STAND_IN && cachedLogin) return cachedLogin;
   try {
-    return gh(['api', 'user', '--jq', '.login']).trim();
+    const login = gh(['api', 'user', '--jq', '.login']).trim();
+    if (!STAND_IN && login) cachedLogin = login;
+    return login;
   } catch (error) {
     if (error.message.startsWith('share needs')) throw error;
     throw new Error('Sign in to GitHub first, with the GitHub CLI: gh auth login.');

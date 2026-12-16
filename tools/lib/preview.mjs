@@ -41,7 +41,12 @@ export function uncommitted(game) {
 
 /** This folder's remotes: [{ name, url }]. */
 export function remotes() {
-  return git(['remote']).split('\n').filter(Boolean).map(name => ({ name, url: git(['remote', 'get-url', name]).trim() }));
+  const seen = new Map();
+  for (const line of git(['remote', '-v']).split('\n')) {
+    const match = /^(\S+)\t(\S+)\s+\((fetch|push)\)/.exec(line.trim());
+    if (match && !seen.has(match[1])) seen.set(match[1], match[2]);
+  }
+  return [...seen].map(([name, url]) => ({ name, url }));
 }
 
 /** A file in a commit, or null. */
@@ -190,9 +195,12 @@ export function makePreview({ tip, commit, branch, game, title, name, author, re
   // the previews already there, but for this one and the pages that list them; the clips stay
   const kept = filesAt(tip).filter(f => !f.path.startsWith(`${name}/`) && f.path.includes('/'));
   const previews = [info];
-  for (const file of kept.filter(f => /^[^/]+\/preview\.json$/.test(f.path))) {
+  const previewFiles = kept.filter(f => /^[^/]+\/preview\.json$/.test(f.path));
+  const previewBlobs = contentsOf(previewFiles.map(f => f.sha));
+  for (const file of previewFiles) {
     try {
-      previews.push({ name: file.path.split('/')[0], ...JSON.parse(contentsOf([file.sha]).get(file.sha).toString('utf8')) });
+      const raw = previewBlobs.get(file.sha);
+      if (raw) previews.push({ name: file.path.split('/')[0], ...JSON.parse(raw.toString('utf8')) });
     } catch {
       // not a preview share made
     }

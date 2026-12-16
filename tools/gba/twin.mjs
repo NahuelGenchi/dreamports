@@ -36,6 +36,7 @@
 // replay is one call: it proves nothing, and keeps no proof and no run (#2069).
 
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -43,7 +44,7 @@ import { Worker } from 'node:worker_threads';
 import { LOCAL, REPO } from '../lib/paths.mjs';
 import { hex, readCodeMap, readOriginal, readRecordings } from '../lib/proof-files.mjs';
 import { originalPlay } from '../lib/recording.mjs';
-import { copyWith } from '../lib/copies.mjs';
+import { copyWith, verifyCopySha1 } from '../lib/copies.mjs';
 import { cKit, keptObject, SAME_FLAGS, stackedCopies, twinsFolder, WASM_FLAGS } from '../lib/c.mjs';
 import { versionTwins } from '../lib/twins.mjs';
 import { asksForProofs, keepProofs, keptText, originalMarks, twinMarks } from '../lib/proofs.mjs';
@@ -57,7 +58,8 @@ import { build, CALLER, isBuilt, isCallerBuilt } from './build.mjs';
 import { looksLikeArm, withLongJumps } from './functions.mjs';
 import { readCopy } from './header.mjs';
 import { KEY } from './original.mjs';
-import { addressFinder, compilerAt, readCompiler, runIn, throughOf, twinsIn } from './match.mjs';
+import { addressFinder, compilerAt, filesIn, readCompiler, runIn, throughOf, twinsIn } from './match.mjs';
+import { reachedFrom } from './stack.mjs';
 import { addressAt, CARTRIDGE, IMAGE, inImage } from './twin-memory.mjs';
 import { hasMemories, memoriesKey, openMemories, takeMemories } from './twin-memories.mjs';
 import { shapesOf, typesOfFile } from './twin-shapes.mjs';
@@ -587,7 +589,28 @@ const GBA_LAYOUT = { base: OWN_BASE, memory: null, code: address => address | 1 
  *     sprites' list as the console lands it there (twin-bytes.mjs), as on the Game Boy Advance unless said
  * Answers { unit(file), link({ file, only, addressOf }), stacked }.
  */
-export function openBuild({ root, includes = [root], files = [], console: id = 'gba', shifts = [], givenOf = () => null, layout = GBA_LAYOUT, signature: signatureFor = signatureOf, wrap = null, placed: placedAt = twin => twin.address, kitNames = [], more = '', stacked = null, bytes = id === 'gba' }) {
+// Flatten a virtual compiler tree into a Map<path, Buffer> and rebuild a minimal subset for a unit's reached includes.
+function flattenUnitTree(tree, prefix = '', out = new Map()) {
+  for (const [name, value] of Object.entries(tree)) {
+    const at = prefix ? `${prefix}/${name}` : name;
+    if (Buffer.isBuffer(value)) out.set(at, value);
+    else if (value && typeof value === 'object') flattenUnitTree(value, at, out);
+  }
+  return out;
+}
+
+function subsetUnitTree(paths, flat) {
+  const tree = {};
+  for (const path of paths) {
+    const parts = path.split('/');
+    let place = tree;
+    for (let i = 0; i < parts.length - 1; i++) place = place[parts[i]] ??= {};
+    place[parts.at(-1)] = flat.get(path);
+  }
+  return tree;
+}
+
+export function openBuild({ root, includes = [root], files = [], definedIn = null, console: id = 'gba', shifts = [], givenOf = () => null, layout = GBA_LAYOUT, signature: signatureFor = signatureOf, wrap = null, placed: placedAt = twin => twin.address, kitNames = [], more = '', stacked = null, bytes = id === 'gba' }) {
   const inRoot = path => relative(root, path).split(sep).join('/') || '.';
   const inside = folder => !inRoot(folder).startsWith('..') && !isAbsolute(inRoot(folder));
   const source = treeOf(root), elsewhere = {}, placed = new Map();
@@ -605,13 +628,15 @@ export function openBuild({ root, includes = [root], files = [], console: id = '
   const placeOf = file => (inside(dirname(file)) ? inRoot(file) : `${elsewhereOf(dirname(file))}/${basename(file)}`);
   const units = new Map();
   let everyOther = null;
+  let baseFlatCache = null;
 
   // One file, built by itself: the file, then a function for each of its twins the check can call, which takes and
   // gives whole words and leaves the compiler to make of them what the twin takes, and what finds the file's twins by
   // their addresses. Answers { file, n, twins, calls, unknown } with { object, names } or { error }.
   const unit = file => {
     if (!units.has(file)) {
-      const n = units.size;
+      // Deterministic unit tag independent of file visit order so compiled .o objects cache on disk across runs.
+      const n = createHash('sha1').update(placeOf(file)).digest('hex').slice(0, 8);
       units.set(file, (async () => {
         const kit = await kitBuilt(id);
         const text = readFileSync(file, 'utf8');
@@ -654,15 +679,23 @@ export function openBuild({ root, includes = [root], files = [], console: id = '
           // with the original's addresses like any other
           lines.push(`__attribute__((optnone, noinline)) void *${CODE}_${n}(unsigned address) {`, '  switch (address) {', ...cases.map(([address, twin]) => `  case 0x${hex(address)}u: return (void *)${twin};`), '  }', '  return 0;', '}');
           const ask = [...kit.flags, ...given.flatMap(folder => ['-I', folder]), ...kit.includes], made = `__twin_unit${n}.o`;
-          const tree = { ...source, [name]: Buffer.from(`${lines.join('\n')}\n`), [KIT]: kit.tree, [ELSEWHERE]: elsewhere };
-          if (!bytes) return compile([...ask, '-c', name], tree, made);
-          // to LLVM's IR unoptimised, every read and write through a pointer kept as written (asWritten), then made faster,
-          // its bytes written through a pointer made calls, and from there to the object, with nothing made faster again
-          const raw = `__twin_unit${n}.ll`, written = await compile([...ask, '-O0', '-Xclang', '-disable-O0-optnone', '-S', '-emit-llvm', name], tree, raw);
-          if (written.error) return written;
-          const ir = `__twin_unit${n}.opt.ll`, faster = await compile([...WASM_FLAGS, '-O2', '-fwrapv', '-w', '-S', '-emit-llvm', raw], { [raw]: Buffer.from(asWritten(Buffer.from(written.made).toString('utf8'))) }, ir);
-          if (faster.error) return faster;
-          return compile([...WASM_FLAGS, '-O2', '-Xclang', '-disable-llvm-passes', '-w', '-c', ir], { [ir]: Buffer.from(byteStores(Buffer.from(faster.made).toString('utf8')).ir) }, made);
+          const wrapperBuf = Buffer.from(`${lines.join('\n')}\n`);
+          baseFlatCache ??= flattenUnitTree({ ...source, [KIT]: kit.tree, [ELSEWHERE]: elsewhere });
+          const flat = new Map(baseFlatCache);
+          flat.set(name, wrapperBuf);
+          const reached = reachedFrom(name, flat);
+          const tree = subsetUnitTree(reached, flat);
+          const cacheAsk = [...ask, bytes ? '--twin-bytes-v1' : '--twin-plain-v1', '-c', name];
+          return keptObject(tree, cacheAsk, async () => {
+            if (!bytes) return compile([...ask, '-c', name], tree, made);
+            // to LLVM's IR unoptimised, every read and write through a pointer kept as written (asWritten), then made faster,
+            // its bytes written through a pointer made calls, and from there to the object, with nothing made faster again
+            const raw = `__twin_unit${n}.ll`, written = await compile([...ask, '-O0', '-Xclang', '-disable-O0-optnone', '-S', '-emit-llvm', name], tree, raw);
+            if (written.error) return written;
+            const ir = `__twin_unit${n}.opt.ll`, faster = await compile([...WASM_FLAGS, '-O2', '-fwrapv', '-w', '-S', '-emit-llvm', raw], { [raw]: Buffer.from(asWritten(Buffer.from(written.made).toString('utf8'))) }, ir);
+            if (faster.error) return faster;
+            return compile([...WASM_FLAGS, '-O2', '-Xclang', '-disable-llvm-passes', '-w', '-c', ir], { [ir]: Buffer.from(byteStores(Buffer.from(faster.made).toString('utf8')).ir) }, made);
+          });
         };
         let built = await build();
         // A twin that takes or gives something whole words can't be made into, a struct as it is, can't be called from
@@ -679,8 +712,7 @@ export function openBuild({ root, includes = [root], files = [], console: id = '
     return units.get(file);
   };
 
-  // which file of the version defines each name, from every file that builds: found once, the first time a file
-  // names something that neither it nor the kit defines
+  // which file of the version defines each name, from every file that builds: found once, only if lexical lookup misses
   const definers = () => {
     everyOther ??= (async () => {
       const by = new Map();
@@ -710,7 +742,14 @@ export function openBuild({ root, includes = [root], files = [], console: id = '
     while (queue.length) {
       const name = queue.pop();
       if (defined.has(name) || kit.defines.has(name)) continue;
-      const other = (await definers()).get(name);
+      // Fast path: compile only the specific file that lexically defines `name` instead of compiling every file in the game.
+      let other = null;
+      const hinted = definedIn?.get(name);
+      if (hinted) {
+        const cand = await unit(hinted);
+        if (cand.names?.defines?.has(name)) other = cand;
+      }
+      if (!other) other = (await definers()).get(name);
       if (!other || linked.includes(other)) continue;
       linked.push(other);
       for (const each of other.names.defines) defined.add(each);
@@ -2341,7 +2380,7 @@ export async function twin(game, options = {}) {
   if (!codeMap) throw new Error(`games/${base}/proof/ has no code map yet: npm run dp -- codemap ${base} makes one.`);
   const copy = copyWith(original.sha1);
   if (!copy) throw new Error(`twin calls the functions of ${original.name}. Show the tools your copy first: npm run dp -- rom <file>.`);
-  if ((await readCopy(copy.path))?.sha1 !== original.sha1) throw new Error(`${copy.path} isn't ${original.name} any more: npm run dp -- rom checks it again.`);
+  if (!(await verifyCopySha1(copy, original.sha1, readCopy))) throw new Error(`${copy.path} isn't ${original.name} any more: npm run dp -- rom checks it again.`);
 
   const starts = new Set(codeMap.functions.filter(f => !f.bytes).map(f => f.address));
   // every function the version defines, by name, and every name with an address, as match and the build read them
@@ -2387,15 +2426,28 @@ export async function twin(game, options = {}) {
   // stack's calls in, so a twin's locals are where the original's are, and what it reads there that it never set is
   // what the original's reads
   const stacked = original.console === 'gba' ? await stackedCopies(folder) : null;
-  const build = openBuild({ root: folder, files, shifts, givenOf, console: original.console, includes: [...(existsSync(join(folder, 'src')) ? [join(folder, 'src')] : []), ...(header ? [header.folder] : [])], stacked });
+  // Build lexical symbol -> file map so link() only compiles the exact cross-file callee instead of every file in the game.
+  const definedIn = new Map();
+  for (const file of files) {
+    for (const twin of twinsOf.get(file) ?? []) {
+      if (!twin.own && !definedIn.has(twin.name)) definedIn.set(twin.name, file);
+    }
+  }
+  const build = openBuild({ root: folder, files, definedIn, shifts, givenOf, console: original.console, includes: [...(existsSync(join(folder, 'src')) ? [join(folder, 'src')] : []), ...(header ? [header.folder] : [])], stacked });
   // each file's types, as the console's compiler lays them out, for a struct made up where a pointer of the C leads to
   // none (twin-shapes.mjs): the file built as match builds it, with agbcc's debugging records, when the game names it
   const compiler = original.compiler ? readCompiler(original, `games/${base}/proof/original.json`) : null;
+  const rootTrees = new Map();
+  const treeFor = root => {
+    if (!rootTrees.has(root)) rootTrees.set(root, filesIn(root));
+    return rootTrees.get(root);
+  };
   const typesOf = compiler ? file => {
     const inside = !relative(folder, file).startsWith('..');
+    const root = inside ? folder : dirname(file);
     const first = twinsOf.get(file)?.find(t => t.address !== null)?.address ?? CARTRIDGE;
     return typesOfFile({
-      file, root: inside ? folder : dirname(file), includes: inside ? [dirname(file), join(folder, 'src')] : [dirname(file)],
+      file, root, files: treeFor(root), includes: inside ? [dirname(file), join(folder, 'src')] : [dirname(file)],
       compiler: compilerAt(compiler, first), work: join(LOCAL, 'twin', 'types', ...game.split('/'), basename(file, '.c')),
     });
   } : null;
@@ -2467,9 +2519,11 @@ export async function twin(game, options = {}) {
         else if (['differs', 'never', 'stopped'].includes(f.kind)) differing.push(hex(f.address));
         log(`  ${LABELS[f.kind]}  ${at(f.address)} ${f.name}${f.kind === 'same' ? ', ' : ': '}${f.line}`);
       }
-      if (kept) kept = afterRun(kept, all.seed, result.functions.filter(f => f.address !== null).map(f => ({ key: hex(f.address), marks: marksOf(hex(f.address)), kind: f.kind, whole: f.whole === true && !f.runs, calls: f.compared, ran: f.ran })));
+      if (kept) {
+        kept = afterRun(kept, all.seed, result.functions.filter(f => f.address !== null).map(f => ({ key: hex(f.address), marks: marksOf(hex(f.address)), kind: f.kind, whole: f.whole === true && !f.runs, calls: f.compared, ran: f.ran })));
+        writeRuns(game, kept);
+      }
     }
-    if (kept) writeRuns(game, kept);
   } finally {
     opened.original.close();
   }

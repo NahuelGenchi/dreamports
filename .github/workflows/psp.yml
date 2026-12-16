@@ -94,6 +94,7 @@ on:
       - 'tools/ready.mjs'
       - 'tools/rom.mjs'
       - 'tools/setup.mjs'
+      - 'tools/start.mjs'
       - 'tools/tasks.mjs'
       - 'tools/test/made-up-psp-disc.mjs'
       - 'tools/test/made-up-psp-dreamports.mjs'

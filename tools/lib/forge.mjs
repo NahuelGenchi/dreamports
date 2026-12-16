@@ -289,9 +289,13 @@ export function probeTier(tier, {
 }
 
 /** Probes all tiers in forge.json priority order (GitHub -> Codeberg -> Radicle). */
-export function probeAllTiers({ folder = REPO, env = process.env, probe = probeTier, ...opts } = {}) {
+export function probeAllTiers({ folder = REPO, env = process.env, probe = probeTier, existingRemotes = null, ...opts } = {}) {
   const config = loadForgeConfig(folder);
-  return (config.tiers ?? []).map(tier => probe(tier, { folder, env, ...opts }));
+  const remotes = existingRemotes ?? (() => {
+    const res = spawnSync('git', ['remote'], { cwd: folder, encoding: 'utf8', timeout: 4000 });
+    return res.status === 0 ? (res.stdout ?? '').split('\n').filter(Boolean) : [];
+  })();
+  return (config.tiers ?? []).map(tier => probe(tier, { folder, env, existingRemotes: remotes, ...opts }));
 }
 
 /**
@@ -316,7 +320,11 @@ export function resolveLiveForge({
     const forge = createForge({ folder, tier: explicit, env, drivers });
     return { tier: forge.id, forge, probes: [], fellBack: false, reason: 'explicit override' };
   }
-  const probes = (config.tiers ?? []).map(t => probe(t, { folder, env, ...probeOpts }));
+  const existingRemotes = probeOpts.existingRemotes ?? (() => {
+    const res = spawnSync('git', ['remote'], { cwd: folder, encoding: 'utf8', timeout: 4000 });
+    return res.status === 0 ? (res.stdout ?? '').split('\n').filter(Boolean) : [];
+  })();
+  const probes = (config.tiers ?? []).map(t => probe(t, { folder, env, existingRemotes, ...probeOpts }));
   const matches = p => {
     if (mode === 'git') return p.reachable && Boolean(p.mainSha);
     if (mode === 'write') return p.reachable && p.writable;

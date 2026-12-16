@@ -43,7 +43,7 @@ import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { LOCAL } from './lib/paths.mjs';
 import { hex, readCodeMap, readOriginal } from './lib/proof-files.mjs';
-import { copyWith } from './lib/copies.mjs';
+import { copyWith, verifyCopySha1 } from './lib/copies.mjs';
 import { readAnyCopy } from './lib/read-copy.mjs';
 import { CONSOLES } from './consoles.mjs';
 import { findFunctions, looksLikeArm } from './gba/functions.mjs';
@@ -86,7 +86,7 @@ export async function run(args) {
   if (!codeMap) throw new Error(`games/${game}/proof/ has no code map yet: npm run dp -- codemap ${game} makes one.`);
   const copy = copyWith(original.sha1);
   if (!copy) throw new Error(`read reads ${original.name}. Show the tools your copy first: npm run dp -- rom <file>.`);
-  if ((await readAnyCopy(copy.path, original.console))?.sha1 !== original.sha1) throw new Error(`${copy.path} isn't ${original.name} any more: npm run dp -- rom checks it again.`);
+  if (!(await verifyCopySha1(copy, original.sha1, path => readAnyCopy(path, original.console)))) throw new Error(`${copy.path} isn't ${original.name} any more: npm run dp -- rom checks it again.`);
   const bytes = OFF_DISC.has(original.console) ? null : readFileSync(copy.path);
   const folder = join(LOCAL, 'read', game);
   mkdirSync(folder, { recursive: true });
