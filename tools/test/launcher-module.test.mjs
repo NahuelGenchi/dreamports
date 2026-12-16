@@ -5113,9 +5113,7 @@ test('PR 3 web-matching 1280x760 catalog UI handles Systems -> Games drilldown, 
     const res = spawnSync(out, [join(REPO, 'public', 'media')], { encoding: 'utf8' });
     assert.equal(res.status, 0, `${out} failed:\n${res.stdout}\n${res.stderr}`);
     assert.ok(res.stdout.includes('web main screen tests passed'), res.stdout);
-    const catalogUiSrc = readFileSync(join(LAUNCHER_DIR, 'catalog_ui.c'),
-join(LAUNCHER_DIR, 'video.c'),
-join(LAUNCHER_DIR, 'h264.c'), 'utf8');
+    const catalogUiSrc = readFileSync(join(LAUNCHER_DIR, 'catalog_ui.c'), 'utf8');
     assert.equal(catalogUiSrc.includes('FONT5X7'), false, 'catalog_ui.c must not use legacy 5x7 font');
   } finally {
     rmSync(work, { recursive: true, force: true });
