@@ -31,6 +31,14 @@ uint64_t gba_clock_started(void);
  *  time or later is the frame's last. For a frame still to come it's when it will with no interrupt taken before. */
 uint64_t gba_clock_frame_end(uint32_t frame);
 
+/** For `prove --time` (tools/lib/time-check.mjs): keeps frame `frame`'s instructions as the clock times them, up to
+ *  `most`, each in the cartridge or the work memory as three words, where it is (+1 in Thumb code) and the cycle it
+ *  started at from power-on, low word first, in memory from kit_alloc, which the program the clock is in gives; and
+ *  once the clock is past that frame, how many words it kept, followed by them, or NULL before then or with none
+ *  asked for. */
+void dp_time_ask(uint32_t frame, uint32_t most);
+uint32_t *dp_time_trace(void);
+
 /** One Thumb instruction of the original, at `pc`, with its opcode `op`, which went on to `next` (odd to stay in Thumb
  *  code, as a bx's target says). `value` is what a mul multiplies by, its first register, and 0 otherwise. Its
  *  accesses to memory are `access`, `count` of them. The events due before it run first. */

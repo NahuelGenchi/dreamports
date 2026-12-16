@@ -9,12 +9,15 @@
 // out of the BIOS's wait for it, and a timer's in the middle of running code and out of the BIOS's waits, with the
 // BIOS's code to the program's handler and back timed by the clock alone.
 //
+// The clock keeps a frame's instructions as it times them, as tools/gba/original.c keeps those the emulator runs, for
+// `prove --time`, and with the clock told every one the two lists have to be the same.
+//
 // And in one run of many instructions, as a game's C times a stretch at once, where the frame's end and then the
 // V-blank's interrupt both fall (clock/frame-before-interrupt.c), the frame is over before the handler starts, as on the
 // console and as when the two fall in two runs.
 
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { LOCAL, REPO } from '../lib/paths.mjs';
@@ -22,6 +25,8 @@ import { buildWasm } from '../lib/c.mjs';
 import { CLOCK, build, isBuilt, isClockBuilt } from '../gba/build.mjs';
 import { assemble } from '../gba/thumb.mjs';
 import { madeUpGame } from './made-up-game.mjs';
+import { runOriginal } from '../gba/original.mjs';
+import { compareTimes, instructionsOf } from '../lib/time-check.mjs';
 
 const HERE = fileURLToPath(new URL('./clock/', import.meta.url));
 const WORK = join(LOCAL, 'tmp', 'clock-test');
@@ -67,7 +72,10 @@ const cartridge = join(WORK, 'cartridge.gba');
 writeFileSync(cartridge, rom);
 
 console.log('The kit\'s clock beside the reference emulator, on a made-up program\'s power-on:');
-const ran = spawnSync(CLOCK, [cartridge, String(FRAMES)], { encoding: 'utf8', timeout: 120000 });
+// with the instructions of a frame after the program's interrupts are on kept by both, for `prove --time`
+const TIMED = 10, timedClock = join(WORK, 'time-clock.bin'), timedOriginal = join(WORK, 'time-original.bin');
+rmSync(timedClock, { force: true });
+const ran = spawnSync(CLOCK, [cartridge, String(FRAMES)], { encoding: 'utf8', timeout: 120000, env: { ...process.env, DP_TIME_CLOCK: `${TIMED} ${timedClock}` } });
 const lines = ran.stdout.trim().split('\n').filter(line => line.startsWith('{')).map(line => JSON.parse(line));
 const frames = lines.filter(line => 'frame' in line), total = lines.find(line => 'compared' in line);
 check(total && total.compared > 0 && total.differ === 0, `every instruction starts at the same time by the clock as in the emulator: ${total ? `${total.compared} compared, ${total.differ} differ${total.differ ? `, the first at 0x${total.first.pc.toString(16)}, ${total.first.clock} by the clock and ${total.first.emulator} in the emulator` : ''}` : ran.stderr}`);
@@ -79,6 +87,14 @@ check(total && total.interrupts > 20 && total.unasked === 0 && total.missed === 
 const waits = frames.filter(f => f.pc === 0x18);
 check(waits.length >= 2, `and frames end at the BIOS's interrupt vector, the processor woken from a wait by the V-blank: ${waits.map(f => f.frame).join(', ')}`);
 check(ran.status === 0, `clock-check says the same (it exits with ${ran.status})`);
+
+// the frame's instructions as the program that runs the original keeps them, beside those the clock kept: with the
+// clock told every instruction, the two have to be the same, each at the same time (tools/lib/time-check.mjs)
+await runOriginal({ copy: cartridge, frames: FRAMES, buttons: new Array(FRAMES).fill(0), env: { DP_TIME: `${TIMED} ${timedOriginal}` } });
+const listOf = file => { const bytes = existsSync(file) ? readFileSync(file) : Buffer.alloc(0); return instructionsOf(new Uint32Array(bytes.buffer, bytes.byteOffset, bytes.length >> 2)); };
+const timed = compareTimes(listOf(timedOriginal), listOf(timedClock));
+check(timed.original > 1000 && timed.both === timed.original && timed.told === timed.original && !timed.untimed.length && !timed.elsewhere && !timed.earlier,
+  `frame ${TIMED}'s instructions, kept by the clock and by the program that runs the original, are the same, each at the same time: ${timed.original} by the original, ${timed.told} by the clock, ${timed.both} the same${timed.earlier ? `, the first at another time 0x${timed.earlier.at.toString(16)}` : ''}${timed.elsewhere ? `, the first elsewhere 0x${timed.elsewhere.told.toString(16)}` : ''}`);
 
 // a frame the clock isn't told of, as a game leaves between the stretches it times: it goes on from the emulator's
 // time after it, and has to keep the emulator's time from there, the timer and the sound's DMA brought up to it
