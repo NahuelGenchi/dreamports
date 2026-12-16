@@ -19,6 +19,9 @@
 // instructions were compared, how many differed, and the first that did, how many interrupts the clock took, and how
 // many it took that the emulator didn't or missed that it did, and how many lines each drew and how many of them
 // differ. It exits with 1 when anything differed (tools/test/clock.mjs).
+//
+// With DP_TIME_CLOCK, "<frame> <file>", it also writes the instructions the clock kept of that frame for `prove --time`
+// (dp_time_ask), which the test compares with those the emulator ran, as tools/gba/original.c writes them.
 
 #include <mgba/core/core.h>
 #include <mgba/gba/core.h>
@@ -31,6 +34,9 @@
 
 const uint8_t *kit_copy;
 uint32_t kit_copy_size;
+
+// the memory the clock keeps a frame's instructions in, as the kit gives it a game (kit/c/kit.c)
+void *kit_alloc(size_t size) { return calloc(1, size); }
 
 static struct mCore* core;
 static struct GBA* gba;
@@ -196,6 +202,9 @@ int main(int argc, char** argv) {
 	kit_copy_size = (uint32_t) gba->memory.romSize;
 
 	gba_clock_start();
+	char timeFile[4096] = "";
+	unsigned timeFrame;
+	if (getenv("DP_TIME_CLOCK") && sscanf(getenv("DP_TIME_CLOCK"), "%u %4095[^\n]", &timeFrame, timeFile) == 2) dp_time_ask(timeFrame, 280896);
 	gba_clock_on_frame_end(clockEnded);
 	// the handler's address is the program's own, at 0x03007FFC once it's written; the made-up cartridge keeps it
 	// just after its start (clock.mjs)
@@ -232,6 +241,14 @@ int main(int argc, char** argv) {
 	printf("{\"compared\":%ld,\"differ\":%ld,\"first\":{\"pc\":%u,\"op\":%u,\"clock\":%llu,\"emulator\":%llu},\"framesDiffer\":%d,\"interrupts\":%ld,\"unasked\":%ld,\"missed\":%ld,\"lines\":{\"emulator\":%d,\"clock\":%d,\"differ\":%d,\"first\":%d,\"emulatorAt\":%llu,\"clockAt\":%llu}}\n",
 		compared, differ, firstPc, firstOp, (unsigned long long) firstClock, (unsigned long long) firstEmulator, framesDiffer, interrupts, unasked, missed,
 		emulatorLines, clockLines, linesDiffer, firstLine, firstLine >= 0 && firstLine < emulatorLines ? (unsigned long long) emulatorLineAt[firstLine] : 0ULL, firstLine >= 0 ? (unsigned long long) clockLineAt[firstLine] : 0ULL);
+	if (timeFile[0]) {
+		const uint32_t* kept = dp_time_trace();
+		FILE* out = kept ? fopen(timeFile, "wb") : NULL;
+		if (out) {
+			fwrite(kept + 1, 4, kept[0], out);
+			fclose(out);
+		}
+	}
 	core->deinit(core);
 	return differ || framesDiffer || unasked || missed || linesDiffer ? 1 : 0;
 }

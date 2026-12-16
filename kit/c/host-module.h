@@ -33,6 +33,12 @@ int kit_module_has_sound_list(void);
 int kit_module_has_memory_cards(void);
 int kit_module_has_video_state(void);
 
+/** For a game on a console with the kit's clock, which keeps a frame's instructions as it times them for `prove
+ *  --time` (kit/gba/c/clock.c): asks for frame `frame`'s, up to `most`, and gives them, as their number of words and
+ *  NULL until the clock is past that frame. Nothing for a game that doesn't keep them. */
+void kit_module_time_ask(uint32_t frame, uint32_t most);
+const uint32_t *kit_module_time_trace(uint32_t *words);
+
 /** Releases the wasm2c module instance and runtime before unloading a shared library. */
 void kit_module_shutdown(void);
 
