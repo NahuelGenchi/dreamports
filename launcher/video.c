@@ -21,12 +21,14 @@ struct dp_video {
   uint32_t count;
   uint64_t *offset;
   uint32_t *size;
-  uint32_t *start_ms;
+  uint32_t *start_ms; /* by frame in display order */
   uint32_t duration_ms;
   int width, height;
   dp_h264 *dec;
   dp_h264_frame frame;
-  int current;
+  int current;         /* the frame on show, in display order */
+  uint32_t next;       /* the next sample to decode, in decoding order */
+  int flushed;         /* every sample decoded and the decoder told so */
   int broken;
   /* the parameter sets from avcC, given to the decoder again whenever it starts over */
   uint32_t ps_count;
@@ -184,20 +186,48 @@ static int parse_track(dp_video *v, const uint8_t *trak, const uint8_t *trak_end
     }
   }
 
-  /* times */
+  /* times: each sample's decoding time, plus its composition offset when there's a ctts, gives when it's shown */
   if (!find_box(stbl, stbl_end, "stts", &b, &e) || e - b < 8) return 0;
   uint32_t n = be32(b + 4);
   if ((uint64_t)(e - b - 8) < (uint64_t)n * 8u) return 0;
+  int64_t *shown = (int64_t *)calloc(count, sizeof *shown);
+  if (!shown) {
+    set_err(err, en, "Out of memory.");
+    return -1;
+  }
   uint64_t t = 0;
   s = 0;
   for (uint32_t r = 0; r < n && s < count; r++) {
     uint32_t times = be32(b + 8 + 8u * r), delta = be32(b + 12 + 8u * r);
     for (uint32_t k = 0; k < times && s < count; k++) {
-      v->start_ms[s++] = (uint32_t)(t * 1000u / timescale);
+      shown[s++] = (int64_t)t;
       t += delta;
     }
   }
-  if (s != count) return 0;
+  if (s != count) {
+    free(shown);
+    return 0;
+  }
+  if (find_box(stbl, stbl_end, "ctts", &b, &e) && e - b >= 8) {
+    uint32_t runs2 = be32(b + 4);
+    if ((uint64_t)(e - b - 8) >= (uint64_t)runs2 * 8u) {
+      s = 0;
+      for (uint32_t r = 0; r < runs2 && s < count; r++) {
+        uint32_t times = be32(b + 8 + 8u * r);
+        int32_t off = (int32_t)be32(b + 12 + 8u * r);
+        for (uint32_t k = 0; k < times && s < count; k++) shown[s++] += off;
+      }
+    }
+  }
+  /* display order is the order of those times */
+  for (uint32_t i = 1; i < count; i++) {
+    int64_t x = shown[i];
+    uint32_t j = i;
+    for (; j > 0 && shown[j - 1] > x; j--) shown[j] = shown[j - 1];
+    shown[j] = x;
+  }
+  for (uint32_t i = 0; i < count; i++) v->start_ms[i] = (uint32_t)((uint64_t)(shown[i] - shown[0]) * 1000u / timescale);
+  free(shown);
   v->duration_ms = (uint32_t)(t * 1000u / timescale);
   if (v->duration_ms <= v->start_ms[count - 1u]) v->duration_ms = v->start_ms[count - 1u] + 1u;
   return 1;
@@ -209,20 +239,37 @@ static int restart(dp_video *v) {
     if (!dp_h264_decode_nal(v->dec, v->ps_base + v->ps_at[i], v->ps_len[i])) return 0;
   }
   v->current = -1;
+  v->next = 0;
+  v->flushed = 0;
   return 1;
 }
 
+/* puts the next frame in display order on show, decoding as many samples as that takes, and going round to the
+   first frame after the last */
 static int step(dp_video *v) {
-  uint32_t next = v->current < 0 ? 0u : (uint32_t)v->current + 1u;
-  if (next >= v->count) {
-    if (!restart(v)) return 0;
-    next = 0;
+  int restarted = 0;
+  for (;;) {
+    dp_h264_frame f;
+    if (dp_h264_next_frame(v->dec, &f)) {
+      if (v->current + 1 >= (int)v->count) {
+        /* more pictures than samples: the stream is broken */
+        return 0;
+      }
+      v->frame = f;
+      v->current++;
+      return 1;
+    }
+    if (v->next < v->count) {
+      uint32_t i = v->next++;
+      if (!dp_h264_decode_access_unit(v->dec, v->file + v->offset[i], v->size[i], v->nal_len)) return 0;
+    } else if (!v->flushed) {
+      dp_h264_flush(v->dec);
+      v->flushed = 1;
+    } else {
+      if (restarted || !restart(v)) return 0;
+      restarted = 1;
+    }
   }
-  dp_h264_frame f;
-  if (!dp_h264_decode_access_unit(v->dec, v->file + v->offset[next], v->size[next], v->nal_len, &f)) return 0;
-  v->frame = f;
-  v->current = (int)next;
-  return 1;
 }
 
 dp_video *dp_video_open_memory(const uint8_t *data, size_t len, char *err, size_t en) {
