@@ -1,7 +1,8 @@
 /*
- * The cards' recordings decode exactly as ffmpeg decodes them: every frame of every Constrained Baseline recording in
- * public/media, Y then U then V, gives ffmpeg's CRC-32 (`ffmpeg -i <clip>.h264.mp4 -f rawvideo -pix_fmt yuv420p -`).
- * The High profile ones are refused, so their cards keep their stills, and playback loops.
+ * The cards' recordings decode exactly as ffmpeg decodes them: every frame of every recording in public/media,
+ * Constrained Baseline and High profile alike, in the order they are shown, Y then U then V, gives ffmpeg's CRC-32
+ * (`ffmpeg -i <clip>.h264.mp4 -f rawvideo -pix_fmt yuv420p -`). Playback loops, and the kinds of picture the decoder
+ * leaves out are refused with a plain reason.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -50,10 +51,17 @@ static const clip_case CLIPS[] = {
   { "sonic-advance-3-dreamport", 480, 320, 262u, 0xb1d6c03fu },
   { "sonic-battle-dreamport", 480, 320, 311u, 0x497f5b9au },
   { "the-sims-dreamport", 640, 448, 255u, 0xbd5131afu },
+  /* High profile: CABAC, B pictures shown out of decoding order, 8x8 transforms */
+  { "sonic-advance-dreamport", 736, 416, 351u, 0xe9f56980u },
+  { "sonic-boost-mode", 480, 320, 221u, 0xc2e21d21u },
+  { "sonic-rush-boost", 480, 320, 123u, 0x86c83721u },
+  { "sonic-tricks", 480, 320, 423u, 0x6298dbdfu },
+  { "sonic-widescreen", 736, 416, 274u, 0x16902539u },
 };
 
-/* made before the capture tools wrote Constrained Baseline */
-static const char *const HIGH[] = { "sonic-advance-dreamport", "sonic-boost-mode", "sonic-rush-boost", "sonic-tricks", "sonic-widescreen" };
+/* hand-made sequence parameter sets for pictures the decoder leaves out */
+static const uint8_t SPS_444[] = { 0x67, 0x64, 0x00, 0x1e, 0x93, 0x3a, 0x05, 0x07, 0xe4 };
+static const uint8_t SPS_INTERLACED[] = { 0x67, 0x42, 0x00, 0x1e, 0xf4, 0x0a, 0x0f, 0x24 };
 
 static int exists(const char *path) {
   FILE *f = fopen(path, "rb");
@@ -118,12 +126,18 @@ int main(int argc, char **argv) {
     checked++;
   }
 
-  for (size_t i = 0; i < sizeof HIGH / sizeof HIGH[0]; i++) {
-    snprintf(path, sizeof path, "%s/%s.h264.mp4", media, HIGH[i]);
-    if (!exists(path)) continue;
-    dp_video *v = dp_video_open(path, err, sizeof err);
-    assert(!v);
-    assert(strstr(err, "CABAC"));
+  /* 4:4:4 and interlaced pictures are refused, saying why */
+  {
+    dp_h264 *d = dp_h264_create();
+    assert(d);
+    assert(dp_h264_decode_nal(d, SPS_444, sizeof SPS_444) == 0);
+    assert(strstr(dp_h264_error(d), "4:2:0"));
+    dp_h264_destroy(d);
+    d = dp_h264_create();
+    assert(d);
+    assert(dp_h264_decode_nal(d, SPS_INTERLACED, sizeof SPS_INTERLACED) == 0);
+    assert(strstr(dp_h264_error(d), "Interlaced"));
+    dp_h264_destroy(d);
   }
 
   /* not a recording at all */

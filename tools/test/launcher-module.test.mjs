@@ -4686,7 +4686,7 @@ test('PR 1: dp_host_reconfigure suppresses held keys/mouse across transitions, c
   }
 });
 
-test("the cards' recordings decode frame for frame as ffmpeg decodes them, refuse High profile, and loop", () => {
+test("the cards' recordings decode frame for frame as ffmpeg decodes them, High profile too, and loop", () => {
   const work = join(LOCAL, 'tmp', `launcher-video-${process.pid}`);
   rmSync(work, { recursive: true, force: true });
   mkdirSync(work, { recursive: true });
@@ -4708,7 +4708,7 @@ test("the cards' recordings decode frame for frame as ffmpeg decodes them, refus
     ]);
     const res = spawnSync(out, [join(REPO, 'public', 'media')], { encoding: 'utf8' });
     assert.equal(res.status, 0, `${out} failed:\n${res.stdout}\n${res.stderr}`);
-    assert.match(res.stdout, /video tests passed \(6 recordings checked against ffmpeg\)/);
+    assert.match(res.stdout, /video tests passed \(11 recordings checked against ffmpeg\)/);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
