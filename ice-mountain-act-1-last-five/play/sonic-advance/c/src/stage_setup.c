@@ -3,6 +3,7 @@
 #include "screen.h"
 #include "time.h"
 #include "bg_triangles.h"
+#include "pause_menu.h"
 #include "dma.h"
 
 // the VCount interrupt's place in the interrupt table
@@ -24,7 +25,6 @@ void StageInitMultiplayerB(void);
 void StageCreateMultiplayerPlayer(u8 id);
 void StageCreateMultiplayerIndicator(u8 id);
 u32 StageCreateMultiplayerItem(u8 unk0, u8 index);
-void CreatePauseMenu(void);
 struct Task *CreateScreenShake(u32 strength, u32 fade, u32 speed, u32 frames, u32 flags);
 void StageMultiplayerTimeOver(void);
 void StageMusicResume(void);
@@ -237,6 +237,54 @@ struct Task *CreateAirBubble(s32 x, s32 y, s32 dx, s32 group) {
   tf->scaleY = 0;
   tf->x = 0;
   tf->y = 0;
+  return t;
+}
+
+/** The bubbles of a player who has drowned: whose they are. */
+struct DrownedBubbles {
+  /* 0x00 */ struct StagePlayer *p;
+};
+
+// a player's bit for being dead, and how far above their middle the bubbles come from
+#define MOVESTATE_DEAD 0x80
+#define DROWNED_BUBBLES_UP 0xC00
+#define NEXT_RANDOM() (gPseudoRandom = gPseudoRandom * 0x196225 + 0x3C6EF35F)
+
+/** Task_DrownedBubbles, 0x0804C2B4: while the player is drowned, every fourth frame has one chance in four of one or two
+ *  bubbles by their mouth, each somewhere within four pixels. It goes once they live again. */
+void Task_DrownedBubbles(void) {
+  struct DrownedBubbles *bubbles = TASK_DATA(gCurTask);
+  struct StagePlayer *p = bubbles->p;
+
+  if (!(p->moveState & MOVESTATE_DEAD)) {
+    TaskDestroy(gCurTask);
+    return;
+  } else if (!(gUnknown_03005120 & 3)) {
+    if ((NEXT_RANDOM() & 0x300) == 0) {
+      s32 more = ((u32)NEXT_RANDOM() & 0x100) >> 8;
+
+      do {
+        u32 group, y, x = ((u32)NEXT_RANDOM() & 0x7FF00) >> 8;
+        x -= 0x400;
+
+        y = ((u32)NEXT_RANDOM() & 0x7FF00) >> 8;
+        y -= 0x400;
+
+        group = ((u32)NEXT_RANDOM() & 0x100) >> 8;
+
+        CreateAirBubble(p->x + x, p->y + y - DROWNED_BUBBLES_UP, 0, group);
+      } while (more-- != 0);
+    }
+  }
+}
+
+/** PlayerDrown, 0x0804C398: the bubbles of a player who has just drowned, in a task of their own. */
+struct Task *PlayerDrown(struct StagePlayer *p) {
+  struct Task *t = TaskCreate(CODE(Task_DrownedBubbles), sizeof(struct DrownedBubbles), 0x4001, 0, NULL);
+  struct DrownedBubbles *bubbles = TASK_DATA(t);
+
+  bubbles->p = p;
+
   return t;
 }
 

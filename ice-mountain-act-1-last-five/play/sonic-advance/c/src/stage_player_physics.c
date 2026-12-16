@@ -16,6 +16,8 @@ void PlayerUpdateAirRotation(struct StagePlayer *p);
 void PlayerUpdateAirInput(struct StagePlayer *p);
 void PlayerUpdateAirTimer(struct StagePlayer *p);
 void PlayerSpecialState(struct StagePlayer *p);
+s32 PlayerCheckRailJump(struct StagePlayer *p);
+void PlayerRailSpeed(struct StagePlayer *p);
 void PlayerAirCollision(struct StagePlayer *p);
 void PlayerSpecialMove1(struct StagePlayer *p);
 void PlayerSpecialMove2(struct StagePlayer *p);
@@ -164,6 +166,43 @@ void PlayerSpecialMove1(struct StagePlayer *p) {
   PlayerGroundCollisionWall(p);
 }
 
+// what follows the somersault, by the button pressed first during it: attack's, or jump's
+#define SOMERSAULT_THEN_ATTACK 1
+#define SOMERSAULT_THEN_JUMP 2
+
+/** PlayerSpecialMove2, 0x080475C8: a frame of Sonic's somersault: it slows as the roll does, and the first of attack
+ *  and jump pressed during it is kept for when it ends. Then the walls. */
+void PlayerSpecialMove2(struct StagePlayer *p) {
+  s32 speed = p->speedGroundX;
+
+  if (speed > 0) {
+    if (speed - ROLL_SLOWING < 0) {
+      speed = 0;
+    } else {
+      speed -= ROLL_SLOWING;
+    }
+    p->speedGroundX = speed;
+  } else if (speed < 0) {
+    if (speed + ROLL_SLOWING > 0) {
+      speed = 0;
+    } else {
+      speed += ROLL_SLOWING;
+    }
+    p->speedGroundX = speed;
+  }
+
+  PlayerSetSpeedFromGround(p);
+
+  if ((s8)p->unk3F == 0 && (p->unk3A & gUnknown_030060E0[1])) {
+    p->unk3F = SOMERSAULT_THEN_ATTACK;
+  }
+  if ((s8)p->unk3F == 0 && (p->unk3A & gUnknown_030060E0[0])) {
+    p->unk3F = SOMERSAULT_THEN_JUMP;
+  }
+
+  PlayerGroundCollisionWall(p);
+}
+
 /** PlayerSpecialMoveDispatch, 0x08047634: steps the player's ground attack state machine. */
 s32 PlayerSpecialMoveDispatch(struct StagePlayer *p) {
   switch ((s8)p->unk3E) {
@@ -199,6 +238,70 @@ s32 PlayerSpecialMoveDispatch(struct StagePlayer *p) {
       return (s8)p->unk3E;
     default:
       return 0;
+  }
+}
+
+// the slowest a player grinds, how much a rail slows them each frame, and what they look like on it
+#define GRIND_SPEED_MIN 0xC0
+#define GRIND_SLOWING 8
+#define CHARSTATE_GRINDING 16
+// the buttons: left, and right or down
+#define DPAD_LEFT 0x20
+#define DPAD_RIGHT_DOWN 0x90
+
+/** PlayerRailSpeed, 0x080449A4: a frame of a grind's speed: with right or down held, what the rail's slope adds, then 8
+ *  less, and 8 less again with left held, but never too slow to go on. */
+void PlayerRailSpeed(struct StagePlayer *p) {
+  s32 speed;
+  s32 rot;
+  s32 slowest;
+
+  if (p->unk38 & DPAD_RIGHT_DOWN) {
+    if (((p->unk14 + 96) & 0xFF) < 192) {
+      p->speedGroundX += ((gSineTable[p->unk14 * 4] >> 6) * 5) >> 5;
+    }
+  }
+
+  speed = p->speedGroundX;
+
+  if (p->unk38 & DPAD_LEFT) {
+    speed -= GRIND_SLOWING;
+    slowest = GRIND_SPEED_MIN;
+    if (speed < slowest) speed = slowest;
+  }
+
+  speed -= GRIND_SLOWING;
+  slowest = GRIND_SPEED_MIN;
+  if (speed < slowest) speed = slowest;
+
+  p->speedGroundX = speed;
+
+  p->unk40 = CHARSTATE_GRINDING;
+
+  speed = p->speedGroundX;
+  rot = p->unk14;
+  p->speedAirX = ((gSineTable[rot * 4 + 256] >> 6) * speed) >> 8;
+  p->speedAirY = ((gSineTable[rot * 4] >> 6) * speed) >> 8;
+}
+
+/** PlayerSpecialState, 0x08047284: a frame of grinding on a rail: unless the player jumps off, their speed along it,
+ *  the stage's edges, where that takes them, and the floor. */
+void PlayerSpecialState(struct StagePlayer *p) {
+  if (!PlayerCheckRailJump(p)) {
+    PlayerRailSpeed(p);
+    PlayerClampToStageBounds(p);
+
+    p->x += p->speedAirX;
+    if ((gStageFlags ^ gUnknown_0300502C) & 0x80) {
+      p->speedAirY = -p->speedAirY;
+    }
+    if (gStageFlags & 0x80) {
+      p->y -= p->speedAirY;
+    } else {
+      p->y += p->speedAirY;
+    }
+
+    PlayerFloorCollision(p);
   }
 }
 
