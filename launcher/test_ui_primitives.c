@@ -359,12 +359,137 @@ static void test_font_widths_to_a_part_of_a_pixel(void) {
   }
 }
 
+/*
+ * A corner button's colour fades to the hover colour and back over 0.15 s, and a switch's knob crosses in four steps
+ * over 0.12 s, at once with Calm motion, as the site's .corner and .switch-knob do; drawn without the clock running,
+ * or after being out of sight, each shows as it is.
+ */
+static int channel_gap(uint32_t a, uint32_t b) {
+  int sum = 0;
+  for (int sh = 0; sh < 24; sh += 8) {
+    int d = (int)((a >> sh) & 0xFFu) - (int)((b >> sh) & 0xFFu);
+    sum += d < 0 ? -d : d;
+  }
+  return sum;
+}
+
+static void test_corner_and_switch_motion(void) {
+  const dp_theme_palette *pal = dp_theme_palette_for(DP_THEME_MODE_LIGHT);
+  enum { W = 120, H = 80 };
+  static uint32_t fb[W * H];
+  const size_t n = (size_t)(W * H);
+  /* inside the corner's frame, clear of its key and icon */
+  const int spot = 25 * W + 25;
+#define CORNER(hov) dp_ui_draw_corner_for(fb, W, H, 20, 20, 60, 38, DP_HINT_SETTINGS, DP_UI_INPUT_KEYS, DP_ICON_SETTINGS, \
+                                          pal->ink, (hov), pal->line, pal)
+#define SWITCH(x, on) dp_ui_draw_switch(fb, W, H, (x), 10, (on), pal)
+
+  /* before the clock first runs: at rest, as every picture the tests above hash */
+  fill_bg(fb, n, pal->page);
+  CORNER(0);
+  const uint32_t paper = fb[spot];
+  fill_bg(fb, n, pal->page);
+  CORNER(1);
+  const uint32_t lit = fb[spot];
+  CHECK(paper == pal->paper && lit == pal->hover, "a corner at rest is paper, and hover colour under the pointer");
+  fill_bg(fb, n, pal->page);
+  SWITCH(10, 0);
+  const uint64_t sw_off = fnv1a64_rgba(fb, n);
+  fill_bg(fb, n, pal->page);
+  SWITCH(10, 1);
+  const uint64_t sw_on = fnv1a64_rgba(fb, n);
+
+  dp_ui_motion_tick(16u, 0);
+  fill_bg(fb, n, pal->page);
+  CORNER(0);
+  CHECK(fb[spot] == paper, "a corner first seen shows as it is");
+
+  /* the pointer comes: the colour moves from paper toward the hover colour each frame, there after 0.15 s */
+  int last = 0, mid = 0;
+  for (int f = 0; f < 12; f++) {
+    dp_ui_motion_tick(16u, 0);
+    fill_bg(fb, n, pal->page);
+    CORNER(1);
+    int gap = channel_gap(fb[spot], paper);
+    CHECK(gap >= last, "a corner's colour never turns back while the pointer stays");
+    if (fb[spot] != paper && fb[spot] != lit) mid++;
+    last = gap;
+  }
+  CHECK(fb[spot] == lit, "a corner reaches the hover colour");
+  CHECK(mid >= 6, "a corner passes through colours between the two");
+
+  /* the pointer leaves halfway back in: it turns back from where it is, and gets home sooner */
+  for (int f = 0; f < 3; f++) {
+    dp_ui_motion_tick(16u, 0);
+    fill_bg(fb, n, pal->page);
+    CORNER(0);
+  }
+  CHECK(fb[spot] != paper && fb[spot] != lit, "a corner fading out is between the two");
+  for (int f = 0; f < 3; f++) {
+    dp_ui_motion_tick(16u, 0);
+    fill_bg(fb, n, pal->page);
+    CORNER(1);
+  }
+  uint32_t back = fb[spot];
+  CHECK(back != paper && back != lit, "a corner turned back is between the two");
+  for (int f = 0; f < 8; f++) {
+    dp_ui_motion_tick(16u, 0);
+    fill_bg(fb, n, pal->page);
+    CORNER(1);
+  }
+  CHECK(fb[spot] == lit, "a corner turned back gets there");
+
+  /* a switch turned on: four steps across, then at rest on */
+  dp_ui_motion_tick(16u, 0);
+  fill_bg(fb, n, pal->page);
+  SWITCH(10, 0);
+  uint64_t seen[8];
+  int kinds = 0;
+  for (int f = 0; f < 10; f++) {
+    dp_ui_motion_tick(16u, 0);
+    fill_bg(fb, n, pal->page);
+    SWITCH(10, 1);
+    uint64_t h = fnv1a64_rgba(fb, n);
+    if (h == sw_on) break;
+    CHECK(h != sw_off, "a switch on its way is not the switch off");
+    int known = 0;
+    for (int k = 0; k < kinds; k++) known |= seen[k] == h;
+    if (!known && kinds < 8) seen[kinds++] = h;
+  }
+  CHECK(fnv1a64_rgba(fb, n) == sw_on, "a switch gets to on within 0.12 s and a frame");
+  CHECK(kinds == 4, "a switch's knob crosses in four steps");
+
+  /* out of sight for a while, then drawn in the other state: as it is at once */
+  for (int f = 0; f < 4; f++) dp_ui_motion_tick(16u, 0);
+  fill_bg(fb, n, pal->page);
+  SWITCH(10, 0);
+  CHECK(fnv1a64_rgba(fb, n) == sw_off, "a switch back in sight shows as it is");
+
+  /* Calm motion: the knob is over at once, and the corner still fades */
+  dp_ui_motion_tick(16u, 1);
+  fill_bg(fb, n, pal->page);
+  SWITCH(10, 1);
+  CHECK(fnv1a64_rgba(fb, n) == sw_on, "with Calm motion a switch turns at once");
+  dp_ui_motion_tick(16u, 1);
+  fill_bg(fb, n, pal->page);
+  CORNER(1);
+  for (int f = 0; f < 2; f++) {
+    dp_ui_motion_tick(16u, 1);
+    fill_bg(fb, n, pal->page);
+    CORNER(0);
+  }
+  CHECK(fb[spot] != paper && fb[spot] != lit, "with Calm motion a corner still fades");
+#undef CORNER
+#undef SWITCH
+}
+
 int main(int argc, char **argv) {
   const char *media_dir = argc > 1 ? argv[1] : NULL;
   test_font_styles_and_layout();
   test_font_widths_to_a_part_of_a_pixel();
   test_theme_and_ui_primitives();
   test_webp_rejections_and_preview(media_dir);
+  test_corner_and_switch_motion();
   printf("ui primitives tests passed\n");
   return 0;
 }
