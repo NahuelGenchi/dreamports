@@ -344,6 +344,49 @@ static int split_kv(const char *s, size_t len, char *key, size_t key_size, const
   return 1;
 }
 
+/* one field of an extra in an entry; `screen:` with nothing after it opens the extra's own capture */
+static void entry_extra_field(dp_entry_extra *ex, const char *key, const char *parsed, int *in_screen) {
+  *in_screen = 0;
+  if (strcmp(key, "name") == 0) copy_str(ex->name, sizeof ex->name, parsed);
+  else if (strcmp(key, "text") == 0) copy_str(ex->text, sizeof ex->text, parsed);
+  else if (strcmp(key, "needs") == 0) copy_str(ex->needs, sizeof ex->needs, parsed);
+  else if (strcmp(key, "icon") == 0) copy_str(ex->icon, sizeof ex->icon, parsed);
+  else if (strcmp(key, "screen") == 0 && !parsed[0]) *in_screen = 1;
+}
+
+/* A capture's name in the media folder from what an entry writes, `/media/<name>`: only a plain file name is taken, so
+   an entry can't point outside the folder. */
+static void media_name(const char *url, char *out, size_t n) {
+  if (!out || !n) return;
+  out[0] = '\0';
+  static const char prefix[] = "/media/";
+  if (!url || strncmp(url, prefix, sizeof prefix - 1u) != 0) return;
+  const char *name = url + sizeof prefix - 1u;
+  size_t len = strlen(name);
+  if (!len || len >= n || name[0] == '.') return;
+  for (size_t i = 0; i < len; i++) {
+    char c = name[i];
+    if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.')) {
+      return;
+    }
+  }
+  if (strstr(name, "..")) return;
+  memcpy(out, name, len + 1u);
+}
+
+int dp_catalog_media_path(const dp_catalog *cat, const char *name, const char *suffix, char *out, size_t n) {
+  if (!out || !n) return 0;
+  out[0] = '\0';
+  if (!cat || !name || !name[0]) return 0;
+  const char *dir = cat->media_dir[0] ? cat->media_dir : "public/media";
+  int w = snprintf(out, n, "%s/%s%s", dir, name, suffix ? suffix : "");
+  if (w < 0 || (size_t)w >= n) {
+    out[0] = '\0';
+    return 0;
+  }
+  return 1;
+}
+
 int dp_entry_parse_text(const char *text, size_t len, dp_entry_meta *out) {
   if (!out) return 0;
   memset(out, 0, sizeof *out);
@@ -436,7 +479,8 @@ int dp_entry_parse_text(const char *text, size_t len, dp_entry_meta *out) {
     }
   }
 
-  enum { SEC_TOP = 0, SEC_OWN_COPY = 1, SEC_EXTRAS = 2, SEC_FACTS = 3, SEC_SOURCES = 4, SEC_IGNORE = 5 } section = SEC_TOP;
+  enum { SEC_TOP = 0, SEC_OWN_COPY = 1, SEC_EXTRAS = 2, SEC_FACTS = 3, SEC_SOURCES = 4, SEC_IGNORE = 5, SEC_SCREEN = 6 } section = SEC_TOP;
+  int x_screen = 0; /* in an extra's `screen:` */
   size_t section_indent = 0u;
   size_t item_indent = 0u;
   size_t field_indent = 0u;
@@ -498,6 +542,7 @@ int dp_entry_parse_text(const char *text, size_t len, dp_entry_meta *out) {
       } else if (strcmp(key, "screen") == 0) {
         /* a real capture for its card, which gives it its place in Make (isBeingMade) */
         out->has_screen = 1;
+        if (!parsed[0]) section = SEC_SCREEN;
       } else if (strcmp(key, "ownCopy") == 0 && !parsed[0]) {
         section = SEC_OWN_COPY;
         section_indent = 0u;
@@ -523,6 +568,39 @@ int dp_entry_parse_text(const char *text, size_t len, dp_entry_meta *out) {
         section = SEC_IGNORE;
         section_indent = 0u;
       }
+      continue;
+    }
+
+    if (section == SEC_SCREEN) {
+      char key[64];
+      const char *val = NULL;
+      size_t vlen = 0u;
+      if (split_kv(content, clen, key, sizeof key, &val, &vlen)) {
+        char parsed[256];
+        int block_mode = 0;
+        parse_scalar_value(val, vlen, parsed, sizeof parsed, &block_mode);
+        if (strcmp(key, "clip") == 0) copy_str(out->clip, sizeof out->clip, parsed);
+        else if (strcmp(key, "still") == 0) copy_str(out->still, sizeof out->still, parsed);
+      }
+      i++;
+      continue;
+    }
+
+    /* an extra's own capture: `screen:` with `clip:` and `still:` under it */
+    if (section == SEC_EXTRAS && x_screen && cur_item >= 0 && have_field_indent && ln->indent > field_indent &&
+        content[0] != '-') {
+      char key[64];
+      const char *val = NULL;
+      size_t vlen = 0u;
+      if (split_kv(content, clen, key, sizeof key, &val, &vlen)) {
+        char parsed[256];
+        int block_mode = 0;
+        parse_scalar_value(val, vlen, parsed, sizeof parsed, &block_mode);
+        dp_entry_extra *ex = &out->extras[cur_item];
+        if (strcmp(key, "clip") == 0) copy_str(ex->clip, sizeof ex->clip, parsed);
+        else if (strcmp(key, "still") == 0) copy_str(ex->still, sizeof ex->still, parsed);
+      }
+      i++;
       continue;
     }
 
@@ -553,6 +631,7 @@ int dp_entry_parse_text(const char *text, size_t len, dp_entry_meta *out) {
         if (item_indent == 0u || ln->indent <= item_indent) {
           item_indent = ln->indent;
           have_field_indent = 0;
+          x_screen = 0;
           if (section == SEC_EXTRAS) {
             if (out->extra_count < DP_ENTRY_MAX_EXTRAS) {
               cur_item = (int)out->extra_count++;
@@ -587,10 +666,7 @@ int dp_entry_parse_text(const char *text, size_t len, dp_entry_meta *out) {
             if (block_mode != 0) i = collect_block_scalar(lines, nlines, i + 1u, field_indent, parsed, sizeof parsed);
             else i++;
             if (section == SEC_EXTRAS) {
-              if (strcmp(key, "name") == 0) copy_str(out->extras[cur_item].name, sizeof out->extras[cur_item].name, parsed);
-              else if (strcmp(key, "text") == 0) copy_str(out->extras[cur_item].text, sizeof out->extras[cur_item].text, parsed);
-              else if (strcmp(key, "needs") == 0) copy_str(out->extras[cur_item].needs, sizeof out->extras[cur_item].needs, parsed);
-              else if (strcmp(key, "icon") == 0) copy_str(out->extras[cur_item].icon, sizeof out->extras[cur_item].icon, parsed);
+              entry_extra_field(&out->extras[cur_item], key, parsed, &x_screen);
             } else if (section == SEC_FACTS) {
               if (strcmp(key, "label") == 0) copy_str(out->facts[cur_item].label, sizeof out->facts[cur_item].label, parsed);
               else if (strcmp(key, "value") == 0) copy_str(out->facts[cur_item].value, sizeof out->facts[cur_item].value, parsed);
@@ -624,10 +700,7 @@ int dp_entry_parse_text(const char *text, size_t len, dp_entry_meta *out) {
           if (block_mode != 0) i = collect_block_scalar(lines, nlines, i + 1u, ln->indent, parsed, sizeof parsed);
           else i++;
           if (section == SEC_EXTRAS) {
-            if (strcmp(key, "name") == 0) copy_str(out->extras[cur_item].name, sizeof out->extras[cur_item].name, parsed);
-            else if (strcmp(key, "text") == 0) copy_str(out->extras[cur_item].text, sizeof out->extras[cur_item].text, parsed);
-            else if (strcmp(key, "needs") == 0) copy_str(out->extras[cur_item].needs, sizeof out->extras[cur_item].needs, parsed);
-            else if (strcmp(key, "icon") == 0) copy_str(out->extras[cur_item].icon, sizeof out->extras[cur_item].icon, parsed);
+            entry_extra_field(&out->extras[cur_item], key, parsed, &x_screen);
           } else if (section == SEC_FACTS) {
             if (strcmp(key, "label") == 0) copy_str(out->facts[cur_item].label, sizeof out->facts[cur_item].label, parsed);
             else if (strcmp(key, "value") == 0) copy_str(out->facts[cur_item].value, sizeof out->facts[cur_item].value, parsed);
@@ -1837,6 +1910,8 @@ static void inspect_module_file(
   copy_str(g->kit, sizeof g->kit, entry->kit);
   copy_str(g->kit_name, sizeof g->kit_name, dp_kit_display_name(entry->kit));
   copy_str(g->preview_url, sizeof g->preview_url, entry->preview);
+  media_name(entry->clip, g->clip, sizeof g->clip);
+  media_name(entry->still, g->still, sizeof g->still);
   g->issue = entry->issue;
   g->fact_count = entry->fact_count > DP_ENTRY_MAX_FACTS ? DP_ENTRY_MAX_FACTS : entry->fact_count;
   for (uint32_t i = 0u; i < g->fact_count; i++) g->facts[i] = entry->facts[i];
@@ -1885,6 +1960,14 @@ static void inspect_module_file(
     if (match) {
       copy_str(ce->needs, sizeof ce->needs, match->needs);
       copy_str(ce->icon, sizeof ce->icon, match->icon);
+    }
+    /* the site's tab: the extra's own capture, or the game's (`extra.screen ?? screen` in InspectCard.astro) */
+    if (match && match->clip[0]) {
+      media_name(match->clip, ce->clip, sizeof ce->clip);
+      media_name(match->still, ce->still, sizeof ce->still);
+    } else {
+      copy_str(ce->clip, sizeof ce->clip, g->clip);
+      copy_str(ce->still, sizeof ce->still, g->still);
     }
     copy_str(ce->needs_copy, sizeof ce->needs_copy, ex->needs_copy);
     ce->default_on = ex->default_on ? 1 : 0;

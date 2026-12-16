@@ -5731,6 +5731,8 @@ static int play_catalog_game_and_return(
   dp_transition_kind tkind = use_profile ? dp_transition_parse(profile->settings.transition, NULL) : DP_TRANSITION_PIXELS;
   dp_motion_pref tmot = use_profile ? dp_motion_parse(profile->settings.motion, NULL) : DP_MOTION_FULL;
   play_catalog_transition(host, frame, &cat->games[game_idx], ui, tkind, tmot, theme->mode, opts, 1);
+  /* under the night nothing of the menu plays; the chosen card wakes again once it is back (sleepRow(), wakeRow()) */
+  dp_catalog_ui_clips_off(ui);
   dp_host_set_native_ui(host, 0);
   int rc = launch_catalog_game(
     host, &cat->games[game_idx], profile, auth, use_profile, store_path, controls, achievements, theme, opts,

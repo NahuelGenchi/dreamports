@@ -97,6 +97,10 @@ static void test_entry_parser(void) {
   CHECK(strcmp(mp->extras[1].needs, "Sonic Advance 2") == 0, "extra 1 needs");
   CHECK(strcmp(mp->extras[0].icon, "aspect-ratio") == 0, "extra 0 icon");
   CHECK(strcmp(mp->extras[1].icon, "speed-fast") == 0, "extra 1 icon after its needs");
+  CHECK(strcmp(mp->extras[0].clip, "/media/sonic-widescreen") == 0, "extra 0's own recording");
+  CHECK(strcmp(mp->extras[0].still, "/media/sonic-widescreen-still.webp") == 0, "extra 0's own still");
+  CHECK(!mp->extras[1].clip[0] && !mp->extras[1].still[0], "extra 1 has no capture of its own");
+  CHECK(strcmp(mp->extras[1].needs, "Sonic Advance 2") == 0, "the screen block doesn't swallow the next extra");
   CHECK(mp->controls == (DP_CONTROLS_KEYBOARD | DP_CONTROLS_CONTROLLER | DP_CONTROLS_TOUCH), "controls list");
 
   /* Single quotes + short hex #RGB glow + literal block */
@@ -260,6 +264,10 @@ static void test_row_rules(void) {
   CHECK(meta != NULL, "alloc entry");
   const char *with = "---\ntitle: A\nscreen:\n  clip: /media/a\n---\n";
   CHECK(dp_entry_parse_text(with, strlen(with), meta) && meta->has_screen == 1, "an entry with a capture");
+  CHECK(strcmp(meta->clip, "/media/a") == 0 && !meta->still[0], "its recording");
+  const char *both = "---\ntitle: A\nscreen:\n  clip: /media/b\n  still: /media/b-still.webp\nshare: /media/b.png\n---\n";
+  CHECK(dp_entry_parse_text(both, strlen(both), meta) && strcmp(meta->clip, "/media/b") == 0 &&
+        strcmp(meta->still, "/media/b-still.webp") == 0, "its recording and still, and nothing after them");
   const char *without = "---\ntitle: A\n---\n";
   CHECK(dp_entry_parse_text(without, strlen(without), meta) && meta->has_screen == 0, "an entry without one");
   free(meta);
@@ -272,7 +280,7 @@ static void press(dp_catalog_ui *ui, dp_catalog *cat, uint32_t keys) {
 
 /* A game's proof read from its own folder, and what the row makes of it: `games_dir` holds proof-game, whose C version
  * has 10% of its code ported and whose main version has nothing left to do, and cat-sonic, with a capture and 10%. */
-static void test_proof_and_row(const char *mod_dir, const char *games_dir, const char *profile_dir) {
+static void test_proof_and_row(const char *mod_dir, const char *games_dir, const char *profile_dir, const char *media_dir) {
   char path[2048];
   dp_proof proof;
   snprintf(path, sizeof path, "%s/proof-game", games_dir);
@@ -347,6 +355,76 @@ static void test_proof_and_row(const char *mod_dir, const char *games_dir, const
   CHECK(ui->tab_idx == 0 && ui->last_sound == DP_UI_SND_FILTER_PREV,
         "DP_UI_TAB_PREV returns to Dreamports with falling filter sound");
 
+  /* the chosen card wakes 150 ms after the row settles on it, its recording fading in over 180 ms with one pass of
+     light, and a game's page plays it once its picture has landed (wakeRow(), play(), startShow() in launcher.ts) */
+  if (media_dir) {
+    dp_catalog_set_media_dir(&cat, media_dir);
+    snprintf(cat.games[0].clip, sizeof cat.games[0].clip, "%s", "sonic-advance-2-dreamport");
+    dp_catalog_ui_set_look(ui, DP_MOTION_FULL, 0, DP_LOGO_POSE_LEAP, DP_LOGO_COLOUR_DEEP);
+    dp_catalog_ui_tick(ui, &cat, 16u); /* the menu's first look, on the systems: nothing to wake */
+    CHECK(!ui->clip_now.video && ui->clip_want_game < 0, "a system's card has no recording");
+    press(ui, &cat, DP_UI_ACTIVATE);
+    CHECK(ui->in_system_view == 1 && ui->selected == 0, "into the system, on the game with a recording");
+    int t = 0;
+    while (!ui->clip_now.video && t < 1000) {
+      dp_catalog_ui_tick(ui, &cat, 16u);
+      t += 16;
+    }
+    CHECK(ui->clip_now.video && t >= 144 && t <= 176, "it wakes 150 ms after the row settles");
+    CHECK(ui->clip_now.awake && ui->clip_now.scan_ms && ui->clip_now.level < 0.2f, "fading in, with its light");
+    for (int i = 0; i < 12; i++) dp_catalog_ui_tick(ui, &cat, 16u);
+    CHECK(ui->clip_now.level >= 1.0f && dp_video_current(ui->clip_now.video) >= 10, "shown in 180 ms, and playing");
+    dp_catalog_ui_render(ui, &cat, &frame);
+    CHECK(frame.pixels != NULL && ui->clip_now.rgba_frame >= 10, "its frame drawn on the card");
+
+    /* its page: the row's recording flies with the picture, and the page's wakes over it once it lands */
+    press(ui, &cat, DP_UI_ACTIVATE);
+    CHECK(ui->pane == DP_CATALOG_VIEW_INSPECT, "the game's page opens");
+    dp_catalog_ui_tick(ui, &cat, 16u);
+    CHECK(ui->clip_held.video && ui->clip_held.level >= 1.0f && !ui->clip_held.page, "the row's recording goes along");
+    CHECK(ui->clip_now.video && ui->clip_now.page && !ui->clip_now.awake, "the page's starts unseen");
+    t = 16;
+    while (!ui->clip_now.awake && t < 2000) {
+      dp_catalog_ui_tick(ui, &cat, 16u);
+      t += 16;
+    }
+    CHECK(ui->clip_now.awake && ui->clip_now.scan_ms && t >= 560 && t <= 592, "and wakes, with its light, as the picture lands");
+    CHECK(ui->clip_held.video && ui->clip_held.frozen, "the row's stays under it, stopped");
+    for (int i = 0; i < 16; i++) dp_catalog_ui_tick(ui, &cat, 16u);
+    CHECK(!ui->clip_held.video && ui->clip_now.level >= 1.0f, "and goes once the page's has covered it");
+    dp_catalog_ui_render(ui, &cat, &frame);
+    CHECK(frame.pixels != NULL, "the page draws its recording");
+
+    /* closing: the page's leaves in 70 ms, and the card wakes again once the row is back */
+    press(ui, &cat, DP_UI_BACK);
+    dp_catalog_ui_tick(ui, &cat, 16u);
+    CHECK(!ui->clip_now.video && ui->clip_old.video && ui->clip_old.page && !ui->clip_old.awake, "the page's fades out");
+    for (int i = 0; i < 5; i++) dp_catalog_ui_tick(ui, &cat, 16u);
+    CHECK(!ui->clip_old.video || ui->clip_old.level <= 0.0f, "in 70 ms");
+    t = 0;
+    while (!ui->clip_now.video && t < 3000) {
+      dp_catalog_ui_tick(ui, &cat, 16u);
+      t += 16;
+    }
+    CHECK(ui->clip_now.video && !ui->clip_now.page && ui->clip_now.scan_ms, "the card wakes again in the row");
+
+    /* calm motion keeps the stills */
+    dp_catalog_ui_set_look(ui, DP_MOTION_CALM, 0, DP_LOGO_POSE_LEAP, DP_LOGO_COLOUR_DEEP);
+    dp_catalog_ui_tick(ui, &cat, 16u);
+    CHECK(!ui->clip_now.video && ui->clip_old.video && !ui->clip_old.awake, "calm: the recording fades out");
+    for (int i = 0; i < 40; i++) dp_catalog_ui_tick(ui, &cat, 16u);
+    CHECK(!ui->clip_now.video && !ui->clip_old.video, "and nothing wakes");
+
+    /* a recording this launcher doesn't play leaves the still, and isn't tried again and again */
+    dp_catalog_ui_set_look(ui, DP_MOTION_FULL, 0, DP_LOGO_POSE_LEAP, DP_LOGO_COLOUR_DEEP);
+    snprintf(cat.games[0].clip, sizeof cat.games[0].clip, "%s", "no-such-recording");
+    for (int i = 0; i < 40; i++) dp_catalog_ui_tick(ui, &cat, 16u);
+    CHECK(!ui->clip_now.video && ui->clip_wait_ms == 0xFFFFFFFFu, "a missing recording leaves the still");
+    press(ui, &cat, DP_UI_BACK);
+    dp_catalog_ui_clips_off(ui);
+    cat.games[0].clip[0] = '\0';
+  }
+
   /* with every Dreamport early and left out, the row is one empty place */
   cat.games[0].is_early = 1;
   press(ui, &cat, DP_UI_ACTIVATE);
@@ -355,6 +433,7 @@ static void test_proof_and_row(const char *mod_dir, const char *games_dir, const
   dp_catalog_ui_render(ui, &cat, &frame);
   CHECK(frame.pixels != NULL, "an empty row draws");
 
+  dp_catalog_ui_free(ui);
   free(ui);
   dp_catalog_free(&cat);
 }
@@ -363,7 +442,7 @@ int main(int argc, char **argv) {
   test_entry_parser();
   test_row_rules();
   if (argc >= 5 && strcmp(argv[1], "--proof") == 0) {
-    test_proof_and_row(argv[2], argv[3], argv[4]);
+    test_proof_and_row(argv[2], argv[3], argv[4], argc >= 6 ? argv[5] : NULL);
   }
 
   if (argc >= 5 && strcmp(argv[1], "--scan") == 0) {

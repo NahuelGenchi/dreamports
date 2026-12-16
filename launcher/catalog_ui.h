@@ -17,6 +17,7 @@
 #include "setup_ui.h"
 #include "theme.h"
 #include "ui_draw.h"
+#include "video.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -82,6 +83,23 @@ typedef struct {
   char filter_console[24];
   char search_query[64];
 } dp_catalog_row_state;
+
+/* A recording playing on a game's screen, over its still (play() in src/scripts/launcher.ts). */
+typedef struct dp_ui_clip {
+  dp_video *video;     /* NULL when the slot is free */
+  int game;            /* the game's index in the catalog */
+  int page;            /* on the game's page rather than its card in the row */
+  char name[96];       /* the recording, as dp_catalog_game.clip */
+  uint32_t *rgba;      /* the frame on show, as pixels */
+  int rgba_frame;      /* which frame those pixels are, -1 none yet */
+  uint64_t t_ms;       /* how long it has played */
+  float level;         /* how much of it shows over the still, 0 to 1 */
+  uint32_t fade_ms;    /* how long a fade takes, in or out */
+  int awake;           /* fading in or shown (.is-awake), or fading out */
+  int frozen;          /* stopped on the frame it shows */
+  uint32_t scan_ms;    /* the light passing down it, 0 when there is none */
+  uint32_t asleep_ms;  /* since it began to fade out */
+} dp_ui_clip;
 
 /* something moving between two ends as a CSS transition does, such as a fold's arrow turning as it opens or shuts: from
    where it was when pressed to where it rests, a press halfway turning it back over the part of the way it had come */
@@ -183,7 +201,6 @@ typedef struct dp_catalog_ui {
   dp_ui_input_mode input_mode;
   int hover_x;
   int hover_y;
-  uint32_t wake_ms;
   uint32_t note_ms;
   /* a game's page opening and closing (openView() and closeView()): its picture flies from its card and back, its
      parts come in one after another and sink away, and the menu fades under them */
@@ -237,6 +254,20 @@ typedef struct dp_catalog_ui {
   int np_from_w, np_from_h, np_shown_w, np_shown_h;
   dp_ui_bg_cache bg_cache;
   dp_labels_bg *labels_bg;
+  /* recordings: the one on the chosen screen, the one fading out, and the row's carried onto a game's page as its
+     picture flies there, until the page's own has woken over it */
+  dp_ui_clip clip_now, clip_old, clip_held;
+  int clip_want_game, clip_want_page; /* the screen waiting to wake, -1 when none */
+  char clip_want_name[96];
+  uint32_t clip_wait_ms;              /* until it wakes */
+  int clip_want_scan;                 /* whether its light passes down it as it wakes */
+  int clip_ready;                     /* the menu has been ready once (the site's first wakeRow(400)) */
+  int clip_page_was;                  /* the page's phase when last looked at, to tell when it opens and closes */
+  dp_media_frame clip_still;          /* a picked extra's still, on its page */
+  char clip_still_name[128];
+  int clip_still_game;                /* the game whose page that still is for */
+  char clip_page_name[96];            /* the recording the open page's picture is set to (its data-clip) */
+  int clip_page_extra;                /* the extra that set it, -1 the game itself */
 } dp_catalog_ui;
 
 /** Initializes catalog UI selection, row camera, and default look state cleanly. */
@@ -265,6 +296,9 @@ void dp_catalog_ui_set_look(
   dp_logo_pose pose,
   dp_logo_colour colour
 );
+
+/** Stops every recording at once, as the menu goes under a game being played; the chosen card wakes again after. */
+void dp_catalog_ui_clips_off(dp_catalog_ui *ui);
 
 /** Advances silent clip playback timing, wake scanline, and smooth camera glide by `dt_ms`. */
 void dp_catalog_ui_tick(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t dt_ms);
