@@ -4,6 +4,7 @@
 #include "background.h"
 #include "core.h"
 #include "task.h"
+#include "wide_front.h"
 
 #define TM_PRESENTED_BY_SEGA 86
 #define TM_CREATED_BY_SONIC_TEAM 87
@@ -36,6 +37,9 @@ void CreateSegaLogo(void) {
   gBgCntRegs[2] = 0x5E01;
   gBgScrollRegs[2][0] = 0;
   gBgScrollRegs[2][1] = 0;
+#ifndef MATCHING
+  sa_wide_screen(SA_WIDE_LOGO);
+#endif
   DMA3_FILL32(0, VRAM, 64);
   gBgSprites_Unknown1[2] = 0;
   gBgSprites_Unknown2[2][0] = 0;
@@ -103,6 +107,9 @@ void CreateSonicTeamLogo(void) {
   gBgCntRegs[2] = 0x5E01;
   gBgScrollRegs[2][0] = 0;
   gBgScrollRegs[2][1] = 0;
+#ifndef MATCHING
+  sa_wide_screen(SA_WIDE_LOGO);
+#endif
   DMA3_FILL32(0, VRAM, 64);
   gBgSprites_Unknown1[2] = 0;
   gBgSprites_Unknown2[2][0] = 0;

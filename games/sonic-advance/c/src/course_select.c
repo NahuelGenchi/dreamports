@@ -7,6 +7,7 @@
 #include "stage.h"
 #include "task.h"
 #include "ui.h"
+#include "wide_front.h"
 
 /** The course select's own task: its fade, the three tasks it keeps, the "please wait" sprite of a link game, the
  *  frames it has run, where the list is and is going, and the act picked. */
@@ -238,6 +239,9 @@ void CreateCourseSelect(u8 records) {
   gDispCnt = 0x1340;
   gBgCntRegs[0] = 0x1D83;
   gBgCntRegs[1] = 0x1886;
+#ifndef MATCHING
+  sa_wide_screen(SA_WIDE_BARS);
+#endif
   gBgScrollRegs[0][0] = 0;
   gBgScrollRegs[0][1] = 0;
   gBgScrollRegs[1][0] = 0;

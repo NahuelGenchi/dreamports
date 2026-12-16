@@ -10,6 +10,7 @@
 #include "sprite.h"
 #include "task.h"
 #include "ui.h"
+#include "wide_front.h"
 #ifdef MATCHING
 void *memcpy(void *, const void *, unsigned int);
 struct MP2KPlayerState;
@@ -126,6 +127,9 @@ void CreateTitleScreen(u32 playMusic) {
   gDispCnt = 0x41;
   gBgCntRegs[2] = 0x568D;
   gBgCntRegs[0] = 0x1482;
+#ifndef MATCHING
+  sa_wide_screen(SA_WIDE_BARS); // made for the original screen alone: black around it
+#endif
   gBgScrollRegs[0][0] = 0;
   gBgScrollRegs[0][1] = 0;
   gBgScrollRegs[1][0] = 0;

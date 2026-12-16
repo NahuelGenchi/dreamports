@@ -10,6 +10,7 @@
 #include "stage_init.h"
 #include "wide.h"
 #include "extra_hooks.h"
+#include "wide_front.h"
 #include "animation.h"
 #include "rush_tables.h"
 #include "rush_sound.h"
@@ -207,9 +208,9 @@ static int rush_view_dx, rush_view_dy;
 static int boost_setting(const struct StagePlayer *p);
 static int boost_fx_on;
 
-// Whether the view is wider or taller than the original's screen in a stage, and its size
-static int sa_wide_size(int *w, int *h) {
-  if (!extras_initialized || !extra_on[EXTRA_WIDESCREEN] || !gGameStageTask || gGameMode > 1) return 0;
+// Whether the view is on and wider or taller than the original's screen, and its size
+static int sa_view_size(int *w, int *h) {
+  if (!extras_initialized || !extra_on[EXTRA_WIDESCREEN]) return 0;
   int vw = gba_view_width(), vh = gba_view_height();
   if (vw <= SCREEN_W && vh <= SCREEN_H) return 0;
   if (vw > WIDE_MAX_W) vw = WIDE_MAX_W;
@@ -219,6 +220,10 @@ static int sa_wide_size(int *w, int *h) {
   *w = vw & ~1;
   *h = vh & ~1;
   return 1;
+}
+// and in a stage
+static int sa_wide_size(int *w, int *h) {
+  return gGameStageTask && gGameMode <= 1 && sa_view_size(w, h);
 }
 
 // where the view's left column and top line are in the act, with the original screen at (cx, cy): the screen in
@@ -407,6 +412,228 @@ static int sa_bg_line_angel_island(int bg_index, int line, int *hofs, int *vofs,
   return GBA_WIDE_LINE_MIRROR;
 }
 
+// -----------------------------------------------------------------------------------------------------------------
+// Widescreen before an act: the screens with no act running (the JavaScript game's front/, drawn by its gba/engine.js).
+// The view carries each layer on past the original screen's edges as the screen asked when it started (wrapping
+// unless it said otherwise), draws the sprites where they really are, and the spotlights' windows whole. The title
+// screen and the menus after it are made for the original screen alone: the view is black around it. What a screen
+// asks waits a frame, as the frame shown is the one before the one the tasks are making (`front_made` to
+// `front_shown`, sa_extras_after_step). A new start of the front end, at power-on, a soft reset or an act, starts
+// it over (createFrontEnd).
+#define SA_WIDE_FRONT (-1)
+// The act's last picture, which stays while the game, all its tasks gone, writes the save and loads what comes next:
+// the console shows the same then, and the JavaScript game goes on drawing that frame (game.js `frozen`). It stays
+// for as long as the original screen the console draws is as it was in that frame (`held_screen`), from the first
+// frame with no act running, and into the next act's first frames while that is so.
+static uint32_t held_px[WIDE_MAX_W * WIDE_MAX_H], held_screen[SCREEN_W * SCREEN_H];
+static int held_w, held_h, held_valid, hold_maybe, hold_drawn, hold_before, stage_drawn;
+static int same_screen(const uint32_t *out, int w, int ox, int oy) {
+  for (int y = 0; y < SCREEN_H; y++)
+    if (!mem_eq(out + (y + oy) * w + ox, held_screen + y * SCREEN_W, SCREEN_W * sizeof *out)) return 0;
+  return 1;
+}
+
+static int front_made = SA_WIDE_FRONT, front_shown = SA_WIDE_FRONT;
+static int bars_drawn;
+// the sprites that slide in from past the screen's right edge, and their x when they first show (wideFrom)
+#define WIDE_FROM_MAX 32
+static struct { uint32_t sprite; uint16_t anim; int16_t from; } wide_from[WIDE_FROM_MAX];
+static int wide_from_count;
+// the spotlights' beams, by the H-blank buffer their lines went in and their window (wideWindows), and the ones the
+// frame being drawn has
+typedef struct { int set, x, y, tan_left, tan_right; } WideBeam;
+static WideBeam beams[2][2], beams_drawn[2];
+// the lines' scroll in each H-blank buffer, where it is more than the register keeps (hblankTrue)
+static int32_t line_true[2][0x140];
+static uint8_t line_true_set[2][0x140];
+
+static void front_reset(void) {
+  front_made = SA_WIDE_FRONT;
+  wide_from_count = 0;
+  zero_mem(beams, sizeof beams);
+  zero_mem(line_true_set, sizeof line_true_set);
+}
+
+void sa_wide_front_reset(void) {
+  front_reset();
+  held_valid = 0;
+}
+
+void sa_wide_screen(int screen) { front_made = screen; }
+void sa_wide_intro(void) { front_made = SA_WIDE_INTRO; }
+void sa_wide_intro_characters(void) { front_made = SA_WIDE_INTRO_CHARACTERS; }
+
+void sa_wide_from(struct Sprite *s, int x) {
+  uint32_t at = (uint32_t)(uintptr_t)s;
+  int k = 0;
+  while (k < wide_from_count && wide_from[k].sprite != at) k++;
+  if (k == WIDE_FROM_MAX) return;
+  if (k == wide_from_count) wide_from_count++;
+  wide_from[k].sprite = at;
+  wide_from[k].anim = s->graphics.anim;
+  wide_from[k].from = (int16_t)x;
+}
+
+// the H-blank buffer an address is in, and its halfword there, or -1
+static int line_buffer(uintptr_t at, int *index) {
+  for (int k = 0; k < 2; k++) {
+    uintptr_t from = (uintptr_t)gBgOffsetsBuffer[k];
+    if (at >= from && at < from + sizeof gBgOffsetsBuffer[k]) {
+      *index = (int)((at - from) >> 1);
+      return k;
+    }
+  }
+  return -1;
+}
+
+void sa_wide_line_true(const void *at, int value) {
+  int i, k = line_buffer((uintptr_t)at, &i);
+  if (k < 0) return;
+  line_true[k][i] = value;
+  line_true_set[k][i] = 1;
+}
+
+int sa_wide_line_true_at(unsigned src, unsigned value, int *true_value) {
+  if (!extras_initialized || !extra_on[EXTRA_WIDESCREEN] || gGameStageTask) return 0;
+  int i, k = line_buffer((uintptr_t)src, &i);
+  // (only while it still holds there: an effect that writes the line without saying leaves it behind)
+  if (k < 0 || !line_true_set[k][i] || ((unsigned)line_true[k][i] & 0x1FFu) != (value & 0x1FFu)) return 0;
+  *true_value = line_true[k][i];
+  return 1;
+}
+
+// the tangent of an angle of the sine table's 1,024, with 8 bits of fraction, as the BIOS's Div gives it, which a
+// division by 0 makes 1 or -1 (spotlight.js tan)
+static int wide_tan(int a) {
+  int num = (gSineTable[a] >> 6) * 256, den = gSineTable[a + 0x100] >> 6;
+  return (int16_t)(den == 0 ? (num < 0 ? -1 : 1) : num / den);
+}
+
+void sa_wide_beam(int bg, int x, int y, int angle_left, int angle_right) {
+  int k = gBgOffsetsHBlankPrimary == (void *)gBgOffsetsBuffer[1] ? 1 : 0;
+  beams[k][bg & 1] = (WideBeam){ 1, x, y, wide_tan(angle_left), wide_tan(angle_right) };
+}
+// the beam's edges on line `line`, above and below the screen too
+static int beam_left(int line, void *ctx) {
+  const WideBeam *b = ctx;
+  return b->x - (((b->y - line) * b->tan_left) >> 8);
+}
+static int beam_right(int line, void *ctx) {
+  const WideBeam *b = ctx;
+  return b->x + (((b->y - line) * b->tan_right) >> 8) + 1;
+}
+
+// Whether the widescreen view is on and bigger than the original's screen, and its size
+static int sa_view_size(int *w, int *h);
+int console_hblank_copy(u32 *src, u32 *dest, u32 *halfwords);
+
+static void sa_wide_front(GbaWideView *view, int w, int h) {
+  view->w = w;
+  view->h = h;
+  if (front_shown == SA_WIDE_BARS) {
+    // the original screen as it is, in the view's middle, and black around it (sa_post_draw)
+    bars_drawn = 1;
+    held_valid = 0;
+    return;
+  }
+  int wider = w - SCREEN_W, taller = h - SCREEN_H, ox = wider >> 1, oy = taller >> 1;
+  GbaWideLayer *l = view->layers;
+  switch (front_shown) {
+  case SA_WIDE_LOGO:
+    // the logo's map once across, nothing either side of it
+    l[2].x.once = 1;
+    break;
+  case SA_WIDE_INTRO:
+    // Eggman and his hands once, nothing past their pictures (their maps' last 16 columns, and their rows past the
+    // pictures, are left over), and the streaks going on down for ever, their first and last columns carried on out
+    // to the sides
+    l[0].x = (GbaWideAxis){ 1, 1, 0, 240, 0 };
+    l[0].y = (GbaWideAxis){ 1, 1, 0, 280, 0 };
+    l[1].x = (GbaWideAxis){ 1, 1, 0, 240, 1 };
+    l[2].x = (GbaWideAxis){ 1, 1, 0, 240, 0 };
+    l[2].y = (GbaWideAxis){ 1, 1, 0, 216, 0 };
+    break;
+  case SA_WIDE_INTRO_CHARACTERS:
+    // each picture once, its edges carried on, and the backdrop's too (its map's last 16 columns are left over)
+    l[0].x = (GbaWideAxis){ 1, 0, 0, 0, 1 };
+    l[0].y = (GbaWideAxis){ 1, 0, 0, 0, 1 };
+    l[1].x = (GbaWideAxis){ 1, 1, 0, 240, 1 };
+    l[1].y = (GbaWideAxis){ 1, 0, 0, 0, 1 };
+    break;
+  default:
+    break;
+  }
+
+  // the spotlights' windows whole, where the H-blank's copy this frame draws a window's edges from a beam's lines
+  u32 src, dest, halfwords;
+  if (console_hblank_copy(&src, &dest, &halfwords)) {
+    int i, k = line_buffer((uintptr_t)src, &i);
+    for (int n = 0; n < 2 && k >= 0; n++) {
+      int from = dest == 0x04000040u ? (n == 0 || halfwords == 2) : dest == 0x04000042u ? n == 1 : 0;
+      if (!from || !beams[k][n].set) continue;
+      beams_drawn[n] = beams[k][n];
+      view->win_left[n] = beam_left;
+      view->win_right[n] = beam_right;
+      view->win_ctx[n] = &beams_drawn[n];
+    }
+  }
+
+  // the sprites the next frame draws: as far past the original screen as the view shows
+  gWideSprites.left = (int16_t)ox;
+  gWideSprites.right = (int16_t)(wider - ox);
+  gWideSprites.top = (int16_t)oy;
+  gWideSprites.bottom = (int16_t)(taller - oy);
+
+  // a sprite that slides in from past the screen's right edge slides in from past the view's instead: faster across
+  // the margin, so it reaches the screen's edge when it would, and on from there as it is (engine.js wideView). Its
+  // leftmost part, and where that was on the first frame it showed
+  static struct { uint32_t sprite; int left, first; } groups[WIDE_FROM_MAX];
+  int n_groups = 0;
+  for (int i = 0; i < 128 && wide_from_count; i++) {
+    if (!gWideSprites.known[i] || gWideSprites.order[i] == 0xFF || !gWideFrontSprites.sprite[i]) continue;
+    int f = 0;
+    while (f < wide_from_count && wide_from[f].sprite != gWideFrontSprites.sprite[i]) f++;
+    if (f == wide_from_count || ((const struct Sprite *)(uintptr_t)wide_from[f].sprite)->graphics.anim != wide_from[f].anim) continue;
+    int g = 0;
+    while (g < n_groups && groups[g].sprite != wide_from[f].sprite) g++;
+    if (g < n_groups && gWideSprites.x[i] >= groups[g].left) continue;
+    if (g == n_groups) n_groups++;
+    groups[g].sprite = wide_from[f].sprite;
+    groups[g].left = gWideSprites.x[i];
+    groups[g].first = wide_from[f].from + gWideSprites.x[i] - gWideFrontSprites.sx[i];
+  }
+
+  int sc = 0;
+  for (int i = 0; i < 128; i++) {
+    uint16_t a = gba_oam[i * 4], b = gba_oam[i * 4 + 1], c = gba_oam[i * 4 + 2];
+    int affine = a & 0x100;
+    if (!affine && (a & 0x200)) continue;
+    // what only the view's wider test put in the list, the console doesn't draw
+    if (!gWideFrontSprites.shown[i]) gba_oam[i * 4] = (uint16_t)((a & ~0x0300u) | 0x0200u);
+    if (!gWideSprites.known[i] || gWideSprites.order[i] == 0xFF) continue;
+    int shape_sz = ((a >> 14) * 4) + (b >> 14);
+    int sw = OBJ_DIM[shape_sz][0], sh = OBJ_DIM[shape_sz][1];
+    if (affine) { int d = (a >> 9) & 1; sw <<= d; sh <<= d; }
+    int px = gWideSprites.x[i], py = gWideSprites.y[i];
+    for (int g = 0; g < n_groups; g++) {
+      if (groups[g].sprite != gWideFrontSprites.sprite[i]) continue;
+      int dl = groups[g].left - SCREEN_W, df = groups[g].first - SCREEN_W;
+      // (Math.round of a number above 0)
+      if (dl > 0 && df > 0) px += (2 * dl * ox + df) / (2 * df);
+      break;
+    }
+    int in_view = px + sw > -ox && px < SCREEN_W + wider - ox && py + sh > -oy && py < SCREEN_H + taller - oy;
+    int all_on_screen = px >= 0 && px + sw <= SCREEN_W && py >= 0 && py + sh <= SCREEN_H;
+    if (in_view && !all_on_screen && sc < WIDE_SPRITES_MAX) wide_sprites_buf[sc++] = (GbaWideSprite){ a, b, c, px, py };
+  }
+  view->sprites = wide_sprites_buf;
+  view->sprite_count = sc;
+
+  // the act's last picture, while no screen has asked for its own and the console draws what it drew then
+  hold_maybe = held_valid && front_shown == SA_WIDE_FRONT && w == held_w && h == held_h;
+  if (!hold_maybe) held_valid = 0;
+}
+
 static void sa_wide_prepare(GbaWideView *view) {
   // the list as the game left it, put back once the frame is drawn (sa_post_draw)
   for (int i = 0; i < 512; i++) oam_before[i] = gba_oam[i];
@@ -437,7 +664,13 @@ static void sa_wide_prepare(GbaWideView *view) {
   boost_snap_now();
   gWideSprites.left = gWideSprites.top = gWideSprites.right = gWideSprites.bottom = 0;
   int w, h;
+  bars_drawn = hold_maybe = hold_drawn = stage_drawn = 0;
+  if (!gGameStageTask && sa_view_size(&w, &h)) {
+    sa_wide_front(view, w, h);
+    return;
+  }
   if (!sa_wide_size(&w, &h)) {
+    held_valid = 0;
     // the Rush boost's shake moves the level and what is in it, and leaves the HUD and the far background
     rush_shake_view(SCREEN_W, SCREEN_H, 0, 0);
     if (rush_view_dx || rush_view_dy) {
@@ -707,6 +940,11 @@ static void sa_wide_prepare(GbaWideView *view) {
   }
   view->sprites = wide_sprites_buf;
   view->sprite_count = sc;
+
+  // the next act's first frames, which load it, keep the last act's picture while the console still draws it;
+  // otherwise this frame is the one kept for when the act's tasks go (sa_post_draw)
+  stage_drawn = 1;
+  hold_maybe = hold_before && held_valid && w == held_w && h == held_h;
 }
 
 static int sa_on_view_set(int w, int h) {
@@ -2999,6 +3237,15 @@ static void fixes_step(struct StagePlayer *p) {
   }
 }
 
+// the act's frame just drawn, as the one to keep showing once its tasks go
+static void hold_keep(const uint32_t *out, int w, int h) {
+  if (w > WIDE_MAX_W || h > WIDE_MAX_H) return;
+  for (int i = 0; i < w * h; i++) held_px[i] = out[i];
+  held_w = w;
+  held_h = h;
+  held_valid = 1;
+}
+
 // -----------------------------------------------------------------------------------------------------------------
 // Composite hook called by gba.c after hardware rendering completes
 static void sa_post_draw(uint32_t *out, int w, int h, int ox, int oy) {
@@ -3012,17 +3259,41 @@ static void sa_post_draw(uint32_t *out, int w, int h, int ox, int oy) {
     oam_kept = 0;
   }
   rush_shake_done();
-
-  if (!gGameStageTask || gGameMode > 1) return;
+  if (bars_drawn) {
+    // the title screen and the menus: black around the original screen (engine.js letterbox)
+    for (int y = 0; y < h; y++)
+      for (int x = 0; x < w; x++)
+        if (y < oy || y >= oy + SCREEN_H || x < ox || x >= ox + SCREEN_W) out[y * w + x] = 0xFF000000u;
+  }
+  // the act's last picture, for as long as the original screen is what it was then
+  if (hold_maybe) {
+    if (same_screen(out, w, ox, oy)) hold_drawn = 1;
+    else held_valid = 0;
+  }
+  hold_before = hold_drawn;
+  if (hold_drawn) {
+    for (int i = 0; i < w * h; i++) out[i] = held_px[i];
+    return;
+  }
+  if (stage_drawn)
+    for (int y = 0; y < SCREEN_H; y++)
+      for (int x = 0; x < SCREEN_W; x++) held_screen[y * SCREEN_W + x] = out[(y + oy) * w + ox + x];
+  if (!gGameStageTask || gGameMode > 1) {
+    if (stage_drawn) hold_keep(out, w, h);
+    return;
+  }
   int boost = extra_on[EXTRA_BOOST_MODE] || extra_on[EXTRA_RUSH_BOOST];
   if (boost) boost_post_draw(out, w, h, ox, oy, 0);
   if (extra_on[EXTRA_RUSH_BOOST]) rush_post_draw(out, w, h, ox, oy);
   if (boost) boost_post_draw(out, w, h, ox, oy, 1);
   if (extra_on[EXTRA_TRICKS]) tricks_post_draw(out, w, h, ox, oy);
+  if (stage_drawn) hold_keep(out, w, h);
 }
 
 void sa_extras_init(void) {
   extras_initialized = 1;
+  front_reset();
+  front_shown = SA_WIDE_FRONT;
   gba_on_wide_prepare(sa_wide_prepare);
   gba_on_view_set(sa_on_view_set);
   gba_on_post_draw(sa_post_draw);
@@ -3050,6 +3321,9 @@ void sa_extras_before_step(uint16_t *keys) {
 
 void sa_extras_after_step(uint16_t raw_keys) {
   if (!extras_initialized) return;
+  // (an act's end starts the screens before the next one over)
+  if (gGameStageTask) front_reset();
+  front_shown = front_made;
   int any = 0;
   for (int i = 0; i < EXTRA_COUNT; i++) if (extra_on[i]) { any = 1; break; }
   if (!any) return;
