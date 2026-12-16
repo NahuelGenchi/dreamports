@@ -1,0 +1,26 @@
+{
+  "clip": "dreamports",
+  "recording": "sonic-neo-green-hill-game-over",
+  "recordingFile": "games/sonic-advance/proof/recordings/sonic-neo-green-hill-game-over.json",
+  "recordingSha1": "28d4d542b37029bced94cc922068fe73d6e34060",
+  "commit": "0d466dd89bb63fede842c1a41b7611a43e4d53a3",
+  "base": "ea3e6807a7292f7415be7ae3018e4c752c520a5d",
+  "sideBySide": true,
+  "video": "873c5698d74e1409d0c14d629d2e6b8197a46a99",
+  "measures": {
+    "from": 8780,
+    "to": 9179,
+    "frames": 400,
+    "seconds": 6.7,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 0,
+    "same": 44,
+    "changed": {
+      "frame": 4962,
+      "why": "where the original first runs code main's proof doesn't count, at 0801D9C0"
+    },
+    "newFrames": 400,
+    "base": "ea3e6807a7292f7415be7ae3018e4c752c520a5d"
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "fix/2537-sonic-advance-game-over",
+  "commit": "0d466dd89bb63fede842c1a41b7611a43e4d53a3",
+  "made": "2026-12-16T01:58:04.438Z",
+  "about": "Sonic Advance in C plays the game over and the time over"
+}
