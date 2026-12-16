@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "feat/1888-ice-mountain-act-1-time",
+  "commit": "b9b00181cc55ebed443281106c882c99086f227f",
+  "made": "2026-12-16T12:30:30.208Z",
+  "about": "Ice Mountain act 1 now keeps the console's time up to the sound engine: the V-blank handler's water-line path, the water's two functions and a background call are timed."
+}
