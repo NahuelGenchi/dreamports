@@ -881,7 +881,7 @@ async function fromModule(module, sources, out, { folders, computerFlags, paused
   const compiler = process.env.CC || (process.platform === 'win32' ? 'gcc' : 'cc');
   const metaFile = `${out}.meta.json`;
   const rtSources = runtimeSources();
-  const fingerprint = (() => {
+  const computeFingerprint = () => {
     const h = createHash('sha1').update(JSON.stringify([compiler, FLAGS, COMPUTER_FLAGS, computerFlags, paused]));
     h.update(readFileSync(module));
     for (const file of [...sources, ...rtSources].sort()) h.update(`\0${file}\0`).update(readFileSync(file));
@@ -892,8 +892,9 @@ async function fromModule(module, sources, out, { folders, computerFlags, paused
       }
     }
     return h.digest('hex');
-  })();
-  if (existsSync(out) && existsSync(metaFile)) {
+  };
+  let fingerprint = existsSync(out) && existsSync(metaFile) && rtSources.every(existsSync) ? computeFingerprint() : null;
+  if (fingerprint) {
     try {
       const prev = JSON.parse(readFileSync(metaFile, 'utf8'));
       if (prev.fingerprint === fingerprint) return out;
@@ -903,6 +904,7 @@ async function fromModule(module, sources, out, { folders, computerFlags, paused
   rmSync(work, { recursive: true, force: true });
   mkdirSync(work, { recursive: true });
   await wasm2c(module, join(work, 'game.c'));
+  if (!fingerprint) fingerprint = computeFingerprint();
   writeFileSync(join(work, 'module-names.h'), moduleNames(readFileSync(join(work, 'game.h'), 'utf8'), { paused }));
   const rtCacheDir = join(LOCAL, 'c', 'wasm2c-rt');
   mkdirSync(rtCacheDir, { recursive: true });
@@ -914,7 +916,12 @@ async function fromModule(module, sources, out, { folders, computerFlags, paused
     if (existsSync(cachedObj)) return cachedObj;
     const tmpObj = `${cachedObj}.${process.pid}.part`;
     compile([...SAME_FLAGS, ...COMPUTER_FLAGS, '-w', '-I', WASM2C_RUNTIME, '-c', source, '-o', tmpObj]);
-    renameSync(tmpObj, cachedObj);
+    try {
+      renameSync(tmpObj, cachedObj);
+    } catch (error) {
+      rmSync(tmpObj, { force: true });
+      if (!existsSync(cachedObj)) throw error;
+    }
     return cachedObj;
   });
   compile([...FLAGS, ...COMPUTER_FLAGS, ...computerFlags, '-DKIT_MODULE', ...folders.flatMap(folder => ['-I', folder]), '-isystem', WASM2C_RUNTIME, '-isystem', work,

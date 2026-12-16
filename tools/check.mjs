@@ -1,8 +1,7 @@
-// Runs every check of `npm run check` concurrently across independent groups:
-//   1. astro check --minimumSeverity warning
-//   2. tsc -p worker
-//   3. All dp --check validations in one process (portmap, proofs, libraries, readme, commands, notes, kit)
-//   4. Unit tests (tools/test/unit.mjs)
+// Runs `npm run check` in two phases: static checks concurrently, then unit tests alone so
+// CPU-sensitive timing tests never compete with typechecking on small runners:
+//   Phase 1 (parallel): astro check --minimumSeverity warning, tsc -p worker, in-process dp --check validations
+//   Phase 2 (sequential): unit tests (tools/test/unit.mjs)
 // Passing `--skip=notes,portmap` skips specific dp checks already verified by `ready.mjs` in the same run.
 
 import { spawn } from 'node:child_process';
@@ -94,8 +93,10 @@ export async function runCheck(args = process.argv.slice(2)) {
     runProcess('astro check', astroCmd, [...astroPrefix, 'check', '--minimumSeverity', 'warning']),
     runProcess('tsc -p worker', tscCmd, [...tscPrefix, '-p', 'worker']),
     runDpChecks(skip),
-    runProcess('unit tests', process.execPath, [join(ROOT, 'tools', 'test', 'unit.mjs')]),
   ]);
+  if (results.every(res => res.status === 0)) {
+    results.push(await runProcess('unit tests', process.execPath, [join(ROOT, 'tools', 'test', 'unit.mjs')]));
+  }
 
   let exit = 0;
   for (const res of results) {

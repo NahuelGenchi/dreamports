@@ -86,7 +86,6 @@ export async function run(args) {
     return null;
   };
   const step = (name, [program, list, options = {}]) => recordStep(name, spawnSync(program, list, { cwd: REPO, encoding: 'utf8', maxBuffer: 2 ** 28, ...options }));
-  const stepAsync = async (name, [program, list, options = {}]) => recordStep(name, await runAsync(program, list, options));
 
   // Run fast pre-prove checks (port map, proofs, notes, credit) concurrently before playing any recordings.
   const main = mainBase();
@@ -145,14 +144,11 @@ export async function run(args) {
     console.log(`Not ready: ${failed.join(', ')}.`);
     return 1;
   }
-  // Run `check` (skipping notes which just passed) and `build` concurrently.
+  // Run `check` (skipping notes which just passed) before `build` so unit tests' timing assertions
+  // never compete with Astro's build workers on small CI runners.
   const checkCmd = [process.execPath, [join(REPO, 'tools', 'check.mjs'), '--skip=notes']];
-  const [checkRes, buildRes] = await Promise.all([
-    runAsync(checkCmd[0], checkCmd[1]),
-    runAsync(...npm('build')),
-  ]);
-  recordStep('check', checkRes);
-  recordStep('build', buildRes);
+  step('check', checkCmd);
+  if (!failed.length) step('build', npm('build'));
   if (!failed.length) {
     const headSha = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: REPO, encoding: 'utf8' }).stdout?.trim() || null;
     try {
