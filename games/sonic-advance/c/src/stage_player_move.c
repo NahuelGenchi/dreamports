@@ -16,7 +16,7 @@ s32 PlayerCastCeilingSensor(u8 angle, struct StagePlayer *p);
 struct Task *CreateWaterSplash(s32 x, s32 y);
 struct Task *CreateDrowningCountdown(struct StagePlayer *p, s32 num);
 struct Task *CreateAirBubble(s32 x, s32 y, s32 a, s32 b);
-void PlayerDrown(struct StagePlayer *p);
+struct Task *PlayerDrown(struct StagePlayer *p);
 
 /** PlayerCheckCrouchOrRoll, 0x0804421C: checks ceiling clearance and launches a ground jump or Amy hammer jump. */
 s32 PlayerCheckCrouchOrRoll(struct StagePlayer *p) {
@@ -88,6 +88,100 @@ s32 PlayerCheckCrouchOrRoll(struct StagePlayer *p) {
       p->unkF = 9;
     } else {
       p->moveState |= 0x10;
+    }
+  }
+
+  return 1;
+}
+
+// the sounds of grinding on a rail, as Amy and as the others, and of a jump
+#define SE_GRINDING 114
+#define SE_AMY_GRINDING 134
+#define SE_JUMP 116
+#define CHARACTER_AMY 3
+// the player's bits: in the air, curled up, jumped with the way kept, grinding, and a jump's
+#define MOVESTATE_IN_AIR 0x2
+#define MOVESTATE_SPIN_ATTACK 0x4
+#define MOVESTATE_KEEPS_ITS_WAY 0x10
+#define MOVESTATE_IN_WATER 0x40
+#define MOVESTATE_JUMPED 0x100
+// what the player does: curled up, and Amy's jump
+#define CHARSTATE_SPIN 5
+#define CHARSTATE_AMY_JUMP 85
+// how fast a jump off a rail goes up, in the air and under water
+#define RAIL_JUMP 0x4E0
+#define RAIL_JUMP_IN_WATER 0x2A0
+
+/** PlayerCheckRailJump, 0x08044400: jump pressed while grinding: the player leaves the rail for the other layer, if
+ *  there's room above there, with the grinding's sound stopped and the jump's started, curled up unless it's Amy, and
+ *  keeping their speed across. It says whether they jumped. */
+s32 PlayerCheckRailJump(struct StagePlayer *p) {
+  u8 rot = p->unk14;
+  s32 jumpForce = 0;
+
+  if (!(p->unk3A & gUnknown_030060E0[0])) return 0;
+
+  if (gStageFlags & 0x80) {
+    rot += 64;
+    rot = -rot;
+    rot -= 64;
+  }
+
+  p->unk27 ^= 1;
+
+  if (PlayerCastCeilingSensor((u8)(rot + 128), p) <= 3) {
+    p->unk27 ^= 1;
+    return 0;
+  }
+
+  if (gStagePlayer.character == CHARACTER_AMY) {
+    m4aSongNumStop(SE_AMY_GRINDING);
+  } else {
+    m4aSongNumStop(SE_GRINDING);
+  }
+
+  p->moveState |= MOVESTATE_IN_AIR;
+  p->moveState &= ~0x1000020;
+  p->moveState |= MOVESTATE_JUMPED;
+  p->moveState &= ~0x800;
+
+  gStagePlayer.itemEffect &= ~0x80;
+
+  switch (p->character) {
+    case 0:
+    case 1:
+    case 2:
+      p->unk40 = CHARSTATE_SPIN;
+      break;
+    case CHARACTER_AMY:
+      p->unk40 = CHARSTATE_AMY_JUMP;
+      break;
+  }
+
+  if (p->moveState & MOVESTATE_IN_WATER) {
+    jumpForce = RAIL_JUMP_IN_WATER;
+  } else {
+    jumpForce = RAIL_JUMP;
+  }
+
+  rot = p->unk14 - 64;
+  p->speedAirY = ((gSineTable[rot * 4] >> 6) * jumpForce) >> 8;
+
+  m4aSongNumStart(SE_JUMP);
+
+  p->bodySprite->s.frameFlags &= ~SPRITE_PRIORITY(3);
+  p->bodySprite->s.frameFlags |= SPRITE_PRIORITY(2);
+  p->tailSprite->s.frameFlags &= ~SPRITE_PRIORITY(3);
+  p->tailSprite->s.frameFlags |= SPRITE_PRIORITY(2);
+
+  if (p->character != CHARACTER_AMY) {
+    if (!(p->moveState & MOVESTATE_SPIN_ATTACK)) {
+      p->moveState |= MOVESTATE_SPIN_ATTACK;
+      PlayerSetHeight(p, 9);
+      p->unkE = 6;
+      p->unkF = 9;
+    } else {
+      p->moveState |= MOVESTATE_KEEPS_ITS_WAY;
     }
   }
 

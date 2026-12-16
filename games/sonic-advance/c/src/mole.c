@@ -148,3 +148,26 @@ void Task_Mole_8071640(void) {
   UpdateSpriteAnimation(s);
   DisplaySprite(s);
 }
+
+/** Task_Mole2, 0x0807143C: a beaten Mole, down for good, until it's off the screen. */
+void Task_Mole2(void) {
+  struct Mole *mole = TASK_DATA(gCurTask);
+  struct Sprite *s = &mole->s;
+  struct MapEntity *me = mole->base.me;
+  s16 worldX, worldY;
+
+  worldX = TO_WORLD_POS(mole->base.meX, mole->base.regionX);
+  worldY = TO_WORLD_POS(me->y, mole->base.regionY);
+
+  s->x = worldX - gStageCamera.x;
+  s->y = worldY - gStageCamera.y;
+
+  if (IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
+    SET_MAP_ENTITY_NOT_INITIALIZED(me, mole->base.meX);
+    TaskDestroy(gCurTask);
+    return;
+  }
+
+  UpdateSpriteAnimation(s);
+  DisplaySprite(s);
+}

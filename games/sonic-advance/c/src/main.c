@@ -79,6 +79,7 @@
 #include "item_tasks.h"
 #include "magnetic_ring.h"
 #include "kiki.h"
+#include "pause_menu.h"
 #include "red_flag_left.h"
 #include "bumpers_c.h"
 #include "panel_gate.h"
@@ -116,6 +117,10 @@ void Timer1Intr(void);
 void PlayerBalanceOnPlatform(struct StagePlayer *p);
 void PlayerGroundCollisionWall(struct StagePlayer *p);
 void PlayerSpecialMove1(struct StagePlayer *p);
+void PlayerSpecialMove2(struct StagePlayer *p);
+void PlayerSpecialState(struct StagePlayer *p);
+s32 PlayerCheckRailJump(struct StagePlayer *p);
+void PlayerRailSpeed(struct StagePlayer *p);
 void sub_802D748(s16 worldX, s16 worldY);
 void sub_802D870(void);
 void sub_802D908(void);
@@ -261,6 +266,9 @@ struct Task *CreateWaterSplash(s16 x, s16 y);
 void Task_DrowningCountdown(void);
 struct Task *CreateDrowningCountdown(struct StagePlayer *p, s32 num);
 void Task_SmallAirBubble(void);
+void Task_DrownedBubbles(void);
+struct Task *PlayerDrown(struct StagePlayer *p);
+void Task_AnimalFlying(void);
 struct Task *CreateAirBubble(s32 x, s32 y, s32 dx, s32 group);
 void PlayerSonicAirAction(struct StagePlayer *p);
 void PlayerUpdateAirInput(struct StagePlayer *p);
@@ -427,6 +435,7 @@ void Task_KeroKeroJump(void);
 s32 EntitySensorCast(s32 pos, s32 other, s32 layer, s32 step, u8 *outRotation,
                      s32 (*func)(s32 pos, s32 other, u32 layer, u8 *outRotation));
 void Task_Mole(void);
+void Task_Mole2(void);
 void Task_Mole_8071640(void);
 void Task_Fireball(void);
 void Task_FireballUpdateRise(void);
