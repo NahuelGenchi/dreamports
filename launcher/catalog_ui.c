@@ -1784,20 +1784,69 @@ static void ins_format_parts_summary(const dp_proof_version *ver, const dp_catal
 }
 
 /* Pixel disclosure triangle (6x10 right-pointing when closed, 10x6 down-pointing when open; global.css:3679) */
-static void ins_draw_triangle(uint32_t *fb, int fw, int fh, int x, int y, int open, uint32_t col) {
-  if (!open) {
-    for (int r = 0; r < 10; r++) {
-      int dist = r < 5 ? r : (9 - r);
-      int w = dist + 1;
-      if (w > 6) w = 6;
-      dp_ui_fill_rect(fb, fw, fh, x, y + r, w, 1, col);
-    }
-  } else {
-    for (int r = 0; r < 6; r++) {
-      int w = 10 - r * 2;
-      if (w > 0) dp_ui_fill_rect(fb, fw, fh, x + r, y + r, w, 1, col);
+/* A fold's arrow, turned `turn` of the way from pointing right (0, shut) to pointing down (1, open) about its middle, as
+   CSS's rotate turns it: `chevron` 0 is .parts' 6 by 10 triangle (clip-path: polygon(0 0, 100% 50%, 0 100%)), 1 the
+   10 by 10 stepped arrow of .mk-others (MakeCard.astro's path). (x, y) is the corner of its box as it rests shut, and
+   a pixel is lit when its middle is inside, which gives the shut and open arrows pixel for pixel. */
+static void ins_draw_fold_arrow(uint32_t *fb, int fw, int fh, int x, int y, double turn, int chevron, uint32_t col) {
+  static const double TRI[][2] = { { 0, 0 }, { 6, 5 }, { 0, 10 } };
+  static const double STEP[][2] = { { 2, 0 }, { 4, 0 }, { 4, 2 }, { 6, 2 }, { 6, 4 }, { 8, 4 }, { 8, 6 }, { 6, 6 },
+                                     { 6, 8 }, { 4, 8 }, { 4, 10 }, { 2, 10 } };
+  const double (*pt)[2] = chevron ? STEP : TRI;
+  int n = chevron ? (int)(sizeof STEP / sizeof STEP[0]) : (int)(sizeof TRI / sizeof TRI[0]);
+  double cx = chevron ? 5.0 : 3.0, cy = 5.0;
+  if (turn < 0.0) turn = 0.0;
+  if (turn > 1.0) turn = 1.0;
+  double a = turn * 1.5707963267948966;
+  double ca = cos(a), sa = sin(a);
+  if (turn == 1.0) {
+    ca = 0.0;
+    sa = 1.0;
+  }
+  for (int py = -2; py < 12; py++) {
+    int run = -100;
+    for (int px = -4; px <= 12; px++) {
+      int in = 0;
+      if (px < 12) {
+        /* the pixel's middle, turned back by the arrow's turn, against the arrow as it rests shut */
+        double dx = (double)px + 0.5 - cx, dy = (double)py + 0.5 - cy;
+        double lx = cx + dx * ca + dy * sa, ly = cy - dx * sa + dy * ca;
+        for (int i = 0, j = n - 1; i < n; j = i++) {
+          if ((pt[i][1] > ly) != (pt[j][1] > ly) &&
+              lx < (pt[j][0] - pt[i][0]) * (ly - pt[i][1]) / (pt[j][1] - pt[i][1]) + pt[i][0]) {
+            in = !in;
+          }
+        }
+      }
+      if (in && run == -100) run = px;
+      if (!in && run != -100) {
+        dp_ui_fill_rect(fb, fw, fh, x + run, y + py, px - run, 1, col);
+        run = -100;
+      }
     }
   }
+}
+
+/* how far a fold's arrow has turned, 0 shut to 1 open, `open` being where it rests now */
+static double turn_level(const dp_catalog_turn *t, int open, double (*ease)(double)) {
+  double rest = open ? 1.0 : 0.0;
+  if (!t || t->ms == 0u || t->dur == 0u || t->ms - 1u >= t->dur) return rest;
+  return (double)t->from + (rest - (double)t->from) * ease((double)(t->ms - 1u) / (double)t->dur);
+}
+
+/* a fold that rested `was_open` is pressed: its arrow turns from wherever it is to the other end, over `full` ms for
+   the whole way and the part of that for the part of the way back; `at_once` (Calm, where the site turns it at once)
+   puts it there */
+static void turn_start(dp_catalog_turn *t, int was_open, uint32_t full, double (*ease)(double), int at_once) {
+  double now = turn_level(t, was_open, ease);
+  double way = was_open ? now : 1.0 - now;
+  t->from = (float)now;
+  t->dur = (uint32_t)((double)full * way + 0.5);
+  t->ms = (at_once || t->dur == 0u) ? 0u : 1u;
+}
+
+static void turn_tick(dp_catalog_turn *t, uint32_t dt_ms) {
+  if (t->ms > 0u && (t->ms += dt_ms) - 1u >= t->dur) t->ms = 0u;
 }
 
 /* Crisp 7x7 north-east arrow drawn in pixels since Monocraft omits U+2197 */
@@ -1821,7 +1870,8 @@ static void ins_draw_link(uint32_t *fb, int fw, int fh, int x, int draw_y, const
                   tw + (ext ? INS_EXT_ARROW_SPACE : 0), 1, col);
 }
 
-static void ins_draw_meter_ex(
+/* a meter as it shows right now: `num` its number's words and `frac` how much of its bar is filled, 0 to 1 */
+static void ins_draw_meter_at(
   uint32_t *fb,
   int fw,
   int fh,
@@ -1830,10 +1880,10 @@ static void ins_draw_meter_ex(
   double w,
   const char *label,
   int with_triangle,
-  int tri_open,
-  int percent_hundredths,
+  double tri_turn,
+  const char *num,
+  double frac,
   const dp_theme_palette *pal,
-  double bar_scale,
   uint8_t alpha
 ) {
   if (alpha == 0u) return;
@@ -1847,10 +1897,8 @@ static void ins_draw_meter_ex(
   dp_font_draw(fb, fw, fh, ix, lbl_y, DP_FONT_13_5, c_lbl, label);
   if (with_triangle) {
     int lw = dp_font_measure(DP_FONT_13_5, label);
-    ins_draw_triangle(fb, fw, fh, ix + lw + 8, head_y + (tri_open ? 7 : 5), tri_open, c_blue);
+    ins_draw_fold_arrow(fb, fw, fh, ix + lw + 8, head_y + 5, tri_turn, 0, c_blue);
   }
-  char num[32];
-  dp_proof_format_percent(percent_hundredths, 0, num, sizeof num);
   int nw = dp_font_measure(DP_FONT_16, num);
   int head_base = ins_line_top(DP_FONT_13_5, 20.0) + dp_font_baseline(DP_FONT_13_5);
   int num_base = ins_line_top(DP_FONT_16, 20.0) + dp_font_baseline(DP_FONT_16);
@@ -1858,13 +1906,60 @@ static void ins_draw_meter_ex(
                head_y + (head_base - num_base) + ins_line_top(DP_FONT_16, 20.0), DP_FONT_16, c_ink, num);
   int bx0 = js_round(x), by0 = js_round(y + 26.0), bw0 = js_round(x + w) - bx0;
   dp_ui_fill_rect(fb, fw, fh, bx0, by0, bw0, 10, c_line);
-  if (percent_hundredths > 0 && bar_scale > 0.001) {
-    double frac = ((double)percent_hundredths / 10000.0) * bar_scale;
+  if (frac > 0.0) {
     if (frac > 1.0) frac = 1.0;
     int fill = js_round(x + w * frac) - bx0;
     if (fill < 1) fill = 1;
     dp_ui_fill_rect(fb, fw, fh, bx0, by0, fill, 10, c_blue);
   }
+}
+
+static void ins_draw_meter_ex(
+  uint32_t *fb,
+  int fw,
+  int fh,
+  double x,
+  double y,
+  double w,
+  const char *label,
+  int with_triangle,
+  double tri_turn,
+  int percent_hundredths,
+  const dp_theme_palette *pal,
+  double bar_scale,
+  int counting,
+  uint8_t alpha
+) {
+  char num[32];
+  dp_proof_format_percent(percent_hundredths, 0, num, sizeof num);
+  double frac = (percent_hundredths > 0 && bar_scale > 0.001) ? ((double)percent_hundredths / 10000.0) * bar_scale : 0.0;
+  /* while its bar fills, a number counts with it, as the bar's share of its track; a version not measured yet keeps
+     its words (launcher.ts, the Other languages fold's count()) */
+  if (counting && percent_hundredths >= 0 && bar_scale < 1.0) {
+    snprintf(num, sizeof num, "%d%%", (int)floor(frac * 100.0 + 0.5));
+  }
+  ins_draw_meter_at(fb, fw, fh, x, y, w, label, with_triangle, tri_turn, num, frac, pal, alpha);
+}
+
+/* Progress's two numbers on a game's page, `n` 0 for Code ported and 1 for Gameplay proven, as they show right now:
+   after another language is picked each bar glides from the number it showed to the new version's `to`, the second
+   a moment after the first, and its number counts with it, then says its own words again (progressOf() in
+   src/scripts/launcher.ts). One not measured yet keeps its words while its bar empties. */
+static void ins_progress_shown(const dp_catalog_ui *ui, int n, int to, char *num, size_t num_sz, double *frac) {
+  dp_proof_format_percent(to, 0, num, num_sz);
+  double b = to > 0 ? (double)to / 10000.0 : 0.0;
+  *frac = b;
+  if (!ui || ui->lang_glide_ms == 0u) return;
+  uint32_t ms = ui->lang_glide_ms - 1u;
+  uint32_t wait = (uint32_t)DP_TOK_MS_PROGRESS_STAGGER * (uint32_t)n;
+  if (ms >= wait + (uint32_t)DP_TOK_MS_PROGRESS_GLIDE) return;
+  int from = ui->lang_from[n ? 1 : 0];
+  double a = from > 0 ? (double)from / 10000.0 : 0.0;
+  double t = ms <= wait ? 0.0 : (double)(ms - wait) / (double)DP_TOK_MS_PROGRESS_GLIDE;
+  double e = ease_bezier((double)DP_TOK_PROGRESS_X1_PM / 1000.0, (double)DP_TOK_PROGRESS_Y1_PM / 1000.0,
+                         (double)DP_TOK_PROGRESS_X2_PM / 1000.0, (double)DP_TOK_PROGRESS_Y2_PM / 1000.0, t);
+  *frac = a + (b - a) * e;
+  if (to >= 0) snprintf(num, num_sz, "%d%%", (int)floor(*frac * 100.0 + 0.5));
 }
 
 static void ins_draw_meter(
@@ -1876,11 +1971,11 @@ static void ins_draw_meter(
   double w,
   const char *label,
   int with_triangle,
-  int tri_open,
+  double tri_turn,
   int percent_hundredths,
   const dp_theme_palette *pal
 ) {
-  ins_draw_meter_ex(fb, fw, fh, x, y, w, label, with_triangle, tri_open, percent_hundredths, pal, 1.0, 255u);
+  ins_draw_meter_ex(fb, fw, fh, x, y, w, label, with_triangle, tri_turn, percent_hundredths, pal, 1.0, 0, 255u);
 }
 
 /* Shared measure/draw/hit-test for expanded Gameplay proven parts + evidence links (Parts.astro) */
@@ -2979,8 +3074,8 @@ static void ins_draw_words(dp_catalog_ui *ui, const dp_catalog_game *g, const in
                  DP_FONT_15, pal->blue, v0_name);
     ins_draw_meter(cb, W, CH, L->in_x, L->prog_code_y + oy, L->in_w, "Code ported", 0, 0,
                    v0 ? v0->ported : g->ported, pal);
-    ins_draw_meter(cb, W, CH, L->in_x, L->prog_gp_y + oy, L->in_w, "Gameplay proven", 1, ui->ins_parts_open,
-                   v0 ? v0->gameplay : g->gameplay, pal);
+    ins_draw_meter(cb, W, CH, L->in_x, L->prog_gp_y + oy, L->in_w, "Gameplay proven", 1,
+                   turn_level(&ui->turn_parts, ui->ins_parts_open, ease_css), v0 ? v0->gameplay : g->gameplay, pal);
     if (ui->ins_parts_open) {
       (void)ins_parts_content(g, v0, L->in_x, L->prog_gp_y + 36.0 + oy, L->in_w, cb, W, CH, pal, -1, -1, NULL, 0u);
     }
@@ -2990,8 +3085,8 @@ static void ins_draw_words(dp_catalog_ui *ui, const dp_catalog_game *g, const in
 
     if (g->version_count > 1u) {
       int oty = js_round(L->mk_others_y + oy);
-      ins_draw_triangle(cb, W, CH, js_round(L->in_x) + (ui->ins_others_open ? 0 : 2),
-                        oty + (ui->ins_others_open ? 13 : 11), ui->ins_others_open, pal->blue);
+      ins_draw_fold_arrow(cb, W, CH, js_round(L->in_x), oty + 11,
+                          turn_level(&ui->turn_others, ui->ins_others_open, ease_glide), 1, pal->blue);
       dp_font_draw(cb, W, CH, js_round(L->in_x) + 18, oty + ins_line_top(DP_FONT_13_5, 32.0),
                    DP_FONT_13_5, pal->blue, "Other languages");
       if (mk_others_visible(ui)) {
@@ -3041,10 +3136,11 @@ static void ins_draw_words(dp_catalog_ui *ui, const dp_catalog_game *g, const in
                          js_round(L->mk_olang_y[vi] + o_oy + r_dy) + ins_line_top(DP_FONT_15, 22.0),
                          DP_FONT_15, col_with_alpha(pal->blue, ra), vn);
             ins_draw_meter_ex(ocb, W, o_ch, L->in_x, L->mk_ocode_y[vi] + o_oy + r_dy, L->in_w,
-                              "Code ported", 0, 0, vv->ported, pal, b_scale, ra);
+                              "Code ported", 0, 0, vv->ported, pal, b_scale, ui->mk_others_dir == 1, ra);
             int oopen = (ui->ins_other_parts_mask & (1u << vi)) != 0u;
+            double oturn = turn_level(&ui->turn_other_parts[vi], oopen, ease_css);
             ins_draw_meter_ex(ocb, W, o_ch, L->in_x, L->mk_ogp_y[vi] + o_oy + r_dy, L->in_w,
-                              "Gameplay proven", 1, oopen, vv->gameplay, pal, b_scale, ra);
+                              "Gameplay proven", 1, oturn, vv->gameplay, pal, b_scale, ui->mk_others_dir == 1, ra);
             if (oopen) {
               (void)ins_parts_content(g, vv, L->in_x, L->mk_ogp_y[vi] + 36.0 + o_oy + r_dy, L->in_w,
                                       ocb, W, o_ch, pal, -1, -1, NULL, 0u);
@@ -3236,8 +3332,13 @@ static void ins_draw_words(dp_catalog_ui *ui, const dp_catalog_game *g, const in
     dp_ui_draw_notched_box(cb, W, CH, x0, y0, w0, h0, pal->paper, pal->line, 2);
     dp_font_draw(cb, W, CH, js_round(L->in_x), js_round(L->prog_y + 14.0 + oy) + ins_line_top(DP_FONT_16, 22.4),
                  DP_FONT_16, pal->ink, "Progress");
-    ins_draw_meter(cb, W, CH, L->in_x, L->prog_code_y + oy, L->in_w, "Code ported", 0, 0, p_ported, pal);
-    ins_draw_meter(cb, W, CH, L->in_x, L->prog_gp_y + oy, L->in_w, "Gameplay proven", 1, ui->ins_parts_open, p_gp, pal);
+    char p_num[32];
+    double p_frac;
+    ins_progress_shown(ui, 0, p_ported, p_num, sizeof p_num, &p_frac);
+    ins_draw_meter_at(cb, W, CH, L->in_x, L->prog_code_y + oy, L->in_w, "Code ported", 0, 0, p_num, p_frac, pal, 255u);
+    ins_progress_shown(ui, 1, p_gp, p_num, sizeof p_num, &p_frac);
+    ins_draw_meter_at(cb, W, CH, L->in_x, L->prog_gp_y + oy, L->in_w, "Gameplay proven", 1,
+                      turn_level(&ui->turn_parts, ui->ins_parts_open, ease_css), p_num, p_frac, pal, 255u);
     if (ui->ins_parts_open) {
       (void)ins_parts_content(g, ver, L->in_x, L->prog_gp_y + 36.0 + oy, L->in_w, cb, W, CH, pal, -1, -1, NULL, 0u);
     }
@@ -3250,8 +3351,8 @@ static void ins_draw_words(dp_catalog_ui *ui, const dp_catalog_game *g, const in
       ins_draw_wrapped(cb, W, CH, L->in_x, pry + 20.0, L->in_w, 20.0, DP_FONT_13_5, pal->dim, pnote);
     }
     int by = js_round(L->prog_built_y + oy);
-    ins_draw_triangle(cb, W, CH, js_round(L->in_x) + (ui->ins_built_open ? 0 : 2),
-                      by + (ui->ins_built_open ? 7 : 5), ui->ins_built_open, pal->blue);
+    ins_draw_fold_arrow(cb, W, CH, js_round(L->in_x) + 2, by + 5,
+                        turn_level(&ui->turn_built, ui->ins_built_open, ease_css), 0, pal->blue);
     dp_font_draw(cb, W, CH, js_round(L->in_x) + 18, by + ins_line_top(DP_FONT_13_5, 20.0),
                  DP_FONT_13_5, pal->blue, "Built with");
     if (ui->ins_built_open) {
@@ -3728,6 +3829,14 @@ void dp_catalog_ui_tick(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t dt_ms
   if (ui->nudge_ms > 0u && (ui->nudge_ms += dt_ms) > MOVE_NUDGE_MS) ui->nudge_ms = 0u;
   if (ui->ex_anim_ms > 0u) {
     ui->ex_anim_ms = (dt_ms >= ui->ex_anim_ms) ? 0u : (ui->ex_anim_ms - dt_ms);
+  }
+  turn_tick(&ui->turn_parts, dt_ms);
+  turn_tick(&ui->turn_built, dt_ms);
+  turn_tick(&ui->turn_others, dt_ms);
+  for (uint32_t i = 0u; i < DP_PROOF_MAX_VERSIONS; i++) turn_tick(&ui->turn_other_parts[i], dt_ms);
+  if (ui->lang_glide_ms > 0u && (ui->pane != DP_CATALOG_VIEW_INSPECT ||
+      (ui->lang_glide_ms += dt_ms) > DP_TOK_MS_PROGRESS_STAGGER + DP_TOK_MS_PROGRESS_GLIDE)) {
+    ui->lang_glide_ms = 0u;
   }
   if (ui->mk_others_dir == 1) {
     ui->mk_others_ms += dt_ms;
@@ -4520,6 +4629,8 @@ static int ins_press(dp_catalog_ui *ui, const ins_layout *L, dp_catalog_game *g,
       ui->last_sound = DP_UI_SND_SELECT;
       return INS_LINK_ACT[s.index];
     case STOP_GP_TOGGLE:
+      /* its arrow turns in 0.2 s on `ease`, Calm motion too (.parts summary::before) */
+      turn_start(&ui->turn_parts, ui->ins_parts_open, DP_TOK_MS_FOLD_TURN, ease_css, 0);
       ui->ins_parts_open = !ui->ins_parts_open;
       ui->last_sound = DP_UI_SND_TICK;
       return DP_CATALOG_ACT_NONE;
@@ -4531,6 +4642,7 @@ static int ins_press(dp_catalog_ui *ui, const ins_layout *L, dp_catalog_game *g,
       }
       return DP_CATALOG_ACT_NONE;
     case STOP_BUILT_TOGGLE:
+      turn_start(&ui->turn_built, ui->ins_built_open, DP_TOK_MS_FOLD_TURN, ease_css, 0);
       ui->ins_built_open = !ui->ins_built_open;
       ui->last_sound = DP_UI_SND_TICK;
       return DP_CATALOG_ACT_NONE;
@@ -4540,6 +4652,12 @@ static int ins_press(dp_catalog_ui *ui, const ins_layout *L, dp_catalog_game *g,
       return DP_CATALOG_ACT_OPEN_URL;
     case STOP_LANG:
       if (s.index >= 0 && (uint32_t)s.index < g->version_count && s.index != ui->ins_lang_idx) {
+        /* Progress glides from the numbers the version it showed has to the picked one's; a new pick ends the glide
+           before it, and with Calm motion they change at once */
+        const dp_proof_version *was = ins_active_version(ui, g);
+        ui->lang_from[0] = was ? was->ported : g->ported;
+        ui->lang_from[1] = was ? was->gameplay : g->gameplay;
+        ui->lang_glide_ms = ui->motion == DP_MOTION_CALM ? 0u : 1u;
         ui->ins_lang_idx = s.index;
         ui->last_sound = DP_UI_SND_TICK;
       }
@@ -4558,6 +4676,9 @@ static int ins_press(dp_catalog_ui *ui, const ins_layout *L, dp_catalog_game *g,
       ui->ins_parts_open = 0;
       ui->ins_built_open = 0;
       ui->ins_lang_idx = 0;
+      ui->lang_glide_ms = 0u;
+      memset(&ui->turn_parts, 0, sizeof ui->turn_parts);
+      memset(&ui->turn_built, 0, sizeof ui->turn_built);
       ui->last_sound = DP_UI_SND_OPEN;
       return DP_CATALOG_ACT_NONE;
     case STOP_MK_COPY:
@@ -4575,6 +4696,9 @@ static int ins_press(dp_catalog_ui *ui, const ins_layout *L, dp_catalog_game *g,
       ui->last_sound = DP_UI_SND_OPEN;
       return DP_CATALOG_ACT_OPEN_URL;
     case STOP_MK_OTHERS:
+      /* its arrow turns with the glide, over the time a view's part comes in, and at once with Calm motion
+         (.mk-others[data-glide] > summary svg) */
+      turn_start(&ui->turn_others, ui->ins_others_open, DP_TOK_MS_VIEW_PART_IN, ease_glide, ui->motion == DP_MOTION_CALM);
       ui->ins_others_open = !ui->ins_others_open;
       if (ui->motion == DP_MOTION_CALM) {
         ui->mk_others_dir = 0;
@@ -4587,6 +4711,8 @@ static int ins_press(dp_catalog_ui *ui, const ins_layout *L, dp_catalog_game *g,
       return DP_CATALOG_ACT_NONE;
     case STOP_MK_OTHER_GP:
       if (s.index >= 1 && (uint32_t)s.index < DP_PROOF_MAX_VERSIONS) {
+        turn_start(&ui->turn_other_parts[s.index], (ui->ins_other_parts_mask & (1u << (unsigned)s.index)) != 0u,
+                   DP_TOK_MS_FOLD_TURN, ease_css, 0);
         ui->ins_other_parts_mask ^= (1u << (unsigned)s.index);
         ui->last_sound = DP_UI_SND_TICK;
       }
@@ -4636,6 +4762,11 @@ static void open_inspect(dp_catalog_ui *ui) {
   ui->ins_other_parts_mask = 0u;
   ui->ins_copied_ms = 0u;
   ui->ins_lang_idx = 0;
+  ui->lang_glide_ms = 0u;
+  memset(&ui->turn_parts, 0, sizeof ui->turn_parts);
+  memset(&ui->turn_built, 0, sizeof ui->turn_built);
+  memset(&ui->turn_others, 0, sizeof ui->turn_others);
+  memset(ui->turn_other_parts, 0, sizeof ui->turn_other_parts);
   ui->open_url[0] = '\0';
   ui->copy_text[0] = '\0';
   ui->last_sound = DP_UI_SND_SELECT;

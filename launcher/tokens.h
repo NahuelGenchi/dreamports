@@ -690,6 +690,19 @@
 #define DP_TOK_MS_OTHERS_BAR_WAIT 180
 #define DP_TOK_MS_OTHERS_ROW_STAGGER 70
 
+/* a game's progress moving to another language's numbers (progressOf() in src/scripts/launcher.ts): each bar glides
+   on cubic-bezier(.4, 0, .2, 1), the second this long after the first, and each number counts with its bar */
+#define DP_TOK_MS_PROGRESS_GLIDE 700
+#define DP_TOK_MS_PROGRESS_STAGGER 90
+#define DP_TOK_PROGRESS_X1_PM 400
+#define DP_TOK_PROGRESS_Y1_PM 0
+#define DP_TOK_PROGRESS_X2_PM 200
+#define DP_TOK_PROGRESS_Y2_PM 1000
+
+/* a fold's triangle turning as it opens or shuts (.parts summary::before, .mk-earlier summary svg: rotate 0.2s ease;
+   .mk-others > summary svg turns on --glide over DP_TOK_MS_VIEW_PART_IN) */
+#define DP_TOK_MS_FOLD_TURN 200
+
 #define DP_TOK_MS_FX_PIXELS 460
 #define DP_TOK_MS_FX_POWER_COVER 190
 #define DP_TOK_MS_FX_POWER_REVEAL 520

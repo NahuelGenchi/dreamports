@@ -83,6 +83,14 @@ typedef struct {
   char search_query[64];
 } dp_catalog_row_state;
 
+/* a fold's arrow turning as it opens or shuts, as a CSS transition of `rotate` does: from where it was when pressed to
+   where it rests, a press halfway turning it back over the part of the way it had come */
+typedef struct {
+  float from;   /* where this turn started, 0 pointing right (shut) to 1 pointing down (open) */
+  uint32_t ms;  /* how far into it, plus one; 0 at rest */
+  uint32_t dur; /* how long this turn takes */
+} dp_catalog_turn;
+
 typedef struct dp_catalog_ui {
   uint32_t pixels[DP_CATALOG_WIDTH * DP_CATALOG_HEIGHT];
   int selected;
@@ -103,6 +111,13 @@ typedef struct dp_catalog_ui {
   uint32_t shake_ms;             /* empty/unopenable card horizontal shake (300 ms) */
   uint32_t mk_others_ms;         /* Make page Other languages smooth glide clock */
   int mk_others_dir;             /* 0 settled, 1 opening (520 ms), -1 closing (320 ms) */
+  dp_catalog_turn turn_parts;    /* Gameplay proven's arrow (game page and Make page) */
+  dp_catalog_turn turn_built;    /* Built with's arrow */
+  dp_catalog_turn turn_others;   /* Other languages' arrow on a Make page */
+  dp_catalog_turn turn_other_parts[DP_PROOF_MAX_VERSIONS]; /* each other language's Gameplay proven arrow */
+  uint32_t lang_glide_ms;        /* Progress gliding to the picked language's numbers (700 ms, the second bar 90 ms
+                                    after the first); 0 at rest, 1 as it starts */
+  int lang_from[2];              /* what it glides from: Code ported and Gameplay proven, in hundredths, -1 unmeasured */
   int mouse_down;                /* 1 while primary mouse button is held down (:active press) */
   char open_url[512]; /* external URL requested by DP_CATALOG_ACT_OPEN_URL */
   char copy_text[320];/* prompt text requested by DP_CATALOG_ACT_COPY_TEXT */
