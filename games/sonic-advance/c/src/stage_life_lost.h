@@ -5,6 +5,7 @@
 #include "console.h"
 
 void HandleLifeLost(void);
+void HandleDeath(void);
 void StageInit_Zone3Act2(void);
 
 #endif
