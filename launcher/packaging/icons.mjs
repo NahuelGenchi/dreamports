@@ -1,7 +1,7 @@
 /*
- * Generates multi-size PNG, Windows .ico, and macOS .icns application icons
- * from the Dreamports La Plata dolphin mark (launcher/mark.c). Zero third-party
- * dependencies or external artwork tools required.
+ * Generates multi-size PNG, Windows .ico, and macOS .icns application icons, and the Android and handheld
+ * packages' icons, all the web app's Home Screen tile (`tile()` in src/lib/mark-icons.ts) drawn by icon_dump.c
+ * from the La Plata dolphin mark (launcher/mark.c). Zero third-party dependencies or external artwork tools required.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -125,6 +125,36 @@ function buildIconDumper(workDir) {
   return bin;
 }
 
+let dumperDir = null;
+let dumperBin = null;
+
+/** Builds icon_dump once for this process, removed again when it exits. */
+function iconDumper() {
+  if (dumperBin) return dumperBin;
+  dumperDir = join(LOCAL, 'tmp', `icon-dump-${process.pid}`);
+  rmSync(dumperDir, { recursive: true, force: true });
+  mkdirSync(dumperDir, { recursive: true });
+  process.once('exit', () => rmSync(dumperDir, { recursive: true, force: true }));
+  dumperBin = buildIconDumper(dumperDir);
+  return dumperBin;
+}
+
+/**
+ * The app icon as a PNG, `width` by `height`. `rounded` draws iOS's corners and a computer's margin, for an app
+ * list that shows the icon as it is; `full` fills the picture, for a console that crops or frames it itself.
+ */
+export function renderIconPng(width, height = width, shape = 'rounded') {
+  const dumper = iconDumper();
+  const rgbaPath = join(dumperDir, `icon-${width}x${height}-${shape}.rgba`);
+  const run = spawnSync(dumper, [String(width), String(height), rgbaPath, shape], { encoding: 'utf8' });
+  if (run.status !== 0) {
+    throw new Error(`icon_dump ${width}x${height} ${shape} failed:\n${run.stderr || run.stdout}`);
+  }
+  const png = encodePngRgba(width, height, readFileSync(rgbaPath));
+  rmSync(rgbaPath, { force: true });
+  return png;
+}
+
 /** Generates Dreamports PNGs (`16..512`), `Dreamports.ico`, and on macOS `Dreamports.icns` into `outDir`. */
 export function generateLauncherIcons(outDir, { sizes = [16, 32, 48, 64, 128, 256, 512] } = {}) {
   mkdirSync(outDir, { recursive: true });
@@ -133,16 +163,9 @@ export function generateLauncherIcons(outDir, { sizes = [16, 32, 48, 64, 128, 25
   mkdirSync(work, { recursive: true });
 
   try {
-    const dumper = buildIconDumper(work);
     const pngMap = new Map();
     for (const size of sizes) {
-      const rgbaPath = join(work, `icon-${size}.rgba`);
-      const run = spawnSync(dumper, [String(size), rgbaPath], { encoding: 'utf8' });
-      if (run.status !== 0) {
-        throw new Error(`icon_dump ${size} failed:\n${run.stderr || run.stdout}`);
-      }
-      const rgba = readFileSync(rgbaPath);
-      const png = encodePngRgba(size, size, rgba);
+      const png = renderIconPng(size, size, 'rounded');
       const pngPath = join(outDir, `dreamports-${size}.png`);
       writeFileSync(pngPath, png);
       pngMap.set(size, { size, path: pngPath, png });

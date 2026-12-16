@@ -118,6 +118,13 @@ int dp_ui_draw_keycap(
   int active
 );
 
+/**
+ * Moves on, by `dt_ms`, what moves by itself between frames wherever it is drawn: a corner button's hover colour
+ * (0.15 s) and a switch's knob (four steps over 0.12 s, at once when `calm`). Called once a frame; until it is first
+ * called, everything is drawn at rest.
+ */
+void dp_ui_motion_tick(uint32_t dt_ms, int calm);
+
 /** Draws a 32x16 notched toggle switch with 12x12 sliding knob at `(x, y)`. */
 void dp_ui_draw_switch(
   uint32_t *fb,

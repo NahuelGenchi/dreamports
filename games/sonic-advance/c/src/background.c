@@ -527,7 +527,7 @@ static void bg_copy_level(struct Background *bg, u32 frame, int scrolled) {
         s32 blockY, yTiles, inY, count;
         u32 block, xt2, from, to, mapAt;
         if (scrolled) {
-          TIME(0x080024BA, 0x080024C2, 0x080997E5, BG_AT(22));
+          TIME(0x080024BA, 0x080024C4, 0x080997E5, BG_AT(22));
           BG_DIV_TIME(atY, bg->yTiles);
         }
         blockY = Div(atY, bg->yTiles);

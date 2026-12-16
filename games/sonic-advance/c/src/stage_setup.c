@@ -529,12 +529,18 @@ void WaterVBlankCallback(void) {
 
   gStageWater.unk0 = gStageWater.unk1;
   gStageWater.isActive &= ~1;
-  if (gStageWater.unk1 != 0) return;
+  if (gStageWater.unk1 != 0) {
+    TIME(0x0804C92C, 0x0804C940, 0x0804C97B, IW, IW, IW, IW);
+    TIME(0x0804C97A, 0x0804C97A, BACK);
+    return;
+  }
+  TIME(0x0804C92C, 0x0804C940, 0x0804C943, IW, IW, IW, IW);
 
   DMA3_COPY32(waterBg, (void *)BG_PLTT, 0x1D0);
   DMA3_COPY32(waterBg - 128, (void *)OBJ_PLTT, 512);
   REG_WRITE16(REG_DISPCNT, REG_READ16(REG_DISPCNT) & 0xFEFF);
   gFlags |= FLAGS_UPDATE_BACKGROUND_PALETTES | FLAGS_UPDATE_SPRITE_PALETTES;
+  TIME(0x0804C942, 0x0804C97A, BACK, DMA3, DMA3, 0x04000000, 0x04000000, IW, IW);
 }
 
 /** WaterVCountIntr, 0x0804C9A0: at the water line, the colours under the water go to the palette the console
@@ -550,6 +556,9 @@ void WaterVCountIntr(void) {
   gFlags |= FLAGS_UPDATE_BACKGROUND_PALETTES | FLAGS_UPDATE_SPRITE_PALETTES;
   DMA_SET(0, gBgOffsetsHBlankSecondary, (void *)0x0400001C, 0xA2600000 | (gHBlankCopySize >> 1));
   REG_WRITE16(REG_IF, INTR_FLAG_VCOUNT);
+  // back to the BIOS, which called the game's interrupt code
+  TIME(0x0804C9A0, 0x0804C9F6, BIOS_BACK, 0x040000B0, 0x040000B4, 0x040000B8, 0x040000B8, 0x040000B0, 0x040000B4, 0x040000B8, 0x040000B8,
+       0x04000000, 0x04000000, IW, IW, IW, 0x040000B0, 0x040000B4, IW, 0x040000B8, 0x040000B8, 0x04000202);
 }
 
 /** Task_StageMusicManager, 0x0803C944: arbitrates stage BGM, drowning, invincibility, boss, and extra-life jingles. */

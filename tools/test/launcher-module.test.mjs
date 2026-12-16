@@ -746,6 +746,8 @@ test('game catalog, entry.md frontmatter, C-only extras filtering, and multi-gam
       join(LAUNCHER_DIR, 'test_catalog.c'),
       join(LAUNCHER_DIR, 'catalog.c'),
       join(LAUNCHER_DIR, 'catalog_ui.c'),
+      join(LAUNCHER_DIR, 'video.c'),
+      join(LAUNCHER_DIR, 'h264.c'),
       join(LAUNCHER_DIR, 'labels_bg.c'),
       join(LAUNCHER_DIR, 'label_scenes.c'),
       join(LAUNCHER_DIR, 'font.c'),
@@ -976,7 +978,7 @@ test('game catalog, entry.md frontmatter, C-only extras filtering, and multi-gam
     });
     proofOf('cat-sonic', { 'proof/original.json': original, 'proof/code-map.json': codeMap, 'c/proof/port-map.json': cPortMap });
     writeFileSync(join(gamesDir, 'cat-sonic', 'entry.md'), ['---', 'title: Zeta Pinned Dreamport', 'platform: Game Boy Advance', 'screen:', '  clip: /media/zeta', '---', ''].join('\n'));
-    const proofUnit = spawnSync(testCatalog, ['--proof', modDir, gamesDir, join(work, 'profile-proof')], { encoding: 'utf8' });
+    const proofUnit = spawnSync(testCatalog, ['--proof', modDir, gamesDir, join(work, 'profile-proof'), join(REPO, 'public', 'media')], { encoding: 'utf8' });
     assert.equal(proofUnit.status, 0, proofUnit.stderr);
     assert.ok(proofUnit.stdout.includes('catalog tests passed'), proofUnit.stdout);
 
@@ -1374,6 +1376,8 @@ test('light and dark theme resolves system preference, updates UI screens, persi
       join(LAUNCHER_DIR, 'theme.c'),
       join(LAUNCHER_DIR, 'catalog.c'),
       join(LAUNCHER_DIR, 'catalog_ui.c'),
+      join(LAUNCHER_DIR, 'video.c'),
+      join(LAUNCHER_DIR, 'h264.c'),
       join(LAUNCHER_DIR, 'labels_bg.c'),
       join(LAUNCHER_DIR, 'label_scenes.c'),
       join(LAUNCHER_DIR, 'font.c'),
@@ -2838,6 +2842,8 @@ test('launcher look: PNG decoder, La Plata dolphin mark, cards, clips, search, l
       join(LAUNCHER_DIR, 'mark.c'),
       join(LAUNCHER_DIR, 'catalog.c'),
       join(LAUNCHER_DIR, 'catalog_ui.c'),
+      join(LAUNCHER_DIR, 'video.c'),
+      join(LAUNCHER_DIR, 'h264.c'),
       join(LAUNCHER_DIR, 'labels_bg.c'),
       join(LAUNCHER_DIR, 'label_scenes.c'),
       join(LAUNCHER_DIR, 'font.c'),
@@ -4680,6 +4686,34 @@ test('PR 1: dp_host_reconfigure suppresses held keys/mouse across transitions, c
   }
 });
 
+test("the cards' recordings decode frame for frame as ffmpeg decodes them, High profile too, and loop", () => {
+  const work = join(LOCAL, 'tmp', `launcher-video-${process.pid}`);
+  rmSync(work, { recursive: true, force: true });
+  mkdirSync(work, { recursive: true });
+  try {
+    const out = join(work, process.platform === 'win32' ? 'test_video.exe' : 'test_video');
+    const cc = process.env.CC || (process.platform === 'win32' ? 'gcc' : 'cc');
+    const stackFlag = (process.platform !== 'darwin' && (/gcc/i.test(cc) || (process.platform === 'linux' && cc === 'cc')))
+      ? ['-Wstack-usage=32768']
+      : [];
+    runCompile([
+      '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
+      ...stackFlag,
+      '-I', LAUNCHER_DIR,
+      '-o', out,
+      join(LAUNCHER_DIR, 'test_video.c'),
+      join(LAUNCHER_DIR, 'video.c'),
+      join(LAUNCHER_DIR, 'h264.c'),
+      '-lm',
+    ]);
+    const res = spawnSync(out, [join(REPO, 'public', 'media')], { encoding: 'utf8' });
+    assert.equal(res.status, 0, `${out} failed:\n${res.stdout}\n${res.stderr}`);
+    assert.match(res.stdout, /video tests passed \(11 recordings checked against ffmpeg\)/);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
 test('launcher UI primitives, Monocraft font, baked icons, VP8L WebP stills, and native_ui host size pass cleanly', async () => {
   const work = join(LOCAL, 'tmp', `launcher-ui-prims-${process.pid}`);
   rmSync(work, { recursive: true, force: true });
@@ -4697,6 +4731,7 @@ test('launcher UI primitives, Monocraft font, baked icons, VP8L WebP stills, and
       '-o', out,
       join(LAUNCHER_DIR, 'test_ui_primitives.c'),
       join(LAUNCHER_DIR, 'font.c'),
+      join(LAUNCHER_DIR, 'mark.c'),
       join(LAUNCHER_DIR, 'media.c'),
       join(LAUNCHER_DIR, 'theme.c'),
       join(LAUNCHER_DIR, 'ui_draw.c'),
@@ -5057,6 +5092,8 @@ test('PR 3 web-matching 1280x760 catalog UI handles Systems -> Games drilldown, 
       src,
       join(LAUNCHER_DIR, 'catalog.c'),
       join(LAUNCHER_DIR, 'catalog_ui.c'),
+      join(LAUNCHER_DIR, 'video.c'),
+      join(LAUNCHER_DIR, 'h264.c'),
       join(LAUNCHER_DIR, 'labels_bg.c'),
       join(LAUNCHER_DIR, 'label_scenes.c'),
       join(LAUNCHER_DIR, 'font.c'),
@@ -5102,6 +5139,8 @@ test('launcher overlay UIs and Inspect ViewBar render at native 1280x760 with Mo
       join(LAUNCHER_DIR, 'test_overlay_native.c'),
       join(LAUNCHER_DIR, 'catalog.c'),
       join(LAUNCHER_DIR, 'catalog_ui.c'),
+      join(LAUNCHER_DIR, 'video.c'),
+      join(LAUNCHER_DIR, 'h264.c'),
       join(LAUNCHER_DIR, 'labels_bg.c'),
       join(LAUNCHER_DIR, 'label_scenes.c'),
       join(LAUNCHER_DIR, 'settings_ui.c'),

@@ -63,6 +63,10 @@
 // counts as the place as far through the packed data as it is through what came out). Data a game unpacks with code
 // of its own counts as it's read, as unpacking it is using it.
 //
+// DP_TIME, when it's set, is a frame and a file, such as "4871 time.bin": each instruction that frame runs in the
+// cartridge or the work RAM, three 32-bit words, its address (+1 for Thumb) and the cycle it starts at from power-on,
+// low word first, as the kit's clock keeps a Dreamport's for `prove --time` (tools/lib/time-check.mjs).
+//
 // DP_SAVES, when it's set, names a file to write the cartridge's save memory to each time it changes, so the tools can
 // compare what a Dreamport saves with it (lib/saves.mjs): for each frame that ends with other bytes in it than the
 // frame before, the frame, how many bytes the memory has, and the bytes, to a whole word. The file stays on the
@@ -666,6 +670,12 @@ int main(int argc, char** argv) {
 		usedWatch(cpu);
 	}
 	if (getenv("DP_WHY")) watchWhy(cpu, getenv("DP_WHY"));
+	long timeFrame = -1;
+	FILE* timeFile = NULL;
+	if (getenv("DP_TIME")) {
+		char path[4096];
+		if (sscanf(getenv("DP_TIME"), "%ld %4095[^\n]", &timeFrame, path) != 2 || !(timeFile = fopen(path, "wb"))) { fprintf(stderr, "DP_TIME takes a frame and a file to write\n"); exit(2); }
+	}
 	if (getenv("DP_UNPACKS")) watchUnpacks(cpu, getenv("DP_UNPACKS"));
 	// the save memory as the last frame left it
 	FILE* saves = getenv("DP_SAVES") ? fopen(getenv("DP_SAVES"), "wb") : NULL;
@@ -727,6 +737,13 @@ int main(int argc, char** argv) {
 					}
 				}
 			}
+			if (frame == timeFrame) {
+				int thumb = cpu->executionMode == MODE_THUMB;
+				uint32_t pc = cpu->gprs[ARM_PC] - (thumb ? WORD_SIZE_THUMB : WORD_SIZE_ARM);
+				uint64_t start = (uint64_t) mTimingCurrentTime(&gba->timing);
+				uint32_t record[3] = { pc | (uint32_t) thumb, (uint32_t) start, (uint32_t) (start >> 32) };
+				if (pc >= 0x02000000) fwrite(record, 4, 3, timeFile);
+			}
 			if (why.file) runWhy(cpu, frame);
 			else ARMRun(cpu);
 			ranAfter(cpu, now, next, frame);
@@ -786,6 +803,7 @@ int main(int argc, char** argv) {
 	if (soundFile) fclose(soundFile);
 	if (ramCode) fclose(ramCode);
 	if (saves) fclose(saves);
+	if (timeFile) fclose(timeFile);
 	if (memoryOut) {
 		if (memory[0] < (uint32_t) frames) fwrite(memoryKept, 1, memoryBytes, memoryOut);
 		fclose(memoryOut);

@@ -18,9 +18,10 @@ import {
 } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { deflateRawSync, deflateSync, inflateRawSync } from 'node:zlib';
+import { deflateRawSync, inflateRawSync } from 'node:zlib';
 import { gameModuleMeta, moduleMetaHeader, partsOf } from '../../tools/lib/c.mjs';
 import { LOCAL, REPO } from '../../tools/lib/paths.mjs';
+import { renderIconPng } from '../packaging/icons.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const LAUNCHER_DIR = dirname(HERE);
@@ -54,62 +55,9 @@ export function vitaTitleId(gameId) {
   return `DPGM${String(num).padStart(5, '0')}`;
 }
 
-/** Renders a valid RGBA PNG icon with the Dreamports La Plata mark scaled cleanly to `width x height`. */
+/** The app icon at `width x height`: the web app's Home Screen tile filling the picture, which the console frames. */
 export function makeHandheldIconPng(width, height) {
-  const rgba = Buffer.alloc(width * height * 4);
-  const cx = width * 0.5;
-  const cy = height * 0.54;
-  const rx = Math.min(width, height) * 0.34;
-  const ry = Math.min(width, height) * 0.24;
-  for (let y = 0; y < height; y++) {
-    const t = y / height;
-    for (let x = 0; x < width; x++) {
-      let r = Math.round(12 + t * 24);
-      let g = Math.round(26 + t * 44);
-      let b = Math.round(76 + t * 62);
-      const nx = (x + 0.5 - cx) / rx;
-      const ny = (y + 0.5 - cy) / ry;
-      const arch = nx * nx + (ny + 0.22 * (1 - nx * nx)) * (ny + 0.22 * (1 - nx * nx));
-      const fin = Math.hypot((nx - 0.05) * 1.9, ny + 0.72) < 0.48 && ny > -0.95;
-      const tail = nx < -0.58 && Math.abs(ny + 0.15) < 0.42 && nx > -1.08;
-      if (arch < 0.68 || fin || tail) {
-        r = 143; g = 209; b = 255;
-        if (ny < 0.08 && !tail) {
-          r = 238; g = 244; b = 255;
-        }
-      }
-      const off = (y * width + x) * 4;
-      rgba[off] = r;
-      rgba[off + 1] = g;
-      rgba[off + 2] = b;
-      rgba[off + 3] = 255;
-    }
-  }
-  const raw = Buffer.alloc(height * (1 + width * 4));
-  for (let y = 0; y < height; y++) {
-    const rowStart = y * (1 + width * 4);
-    raw[rowStart] = 0;
-    rgba.copy(raw, rowStart + 1, y * width * 4, (y + 1) * width * 4);
-  }
-  const chunk = (type, payload) => {
-    const typeBuf = Buffer.from(type, 'ascii');
-    const len = Buffer.alloc(4);
-    len.writeUInt32BE(payload.length, 0);
-    const crcBuf = Buffer.alloc(4);
-    crcBuf.writeUInt32BE(crc32(Buffer.concat([typeBuf, payload])), 0);
-    return Buffer.concat([len, typeBuf, payload, crcBuf]);
-  };
-  const ihdr = Buffer.alloc(13);
-  ihdr.writeUInt32BE(width, 0);
-  ihdr.writeUInt32BE(height, 4);
-  ihdr[8] = 8;
-  ihdr[9] = 6;
-  return Buffer.concat([
-    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-    chunk('IHDR', ihdr),
-    chunk('IDAT', deflateSync(raw)),
-    chunk('IEND', Buffer.alloc(0)),
-  ]);
+  return renderIconPng(width, height, 'full');
 }
 
 /** Builds a Sony `\0PSF` v1.1 `param.sfo` buffer cleanly for PS Vita or PSP packages. */

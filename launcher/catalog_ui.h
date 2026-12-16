@@ -17,6 +17,7 @@
 #include "setup_ui.h"
 #include "theme.h"
 #include "ui_draw.h"
+#include "video.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -83,6 +84,33 @@ typedef struct {
   char search_query[64];
 } dp_catalog_row_state;
 
+/* A recording playing on a game's screen, over its still (play() in src/scripts/launcher.ts). */
+typedef struct dp_ui_clip {
+  dp_video *video;     /* NULL when the slot is free */
+  int game;            /* the game's index in the catalog */
+  int page;            /* on the game's page rather than its card in the row */
+  char name[96];       /* the recording, as dp_catalog_game.clip */
+  uint32_t *rgba;      /* the frame on show, as pixels */
+  int rgba_frame;      /* which frame those pixels are, -1 none yet */
+  uint64_t t_ms;       /* how long it has played */
+  float level;         /* how much of it shows over the still, 0 to 1 */
+  uint32_t fade_ms;    /* how long a fade takes, in or out */
+  int awake;           /* fading in or shown (.is-awake), or fading out */
+  int frozen;          /* stopped on the frame it shows */
+  uint32_t scan_ms;    /* the light passing down it, 0 when there is none */
+  uint32_t asleep_ms;  /* since it began to fade out */
+} dp_ui_clip;
+
+/* something moving between two ends as a CSS transition does, such as a fold's arrow turning as it opens or shuts: from
+   where it was when pressed to where it rests, a press halfway turning it back over the part of the way it had come */
+typedef struct {
+  float from;   /* where this turn started, 0 pointing right (shut) to 1 pointing down (open) */
+  uint32_t ms;  /* how far into it, plus one; 0 at rest */
+  uint32_t dur; /* how long this turn takes */
+  int aim;      /* for one that follows a state rather than a press: the end it is heading to */
+  int ready;    /* it has been aimed once, so its first state shows at once */
+} dp_catalog_turn;
+
 typedef struct dp_catalog_ui {
   uint32_t pixels[DP_CATALOG_WIDTH * DP_CATALOG_HEIGHT];
   int selected;
@@ -103,6 +131,14 @@ typedef struct dp_catalog_ui {
   uint32_t shake_ms;             /* empty/unopenable card horizontal shake (300 ms) */
   uint32_t mk_others_ms;         /* Make page Other languages smooth glide clock */
   int mk_others_dir;             /* 0 settled, 1 opening (520 ms), -1 closing (320 ms) */
+  dp_catalog_turn turn_parts;    /* Gameplay proven's arrow (game page and Make page) */
+  dp_catalog_turn turn_built;    /* Built with's arrow */
+  dp_catalog_turn turn_others;   /* Other languages' arrow on a Make page */
+  dp_catalog_turn turn_other_parts[DP_PROOF_MAX_VERSIONS]; /* each other language's Gameplay proven arrow */
+  dp_catalog_turn copy_icon;     /* the Make page's copy icon showing on hover, focus or a copy (0.15 s linear) */
+  uint32_t lang_glide_ms;        /* Progress gliding to the picked language's numbers (700 ms, the second bar 90 ms
+                                    after the first); 0 at rest, 1 as it starts */
+  int lang_from[2];              /* what it glides from: Code ported and Gameplay proven, in hundredths, -1 unmeasured */
   int mouse_down;                /* 1 while primary mouse button is held down (:active press) */
   char open_url[512]; /* external URL requested by DP_CATALOG_ACT_OPEN_URL */
   char copy_text[320];/* prompt text requested by DP_CATALOG_ACT_COPY_TEXT */
@@ -165,7 +201,6 @@ typedef struct dp_catalog_ui {
   dp_ui_input_mode input_mode;
   int hover_x;
   int hover_y;
-  uint32_t wake_ms;
   uint32_t note_ms;
   /* a game's page opening and closing (openView() and closeView()): its picture flies from its card and back, its
      parts come in one after another and sink away, and the menu fades under them */
@@ -184,6 +219,23 @@ typedef struct dp_catalog_ui {
   int move_key, move_row;           /* what was chosen and in which row when last looked at */
   uint32_t grab_ms;                 /* the cursor's corners pinching in, 380 ms; 0 when at rest */
   uint32_t glow_ms;                 /* how long the chosen card has had its light: 80 ms dark, then 450 ms fading in */
+  uint32_t lift_ms;                 /* since another card was chosen in the row: it brightens and the one left dims to
+                                       0.55 over 300 ms (.lift), Calm motion too; 0 at rest */
+  int lift_old;                     /* the card left, as its place in the row, or -1 */
+  int lift_from[2];                 /* where the chosen card's and the left card's strength started, of 255 */
+  dp_catalog_turn tab_ink[2];       /* each tab's colour, dim to ink as it is chosen or pointed at (0.2 s) */
+  int tab_from;                     /* the tab the ring turned from, to tell a turn that wraps round */
+  uint32_t shoulder_ms[2];          /* L and R held down for 130 ms after they turn the ring (press()), plus one */
+  dp_catalog_turn shoulder[2];      /* L and R going down 2 px and back up in 0.1 s (.shoulder.is-pressed) */
+  /* Back and a system's name fading in as a system is entered, or out as it is left, while Settings and About glide
+     over for Back (showInside()) */
+  uint32_t inside_ms;      /* since they began, plus one; 0 at rest */
+  int inside_aim;          /* whether they show, or are on their way to; -1 before the first frame, which shows at once */
+  float inside_from;       /* how strong they showed when the fade began */
+  float inside_dx_from;    /* how far from their place Settings and About stood when they began to glide */
+  int inside_back_w;       /* how wide Back was, so it fades where it stood */
+  char inside_cid[24];     /* the system whose name fades */
+  char inside_name[64];
   int glow_old;                     /* the card whose light is fading out, or -1 */
   uint32_t glow_old_ms;
   int glow_old_from;                /* that light's strength when it was left, of 256 */
@@ -202,6 +254,20 @@ typedef struct dp_catalog_ui {
   int np_from_w, np_from_h, np_shown_w, np_shown_h;
   dp_ui_bg_cache bg_cache;
   dp_labels_bg *labels_bg;
+  /* recordings: the one on the chosen screen, the one fading out, and the row's carried onto a game's page as its
+     picture flies there, until the page's own has woken over it */
+  dp_ui_clip clip_now, clip_old, clip_held;
+  int clip_want_game, clip_want_page; /* the screen waiting to wake, -1 when none */
+  char clip_want_name[96];
+  uint32_t clip_wait_ms;              /* until it wakes */
+  int clip_want_scan;                 /* whether its light passes down it as it wakes */
+  int clip_ready;                     /* the menu has been ready once (the site's first wakeRow(400)) */
+  int clip_page_was;                  /* the page's phase when last looked at, to tell when it opens and closes */
+  dp_media_frame clip_still;          /* a picked extra's still, on its page */
+  char clip_still_name[128];
+  int clip_still_game;                /* the game whose page that still is for */
+  char clip_page_name[96];            /* the recording the open page's picture is set to (its data-clip) */
+  int clip_page_extra;                /* the extra that set it, -1 the game itself */
 } dp_catalog_ui;
 
 /** Initializes catalog UI selection, row camera, and default look state cleanly. */
@@ -230,6 +296,9 @@ void dp_catalog_ui_set_look(
   dp_logo_pose pose,
   dp_logo_colour colour
 );
+
+/** Stops every recording at once, as the menu goes under a game being played; the chosen card wakes again after. */
+void dp_catalog_ui_clips_off(dp_catalog_ui *ui);
 
 /** Advances silent clip playback timing, wake scanline, and smooth camera glide by `dt_ms`. */
 void dp_catalog_ui_tick(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t dt_ms);

@@ -15,6 +15,93 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* ---- What moves on its own between one frame and the next ----
+   A corner button's colour as the pointer comes and goes, and a switch's knob as it is turned, move as the site's CSS
+   transitions move them, wherever they are drawn. Each is kept by a key, from where it was last drawn, for as long as
+   it goes on being drawn; one not drawn for two frames is forgotten, so it shows as it is when it comes back. The clock
+   runs only once dp_ui_motion_tick() has been called, so a picture drawn without it shows everything at rest. */
+#define UI_FADES 48
+typedef struct {
+  uint32_t key;
+  float from;
+  uint32_t ms, dur, seen;
+  int aim;
+} ui_fade;
+static ui_fade s_fades[UI_FADES];
+static uint32_t s_frame = 1u;
+static int s_motion_runs, s_motion_calm;
+
+enum { UI_FADE_EASE, UI_FADE_STEPS4 };
+
+static double ui_bezier(double x1, double y1, double x2, double y2, double x);
+
+void dp_ui_motion_tick(uint32_t dt_ms, int calm) {
+  s_motion_runs = 1;
+  s_motion_calm = calm ? 1 : 0;
+  s_frame++;
+  for (int i = 0; i < UI_FADES; i++) {
+    ui_fade *f = &s_fades[i];
+    if (!f->key) continue;
+    if (s_frame - f->seen > 2u) {
+      f->key = 0u;
+      continue;
+    }
+    if (f->ms > 0u && (f->ms += dt_ms) - 1u >= f->dur) f->ms = 0u;
+  }
+}
+
+static double ui_fade_level(const ui_fade *f, int kind) {
+  double rest = f->aim ? 1.0 : 0.0;
+  if (f->ms == 0u || f->dur == 0u || f->ms - 1u >= f->dur) return rest;
+  double t = (double)(f->ms - 1u) / (double)f->dur;
+  /* steps(4): a quarter of the way at a time, the last on arrival */
+  double e = kind == UI_FADE_STEPS4 ? floor(t * 4.0) / 4.0 : ui_bezier(0.25, 0.1, 0.25, 1.0, t);
+  return (double)f->from + (rest - (double)f->from) * e;
+}
+
+/* how far the one kept by `key` is from 0 to 1, heading for `aim` over `full_ms` for the whole way (and the part of it
+   for the part of the way back, as a CSS transition turned back halfway), or there at once with `calm_stops` under
+   Calm motion */
+static double ui_fade_to(uint32_t key, int aim, uint32_t full_ms, int kind, int calm_stops) {
+  aim = aim ? 1 : 0;
+  if (!s_motion_runs || !key) return (double)aim;
+  ui_fade *f = NULL, *oldest = &s_fades[0];
+  for (int i = 0; i < UI_FADES; i++) {
+    if (s_fades[i].key == key) {
+      f = &s_fades[i];
+      break;
+    }
+    if (!s_fades[i].key || (oldest->key && s_fades[i].seen < oldest->seen)) oldest = &s_fades[i];
+  }
+  if (!f) {
+    f = oldest;
+    memset(f, 0, sizeof *f);
+    f->key = key;
+    f->aim = aim;
+  }
+  f->seen = s_frame;
+  if (aim != f->aim) {
+    double now = ui_fade_level(f, kind);
+    double way = aim ? 1.0 - now : now;
+    f->from = (float)now;
+    f->dur = (uint32_t)((double)full_ms * way + 0.5);
+    f->ms = ((calm_stops && s_motion_calm) || f->dur == 0u) ? 0u : 1u;
+    f->aim = aim;
+  }
+  return ui_fade_level(f, kind);
+}
+
+static uint32_t ui_mix(uint32_t a, uint32_t b, double t) {
+  if (t <= 0.0) return a;
+  if (t >= 1.0) return b;
+  uint32_t out = 0u;
+  for (int sh = 0; sh < 32; sh += 8) {
+    double ca = (double)((a >> sh) & 0xFFu), cb = (double)((b >> sh) & 0xFFu);
+    out |= ((uint32_t)(ca + (cb - ca) * t + 0.5) & 0xFFu) << sh;
+  }
+  return out;
+}
+
 static uint32_t blend_pixel(uint32_t dst, uint32_t fg_r, uint32_t fg_g, uint32_t fg_b, uint32_t fg_a) {
   if (fg_a == 0u) return dst;
   if (fg_a == 255u) return 0xFF000000u | (fg_b << 16) | (fg_g << 8) | fg_r;
@@ -243,7 +330,11 @@ void dp_ui_draw_switch(
   uint32_t track = on ? pal->sky : pal->line;
   uint32_t knob = on ? DP_TOK_RGBA(DP_TOK_DARK_ON_ACT) : pal->faint;
   dp_ui_draw_notched_box(fb, fb_w, fb_h, x + DP_TOK_FRAME_PX, y + DP_TOK_FRAME_PX, DP_TOK_SWITCH_W, DP_TOK_SWITCH_H, track, track, DP_TOK_FRAME_PX);
-  int kx = on ? (x + DP_TOK_FRAME_PX + 18) : (x + DP_TOK_FRAME_PX + 2);
+  /* the knob slides across in four steps over 0.12 s, and at once with Calm motion (.switch-knob); the switch is
+     known by where it stands */
+  uint32_t key = 0x80000000u | ((uint32_t)(x & 0x7FFF) << 15) | (uint32_t)(y & 0x7FFF);
+  double over = ui_fade_to(key, on, DP_TOK_MS_SWITCH_KNOB, UI_FADE_STEPS4, 1);
+  int kx = x + DP_TOK_FRAME_PX + 2 + (int)floor(16.0 * over + 0.5);
   int ky = y + DP_TOK_FRAME_PX + 2;
   dp_ui_blend_rect(fb, fb_w, fb_h, kx, ky, DP_TOK_SWITCH_KNOB_PX, DP_TOK_SWITCH_KNOB_PX, knob);
 }
@@ -709,7 +800,9 @@ void dp_ui_draw_corner(
   const dp_theme_palette *pal
 ) {
   if (!fb || !pal) return;
-  dp_ui_draw_notched_box(fb, fb_w, fb_h, x + 2, y + 2, w - 4, h - 4, hover ? pal->hover : pal->paper, pal->line, 2);
+  /* its colour fades to the hover colour and back in 0.15 s (.corner) */
+  double lit = ui_fade_to(0x10000u | ((uint32_t)icon << 8), hover, DP_TOK_MS_CORNER_HOVER, UI_FADE_EASE, 0);
+  dp_ui_draw_notched_box(fb, fb_w, fb_h, x + 2, y + 2, w - 4, h - 4, ui_mix(pal->paper, pal->hover, lit), pal->line, 2);
   int kw = dp_ui_draw_keycap(fb, fb_w, fb_h, x + 8, y + (h - 22) / 2, key, pal, 0);
   dp_ui_draw_pixel_icon_fit(fb, fb_w, fb_h, x + 8 + kw + 8, y + (h - CORNER_ICON) / 2, CORNER_ICON, CORNER_ICON, icon,
                             pal->ink);
@@ -734,7 +827,10 @@ void dp_ui_draw_corner_for(
   if (!fb || !pal) return;
   uint32_t ic = icon_rgba ? icon_rgba : pal->ink;
   uint32_t bd = border_rgba ? border_rgba : pal->line;
-  dp_ui_draw_notched_box(fb, fb_w, fb_h, x + 2, y + 2, w - 4, h - 4, hover ? pal->hover : pal->paper, bd, 2);
+  /* its colour fades to the hover colour and back in 0.15 s (.corner), the button known by its icon and its key */
+  double lit = ui_fade_to(0x10000u | ((uint32_t)icon << 8) | ((uint32_t)hint & 0xFFu), hover, DP_TOK_MS_CORNER_HOVER,
+                          UI_FADE_EASE, 0);
+  dp_ui_draw_notched_box(fb, fb_w, fb_h, x + 2, y + 2, w - 4, h - 4, ui_mix(pal->paper, pal->hover, lit), bd, 2);
   int hw = dp_ui_hint_width(hint, mode);
   if (hw > 0) {
     dp_ui_draw_hint(fb, fb_w, fb_h, x + 8, y, h, hint, mode, pal, 0);

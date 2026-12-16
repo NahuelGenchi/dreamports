@@ -63,11 +63,42 @@ static int gba_prove_open(const char *path, int *is_disc) {
   return kit_host_copy(path);
 }
 
+// With DP_TIME_CLOCK, "<frame> <file>", the clock's frame's instructions as it timed them, written to the file once
+// it's past that frame, for `prove --time` (kit/gba/c/clock.c, tools/lib/time-check.mjs)
+#ifdef KIT_MODULE
+static char time_file[4096];
+static void time_ask(void) {
+  const char *asked = getenv("DP_TIME_CLOCK");
+  unsigned frame;
+  if (!asked || sscanf(asked, "%u %4095[^\n]", &frame, time_file) != 2) return;
+  // as many as a frame of the console's time can hold, an instruction a cycle
+  kit_module_time_ask(frame, 280896);
+}
+static void time_write(void) {
+  uint32_t words = 0;
+  const uint32_t *kept = time_file[0] ? kit_module_time_trace(&words) : NULL;
+  if (!kept) return;
+  FILE *out = fopen(time_file, "wb");
+  if (out) {
+    fwrite(kept, 4, words, out);
+    fclose(out);
+  }
+  time_file[0] = 0;
+}
+#else
+static void time_ask(void) {}
+static void time_write(void) {}
+#endif
+
 static int gba_prove_start(int is_disc) {
   (void)is_disc;
   dp_sound_output(MIX_RATE, 1);
   if (STOPPED()) return 0;
   dp_start();
+  if (STOPPED()) return 0;
+  // once the game has taken its memory, so the clock's list is above it
+  time_ask();
+  time_write();
   return !STOPPED();
 }
 
@@ -81,6 +112,7 @@ static int gba_prove_step(uint32_t buttons, uint32_t next_buttons, int has_next,
     if (STOPPED()) return 0;
   }
   kit_host_frame(buttons, NULL, NULL);
+  if (!STOPPED()) time_write();
   return !STOPPED();
 }
 

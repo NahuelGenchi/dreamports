@@ -32,6 +32,7 @@
 #include "sync.h"
 #include "theme.h"
 #include "touch_ui.h"
+#include "ui_draw.h"
 #include "verify.h"
 #include "viewer.h"
 #include "viewer_ui.h"
@@ -244,6 +245,22 @@ static ui_script_state *s_ui_script;
 
 static int opts_script_active(const launcher_opts *opts) {
   return (opts && (opts->ui_keys_script || opts->ui_script_path)) ? 1 : 0;
+}
+
+/* Every picture the launcher shows goes through here, so what moves by itself wherever it is drawn (a corner button's
+   colour, a switch's knob) moves on with the clock: by the time since the last picture, or 16 ms a picture in a
+   scripted or headless run, so that its pictures come out the same every time. */
+static int ui_present(dp_host *host, const dp_frame *frame) {
+  static uint64_t last_ns;
+  uint64_t now = dp_host_now_ns();
+  uint32_t dt = 16u;
+  if (!(s_ui_opts && (s_ui_opts->headless || opts_script_active(s_ui_opts))) && last_ns && now > last_ns) {
+    uint64_t ms = (now - last_ns) / 1000000ULL;
+    dt = ms > 100u ? 100u : (uint32_t)ms;
+  }
+  last_ns = now;
+  dp_ui_motion_tick(dt, current_ui_motion() == DP_MOTION_CALM);
+  return dp_host_present(host, frame);
 }
 
 static dp_pad_code parse_script_pad_name(const char *name) {
@@ -888,7 +905,7 @@ static int run_setup_screen(
     dp_setup_ui_set_bar(ui, s_logo_pose, s_logo_colour, s_menu_sounds, dp_host_gamepad_connected(host));
     dp_frame frame;
     dp_setup_ui_render(ui, copies, ev.drag_hover, &frame);
-    if (!dp_host_present(host, &frame)) {
+    if (!ui_present(host, &frame)) {
       result = -1;
       break;
     }
@@ -1120,7 +1137,7 @@ static int run_controls_screen(
     dp_controls_ui_set_bar(ui, s_logo_pose, s_logo_colour, s_menu_sounds, dp_host_gamepad_connected(host));
     dp_frame frame;
     dp_controls_ui_render(ui, &cc, &frame);
-    if (!dp_host_present(host, &frame)) {
+    if (!ui_present(host, &frame)) {
       result = -1;
       break;
     }
@@ -1277,7 +1294,7 @@ static int run_achievements_screen(
     dp_achievements_ui_set_bar(ui, s_logo_pose, s_logo_colour, s_menu_sounds, dp_host_gamepad_connected(host));
     dp_frame frame;
     dp_achievements_ui_render(ui, game, achievements, &frame);
-    if (!dp_host_present(host, &frame)) {
+    if (!ui_present(host, &frame)) {
       result = -1;
       break;
     }
@@ -1577,7 +1594,7 @@ static int run_viewer_screen(
     dp_viewer_ui_set_bar(ui, s_logo_pose, s_logo_colour, s_menu_sounds, dp_host_gamepad_connected(host));
     dp_frame frame;
     dp_viewer_ui_render(ui, doc, &frame);
-    if (!dp_host_present(host, &frame)) {
+    if (!ui_present(host, &frame)) {
       result = -1;
       break;
     }
@@ -1729,7 +1746,7 @@ static int run_report_screen(
     dp_report_ui_set_bar(ui, s_logo_pose, s_logo_colour, s_menu_sounds, dp_host_gamepad_connected(host));
     dp_frame frame;
     dp_report_ui_render(ui, session, &frame);
-    if (!dp_host_present(host, &frame)) {
+    if (!ui_present(host, &frame)) {
       result = -1;
       break;
     }
@@ -2016,7 +2033,7 @@ static void play_catalog_transition(
     f.width = w;
     f.height = h;
     f.stride_pixels = w;
-    if (!dp_host_present(host, &f)) break;
+    if (!ui_present(host, &f)) break;
     if (t >= 1.0f) break;
     dp_host_pace_ui_frame(host, &last_frame_ns, NULL);
   }
@@ -2654,7 +2671,7 @@ static int run_settings_screen(
 
     dp_frame frame;
     dp_settings_ui_render(ui, &view, &frame);
-    if (!dp_host_present(host, &frame)) {
+    if (!ui_present(host, &frame)) {
       result = -1;
       break;
     }
@@ -2972,7 +2989,7 @@ static int run_pause_sheet(
 
     dp_frame frame;
     dp_pause_ui_render(ui, &frame);
-    if (!dp_host_present(host, &frame)) {
+    if (!ui_present(host, &frame)) {
       result = -1;
       break;
     }
@@ -3811,7 +3828,7 @@ static int run_game_module(
         fx_revealing = 0;
       }
     }
-    if (!dp_host_present(host, &frame)) {
+    if (!ui_present(host, &frame)) {
       record_game_error(out_err, out_err_size, "host present failed");
       exit_code = 1;
       break;
@@ -4890,7 +4907,7 @@ static int run_downloads_screen(
     dp_downloads_ui_set_bar(ui, s_logo_pose, s_logo_colour, s_menu_sounds, dp_host_gamepad_connected(host));
     dp_frame frame;
     dp_downloads_ui_render(ui, list, pol->target_triple, &frame);
-    if (!dp_host_present(host, &frame)) {
+    if (!ui_present(host, &frame)) {
       result = -1;
       break;
     }
@@ -5024,7 +5041,7 @@ static int run_about_screen(
 
     dp_frame frame;
     dp_about_ui_render(ui, &frame);
-    if (!dp_host_present(host, &frame)) {
+    if (!ui_present(host, &frame)) {
       result = -1;
       break;
     }
@@ -5607,7 +5624,7 @@ static int run_profile_screen(
 
     dp_frame frame;
     dp_profile_ui_render(ui, &view, pview, &frame);
-    if (!dp_host_present(host, &frame)) {
+    if (!ui_present(host, &frame)) {
       result = -1;
       break;
     }
@@ -5714,6 +5731,8 @@ static int play_catalog_game_and_return(
   dp_transition_kind tkind = use_profile ? dp_transition_parse(profile->settings.transition, NULL) : DP_TRANSITION_PIXELS;
   dp_motion_pref tmot = use_profile ? dp_motion_parse(profile->settings.motion, NULL) : DP_MOTION_FULL;
   play_catalog_transition(host, frame, &cat->games[game_idx], ui, tkind, tmot, theme->mode, opts, 1);
+  /* under the night nothing of the menu plays; the chosen card wakes again once it is back (sleepRow(), wakeRow()) */
+  dp_catalog_ui_clips_off(ui);
   dp_host_set_native_ui(host, 0);
   int rc = launch_catalog_game(
     host, &cat->games[game_idx], profile, auth, use_profile, store_path, controls, achievements, theme, opts,
@@ -5744,7 +5763,7 @@ static int play_catalog_game_and_return(
   dp_catalog_ui_render(ui, cat, frame);
   if (rc == 0) {
     play_catalog_transition(host, frame, &cat->games[game_idx], ui, tkind, tmot, theme->mode, opts, 0);
-  } else if (!dp_host_present(host, frame)) {
+  } else if (!ui_present(host, frame)) {
     *out_fatal_err = 1;
     return 0;
   }
@@ -6061,7 +6080,7 @@ static int run_catalog_mode(
 
     dp_frame frame;
     dp_catalog_ui_render(ui, &cat, &frame);
-    if (!dp_host_present(host, &frame)) {
+    if (!ui_present(host, &frame)) {
       exit_code = 1;
       break;
     }
