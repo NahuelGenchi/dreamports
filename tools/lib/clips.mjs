@@ -57,7 +57,11 @@ export function baseWithMerge(base, merged, isAncestor) {
 export function mainProof(game) {
   const base = mainBase();
   if (!base) return null;
-  const file = path => git(['show', `${base}:${path}`]);
+  const cache = new Map();
+  const file = path => {
+    if (!cache.has(path)) cache.set(path, git(['show', `${base}:${path}`]));
+    return cache.get(path);
+  };
   let progress = null;
   try {
     progress = JSON.parse(file(`games/${game}/proof/progress.json`) ?? 'null');

@@ -111,6 +111,7 @@ on:
       - 'tools/ready.mjs'
       - 'tools/rom.mjs'
       - 'tools/snes/**'
+      - 'tools/start.mjs'
       - 'tools/tasks.mjs'
       - 'tools/test/made-up-n64.mjs'
       - 'tools/test/made-up-snes.mjs'

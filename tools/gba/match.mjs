@@ -299,7 +299,7 @@ let clang;
 // of its own, and the one a computer has isn't the same everywhere, so this is the one `npm ci` brings, clang's, told
 // to define nothing of its own. With `lines`, it keeps the markers saying which file and line each line comes from, so
 // the compiler's debugging lines are the source's own (stack.mjs).
-export async function preprocess(file, root, includes, { lines = false } = {}) {
+export async function preprocess(file, root, includes, { lines = false, files = null } = {}) {
   if (!clang) {
     try {
       clang = await import('@yowasp/clang');
@@ -314,7 +314,7 @@ export async function preprocess(file, root, includes, { lines = false } = {}) {
   const args = ['clang', '-E', ...(lines ? [] : ['-P']), '-undef', '-nostdinc', '-w', `-D${DEFINE}`, ...includes.flatMap(folder => ['-I', inRoot(folder)]), '-o', 'out.i', inRoot(file)];
   let made;
   try {
-    made = await clang.runClang(args, filesIn(root), { stdout: stderr, stderr });
+    made = await clang.runClang(args, files ?? filesIn(root), { stdout: stderr, stderr });
   } catch (error) {
     throw new Error(said.trim() || String(error.message ?? error).trim());
   }
@@ -326,11 +326,11 @@ export async function preprocess(file, root, includes, { lines = false } = {}) {
  * Builds `file` with the console's compiler, as match does, in `work` (<work>.i and <work>.s), and assembles what it
  * wrote: { made, assembly }, `made` as the tools' assembler gives it (thumb.mjs), or { error }, what went wrong.
  */
-export async function compileFile({ file, root = dirname(file), includes = [dirname(file)], compiler, work }) {
+export async function compileFile({ file, root = dirname(file), includes = [dirname(file)], compiler, work, files = null }) {
   mkdirSync(dirname(work), { recursive: true });
   let preprocessed;
   try {
-    preprocessed = await preprocess(file, root, includes);
+    preprocessed = await preprocess(file, root, includes, { files });
   } catch (error) {
     return { error: error.message };
   }
@@ -374,8 +374,8 @@ export async function compileFile({ file, root = dirname(file), includes = [dirn
  * function's bytes as built, with every address filled in, and `calls` the addresses its calls go to; or { error } when
  * the file didn't build, with what the compiler said.
  */
-export async function matchFile({ file, root = dirname(file), includes = [dirname(file)], compiler, work, addressOf, sizeOf, runOf = () => null, runEnd = () => null, original, shifts = [], given = null }) {
-  const built = await compileFile({ file, root, includes, compiler, work });
+export async function matchFile({ file, root = dirname(file), includes = [dirname(file)], compiler, work, addressOf, sizeOf, runOf = () => null, runEnd = () => null, original, shifts = [], given = null, files = null }) {
+  const built = await compileFile({ file, root, includes, compiler, work, files });
   if (built.error) return built;
   const { made, assembly } = built;
   const code = made.sections['.text'].bytes, madeBy = made.sections['.text'].lines, lines = assembly.split(/\r?\n/);

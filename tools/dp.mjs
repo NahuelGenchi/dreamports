@@ -30,6 +30,7 @@ const TOOLS = {
   commands: 'Writes the /dreamport command, from tools/commands/, in the form each coding agent reads',
   ready: 'Everything a step has to pass before it goes out, in one go, printing only what\'s wrong',
   newest: 'Brings this folder to the newest main before /dreamport starts, where nothing would be lost, and says when the command changed',
+  start: 'One-shot /dreamport preflight: updates main, checks tools, finds and hands out a task, checks console kit, notes, copy, and remotes',
   update: 'Brings a branch up to date with main: merges it, settles conflicts in files the tools write, runs ready and commits',
   help: 'Prints one section of the long documents, the ones whose headings have these words, or lists them',
 };
@@ -47,7 +48,7 @@ try {
   // a session's note of the task it makes in this folder counts while the tools run here (lib/taking.mjs), and
   // prove, ready and update take a version one session at a time (lib/lock.mjs). find reads the notes, so it doesn't
   // mark one that may be another session's
-  if (!['find', 'help', 'newest'].includes(tool)) {
+  if (!['find', 'help', 'newest', 'start'].includes(tool)) {
     const release = (await import('./lib/lock.mjs')).enter(tool, args);
     process.on('exit', release);
   }

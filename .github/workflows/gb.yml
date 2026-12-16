@@ -82,6 +82,7 @@ on:
       - 'tools/prove.mjs'
       - 'tools/ready.mjs'
       - 'tools/rom.mjs'
+      - 'tools/start.mjs'
       - 'tools/tasks.mjs'
       - 'tools/test/gb-twin.mjs'
       - 'tools/test/gb-twin/**'

@@ -179,14 +179,21 @@ const sendOn = (to) => `<!doctype html>
 // while they're tried (src/lib/languages.mjs)
 const KEPT_OFF = new Set(['notes', ...Object.values(TRIALS).map((trial) => trial.folder)]);
 
-// copies a game's or a kit's files, leaving out names starting with a dot, its notes and its trials
+// copies a game's or a kit's files in parallel batches, leaving out names starting with a dot, its notes and its trials
 async function copy(from, to) {
-  for (const file of (await walk(from, false)).files) {
-    if (KEPT_OFF.has(relative(from, file.path).split(sep)[0])) continue;
-    const target = join(to, relative(from, file.path));
-    await mkdir(dirname(target), { recursive: true });
-    await copyFile(file.path, target);
-  }
+  const items = (await walk(from, false)).files
+    .map((file) => relative(from, file.path))
+    .filter((rel) => !KEPT_OFF.has(rel.split(sep)[0]));
+  const dirs = new Set(items.map((rel) => dirname(join(to, rel))));
+  await Promise.all([...dirs].map((dir) => mkdir(dir, { recursive: true })));
+  const CONCURRENCY = 32;
+  let idx = 0;
+  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, items.length) }, async () => {
+    while (idx < items.length) {
+      const rel = items[idx++];
+      await copyFile(join(from, rel), join(to, rel));
+    }
+  }));
 }
 
 // every file in a folder and the folders inside it, with its size, and anything else found there, such

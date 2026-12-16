@@ -112,7 +112,7 @@ export async function run(args) {
   const atOnceAt = args.indexOf('--at-once');
   const [game, ...names] = args.filter((a, i) => !a.startsWith('--') && [stillsAt, stateAt, atOnceAt].every(at => at < 0 || i !== at + 1));
   if (!game) throw new Error('Usage: npm run dp -- prove <game> [recording…] [--computer] [--quick] [--stills <frames>] [--state <frames>] [--all] [--at-once <how many>]');
-  const quick = args.includes('--quick'), computer = args.includes('--computer'), paced = args.includes('--paced');
+  const quick = args.includes('--quick'), computer = args.includes('--computer'), paced = args.includes('--paced'), allClips = args.includes('--all-clips');
   const original = readOriginal(game);
   const reference = await referenceOf(original);
   const recordings = readRecordings(game, names);
@@ -141,7 +141,7 @@ export async function run(args) {
   const summing = !names.length && !quick && !asked.length && !args.includes('--all');
   const asBefore = (result, name) => !result.changed && !result.wrong && !result.neverInPlay.length && !result.unreached?.length && JSON.stringify(keptOf(result)) === JSON.stringify(progress.recordings[name]);
   // what every lane plays with: what was asked, and what each recording found when last proven
-  const setup = { game, quick, paced, computer, asked, askedState, before: progress.recordings, prepared: true };
+  const setup = { game, quick, paced, computer, asked, askedState, before: progress.recordings, prepared: true, skipUnchangedClips: summing && !allClips };
   // how many play at the same time. One held to the console's speed plays alone, as its page does the timing
   const lanes = atOnce({ wanted: recordings.length, asked: paced ? 1 : atOnceAt >= 0 ? args[atOnceAt + 1] : undefined });
   // each recording's result, kept with what it said until every one before it has ended, so they print and are
@@ -337,7 +337,7 @@ export function partsItCouldProve(name, parts) {
  * `wrong`, how many things its name says that the original doesn't show. `log` takes each line it has to say, and
  * `say` what it's doing now. `close()` ends it.
  */
-async function laneFor({ game, quick, paced, computer = false, program = null, asked, askedState, before, prepared = false }) {
+async function laneFor({ game, quick, paced, computer = false, program = null, asked, askedState, before, prepared = false, skipUnchangedClips = false }) {
   const original = readOriginal(game);
   // what main's proof had, which tells the frames this step changed, where each clip starts (lib/clips.mjs)
   const main = quick ? null : mainProof(game);
@@ -361,7 +361,7 @@ async function laneFor({ game, quick, paced, computer = false, program = null, a
         if (recording.players && own.some(part => part.reaches !== undefined)) throw new Error('A recording that links several consoles can\'t prove a part that names what it reaches yet, as only one console\'s memory is read.');
         if (recording.players && memory) log(`\n${name} links several consoles, whose work memory isn't compared yet: only its pictures and sound are.`);
         const result = recording.players ? await proveLinked({ page, game, recording, copy, server, main, quick, asked, codeMap: reference.seesInstructions === true ? codeMap : null, log, say })
-          : await prove({ page, computer, program, reference, game, recording, copy, server, codeMap, main, before: before[name], asked, askedState, parts: own, couldProve: partsItCouldProve(name, parts), kinds, route, memory, keysLate: original.keysAfterVBlank === true, drawLists: (original.provenBy ?? reference.machine.provenBy) === 'draw lists', soundLists: (original.soundBy ?? reference.machine.soundBy) === 'sound lists', paced, quick, log, say });
+          : await prove({ page, computer, program, reference, game, recording, copy, server, codeMap, main, before: before[name], asked, askedState, parts: own, couldProve: partsItCouldProve(name, parts), kinds, route, memory, keysLate: original.keysAfterVBlank === true, drawLists: (original.provenBy ?? reference.machine.provenBy) === 'draw lists', soundLists: (original.soundBy ?? reference.machine.soundBy) === 'sound lists', paced, quick, skipUnchangedClips, log, say });
         // what the original shows is checked however the frames compare, and a linked recording, played by more than one
         // console, isn't read
         const wrong = showsProblems(name, result.shows, recording.players ? [] : kinds);
@@ -468,7 +468,7 @@ async function pageRunner(page, server, machine, { CLIP_RATE, CLIP_TARGET, CLIP_
   };
 }
 
-async function prove({ page, computer = false, program = null, reference, game, recording, copy, server, codeMap, main, before, asked, askedState, parts, couldProve, kinds, route, memory, keysLate, drawLists, soundLists, paced, quick, log, say }) {
+async function prove({ page, computer = false, program = null, reference, game, recording, copy, server, codeMap, main, before, asked, askedState, parts, couldProve, kinds, route, memory, keysLate, drawLists, soundLists, paced, quick, skipUnchangedClips = false, log, say }) {
   const { name, frames } = recording;
   const { machine, KEY, runOriginal } = reference;
   const out = resultFolder(game, name);
@@ -487,34 +487,21 @@ async function prove({ page, computer = false, program = null, reference, game, 
   if (recording.keptSave && !startSaves) log(`\n${name} is a player's session that began from a game with a save it doesn't carry: the original starts with nothing saved, so it may differ from where the game first reads its save.`);
   const onlyInOriginal = originalHeld.length - frames;
 
-  say('starting the Dreamport…');
+  say('starting the Dreamport and playing the original…');
   let runner = null, first = null, soundOpen = false;
   try {
-    if (computer) {
-      const mainJs = join(gameFolder(game), 'src', 'main.js');
-      const usesVblankKeys = machine.id === 'gba' && existsSync(mainJs) && readFileSync(mainJs, 'utf8').includes('nextGbaKeys');
-      runner = await openNativeRunner({ program, copy, start: `?proof${recording.start ? `&${recording.start}` : ''}`, startSave, machine, keyMap: machine.id === 'gba' ? KEY : null, usesVblankKeys, quick: quick && !asked.length, asked, drawLists, soundLists, memory });
-    } else {
+    const startRunner = async () => {
+      if (computer) {
+        const mainJs = join(gameFolder(game), 'src', 'main.js');
+        const usesVblankKeys = machine.id === 'gba' && existsSync(mainJs) && readFileSync(mainJs, 'utf8').includes('nextGbaKeys');
+        return openNativeRunner({ program, copy, start: `?proof${recording.start ? `&${recording.start}` : ''}`, startSave, machine, keyMap: machine.id === 'gba' ? KEY : null, usesVblankKeys, quick: quick && !asked.length, asked, drawLists, soundLists, memory });
+      }
       await openDreamport(page, server, game, copy, { built: true, query: `?proof${recording.start ? `&${recording.start}` : ''}`, saves: startSaves && Object.fromEntries(Object.entries(startSaves).map(([key, save]) => [key, save.bytes])) });
       await page.evaluate(`window.__makeFilter = ${makeFilter}`);
       await page.evaluate(`window.__quick = ${quick && !asked.length}; window.__paced = ${paced}; window.__drawLists = ${!!drawLists}; window.__soundLists = ${!!soundLists}; window.__memory = ${JSON.stringify(memory)}; window.__console = ${JSON.stringify({ id: machine.id, screen: machine.screen, frame: machine.frame, sound: machine.sound })};`);
       await page.evaluate(IN_PAGE);
-      runner = await pageRunner(page, server, machine, { CLIP_RATE, CLIP_TARGET, CLIP_LIMIT });
-    }
-    const buttons = runner.buttons;
-    // the recording's buttons as the Dreamport names them, and as the console's buttons for the original
-    const named = new Map();
-    for (const b of buttons) {
-      const own = b.console ?? b.gba;
-      if (own && !named.has(own)) named.set(own, b.name);
-      if (!own) named.set(b.name, b.name);
-    }
-    // a touch on a console with a touched screen goes to the page as the recording has it (kit/gba/input.js)
-    if (machine.touch !== undefined) for (const b of new Set(held.flat())) if (!named.has(b) && KEY[b] !== undefined) named.set(b, b);
-    const unknown = [...new Set(held.flat())].filter(b => !named.has(b));
-    if (unknown.length) throw new Error(`The recording holds ${unknown.join(', ')}, which the game doesn't have: it has ${[...named.keys()].join(', ')}.`);
-    const ownButtons = [...new Set(held.flat())].filter(b => !(b in KEY));
-    if (ownButtons.length) log(`\n${name}: holds ${ownButtons.join(', ')}, which only the Dreamport has, so the frames after can't match the original.`);
+      return pageRunner(page, server, machine, { CLIP_RATE, CLIP_TARGET, CLIP_LIMIT });
+    };
     const masks = originalHeld.map(list => list.reduce((mask, b) => mask | (KEY[b] ?? 0), 0));
     // a game that reads its buttons just after the V-blank, rather than before it, reads each frame's in the
     // frame the tools count as the next one, so the original gets them a frame later (original.json)
@@ -522,7 +509,6 @@ async function prove({ page, computer = false, program = null, reference, game, 
 
     // the original: every frame's picture shows what the frame before worked out, so one more frame than the
     // buttons, and the Dreamport's frame f is the original's frame originalOf[f] + 1. Its sound lines up the same way
-    say('playing the original…');
     const cartridge = cartridgeOf(copy, machine.id);
     const functions = !quick && codeMap ? watchesOf(codeMap, cartridge) : [];
     // what its parts say they reach, read as each of the recording's frames ends (src/lib/reaches.mjs), and what it
@@ -539,11 +525,31 @@ async function prove({ page, computer = false, program = null, reference, game, 
     const boundaries = parts.flatMap(({ frames: [a, b] }) => [a - 1, a, b, b + 1]);
     const stills = [...new Set([...asked, ...(quick ? [] : boundaries)])].filter(f => f >= 0 && f < frames).sort((a, b) => a - b);
     const sure = new Set(stills);
-    if (!quick) for (let [f, last] = clipAt ?? clipWindow({ frames, changed: null, firstDifference: -1 }); f <= last && f < frames; f++) if (f >= 0) sure.add(f);
+    if (!quick && !skipUnchangedClips) for (let [f, last] = clipAt ?? clipWindow({ frames, changed: null, firstDifference: -1 }); f <= last && f < frames; f++) if (f >= 0) sure.add(f);
     // with a code map, every instruction that ran and each way every branch went, where the program says them
     const seesPlayed = !quick && !!codeMap && reference.seesInstructions === true;
-    first = await runOriginal({ copy, startSave, frames: originalHeld.length + 1, buttons: masks, functions, played: seesPlayed, registers: seesPlayed && reference.seesEntries === true, saves: !quick && reference.seesSaves === true, sound: true, sets, reads, draws: !!drawLists, soundLists: !!soundLists, memory: memory ? { spec: memorySpec(memory) } : null, pictures: [...sure].sort((a, b) => a - b).map(f => originalOf[f] + 1) });
+    // Overlap booting the Dreamport (browser/native) with running the original emulator.
+    const [startedRunner, startedOriginal] = await Promise.all([
+      startRunner(),
+      runOriginal({ copy, startSave, frames: originalHeld.length + 1, buttons: masks, functions, played: seesPlayed, registers: seesPlayed && reference.seesEntries === true, saves: !quick && reference.seesSaves === true, sound: true, sets, reads, draws: !!drawLists, soundLists: !!soundLists, memory: memory ? { spec: memorySpec(memory) } : null, pictures: [...sure].sort((a, b) => a - b).map(f => originalOf[f] + 1) }),
+    ]);
+    runner = startedRunner;
+    first = startedOriginal;
     soundOpen = true;
+    const buttons = runner.buttons;
+    // the recording's buttons as the Dreamport names them, and as the console's buttons for the original
+    const named = new Map();
+    for (const b of buttons) {
+      const own = b.console ?? b.gba;
+      if (own && !named.has(own)) named.set(own, b.name);
+      if (!own) named.set(b.name, b.name);
+    }
+    // a touch on a console with a touched screen goes to the page as the recording has it (kit/gba/input.js)
+    if (machine.touch !== undefined) for (const b of new Set(held.flat())) if (!named.has(b) && KEY[b] !== undefined) named.set(b, b);
+    const unknown = [...new Set(held.flat())].filter(b => !named.has(b));
+    if (unknown.length) throw new Error(`The recording holds ${unknown.join(', ')}, which the game doesn't have: it has ${[...named.keys()].join(', ')}.`);
+    const ownButtons = [...new Set(held.flat())].filter(b => !(b in KEY));
+    if (ownButtons.length) log(`\n${name}: holds ${ownButtons.join(', ')}, which only the Dreamport has, so the frames after can't match the original.`);
     if (reads.length && first.outside.reads?.length !== reads.length) throw new Error("The program that runs the original read nothing of its memory: npm run dp -- setup builds it again.");
     const showing = kinds.length ? shownOf(kinds, first.outside.reads.slice(reads.length - kinds.length)) : null;
     // the frames over which each goal held, and the parts whose goal doesn't come true within their own
@@ -752,9 +758,10 @@ async function prove({ page, computer = false, program = null, reference, game, 
     // the clip: the recording's, or five seconds from a second before what this step changed, ending before the first
     // frame that differs, or else the last five seconds (lib/clips.mjs)
     const changed = quick ? null : changeOf(differing, soundDiffers, stretchesOf(pictureDifferent));
+    const encodeClips = !quick && (Boolean(changed) || !skipUnchangedClips);
     let clip = clipNamed ?? clipWindow({ frames, changed, firstDifference });
     const keepClip = async () => {
-      if (quick || clipNamed) return;
+      if (!encodeClips || clipNamed) return;
       const wantedNow = [];
       for (let f = clip[0]; f <= clip[1]; f++) if (!keptFrames.has(f)) wantedNow.push(f);
       for (const f of await runner.keep(wantedNow)) keptFrames.add(f);
@@ -762,11 +769,11 @@ async function prove({ page, computer = false, program = null, reference, game, 
     await keepClip();
     // all of the clip that's kept: a console with a large screen keeps fewer pictures
     const clipFrames = [];
-    const clipKept = () => { clipFrames.length = 0; if (!quick) for (let f = clip[0]; f <= clip[1]; f++) if (keptFrames.has(f)) clipFrames.push(f); };
+    const clipKept = () => { clipFrames.length = 0; if (encodeClips) for (let f = clip[0]; f <= clip[1]; f++) if (keptFrames.has(f)) clipFrames.push(f); };
     clipKept();
     // a change found only once the recording has played, such as a frame that matches now, can be long gone from the
     // pictures the page keeps: the clip then goes where it would with no change
-    if (!quick && !clipNamed && !clipFrames.length && changed) {
+    if (encodeClips && !clipNamed && !clipFrames.length && changed) {
       clip = clipWindow({ frames, changed: null, firstDifference });
       await keepClip();
       clipKept();
@@ -808,14 +815,12 @@ async function prove({ page, computer = false, program = null, reference, game, 
         say('playing the original to the frame whose draw list differs, with its list written out…');
         const at = originalOf[firstPicture] + 1, dump = join(LOCAL, 'tmp', `draw-lists-${process.pid}-${name}.bin`);
         mkdirSync(join(LOCAL, 'tmp'), { recursive: true });
-        process.env.DP_DRAW_DUMP = dump;
         try {
-          await runOriginal({ copy, startSave, frames: at + 1, buttons: masks, sets });
+          await runOriginal({ copy, startSave, frames: at + 1, buttons: masks, sets, env: { DP_DRAW_DUMP: dump } });
           const theirs = listsIn(readFileSync(dump))[at] ?? [];
           const apart = firstApart(theirs, listsIn(Buffer.from(ours.bytes, 'base64'))[0] ?? []);
           listApart = apart ? { frame: firstPicture, ...apart } : { frame: firstPicture, unknown: 'the two lists written out are the same, though their hashes aren\'t' };
         } finally {
-          delete process.env.DP_DRAW_DUMP;
           rmSync(dump, { force: true });
         }
       }
@@ -848,25 +853,31 @@ async function prove({ page, computer = false, program = null, reference, game, 
     // where the first frame whose sound differs is furthest from the original's
     const firstSound = soundDifferent.length ? { frame: soundDifferent[0], ...sounds[soundDifferent[0]] } : null;
     if (quick) return finish({});
-    await still(clipFrames[0], 'clip-start.png', false);
-    await still(clipFrames[clipFrames.length >> 1], 'clip-middle.png', false);
-    await still(clipFrames.at(-1), 'clip-end.png', false);
+    // In a whole-game proof, recordings this step didn't change are never shared as clips by `share`; skipping
+    // their expensive H.264 video and clip-still encoding avoids minutes of wasted CPU across large games.
     const length = clipFrames.length * machine.frame[0] / machine.frame[1];
-    // the clip's frames whose halves are in two different places, those that differ from the original's at all, in
-    // picture or sound, and those whose Dreamport is one colour or the same picture as the frame before, which share
-    // won't let a pull request show (lib/clips.mjs)
-    const apart = (await runner.apart(clipFrames)).length;
     const clipDiffering = clipFrames.filter(f => differs(f)).length;
-    const { oneColour: plainFrames, same } = await runner.plainness(clipFrames);
-    const encode = alone => runner.encodeClip(clipFrames, { alone, maxRate: CLIP_RATE, target: CLIP_TARGET, limit: CLIP_LIMIT });
-    const encoded = await encode(false);
-    const file = encoded?.file ?? null, bitrate = encoded?.bitrate ?? 0;
-    if (file) writeFileSync(join(out, 'clip.mp4'), file);
-    // the Dreamport on its own, with nothing of the original, which may go anywhere: share --clip takes it
-    const own = await encode(true);
-    if (own) writeFileSync(join(out, 'dreamport.mp4'), own.file);
-    const aloneStill = await runner.still(clipFrames[clipFrames.length >> 1], false, true);
-    if (aloneStill) writeFileSync(join(out, 'dreamport.png'), aloneStill.png);
+    let apart = 0, plainFrames = 0, same = 0, file = null, bitrate = 0, own = null;
+    if (encodeClips) {
+      await still(clipFrames[0], 'clip-start.png', false);
+      await still(clipFrames[clipFrames.length >> 1], 'clip-middle.png', false);
+      await still(clipFrames.at(-1), 'clip-end.png', false);
+      // the clip's frames whose halves are in two different places, those that differ from the original's at all, in
+      // picture or sound, and those whose Dreamport is one colour or the same picture as the frame before, which share
+      // won't let a pull request show (lib/clips.mjs)
+      apart = (await runner.apart(clipFrames)).length;
+      ({ oneColour: plainFrames, same } = await runner.plainness(clipFrames));
+      const encode = alone => runner.encodeClip(clipFrames, { alone, maxRate: CLIP_RATE, target: CLIP_TARGET, limit: CLIP_LIMIT });
+      const encoded = await encode(false);
+      file = encoded?.file ?? null;
+      bitrate = encoded?.bitrate ?? 0;
+      if (file) writeFileSync(join(out, 'clip.mp4'), file);
+      // the Dreamport on its own, with nothing of the original, which may go anywhere: share --clip takes it
+      own = await encode(true);
+      if (own) writeFileSync(join(out, 'dreamport.mp4'), own.file);
+      const aloneStill = await runner.still(clipFrames[clipFrames.length >> 1], false, true);
+      if (aloneStill) writeFileSync(join(out, 'dreamport.png'), aloneStill.png);
+    }
 
     const outside = first.outside;
     const report = {

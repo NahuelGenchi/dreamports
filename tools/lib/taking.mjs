@@ -96,10 +96,22 @@ export function whose(note, { all, mine, folder, now = Date.now(), over = () => 
 }
 
 // where the notes are kept: git's own folder, which a clone's worktrees share
+let cachedNotesFolder = null;
 function notesFolder() {
+  if (cachedNotesFolder) return cachedNotesFolder;
+  // Fast path: when REPO/.git is a plain directory (the normal clone case), its git common dir is REPO/.git itself,
+  // avoiding a `git rev-parse` subprocess on every single tool invocation.
+  const dotGit = join(REPO, '.git');
+  try {
+    if (existsSync(dotGit) && statSync(dotGit).isDirectory()) {
+      cachedNotesFolder = join(dotGit, 'dreamports-taking');
+      return cachedNotesFolder;
+    }
+  } catch {}
   try {
     const dir = execFileSync('git', ['rev-parse', '--git-common-dir'], { cwd: REPO, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-    return join(isAbsolute(dir) ? dir : resolve(REPO, dir), 'dreamports-taking');
+    cachedNotesFolder = join(isAbsolute(dir) ? dir : resolve(REPO, dir), 'dreamports-taking');
+    return cachedNotesFolder;
   } catch {
     return join(LOCAL, 'taking');
   }
@@ -134,21 +146,33 @@ const writeNew = (file, value) => {
  * `busy(repository)` the numbers other live sessions make; and `take(repository, number)` leaves this session's note
  * for a task, or answers false when another session got there first.
  */
-export function sessions({ dir = notesFolder(), folder = REPO, all = processes(), mine = above(all), now, over } = {}) {
-  const how = { all, mine, folder, now, over };
+export function sessions({ dir = notesFolder(), folder = REPO, all, mine, now, over } = {}) {
+  // Resolve the process list lazily so `here()` and `busy()` never spawn `ps` / PowerShell when there are no notes.
+  let resolvedAll = all, resolvedMine = mine;
+  const how = () => {
+    resolvedAll ??= processes();
+    resolvedMine ??= above(resolvedAll);
+    return { all: resolvedAll, mine: resolvedMine, folder, now, over };
+  };
   const notes = () => (existsSync(dir) ? readdirSync(dir) : []).filter(name => /^folder-[0-9a-f]+\.json$/.test(name)).map(name => read(join(dir, name))).filter(Boolean);
-  const others = () => notes().filter(note => whose(note, how) === 'other');
+  const others = () => {
+    const list = notes();
+    if (!list.length) return [];
+    const ctx = how();
+    return list.filter(note => whose(note, ctx) === 'other');
+  };
   const own = folderFile(dir, folder);
   const inFolder = () => {
     const note = read(own);
-    return note && whose(note, how) === 'other' ? note : null;
+    return note && whose(note, how()) === 'other' ? note : null;
   };
   return {
     here: () => inFolder()?.number ?? null,
     busy: repository => new Set(others().filter(note => note.repository === repository).map(note => note.number)),
     take(repository, number) {
+      const ctx = how();
       // without the session's process a note would count for nobody, so none is left
-      if (!mine.length) return true;
+      if (!ctx.mine.length) return true;
       mkdirSync(dir, { recursive: true });
       // the task first: of two sessions handed it at once, one writes its file
       const file = taskFile(dir, repository, number), holder = read(file);
@@ -159,7 +183,7 @@ export function sessions({ dir = notesFolder(), folder = REPO, all = processes()
       // then the folder, which holds one session at a time
       if (inFolder()) return false;
       rmSync(own, { force: true });
-      if (!writeNew(own, { folder, repository, number, chain: mine, listed: Date.now() })) return false;
+      if (!writeNew(own, { folder, repository, number, chain: ctx.mine, listed: Date.now() })) return false;
       // task files nobody's note names any more
       const named = new Set(notes().map(note => taskFile(dir, note.repository, note.number)));
       for (const name of readdirSync(dir)) if (name.startsWith('task-') && !named.has(join(dir, name))) rmSync(join(dir, name), { force: true });

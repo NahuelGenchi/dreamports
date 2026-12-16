@@ -291,12 +291,14 @@ export async function go(page, url) {
   await loaded;
 }
 
-/** Waits until an expression in the page is true. */
+/** Waits until an expression in the page is true, polling fast at first so ready pages don't stall 100ms per check. */
 export async function until(page, expression, what, limit = 60000) {
   const start = Date.now();
+  let delay = 10;
   while (!(await page.evaluate(expression))) {
     if (Date.now() - start > limit) throw new Error(`Timed out waiting for ${what}.`);
-    await wait(100);
+    await wait(delay);
+    if (delay < 80) delay = Math.min(80, delay * 2);
   }
 }
 

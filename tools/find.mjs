@@ -60,6 +60,7 @@ export async function run(args) {
   let found;
   if (localMatch) {
     found = [folder];
+    await claims.prefetchGame(folder, here.get(folder).entry);
     if (!take) {
       // prefetch only this game's issue when showing local info so offline/unauth runs still fall back cleanly
       try {
@@ -207,7 +208,7 @@ function taken(game, local, claims, team, { language, languageNamed, named }) {
   }
   const login = signedInAs(), lead = leadOf(game, claims, entry);
   const pieces = claims.piecesOf(game, entry), main = mainOf(local, pieces);
-  const build = lead && teamBuildOf(lead, game, team);
+  const build = lead && teamBuildOf(lead, game, team, { claims });
   const all = startable(game, claims, entry, build ? gatheredIn(build) : new Set(), local);
   const { waiting, buildsOn } = all;
   const reviewing = claims.reviewing();
@@ -349,7 +350,7 @@ function show(game, local, claims, team, all) {
     const notes = notesOfGame(game).length;
     row('Notes', notes ? `${notes} on what people found making it: npm run dp -- notes ${game} lists them` : 'none yet');
   }
-  const build = lead && teamBuildOf(lead, game, team);
+  const build = lead && teamBuildOf(lead, game, team, { claims });
   row('Team build', build ? `${build.url}, which npm run dp -- team ${game} join starts from` : `none yet${lead ? `: @${lead} makes it with npm run dp -- team ${game} start` : ''}`);
   const site = !entry?.preview && build ? pagesOf(build.repository)?.url : null;
   row('Team preview', entry?.preview ?? (site ? `${site}${game}/` : 'none yet'));

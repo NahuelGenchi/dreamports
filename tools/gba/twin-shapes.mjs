@@ -20,7 +20,8 @@
 // the stretch the call read falls in the work memory, as the cartridge has it, with what the call read of it made up (#2521).
 
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
 import { compilerPath } from './agbcc.mjs';
 import { preprocess } from './match.mjs';
@@ -62,21 +63,36 @@ const read = (bytes, at, size) => (size === 1 ? bytes[at] : size === 2 ? bytes.r
 
 /** The version's types in `file`'s C, as agbcc lays them out ({ values, structs }, stack-map.mjs typesOf), or { error }.
  *  `root` and `includes` are as the version's build has them, `compiler` { name, flags } and `work` where its files go. */
-export async function typesOfFile({ file, root, includes, compiler, work }) {
+export async function typesOfFile({ file, root, includes, compiler, work, files = null }) {
   mkdirSync(dirname(work), { recursive: true });
   let preprocessed;
   try {
-    preprocessed = await preprocess(file, root, includes, { lines: true });
+    preprocessed = await preprocess(file, root, includes, { lines: true, files });
   } catch (error) {
     return { error: error.message };
   }
   // the compiler leaves a value the file declares and never uses out of its records, as a table's pointer that only a
   // function the file calls reads, so each pointer to a struct its headers declare is used once, after its own code (#2521)
   const declared = [...new Set([...preprocessed.toString('latin1').matchAll(/^extern\s+(?:const\s+)?struct\s+\w+\s*\*\s*(?:const\s+)?(\w+)\s*;/gm)].map(([, name]) => name))];
-  writeFileSync(`${work}.i`, Buffer.concat([Buffer.from(preprocessed), Buffer.from(`\n${declared.map((name, i) => `const void *dp_declared_${i}(void) { return (const void *)&${name}; }`).join('\n')}\n`)]));
+  const input = Buffer.concat([Buffer.from(preprocessed), Buffer.from(`\n${declared.map((name, i) => `const void *dp_declared_${i}(void) { return (const void *)&${name}; }`).join('\n')}\n`)]);
+  const key = createHash('sha1').update(JSON.stringify([compiler.name, compiler.flags])).update(input).digest('hex');
+  const cacheFile = `${work}.types.json`;
+  if (existsSync(cacheFile)) {
+    try {
+      const cached = JSON.parse(readFileSync(cacheFile, 'utf8'));
+      if (cached?.key === key && Array.isArray(cached.values) && Array.isArray(cached.structs)) {
+        return { values: new Map(cached.values), structs: new Map(cached.structs) };
+      }
+    } catch {}
+  }
+  writeFileSync(`${work}.i`, input);
   const cc = spawnSync(compilerPath(compiler.name), [...compiler.flags, '-g', '-fhex-asm', '-o', `${work}.s`, `${work}.i`], { encoding: 'utf8' });
   if (cc.error || cc.status !== 0) return { error: `${compiler.name} didn't build ${basename(file)} with its debugging records.` };
-  return typesOf(readFileSync(`${work}.s`, 'utf8'));
+  const parsed = typesOf(readFileSync(`${work}.s`, 'utf8'));
+  try {
+    writeFileSync(cacheFile, JSON.stringify({ key, values: [...parsed.values], structs: [...parsed.structs] }));
+  } catch {}
+  return parsed;
 }
 
 /**

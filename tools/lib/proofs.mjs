@@ -188,12 +188,18 @@ export function startProofs(version) {
 // the game's own headers a file of C includes, and those they include, each once, in the order they're met: a name in
 // quotes that is beside the file or in one of the version's `folders`. The kit's and the build's aren't the game's
 // (`read(path)` gives a file's text, or null when it isn't there: the computer's own files unless something else is given)
-export function headersOf(file, folders, read = onDisk, found = new Map()) {
+export function headersOf(file, folders, read = onDisk, found = new Map(), codeCache = null) {
   for (const [, name] of (read(file) ?? '').matchAll(/^[ \t]*#[ \t]*include[ \t]*"([^"\n]+)"/gm)) {
     const header = [dirname(file), ...folders].map(folder => join(folder, name)).find(path => read(path) !== null);
     if (!header || found.has(header)) continue;
-    found.set(header, codeOf(read(header)));
-    headersOf(header, folders, read, found);
+    let stripped;
+    if (codeCache?.has(header)) stripped = codeCache.get(header);
+    else {
+      stripped = codeOf(read(header));
+      codeCache?.set(header, stripped);
+    }
+    found.set(header, stripped);
+    headersOf(header, folders, read, found, codeCache);
   }
   return found;
 }
@@ -226,9 +232,13 @@ export function marksIn(codeMap, { folder, files, twinsOf, givenOf = () => null,
   const inFolder = file => (givenOf(file) ? relative(REPO, file) : relative(folder, file)).split(sep).join('/');
   // what a twin is built with beside its own code: what its file holds outside every function, and the game's own
   // headers the file includes
-  const around = new Map();
+  const around = new Map(), textCache = new Map(), headerCodeCache = new Map();
+  const readCached = path => {
+    if (!textCache.has(path)) textCache.set(path, read(path));
+    return textCache.get(path);
+  };
   const built = file => {
-    if (!around.has(file)) around.set(file, [piecesIn(read(file) ?? '').rest.map(piece => piece.text).join('\n'), ...headersOf(file, folders, read).values()].join('\n'));
+    if (!around.has(file)) around.set(file, [piecesIn(readCached(file) ?? '').rest.map(piece => piece.text).join('\n'), ...headersOf(file, folders, readCached, new Map(), headerCodeCache).values()].join('\n'));
     return around.get(file);
   };
   const keep = (address, twin, file, more = '') => {
@@ -334,7 +344,11 @@ export function stateOf(version, { codeMap = readCodeMap(version), proofs = read
   const kept = proofs?.functions ?? new Map();
   return codeMap.functions.map(f => {
     const twin = marks.get(f.key) ?? null, line = kept.get(f.key);
-    const why = !twin ? 'no twin' : stopped.has(f.key) ? 'stop' : !line ? 'unproven' : line.twin !== twin.mark ? 'twin changed' : mark && mark(f) !== null && line.original !== mark(f) ? 'original changed' : null;
+    let why = !twin ? 'no twin' : stopped.has(f.key) ? 'stop' : !line ? 'unproven' : line.twin !== twin.mark ? 'twin changed' : null;
+    if (!why && mark) {
+      const originalMark = mark(f);
+      if (originalMark !== null && line.original !== originalMark) why = 'original changed';
+    }
     return {
       key: f.key, address: f.address, size: f.size, ...(beyondProof(codeMap, f) ? { beyond: beyondProof(codeMap, f) } : {}),
       twin: twin && { name: twin.name, file: twin.file, line: twin.line },
@@ -384,12 +398,13 @@ export function keepProofs(version, { kind, proven = [], failed = [], starts = n
   const codeMap = readCodeMap(version), original = readOriginal(version);
   const mark = originalMarks(version, codeMap);
   if (!mark) throw new Error(`A proof is of ${original.name} as your copy has it. Show the tools your copy first: npm run dp -- rom <file>.`);
+  const marks = twinMarks(version, codeMap);
   const { functions, result } = withProofs(proofs.functions, {
-    kind, proven, failed, functions: codeMap.functions, marks: twinMarks(version, codeMap), stopped: stoppedFunctions(portMap(version)), mark,
+    kind, proven, failed, functions: codeMap.functions, marks, stopped: stoppedFunctions(portMap(version)), mark,
   });
   // which functions start as the original's do: `match` says so of each one it found different (`starts`, each
   // { key, bytes }), and one lasts while its twin and the original are as they were and no proof by bytes has it
-  const marks = twinMarks(version, codeMap), byKey = new Map(codeMap.functions.map(f => [f.key, f]));
+  const byKey = new Map(codeMap.functions.map(f => [f.key, f]));
   const started = new Map(proofs.starts ?? []);
   if (kind === 'bytes') for (const key of [...proven.map(f => f.key), ...failed]) started.delete(key);
   for (const { key, bytes } of starts ?? []) if (bytes > 0 && byKey.has(key) && marks.has(key)) started.set(key, { twin: marks.get(key).mark, original: mark(byKey.get(key)), bytes });
@@ -410,16 +425,23 @@ export function keepProofs(version, { kind, proven = [], failed = [], starts = n
 export function withProofs(kept, { kind, proven = [], failed = [], functions: all, marks, stopped, mark }) {
   const byKey = new Map(all.map(f => [f.key, f]));
   const functions = new Map([...kept].filter(([key]) => byKey.has(key) && marks.has(key)));
-  const holds = key => functions.has(key) && functions.get(key).twin === marks.get(key).mark && [null, functions.get(key).original].includes(mark(byKey.get(key)));
+  const markCache = new Map();
+  const markOfKey = key => {
+    if (!markCache.has(key)) markCache.set(key, mark(byKey.get(key)));
+    return markCache.get(key);
+  };
+  const holds = key => functions.has(key) && functions.get(key).twin === marks.get(key).mark && [null, functions.get(key).original].includes(markOfKey(key));
   const result = { kept: [], stopped: [], already: [] };
   for (const { key, calls, runs } of proven) {
-    if (!byKey.has(key) || !marks.has(key) || mark(byKey.get(key)) === null) continue;
+    if (!byKey.has(key) || !marks.has(key)) continue;
+    const orig = markOfKey(key);
+    if (orig === null) continue;
     if (stopped.has(key)) {
       result.stopped.push(key);
       functions.delete(key);
     } else if (kind === 'memory' && functions.get(key)?.kind === 'bytes' && holds(key)) result.already.push(key);
     else {
-      functions.set(key, { kind, twin: marks.get(key).mark, original: mark(byKey.get(key)), ...(kind === 'memory' ? { calls, ...(runs ? { runs } : {}) } : {}) });
+      functions.set(key, { kind, twin: marks.get(key).mark, original: orig, ...(kind === 'memory' ? { calls, ...(runs ? { runs } : {}) } : {}) });
       result.kept.push(key);
     }
   }

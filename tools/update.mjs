@@ -18,6 +18,7 @@ import { REPO } from './lib/paths.mjs';
 import { UPSTREAM, api } from './lib/github.mjs';
 import { loadForgeConfig, tierGitTarget } from './lib/forge.mjs';
 import { builtOn, finishMerge, holding, isHolding, keepMainsTable, merging, newGames, provedOnBothSides, startMerge } from './lib/merge-main.mjs';
+import { readRecord, treesNow } from './lib/same-proof.mjs';
 
 // a new process each, as the merge may have just changed the tools themselves
 const tool = (...args) => spawnSync(process.execPath, [join(REPO, 'tools', 'dp.mjs'), ...args], { cwd: REPO, stdio: 'inherit' }).status === 0;
@@ -80,6 +81,13 @@ export async function run(args) {
         return 1;
       }
     }
+    // Incoming paths from target relative to the merge base: if target touched none of a game's folder, kit/,
+    // or tools/ and we already hold a valid whole-proof record for that exact game + kit tree, skip re-running prove.
+    const incomingFiles = (git(['diff', '--name-only', `HEAD...${target}`]).stdout ?? '').split('\n').filter(Boolean);
+    const touches = each => {
+      const baseFolder = `games/${each.split('/')[0]}/`;
+      return incomingFiles.some(file => file.startsWith(baseFolder) || file.startsWith('kit/') || file.startsWith('tools/') || file === 'package.json' || file === 'package-lock.json');
+    };
     const { upToDate, conflicts } = startMerge(REPO, target);
     if (upToDate) return null;
     if (conflicts.length) {
@@ -89,7 +97,15 @@ export async function run(args) {
     const games = [...new Set([game, ...provedOnBothSides(REPO)])];
     const added = newGames(REPO);
     for (const each of games) {
-      if (!tool('ready', each, '--no-worse')) {
+      let skipProve = false;
+      if (!touches(each)) {
+        const rec = readRecord(each);
+        const now = rec?.trees ? treesNow(each) : null;
+        if (rec?.trees && now && (rec.trees.game === now.game || (rec.trees.played && rec.trees.played === now.played)) && rec.trees.kit === now.kit) {
+          skipProve = true;
+        }
+      }
+      if (!tool('ready', each, '--no-worse', ...(skipProve ? ['--skip-prove'] : []))) {
         console.log(`Not committed, and the merge of ${name} is still open: fix what ${each} found, and run update again.`);
         return 1;
       }
@@ -106,8 +122,14 @@ export async function run(args) {
   let below = [];
   try {
     const { branch } = head();
-    // the branch's own pull request, for the lines that say what it builds on
-    const own = (api(`repos/${UPSTREAM}/pulls?state=open&per_page=100`) ?? []).find(pull => pull.head.ref === branch && has(pull.head.sha, 'HEAD'));
+    // the branch's own pull request, for the lines that say what it builds on (paginated past 100 open PRs)
+    const openPulls = [];
+    for (let page = 1; ; page++) {
+      const batch = api(`repos/${UPSTREAM}/pulls?state=open&per_page=100&page=${page}`) ?? [];
+      openPulls.push(...batch);
+      if (batch.length < 100) break;
+    }
+    const own = openPulls.find(pull => pull.head.ref === branch && has(pull.head.sha, 'HEAD'));
     below = builtOn(REPO, main, branch, {
       // GitHub has no answer for a commit that was never pushed, which belongs to no pull request
       pullsWith: commit => {

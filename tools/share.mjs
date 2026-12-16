@@ -30,12 +30,13 @@ import { RECORD_END, changesOf, readRecord, recordLines, recordLinks, recordProb
 import { proofLines, recordingsAt, standProblems, stepProofs } from './lib/proven-step.mjs';
 import { UPSTREAM, api, signedInAs, findFork, hasCommit, pagesOf, turnOnPages, lastBuild, buildPages } from './lib/github.mjs';
 import { createForge, loadForgeConfig, resolveLiveForge } from './lib/forge.mjs';
+import { creditProblems } from '../.github/credit/credit.mjs';
 
 const NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 // what the standard asks of a clip: an MP4 video, under about 2 MB
 const CLIP_LIMIT = 2_000_000;
 const GUIDE = `https://github.com/${UPSTREAM}/blob/main/docs/PREVIEWS.md`;
-const USAGE = 'Usage: npm run dp -- share <game> [--as <preview>] [--about "<what changed>"] [--clip <file>] [--fork <owner/name>] [--forge <github|codeberg|radicle>] [--yes]\n'
+const USAGE = 'Usage: npm run dp -- share <game> [--as <preview>] [--about "<what changed>"] [--clip <file>] [--fork <owner/name>] [--forge <github|codeberg|radicle>] [--no-wait] [--yes]\n'
   + '       npm run dp -- share --check <the pull request\'s text>';
 // every clip shared from the branch, with its lines for the pull request: { branch, clips: [{ key, lines }] }
 const SAVED = join(LOCAL, 'share', 'clips.json');
@@ -47,7 +48,7 @@ const TEMPLATE = join(REPO, '.github', 'pull_request_template.md');
 // `team`, from team.mjs only, is a team build's preview, which shows its pieces, each with the clips of its own pull
 // request, so it doesn't need one of its own
 export async function run(args, { team = false } = {}) {
-  const { game, as: name = game, about = '', clip: clipFile, fork: wanted, forge: wantedTier, yes = false, check } = options(args);
+  const { game, as: name = game, about = '', clip: clipFile, fork: wanted, forge: wantedTier, yes = false, noWait = false, check } = options(args);
   if (check) return checkText(check);
   if (!game) throw new Error(USAGE);
   if (!NAME.test(name) || name === CLIPS) throw new Error(`A preview's name is lowercase letters, numbers and single dashes, such as ${game}-springs, and isn't "${CLIPS}".`);
@@ -162,6 +163,10 @@ export async function run(args, { team = false } = {}) {
     console.log('\nIt\'s in .dreamports/share/clips.md. Paste that file under Clips as it is, and check the text with npm run dp -- share --check <the filled-in template>.');
   }
   if (!team) writeText({ game, branch, commit, base, about, preview: `${siteUrl}${name}/`, clips: savedLines(saved), login });
+  if (noWait) {
+    console.log(`\nPushed preview (Pages building asynchronously): ${siteUrl}${name}/`);
+    return 0;
+  }
   await waitUntilOnline(fork.repository, preview.commit, `${siteUrl}${name}/preview.json`, preview.made);
   console.log(`\nOnline: ${siteUrl}${name}/`);
   return 0;
@@ -241,6 +246,7 @@ function options(args) {
       if (args[i + 1] === undefined) throw new Error(`${arg} needs a value.\n${USAGE}`);
       found[arg.slice(2)] = args[++i];
     } else if (arg === '--yes') found.yes = true;
+    else if (arg === '--no-wait') found.noWait = true;
     else if (arg.startsWith('--')) throw new Error(`share has no ${arg}.\n${USAGE}`);
     else found.rest.push(arg);
   }
@@ -555,6 +561,8 @@ function checkText(file) {
     throw new Error(`What was shared from ${branch} in a clip's place no longer stands in for one, as the commit or main changed since: prove the game with every recording, or the functions that changed, and run npm run dp -- share <game> again.`);
   }
   const text = readFileSync(file, 'utf8');
+  const credited = creditProblems([{ where: file, text }]);
+  if (credited.length) throw new Error(`Nothing public here credits a coding agent (AGENTS.md): take ${credited.length === 1 ? 'this line' : 'these lines'} out.\n${credited.join('\n')}`);
   if (!saved.clips.length) {
     refuseUnfilled(text);
     if (clipLinks(text).length) throw new Error(`share published no clip from ${branch}, so the text can't link one: take the clips' links out.`);

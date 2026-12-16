@@ -45,9 +45,12 @@ test('the status table\'s tool and its tests start no emulator', () => {
   assert.deepEqual(started(...changed), ['light: check']);
   assert.deepEqual(workflowsFor(changed, repo, all), []);
   // each file that starts none of the tests it's reached by has tests of its own in npm run check
+  const checkRunner = scripts.check.includes('tools/check.mjs') ? readFileSync(new URL('../../tools/check.mjs', import.meta.url), 'utf8') : scripts.check;
   for (const file of Object.keys(OWN_TESTS)) {
     assert.ok(repo.files.includes(file), `${file} is in OWN_TESTS and isn't a file`);
-    assert.ok(scripts.check.includes(`dp.mjs ${file.slice('tools/'.length, -'.mjs'.length)} --check`), `npm run check doesn't run ${file}'s own check`);
+    const tool = file.slice('tools/'.length, -'.mjs'.length);
+    const runsTool = scripts.check.includes(`dp.mjs ${tool} --check`) || checkRunner.includes(`['${tool}', './${tool}.mjs']`);
+    assert.ok(runsTool, `npm run check doesn't run ${file}'s own check`);
   }
 });
 

@@ -85,7 +85,7 @@
     "test:libraries": "node tools/test/libraries.mjs",
     "test:nes-libraries": "node tools/test/nes-libraries.mjs",
     "test:function-homes": "node tools/test/function-homes.mjs",
-    "check": "astro check --minimumSeverity warning && tsc -p worker && node tools/dp.mjs portmap --check && node tools/dp.mjs proofs --check && node tools/dp.mjs libraries --check && node tools/dp.mjs readme --check && node tools/dp.mjs commands --check && node tools/dp.mjs notes --check && node tools/dp.mjs kit --check && node tools/test/unit.mjs",
+    "check": "node tools/check.mjs",
     "worker": "astro build && wrangler dev --local-upstream localhost:8787",
     "dp": "node tools/dp.mjs"
   },
