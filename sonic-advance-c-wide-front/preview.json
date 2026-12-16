@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "fix/2505-sonic-advance-wide-front",
+  "commit": "41a65eff54271fffb737c06a5f620a03710267ee",
+  "made": "2026-12-16T23:55:05.682Z",
+  "about": "With Widescreen on, the screens before an act are widened in C as in the JavaScript game."
+}
