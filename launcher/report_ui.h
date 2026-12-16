@@ -49,6 +49,8 @@ typedef struct dp_report_ui {
   int hover_x;
   int hover_y;
   char note[256];
+  /* the line under the title as last drawn (the game, how long, its save), so what is under it follows its lines */
+  char summary_shown[320];
   int note_is_error;
   dp_theme_pref theme_pref;
   dp_theme_mode theme_mode;

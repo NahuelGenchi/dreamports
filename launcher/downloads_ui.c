@@ -125,6 +125,11 @@ static void compute_layout(const dp_downloads_ui *ui, const dp_download_list *li
     lay->reset_h = lay->ref_h;
     lay->reset_x = lay->list_x + lay->list_w - lay->reset_w;
     lay->reset_y = lay->title_y + (TITLE_LINE - lay->reset_h) / 2;
+    /* a window too narrow for the title and its button side by side puts the button on a line of its own under it */
+    if (lay->x0 + dp_font_measure(DP_FONT_24, "Release sources") + 16 > lay->reset_x) {
+      lay->reset_y = lay->title_y + TITLE_LINE + 8;
+      lay->sub_y = lay->reset_y + lay->reset_h + 8;
+    }
 
     lay->add_y = lay->sub_y + SUB_LINE + (compact ? 12 : 16);
     lay->add_h = 34 + 24 + 20;
@@ -156,6 +161,11 @@ static void compute_layout(const dp_downloads_ui *ui, const dp_download_list *li
     lay->src_w = dp_font_measure(DP_FONT_13_5, "Sources (S)") + 24;
     lay->src_x = lay->ref_x - 10 - lay->src_w;
     lay->src_y = lay->ref_y;
+    /* on a phone the title and the two buttons don't fit on one line: the buttons go on a line of their own under it */
+    if (lay->x0 + dp_font_measure(DP_FONT_24, "Get Dreamports") + 16 > lay->src_x) {
+      lay->ref_y = lay->src_y = lay->title_y + TITLE_LINE + 8;
+      lay->sub_y = lay->ref_y + lay->ref_h + 8;
+    }
 
     lay->list_y = lay->sub_y + SUB_LINE + (compact ? 14 : 20);
     int cnt = dl_row_count(list);
@@ -876,7 +886,7 @@ void dp_downloads_ui_render(
           snprintf(tbuf, sizeof tbuf, "Ed25519 verified (%s)", target_triple);
         }
         dp_font_draw_clipped(band, W, BH, lay.x0, text_y(lay.sub_y + oy, SUB_LINE, DP_FONT_13_5),
-                             lay.src_x - lay.x0 - 12, DP_FONT_13_5, pal->dim, tbuf);
+                             lay.cw, DP_FONT_13_5, pal->dim, tbuf);
       }
 
       int src_hov = point_in_box(hx, hy, lay.src_x, lay.src_y, lay.src_w, lay.src_h);

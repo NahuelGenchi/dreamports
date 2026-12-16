@@ -84,6 +84,23 @@ static uint32_t *report_fb(dp_report_ui *ui, int *out_w, int *out_h) {
   return ui->dyn_pixels;
 }
 
+#define REPORT_PROMPT "What went wrong? Your button presses and starting save can be saved or sent."
+
+/* how many lines `words` takes at `max_w`, each `step` apart with `gap` of them between the letters' own lines */
+static int report_lines(const char *words, int max_w, int gap) {
+  if (!words || !words[0] || max_w <= 0) return 1;
+  int hgt = dp_font_draw_wrapped(NULL, 0, 0, 0, 0, max_w, 0, gap, DP_FONT_13_5, 0, words);
+  int step = dp_font_line_height(DP_FONT_13_5) + gap;
+  int n = step > 0 ? (hgt + gap + step - 1) / step : 1;
+  return n > 0 ? n : 1;
+}
+
+/* a 20px line's room between one line of 13.5px letters and the next */
+static int sub_gap(void) {
+  int gap = SUB_LINE - dp_font_line_height(DP_FONT_13_5);
+  return gap > 0 ? gap : 0;
+}
+
 static void compute_layout(const dp_report_ui *ui, report_layout *lay) {
   int w = (ui && ui->vp_w > 0) ? ui->vp_w : DP_REPORT_UI_WIDTH;
   int h = (ui && ui->vp_h > 0) ? ui->vp_h : DP_REPORT_UI_HEIGHT;
@@ -109,8 +126,11 @@ static void compute_layout(const dp_report_ui *ui, report_layout *lay) {
 
   lay->title_y = compact ? 10 : (phone ? 22 : 30);
   lay->sum_y = lay->title_y + TITLE_LINE + (compact ? 2 : 6);
-  lay->prompt_y = lay->sum_y + SUB_LINE + (compact ? 2 : 12);
-  lay->list_y = lay->prompt_y + SUB_LINE + (compact ? 6 : 16);
+  /* the summary and the question wrap on a narrow window rather than being cut */
+  int sum_n = report_lines(ui ? ui->summary_shown : "", lay->cw, sub_gap());
+  int prompt_n = report_lines(REPORT_PROMPT, lay->cw, sub_gap());
+  lay->prompt_y = lay->sum_y + sum_n * SUB_LINE + (compact ? 2 : 12);
+  lay->list_y = lay->prompt_y + prompt_n * SUB_LINE + (compact ? 6 : 16);
 
   lay->row_h = compact ? 30 : 48;
   lay->list_h = (int)DP_REPORT_REASON_COUNT * lay->row_h + ((int)DP_REPORT_REASON_COUNT - 1) * 2;
@@ -125,7 +145,9 @@ static void compute_layout(const dp_report_ui *ui, report_layout *lay) {
   lay->send_w = bw;
 
   lay->promise_y = lay->btn_y + lay->btn_h + (compact ? 12 : 18);
-  lay->note_y = lay->promise_y + 44;
+  /* what a report sends is read whole: two lines on a wide window, more on a phone */
+  int promise_n = report_lines(DP_REPORT_PROMISE, lay->list_w, 4);
+  lay->note_y = lay->promise_y + 44 + (promise_n > 2 ? (promise_n - 2) * (dp_font_line_height(DP_FONT_13_5) + 4) : 0);
 
   int pad_bottom = (w >= 700) ? 16 : 24;
   lay->content_h = lay->note_y + 40 + pad_bottom;
@@ -138,6 +160,22 @@ static void compute_layout(const dp_report_ui *ui, report_layout *lay) {
   dp_ui_input_mode imode = ui ? ui->input_mode : DP_UI_INPUT_KEYS;
   lay->back_w = dp_ui_corner_width_for(DP_HINT_BACK, imode);
   dp_ui_status_layout_for(w, lay->top_h, ui ? ui->pad_connected : 0, imode, &lay->status);
+}
+
+static void clamp_scroll(dp_report_ui *ui, const report_layout *lay);
+
+/* a key that moves to a reason keeps its row in sight; one that moves to the buttons shows the end, with what a report
+   sends written under them */
+static void show_focus(dp_report_ui *ui, const report_layout *lay) {
+  if (ui->focus >= FOCUS_SAVE_FILE && ui->focus < FOCUS_BACK) {
+    ui->scroll_top = lay->max_scroll;
+  } else if (ui->focus >= 0 && ui->focus < (int)DP_REPORT_REASON_COUNT) {
+    int top = lay->list_y + ui->focus * (lay->row_h + 2) - 12;
+    int bottom = top + lay->row_h + 24;
+    if (top < ui->scroll_top) ui->scroll_top = top;
+    else if (bottom > ui->scroll_top + lay->band_h) ui->scroll_top = bottom - lay->band_h;
+  }
+  clamp_scroll(ui, lay);
 }
 
 static void clamp_scroll(dp_report_ui *ui, const report_layout *lay) {
@@ -263,6 +301,14 @@ void dp_report_ui_render(
   if (!ui) return;
   int W = 0, H = 0;
   uint32_t *fb = report_fb(ui, &W, &H);
+  {
+    uint64_t frames = session ? session->frames : 0u;
+    unsigned secs = (unsigned)((frames + 30u) / 60u);
+    const char *title = (session && session->game_title[0]) ? session->game_title : "Last session";
+    const char *save_txt = (session && session->kept_save) ? "Start save kept" : "No save";
+    snprintf(ui->summary_shown, sizeof ui->summary_shown, "%s  \xC2\xB7  %us (%llu frames)  \xC2\xB7  %s",
+             title, secs, (unsigned long long)frames, save_txt);
+  }
   report_layout lay;
   compute_layout(ui, &lay);
   clamp_scroll(ui, &lay);
@@ -287,20 +333,10 @@ void dp_report_ui_render(
     dp_font_draw(band, W, BH, lay.x0, text_y(lay.title_y + oy, TITLE_LINE, DP_FONT_24),
                  DP_FONT_24, pal->ink, "Report a problem");
 
-    uint64_t frames = session ? session->frames : 0u;
-    unsigned secs = (unsigned)((frames + 30u) / 60u);
-    const char *title = (session && session->game_title[0]) ? session->game_title : "Last session";
-    const char *save_txt = (session && session->kept_save) ? "Start save kept" : "No save";
-    char summary[320];
-    snprintf(summary, sizeof summary, "%s  \xC2\xB7  %us (%llu frames)  \xC2\xB7  %s",
-             title, secs, (unsigned long long)frames, save_txt);
-    dp_font_draw_clipped(band, W, BH, lay.x0, text_y(lay.sum_y + oy, SUB_LINE, DP_FONT_13_5),
-                         lay.cw, DP_FONT_13_5, pal->dim, summary);
-
-    dp_font_draw_clipped(
-      band, W, BH, lay.x0, text_y(lay.prompt_y + oy, SUB_LINE, DP_FONT_13_5), lay.cw, DP_FONT_13_5, pal->ink,
-      "What went wrong? Your button presses and starting save can be saved or sent."
-    );
+    dp_font_draw_wrapped(band, W, BH, lay.x0, text_y(lay.sum_y + oy, SUB_LINE, DP_FONT_13_5), lay.cw, 0, sub_gap(),
+                         DP_FONT_13_5, pal->dim, ui->summary_shown);
+    dp_font_draw_wrapped(band, W, BH, lay.x0, text_y(lay.prompt_y + oy, SUB_LINE, DP_FONT_13_5), lay.cw, 0, sub_gap(),
+                         DP_FONT_13_5, pal->ink, REPORT_PROMPT);
 
     dp_ui_draw_notched_box(band, W, BH, lay.list_x, lay.list_y + oy, lay.list_w, lay.list_h,
                            pal->paper, pal->line, 2);
@@ -330,7 +366,7 @@ void dp_report_ui_render(
                            lay.list_w - 56, DP_FONT_15, pal->ink, dp_report_reason_label((dp_report_reason)i));
     }
 
-    int can_send = (frames >= DP_REPORT_FEWEST_FRAMES);
+    int can_send = ((session ? session->frames : 0u) >= DP_REPORT_FEWEST_FRAMES);
     int foc_save = (ui->focus == FOCUS_SAVE_FILE);
     int foc_send = (ui->focus == FOCUS_SEND);
     int foc_back = (ui->focus == FOCUS_BACK);
@@ -360,7 +396,7 @@ void dp_report_ui_render(
     dp_font_draw(band, W, BH, lay.send_x + (lay.send_w - rw) / 2,
                  text_y(lay.btn_y + oy + send_dy, lay.btn_h, DP_FONT_15), DP_FONT_15, send_fg, "Send report");
 
-    dp_font_draw_wrapped(band, W, BH, lay.list_x, lay.promise_y + oy, lay.list_w, 2, 4,
+    dp_font_draw_wrapped(band, W, BH, lay.list_x, lay.promise_y + oy, lay.list_w, 0, 4,
                          DP_FONT_13_5, pal->dim, DP_REPORT_PROMISE);
 
     if (ui->note[0]) {
@@ -459,21 +495,25 @@ int dp_report_ui_step_input(
   if (ui_keys & DP_UI_UP) {
     if (ui->focus >= FOCUS_SAVE_FILE) ui->focus = (int)DP_REPORT_REASON_COUNT - 1;
     else ui->focus = (ui->focus + REPORT_FOCUS_COUNT - 1) % REPORT_FOCUS_COUNT;
+    show_focus(ui, &lay);
     return DP_REPORT_ACT_NONE;
   }
   if (ui_keys & DP_UI_DOWN) {
     if (ui->focus >= FOCUS_SAVE_FILE) ui->focus = 0;
     else ui->focus = (ui->focus + 1) % REPORT_FOCUS_COUNT;
+    show_focus(ui, &lay);
     return DP_REPORT_ACT_NONE;
   }
   if (ui_keys & DP_UI_LEFT) {
     if (ui->focus > FOCUS_SAVE_FILE && ui->focus <= FOCUS_BACK) ui->focus--;
     else if (ui->focus == FOCUS_SAVE_FILE) ui->focus = FOCUS_BACK;
+    show_focus(ui, &lay);
     return DP_REPORT_ACT_NONE;
   }
   if ((ui_keys & DP_UI_RIGHT) || (ui_keys & DP_UI_NEXT_PANE)) {
     if (ui->focus >= FOCUS_SAVE_FILE && ui->focus < FOCUS_BACK) ui->focus++;
     else if (ui->focus == FOCUS_BACK) ui->focus = FOCUS_SAVE_FILE;
+    show_focus(ui, &lay);
     return DP_REPORT_ACT_NONE;
   }
   if (ui_keys & DP_UI_ACTIVATE) {

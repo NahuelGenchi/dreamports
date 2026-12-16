@@ -397,8 +397,8 @@ void dp_viewer_ui_render(
       const dp_viewer_part *cur = (ui->part_idx >= 0 && (uint32_t)ui->part_idx < doc->part_count)
         ? &doc->parts[ui->part_idx] : NULL;
       if (cur && cur->kind == DP_VIEWER_PART_FACTS) {
-        dp_font_draw(dst, W, H, lay.det_x + 16, text_y(lay.body_y + 10, SUB_LINE, DP_FONT_13_5),
-                     DP_FONT_13_5, pal->dim, "Decoded in memory from your copy");
+        dp_font_draw_clipped(dst, W, H, lay.det_x + 16, text_y(lay.body_y + 10, SUB_LINE, DP_FONT_13_5),
+                             lay.det_w - 32, DP_FONT_13_5, pal->dim, "Decoded in memory from your copy");
         int fy0 = lay.body_y + 36;
         for (int r = 0; r < lay.vis_facts; r++) {
           uint32_t fi = (uint32_t)(ui->fact_scroll + r);
@@ -457,11 +457,11 @@ void dp_viewer_ui_render(
 
         render_picture_canvas(ui, &lay, pic, pal, dst);
       } else if (cur && cur->kind == DP_VIEWER_PART_SOUNDS) {
-        dp_font_draw(dst, W, H, lay.det_x + 16, text_y(lay.body_y + 10, SUB_LINE, DP_FONT_13_5),
-                     DP_FONT_13_5, pal->dim, "Playable sounds decoded in memory");
+        dp_font_draw_clipped(dst, W, H, lay.det_x + 16, text_y(lay.body_y + 10, SUB_LINE, DP_FONT_13_5),
+                             lay.det_w - 32, DP_FONT_13_5, pal->dim, "Playable sounds decoded in memory");
         if (doc->sound_count == 0u) {
-          dp_font_draw(dst, W, H, lay.det_x + 16, text_y(lay.body_y + 42, LABEL_LINE, DP_FONT_15),
-                       DP_FONT_15, pal->dim, "No sound banks or audio tracks found in this copy window.");
+          dp_font_draw_clipped(dst, W, H, lay.det_x + 16, text_y(lay.body_y + 42, LABEL_LINE, DP_FONT_15),
+                               lay.det_w - 32, DP_FONT_15, pal->dim, "No sound banks or audio tracks found in this copy window.");
         } else {
           int sy0 = lay.body_y + 36;
           for (int r = 0; r < lay.vis_sounds; r++) {
