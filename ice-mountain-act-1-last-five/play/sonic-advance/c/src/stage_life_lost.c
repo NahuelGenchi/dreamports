@@ -3,11 +3,13 @@
 #include "core.h"
 #include "stage.h"
 #include "stage_init.h"
+#include "save.h"
 #include "task.h"
 #include "stage_life_lost.h"
 
 void CreateTimeAttackLobbyScreen(void);
 void CreateGameOverScreen(u8 cause);
+void CreateTimeOver(void);
 
 // the player's lives, and the times the game can still be continued
 #define gNumLives gUnknown_03005024
@@ -54,6 +56,29 @@ void HandleLifeLost(void) {
       LEAVE_THE_ACT();
       StageInit();
     }
+  }
+}
+
+/** HandleDeath, 0x0803D638: a life lost to the act's time, with the pause menu kept shut. Time Attack goes back to its
+ *  lobby. The last life gone ends the game, taking a continue when there is one and keeping the best score when there
+ *  isn't. Otherwise it's TIME OVER. */
+void HandleDeath(void) {
+  gStageFlags |= STAGE_FLAG_DISABLE_PAUSE_MENU;
+
+  if (gGameMode == GAME_MODE_TIME_ATTACK) {
+    LEAVE_THE_ACT();
+    CreateTimeAttackLobbyScreen();
+  } else if (--gNumLives == 0) {
+    if ((s8)gContinues > 0) {
+      gContinues--;
+      CreateGameOverScreen(OVER_CAUSE_ZERO_LIVES);
+    } else {
+      gLoadedSaveGame.unk420 =
+        gUnknown_03005030 < gLoadedSaveGame.unk420 ? gLoadedSaveGame.unk420 : gUnknown_03005030;
+      CreateGameOverScreen(OVER_CAUSE_TIME_UP);
+    }
+  } else {
+    CreateTimeOver();
   }
 }
 
