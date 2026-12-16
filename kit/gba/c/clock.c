@@ -541,10 +541,52 @@ int gba_clock_frame_ended(void) { return frame_ended; }
 static void interrupt(uint32_t pc, int thumb);
 static void pay_frames(void);
 
+// One frame's instructions as the clock timed them, for a check of the game's runs against the emulator's (`prove
+// --time`, tools/lib/time-check.mjs): each one it timed in the cartridge or the work memory, three words, where it is
+// (odd in Thumb code) and when it started, in cycles from power-on, low word first. Nothing is kept until the program
+// the game runs in asks for a frame (dp_time_ask), and what's kept stays.
+static struct { uint32_t frame, room, *words; } timed = { 0xFFFFFFFFu, 0, 0 };
+// the kit's memory for the game (kit/c/kit.c), where the program the clock is in has it: a test of the clock alone has none
+extern void *kit_alloc(size_t size) __attribute__((weak));
+#ifdef __wasm__
+#define EXPORT_TIME(name) __attribute__((export_name(name)))
+#else
+#define EXPORT_TIME(name)
+#endif
+
+/** Keeps frame `f`'s instructions as the clock times them, up to `most`, in memory the kit gives out once, after the
+ *  game has started and taken its own. */
+EXPORT_TIME("dp_time_ask") void dp_time_ask(uint32_t f, uint32_t most) {
+  if (timed.words || !most || most > 0x400000u || !kit_alloc) return;
+  timed.words = (uint32_t *)kit_alloc(4u + most * 12u);
+  timed.words[0] = 0;
+  timed.frame = f;
+  timed.room = most * 3u;
+}
+
+/** What frame `f` kept once the clock is past it: the number of words, then the words, or 0 before then. */
+EXPORT_TIME("dp_time_trace") uint32_t *dp_time_trace(void) {
+  return timed.words && frame > timed.frame ? timed.words : 0;
+}
+
+// whether the instruction the clock is asked about next is only asked about, not run (gba_clock_before)
+static int only_asked;
+
+static void time_kept(uint32_t pc, int thumb) {
+  if (frame != timed.frame || pc < 0x02000000u || timed.words[0] + 3 > timed.room) return;
+  uint32_t *at = timed.words + 1 + timed.words[0];
+  at[0] = pc | (uint32_t)thumb;
+  at[1] = (uint32_t)started;
+  at[2] = (uint32_t)(started >> 32);
+  timed.words[0] += 3;
+}
+
 // before the instruction at `pc`: the events due, an interrupt if the processor took one, with the game's handler,
 // and whether the instruction is the first of a new frame's to start after its end. A frame that ended earlier in the
 // same run is over before the handler starts, as on the console, where the interrupt comes after the frame's end
 static void begin(uint32_t pc, int thumb) {
+  int kept = !only_asked;
+  only_asked = 0;
   run_events();
   while (irq.taken) {
     irq.taken = 0;
@@ -554,6 +596,7 @@ static void begin(uint32_t pc, int thumb) {
   }
   frame_ended = 0;
   started = (uint64_t)NOW;
+  if (timed.words && kept) time_kept(pc, thumb);
 }
 static void end(int time) {
   cycles += time;
@@ -737,7 +780,12 @@ void gba_clock_on_interrupt(uint32_t address, void (*handler)(void)) {
 }
 uint16_t gba_clock_interrupts(void) { return irq.flags; }
 void gba_clock_raise(int interrupt) { irq_raise(interrupt, 0); }
-void gba_clock_before(uint32_t pc) { if (running) begin(pc & ~1u, (int)(pc & 1)); }
+// (the instruction isn't run here, so a frame's list of them for `prove --time` keeps it when it is, and the handler's)
+void gba_clock_before(uint32_t pc) {
+  if (!running) return;
+  only_asked = 1;
+  begin(pc & ~1u, (int)(pc & 1));
+}
 
 static uint16_t (*check_read)(void);
 static void (*check_write)(uint16_t value);

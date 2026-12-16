@@ -246,6 +246,8 @@ At the first picture that differs, and with `--state <frames>` at any others, su
 
 Of video memory it prints only where it differs and how each stretch of a map starts, never a tile. What it prints goes only to the terminal and `report.json`, and, as with `read`, to the company that runs your agent's model when an agent reads it.
 
+For a Game Boy Advance game whose C keeps the console's time ([The console's time](../kit/gba/c/README.md#the-consoles-time)), `--time <frame>` with `--computer`, for one recording, such as `npm run dp -- prove sonic-advance/c sonic-ice-mountain --computer --time 4870`, says how the clock's frame compares with the console's. The program that runs the original keeps each instruction the frame runs in the cartridge and the work memory, with the cycle it starts at, and the clock keeps each one the game's C tells it, with the cycle it says ([`lib/time-check.mjs`](lib/time-check.mjs)). Lined up an instruction at a time, the two say which of the original's functions the C never times, the most cycles first, with each one's twin, where the C first goes another way than the original, and the first instruction both run that starts at another cycle on the clock: the work to time next, a run that names the wrong instructions, or the first place the clock is behind or ahead. Both lists are kept beside the results, as `time-original.bin` and `time-clock.bin`.
+
 Its results go in `.dreamports/results/<game>/<recording>/`:
 
 - `report.json`: everything it found, with what it heard under `sound`: whether the Dreamport made any, the stretches whose sound differs, and the first of them, and under `neverInPlay` any frames no player could ever see, as [Start points](#start-points) says.
