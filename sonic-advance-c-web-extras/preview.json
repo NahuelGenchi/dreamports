@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "fix/2585-web-sound-and-extras",
+  "commit": "fb92310edd42495d3ac1a1a9d7d7bdf10ed6a328",
+  "made": "2026-12-17T15:54:32.220Z",
+  "about": "Sonic Advance in C plays its sound on the web, and its web page offers every Extra the JavaScript page has"
+}
