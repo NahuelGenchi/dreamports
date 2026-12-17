@@ -8,6 +8,7 @@ struct MapEntity;
 
 void CreateEntity_SpecialSpring(struct MapEntity *me, u16 regionX, u16 regionY, u8 id);
 void Task_SpecialSpringMain(void);
+void Task_TransitionSpStage(void);
 void TaskDestructor_SpecialSpring(struct Task *t);
 
 #endif

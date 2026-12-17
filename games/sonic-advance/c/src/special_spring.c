@@ -10,7 +10,10 @@
 u32 sub_80096B0(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p);
 u32 Coll_AmyHammer_Spring(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p);
 void PlayerLand(struct StagePlayer *p);
-void Task_TransitionSpStage(void);
+void CreateSpecialStageIntro(void);
+
+extern s16 gUnknown_03005058;
+extern s16 gUnknown_03005064;
 
 // its sprite and the tiles it takes, and its variants: throwing, and waiting
 #define ANIM_SPECIAL_SPRING 572
@@ -168,6 +171,75 @@ void Task_SpecialSpringMain(void) {
     UpdateSpriteAnimation(s);
     DisplaySprite(s);
   }
+}
+
+/** Task_TransitionSpStage, 0x080931FC: rises the launched player past the top of the screen while keeping the camera
+ *  still, then clears the act's tasks and starts the special stage intro; if special springs are off, waits for the
+ *  throw animation to end and returns to waiting. */
+void Task_TransitionSpStage(void) {
+  struct SpecialSpring *spring = TASK_DATA(gCurTask);
+  struct Sprite *s = &spring->s;
+  struct MapEntity *me = spring->base.me;
+  s16 worldX, worldY;
+
+  worldX = TO_WORLD_POS(spring->base.meX, spring->base.regionX);
+  worldY = TO_WORLD_POS(me->y, spring->base.regionY);
+
+  s->x = worldX - gStageCamera.x;
+  s->y = worldY - gStageCamera.y;
+
+  if (IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
+    SET_MAP_ENTITY_NOT_INITIALIZED(me, spring->base.meX);
+    TaskDestroy(gCurTask);
+    return;
+  }
+
+  if ((s8)gUnknown_03005088 == BOTH_CHARACTERS) {
+    if (sub_80096B0(s, worldX, worldY, &gStagePartner) & ON_TOP) {
+      PlayerLand(&gStagePartner);
+      gStagePartner.moveState &= ~MOVESTATE_STOOD_ON_OBJ;
+      gStagePartner.moveState |= MOVESTATE_IN_AIR;
+      gStagePartner.moveState &= ~MOVESTATE_100;
+      gStagePartner.speedAirY = LAUNCH_SPEED;
+      gStagePartner.unk40 = CHARSTATE_SPRING_B;
+      spring->s.variant = VARIANT_LAUNCH;
+      spring->s.prevVariant = 0xFF;
+      STAND_UP(&gStagePartner);
+      m4aSongNumStart(SE_SPRING);
+    }
+  }
+
+  if ((s8)gStagePlayer.unk6D[1] == 0) {
+    gStageCamera.x = spring->camX;
+    gStageCamera.y = spring->camY;
+    gStagePlayer.y += LAUNCH_SPEED;
+
+    if ((gStagePlayer.y >> 8) - gStageCamera.y < -128) {
+      gUnknown_03005058 = gStagePlayer.spawnX;
+      gUnknown_03005064 = gStagePlayer.spawnY;
+      gStagePlayer.spawnX = worldX;
+      gStagePlayer.spawnY = worldY;
+      TaskDestroy(gCurTask);
+      TasksDestroyInPriorityRange(0, 0xFFFF);
+      gBackgroundsCopyQueueCursor = gBackgroundsCopyQueueIndex;
+      gBgSpritesCount = 0;
+      gVramGraphicsCopyCursor = gVramGraphicsCopyQueueIndex;
+      CreateSpecialStageIntro();
+      return;
+    }
+
+    UpdateSpriteAnimation(s);
+  } else {
+    if (UpdateSpriteAnimation(s) == 0) {
+      s->prevVariant = 0xFF;
+      s->graphics.anim = ANIM_SPECIAL_SPRING;
+      s->variant = VARIANT_WAIT;
+      gCurTask->main = CODE(Task_SpecialSpringMain);
+      UpdateSpriteAnimation(s);
+    }
+  }
+
+  DisplaySprite(s);
 }
 
 /** TaskDestructor_SpecialSpring, 0x0809340C: the special spring gone, its tiles given back. */
