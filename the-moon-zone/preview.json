@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "feat/1895-the-moon-zone",
+  "commit": "4a86a005f7bcdae1b489882607b82ed02b79c645",
+  "made": "2026-12-17T15:30:59.005Z",
+  "about": "Port and prove all 32 functions unique to The Moon Zone in C."
+}
