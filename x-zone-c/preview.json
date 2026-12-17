@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "feat/1894-x-zone-c",
+  "commit": "39c73056e1e7cf16b3d54e2168070910ddf283f2",
+  "made": "2026-12-17T19:29:32.807Z",
+  "about": "Adds and proves all 114 C twins for X Zone's bosses, falling platforms, background, Super Sonic, and Super Egg Robo skeleton."
+}
