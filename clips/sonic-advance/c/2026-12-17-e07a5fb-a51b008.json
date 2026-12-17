@@ -1,0 +1,26 @@
+{
+  "clip": "dreamports",
+  "recording": "special-stage-1-quota",
+  "recordingFile": "games/sonic-advance/proof/recordings/special-stage-1-quota.json",
+  "recordingSha1": "dd192a557d622979a3564a0f2ba16d99ce3503b0",
+  "commit": "e07a5fb3a2ad9b33e3dbc0dffbd8c253f2fa57e8",
+  "base": "d04f498c207739c73304990345118fa214e6d1fa",
+  "sideBySide": true,
+  "video": "a51b008a681fd3c2e1aad571ffdc7696afc8189a",
+  "measures": {
+    "from": 1808,
+    "to": 2107,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 5,
+    "same": 9,
+    "changed": {
+      "frame": 1868,
+      "why": "the first that differed on main and matches now"
+    },
+    "newFrames": 240,
+    "base": "d04f498c207739c73304990345118fa214e6d1fa"
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "feat/1903-special-stage-1",
+  "commit": "e07a5fb3a2ad9b33e3dbc0dffbd8c253f2fa57e8",
+  "made": "2026-12-17T18:20:58.942Z",
+  "about": "Ported Special stage 1 and all 86 of its functions to C, matching every frame of the special-stage-1 recording."
+}
