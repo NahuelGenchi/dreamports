@@ -102,6 +102,12 @@ struct Task *Bosses_SetCamBounds(s16 top, s16 bottom, s16 left, s16 right) {
   if (bounds->bottom > gStageCamera.maxY) {
     gStageCamera.maxY = gStageCamera.y + DISPLAY_HEIGHT * 2;
   }
+#ifndef MATCHING
+  // the arena's walls, which the widescreen view doesn't show past (bosses.js setBossCamBounds)
+  // (declared where it's called, so the file's other twins are built as they were)
+  void sa_wide_arena(int min_x, int max_x, int min_y, int max_y);
+  sa_wide_arena(left, right, top, bottom);
+#endif
   return t;
 }
 
