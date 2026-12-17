@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "feat/1891-angel-island-act-2",
+  "commit": "7a03e27c271bd6a8ceacf5fadd281b02aad60ab4",
+  "made": "2026-12-17T05:57:39.301Z",
+  "about": "Ports Angel Island Zone act 2 in C with hang bars, hidden springs, Leon's lash, and Mecha Knuckles."
+}

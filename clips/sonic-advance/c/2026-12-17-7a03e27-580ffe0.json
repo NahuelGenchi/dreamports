@@ -1,0 +1,26 @@
+{
+  "clip": "dreamports",
+  "recording": "angel-island-act-2",
+  "recordingFile": "games/sonic-advance/proof/recordings/angel-island-act-2.json",
+  "recordingSha1": "7149a56fb16b86c24c0c9052d2191dbdc6947276",
+  "commit": "7a03e27c271bd6a8ceacf5fadd281b02aad60ab4",
+  "base": "3bef39d581330e4b54a6f3c480a8c38dfa35ca40",
+  "sideBySide": true,
+  "video": "580ffe0298b8839fa9028e0e53d44d39ae652181",
+  "measures": {
+    "from": 15121,
+    "to": 15420,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 0,
+    "same": 0,
+    "changed": {
+      "frame": 2276,
+      "why": "where the original first runs code main's proof doesn't count, at 0803DE74"
+    },
+    "newFrames": 300,
+    "base": "3bef39d581330e4b54a6f3c480a8c38dfa35ca40"
+  }
+}
