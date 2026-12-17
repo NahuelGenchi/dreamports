@@ -6,6 +6,7 @@
 #include "clock.h"
 #include "console_registers.h"
 #include "stack.h"
+#include "wide_front.h"
 
 // Where the console has an address, in a Dreamport: the work memory and the cartridge are at their own addresses, and
 // so are the colours, the video memory and the sprites' list, the kit's (gba.h). Each memory shows again all through
@@ -216,7 +217,15 @@ static void dma_run(struct console_dma *d) {
     // a register is written as the processor writes one, a halfword at a time
     else if (from != NULL && !d->into && (d->dest + i * to_step) >> 24 == 0x04) {
       u32 reg = (d->dest + i * to_step) & 0x00FFFFFE;
-      for (b = 0; b < wide; b += 2) console_write16(reg + b, (u16)(from[b] | from[b + 1] << 8));
+      for (b = 0; b < wide; b += 2) {
+        u16 v = (u16)(from[b] | from[b + 1] << 8);
+        int true_value;
+        // a layer's scroll from a line's effect that said where it really is, for the widescreen view (extras.c)
+        if (!d->own && reg + b >= 0x10 && reg + b < 0x20 && sa_wide_line_true_at(at + b, v, &true_value))
+          gba_write_true(reg + b, v, true_value);
+        else
+          console_write16(reg + b, v);
+      }
     }
   }
   // a repeating channel goes on from where it got to, its destination back where it started if its control says so
@@ -224,6 +233,17 @@ static void dma_run(struct console_dma *d) {
   if ((d->control >> 5 & 3) != 3) d->dest += count * to_step;
   if (!(d->control & 0x0200) || !(d->control >> 12 & 3)) d->control &= ~0x8000;
   console_io[(0xBA + 12 * (d - dma)) >> 1] = d->control;
+}
+
+/** The H-blank's copy the frame is drawn with, for the widescreen view (extras.c): where channel 0 reads, the register
+ *  it writes and how many halfwords a line, while it repeats at each line's H-blank; 0 when it doesn't. */
+int console_hblank_copy(u32 *src, u32 *dest, u32 *halfwords) {
+  const struct console_dma *d = &dma[0];
+  if (!(d->control & 0x8000) || (d->control >> 12 & 3) != 2 || d->own) return 0;
+  *src = d->src;
+  *dest = d->dest;
+  *halfwords = d->count;
+  return 1;
 }
 
 // the console's time: a channel's three words as the processor writes them, a value of the Dreamport's own read from
@@ -546,6 +566,8 @@ void SoftReset(u32 flags) {
   // the cartridge's call clears the master switch through r3 and r2 before the BIOS's
   gba_stack_reg(2, 0);
   gba_stack_reg(3, 0x04000208);
+  // (the widescreen view's screens before an act start over, as the game does)
+  sa_wide_front_reset();
   console_cartridge(1);
 }
 

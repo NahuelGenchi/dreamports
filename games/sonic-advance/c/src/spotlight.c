@@ -4,6 +4,14 @@
 #include "bg_triangles.h"
 #include "spotlight.h"
 #include "task.h"
+#ifndef MATCHING
+#include "wide_front.h"
+// for the widescreen view: the whole beam, from its point and its two edges' angles, as the window's lines draw only
+// the screen's part of it
+#define WIDE_BEAM() sa_wide_beam(beam->bg, beam->unk6, beam->unk8, (beam->unk0 + beam->unkB) & 0x3FF, (u16)(0x400 - (beam->unk0 - beam->unkB)) & 0x3FF)
+#else
+#define WIDE_BEAM()
+#endif
 
 #define DISPLAY_WIDTH 240
 
@@ -119,6 +127,7 @@ void Task_SpotlightBeam(void) {
       else
         gWinRegs[2] = (tri[5] << 8) | DISPLAY_HEIGHT;
       sub_8006228(beam->bg, tri[4], tri[5], tri[6], tri[7], 0);
+      WIDE_BEAM();
       return;
     }
     if (beam->bg & 1)
@@ -126,6 +135,7 @@ void Task_SpotlightBeam(void) {
     else
       gWinRegs[2] = (tri[5] << 8) | DISPLAY_HEIGHT;
     sub_800724C(beam->bg, (TriParam1 *)tri);
+    WIDE_BEAM();
     return;
   }
 
@@ -137,6 +147,7 @@ void Task_SpotlightBeam(void) {
     else
       gWinRegs[2] = (tri[1] << 8) | DISPLAY_HEIGHT;
     sub_80064A8(beam->bg, tri[0], tri[1], tri[2], tri[3], 0);
+    WIDE_BEAM();
     return;
   }
   if (beam->bg & 1)
@@ -144,6 +155,7 @@ void Task_SpotlightBeam(void) {
   else
     gWinRegs[2] = (tri[1] << 8) | DISPLAY_HEIGHT;
   sub_800724C(beam->bg, (TriParam1 *)tri);
+  WIDE_BEAM();
 }
 
 /** 0x08012284, TaskDestructor_8012284: the beam's task gone, so no lines are copied at each H-blank any more. */

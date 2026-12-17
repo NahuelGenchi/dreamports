@@ -4,6 +4,7 @@
 #include "core.h"
 #include "time.h"
 #include "wide.h"
+#include "wide_front.h"
 
 #define SPRITE_FLAG_MASK_ROT_SCALE 0x1F
 #define SPRITE_FLAG_MASK_ROT_SCALE_ENABLE 0x20
@@ -18,15 +19,18 @@
 
 #ifndef MATCHING
 struct WideSprites gWideSprites;
+struct WideFrontSprites gWideFrontSprites;
 // the same of each entry as OamMalloc gives it, before the list is put in its orders
-static uint8_t wideOrderAt[128], wideKnownAt[128], wideUiAt[128];
-static int16_t wideXAt[128], wideYAt[128];
+static uint8_t wideOrderAt[128], wideKnownAt[128], wideUiAt[128], wideShownAt[128];
+static int16_t wideXAt[128], wideYAt[128], wideSpriteXAt[128];
+static uint32_t wideSpriteAt[128];
 #endif
 
 #ifndef MATCHING
 void WideSpriteAt(int x, int y) {
   if (gOamFreeIndex == 0 || gOamFreeIndex > 128) return;
   wideKnownAt[gOamFreeIndex - 1] = 1;
+  wideShownAt[gOamFreeIndex - 1] = 1;
   wideXAt[gOamFreeIndex - 1] = (int16_t)x;
   wideYAt[gOamFreeIndex - 1] = (int16_t)y;
 }
@@ -127,6 +131,10 @@ void DisplaySprite(struct Sprite *sprite) {
       }
     }
 #endif
+#ifndef MATCHING
+    // (whether the original puts it in the list: the entries the view adds past its edges are drawn by the view alone)
+    int shownByOriginal = !(x + sprWidth < 0 || x > DISPLAY_WIDTH || y + sprHeight < 0 || y > DISPLAY_HEIGHT);
+#endif
     // (the widescreen view draws the sprites past the original screen's edges too, as far as it shows)
     if (x + sprWidth >= -WIDE_LEFT && x <= DISPLAY_WIDTH + WIDE_RIGHT && y + sprHeight >= -WIDE_TOP
         && y <= DISPLAY_HEIGHT + WIDE_BOTTOM) {
@@ -197,6 +205,9 @@ void DisplaySprite(struct Sprite *sprite) {
         wideKnownAt[gOamFreeIndex - 1] = 1;
         wideXAt[gOamFreeIndex - 1] = (int16_t)(x + (s32)sprX);
         wideYAt[gOamFreeIndex - 1] = (int16_t)(y + (s32)sprY);
+        wideShownAt[gOamFreeIndex - 1] = (uint8_t)shownByOriginal;
+        wideSpriteAt[gOamFreeIndex - 1] = (uint32_t)(uintptr_t)sprite;
+        wideSpriteXAt[gOamFreeIndex - 1] = sprite->x;
 #endif
         TIME(0x080043BA, 0x08004400, (oam->attr0 & (1 << 13)) ? 0x08004403 : 0x0800440F, spAt, IW, IW, spAt, IW, IW,
              IW, IW, IW);
@@ -250,6 +261,8 @@ struct OamData *OamMalloc(u8 order) {
     wideOrderAt[gOamFreeIndex - 1] = order;
     wideUiAt[gOamFreeIndex - 1] = gWideSprites.ui_now;
     wideKnownAt[gOamFreeIndex - 1] = 0;
+    wideShownAt[gOamFreeIndex - 1] = 1;
+    wideSpriteAt[gOamFreeIndex - 1] = 0;
 #endif
     TIME(0x08004872, 0x08004884, BACK, IW, IW, IW);
   }
@@ -288,6 +301,9 @@ void ProcessOamBuffers(void) {
       gWideSprites.known[newI] = wideKnownAt[(u8)index];
       gWideSprites.x[newI] = wideXAt[(u8)index];
       gWideSprites.y[newI] = wideYAt[(u8)index];
+      gWideFrontSprites.shown[newI] = wideShownAt[(u8)index];
+      gWideFrontSprites.sprite[newI] = wideSpriteAt[(u8)index];
+      gWideFrontSprites.sx[newI] = wideSpriteXAt[(u8)index];
 #endif
       index = gOamMallocBuffer[index].fractional;
       TIME(0x080048D0, 0x080048F8, index != -1 ? 0x080048D1 : 0x080048FB, DMA3, IW, IW);
@@ -320,6 +336,9 @@ void ProcessOamBuffers(void) {
       gWideSprites.known[127 - l] = gWideSprites.known[r3];
       gWideSprites.x[127 - l] = gWideSprites.x[r3];
       gWideSprites.y[127 - l] = gWideSprites.y[r3];
+      gWideFrontSprites.shown[127 - l] = gWideFrontSprites.shown[r3];
+      gWideFrontSprites.sprite[127 - l] = gWideFrontSprites.sprite[r3];
+      gWideFrontSprites.sx[127 - l] = gWideFrontSprites.sx[r3];
 #endif
       k++, r3--, l++;
     }

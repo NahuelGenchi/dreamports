@@ -150,6 +150,11 @@ void CreateIntroAnimation(void) {
   gBgCntRegs[0] = 0x9D86;
   gBgCntRegs[1] = 0x1B8B;
   gBgCntRegs[2] = 0x9880;
+#ifndef MATCHING
+  // (declared where each is called, wide_front.h, so the file's other twins are built as they were)
+  void sa_wide_intro(void);
+  sa_wide_intro();
+#endif
   gBgScrollRegs[0][0] = 0;
   gBgScrollRegs[0][1] = 0;
   gBgScrollRegs[1][0] = 0;
@@ -580,6 +585,10 @@ void sub_8064244(void) {
     gDispCnt = 0x1340;
     gBgCntRegs[0] = 0x1D86;
     gBgCntRegs[1] = 0x1883;
+#ifndef MATCHING
+    void sa_wide_intro_characters(void);
+    sa_wide_intro_characters();
+#endif
     t = TaskCreate(CODE(Task_RenderSonic), sizeof(struct Intro_C8), 0x2210U, 0U, NULL);
     strc54->tasks18[0] = t;
     temp_r0_7 = TASK_DATA(t);
@@ -621,6 +630,10 @@ void sub_8064244(void) {
       s->graphics.anim = gUnknown_08684188[i].anim;
       s->variant = gUnknown_08684188[i].variant;
       s->x = 280;
+#ifndef MATCHING
+      void sa_wide_from(struct Sprite *s, int x);
+      sa_wide_from(s, gUnknown_08684178[0] + 0x108); // its x when it first shows
+#endif
       s->y = 70;
       s->oamFlags = 0x180;
       s->graphics.size = 0;
@@ -801,6 +814,10 @@ void sub_80645E4(void) {
       s->graphics.anim = gUnknown_086841D0[i].anim;
       s->variant = gUnknown_086841D0[i].variant;
       s->x = 280;
+#ifndef MATCHING
+      void sa_wide_from(struct Sprite *s, int x);
+      sa_wide_from(s, gUnknown_0868417C[0] + 0x108); // its x when it first shows
+#endif
       s->y = 70;
       s->oamFlags = 0x180;
       s->graphics.size = 0;
@@ -936,6 +953,10 @@ void sub_80648D4(void) {
       s->graphics.anim = gUnknown_08684218[i].anim;
       s->variant = gUnknown_08684218[i].variant;
       s->x = 280;
+#ifndef MATCHING
+      void sa_wide_from(struct Sprite *s, int x);
+      sa_wide_from(s, gUnknown_08684180[0] + 0x108); // its x when it first shows
+#endif
       s->y = 70;
       s->oamFlags = 0x180;
       s->graphics.size = 0;
@@ -1068,6 +1089,10 @@ void sub_8064BB4(void) {
       s->graphics.anim = gUnknown_08684284[i].anim;
       s->variant = gUnknown_08684284[i].variant;
       s->x = 280;
+#ifndef MATCHING
+      void sa_wide_from(struct Sprite *s, int x);
+      sa_wide_from(s, gUnknown_08684184[0] + 0x108); // its x when it first shows
+#endif
       s->y = 70;
       s->oamFlags = 0x180;
       s->graphics.size = 0;

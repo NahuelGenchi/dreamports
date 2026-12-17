@@ -2,6 +2,9 @@
 // end of the line before it (gHBlankCopyTarget), which is how the logos open and close as through a blind.
 #include "core.h"
 #include "bg_triangles.h"
+#ifndef MATCHING
+#include "wide_front.h"
+#endif
 
 extern const s16 gSineTable[];
 
@@ -72,6 +75,9 @@ void sub_8007958(u8 bg, u8 minY, u8 maxY, s16 width, s8 step, u16 x, u16 y) {
   gHBlankCopySize = 4;
   cursor = &((u16 *)gBgOffsetsHBlankPrimary)[minY * 2];
   while (minY < maxY) {
+#ifndef MATCHING
+    sa_wide_line_true(cursor, width + x); // for the widescreen view: where it really is, past the register's 9 bits
+#endif
     *cursor = (width + x) & 0x1FF;
     cursor++;
     *cursor = y;
