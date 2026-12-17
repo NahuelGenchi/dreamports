@@ -2931,6 +2931,7 @@ static int run_pause_sheet(
   dp_catalog_game *sync_game,
   size_t *io_script_pos,
   FILE *dump_pause_file,
+  int hosted,
   int *out_window_closed
 ) {
   if (out_window_closed) *out_window_closed = 0;
@@ -3067,6 +3068,16 @@ static int run_pause_sheet(
     }
     if (act == DP_PAUSE_ACT_QUIT) {
       play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_CLOSE);
+      /* a game the menu opened goes back through its own night; one started by itself is covered by the page's
+         colour first, as the kit's quit() does for a page opened by its address */
+      if (animate && !hosted) {
+        dp_pause_ui_begin_quit(ui, pause_motion);
+      } else {
+        result = 1;
+        break;
+      }
+    }
+    if (ui->cover_anim && dp_pause_ui_quit_done(ui)) {
       result = 1;
       break;
     }
@@ -3714,7 +3725,7 @@ static int run_game_module(
       int pause_closed = 0;
       int pres = run_pause_sheet(
         host, &mod, copies, &last_frame, has_last_frame, rec, opts, profile, auth, use_profile,
-        controls, &resolved_cc, achievements, theme, sync_game, pause_script_pos, pause_dump, &pause_closed
+        controls, &resolved_cc, achievements, theme, sync_game, pause_script_pos, pause_dump, catalog_mode, &pause_closed
       );
       if (pause_closed && out_window_closed) *out_window_closed = 1;
       if (pres < 0) {
