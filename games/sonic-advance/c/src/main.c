@@ -105,6 +105,14 @@
 #include "spring_hiding.h"
 #include "hang_bar.h"
 #include "mecha_knuckles.h"
+#include "x_zone_common.h"
+#include "boss_transform.h"
+#include "platform_falling.h"
+#include "super_sonic.h"
+#include "egg_wrecker.h"
+#include "egg_drillster.h"
+#include "egg_x.h"
+#include "super_egg_robo.h"
 // the shared sound engine the game takes from the kit (kit/gba/c/lib/m4a/, proof/libraries.json)
 #include "m4a_internal.h"
 
