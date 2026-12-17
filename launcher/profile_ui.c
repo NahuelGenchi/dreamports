@@ -343,7 +343,7 @@ static int pf_content_pass(
 
     if (player && player->status[0]) {
       int n = pf_draw_wrapped(cb, W, CH, col_x, cy + sy_off, col_w, 22, DP_FONT_14,
-                              player->status_is_error ? pal->err : pal->dim, player->status);
+                              pal ? (player->status_is_error ? pal->err : pal->dim) : 0u, player->status);
       cy += (n > 0 ? n : 1) * 22 + 10;
     }
     if (player && player->since[0]) {
@@ -675,7 +675,7 @@ static int pf_own_pass(
 
   if (ui->note[0]) {
     int n = pf_draw_wrapped(cb, W, CH, col_x, cy + sy_off, col_w, 20, DP_FONT_13_5,
-                            ui->note_is_error ? pal->err : pal->blue, ui->note);
+                            pal ? (ui->note_is_error ? pal->err : pal->blue) : 0u, ui->note);
     cy += (n > 0 ? n : 1) * 20 + 12;
   }
 
