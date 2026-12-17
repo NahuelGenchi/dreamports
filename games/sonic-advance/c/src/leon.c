@@ -10,7 +10,10 @@
 #include "task.h"
 #include "leon.h"
 
+extern struct PlayerSpriteInfo gUnknown_03005BE0;
+
 u32 Coll_Player_Enemy_Attack(struct Sprite *s, s16 x, s16 y);
+u32 Coll_DamagePlayer(struct StagePlayer *p);
 void TaskDestructor_EntityShared(struct Task *t);
 s32 EntitySensorCast(s32 pos, s32 other, s32 layer, s32 step, u8 *outRotation,
                      s32 (*func)(s32 pos, s32 other, u32 layer, u8 *outRotation));
@@ -45,6 +48,21 @@ s32 EntitySensorCast(s32 pos, s32 other, s32 layer, s32 step, u8 *outRotation,
 #define TURN_FRAMES 14
 // a hitbox that isn't there
 #define HITBOX_INACTIVE -1
+// a player's state: dead
+#define MOVESTATE_DEAD 0x80
+// the frames of a lash
+#define LASH_FRAMES 31
+// a box's sides from where its sprite is
+#define BOX_LEFT(x, box) ((x) + (box).left)
+#define BOX_RIGHT(x, box) (BOX_LEFT(x, box) + ((box).right - (box).left))
+#define BOX_TOP(y, box) ((y) + (box).top)
+#define BOX_BOTTOM(y, box) (BOX_TOP(y, box) + ((box).bottom - (box).top))
+// whether two boxes touch: across, then down, each with either one first
+#define BOXES_TOUCH(x0, y0, b0, x1, y1, b1)                                                          \
+  (((BOX_LEFT(x0, b0) <= BOX_LEFT(x1, b1) && BOX_RIGHT(x0, b0) >= BOX_LEFT(x1, b1))                  \
+    || (BOX_LEFT(x0, b0) >= BOX_LEFT(x1, b1) && BOX_RIGHT(x1, b1) >= BOX_LEFT(x0, b0)))              \
+   && ((BOX_TOP(y0, b0) <= BOX_TOP(y1, b1) && BOX_BOTTOM(y0, b0) >= BOX_TOP(y1, b1))                 \
+       || (BOX_TOP(y0, b0) >= BOX_TOP(y1, b1) && BOX_BOTTOM(y1, b1) >= BOX_TOP(y0, b0))))
 
 /** The Leon's task: its entity and sprite, room for a second hitbox, how far it has walked, in 256ths of a pixel, its
  *  speed, the frames of its turn or lash, how far the ground has moved it up or down, and the frames left of its
@@ -60,7 +78,7 @@ struct Leon {
   /* 0x4E */ s16 rest;
 };
 
-void Task_806EBAC(void);
+void Task_LeonLash(void);
 
 /** CreateEntity_Leon, 0x0806E698: the Leon's task for its entity and its sprite where it is in the stage, walking
  *  left. The fifth zone has none unless the game is set to Normal. */
@@ -165,14 +183,14 @@ void Task_LeonInit(void) {
             leon->rest = LEON_REST_FRAMES;
             leon->frames = 0;
             s->variant = POSE_LASH;
-            gCurTask->main = CODE(Task_806EBAC);
+            gCurTask->main = CODE(Task_LeonLash);
           }
         } else {
           if (((gStagePlayer.x >> 8) <= worldX) && (worldX - LEON_SEES <= (gStagePlayer.x >> 8))) {
             leon->rest = LEON_REST_FRAMES;
             leon->frames = 0;
             s->variant = POSE_LASH;
-            gCurTask->main = CODE(Task_806EBAC);
+            gCurTask->main = CODE(Task_LeonLash);
           }
         }
       }
@@ -221,6 +239,57 @@ void Task_LeonTurn(void) {
   leon->groundY += EntitySensorCast(worldY + LEON_FEET, worldX, 1, LEON_GROUND_STEP, &rotation, CODE(GetTileHeightAndRotation));
 
   if (++leon->frames == TURN_FRAMES) {
+    s->variant = POSE_WALK;
+    gCurTask->main = CODE(Task_LeonInit);
+  }
+
+  UpdateSpriteAnimation(s);
+  DisplaySprite(s);
+}
+
+/** Task_LeonLash, 0x0806EBAC: the Leon lashing out with its tongue, kept on the ground, hurting the player while the
+ *  tongue's hitbox is out, then walking again. Off the screen it goes, and so it does when the player beats it. */
+void Task_LeonLash(void) {
+  struct Leon *leon = TASK_DATA(gCurTask);
+  struct Sprite *s = &leon->s;
+  struct MapEntity *me = leon->base.me;
+  s16 worldX, worldY;
+  s32 fromX, fromY;
+  u8 rotation;
+
+  worldX = TO_WORLD_POS(leon->base.meX, leon->base.regionX);
+  worldY = TO_WORLD_POS(me->y, leon->base.regionY);
+
+  fromX = worldX;
+  fromY = worldY;
+
+  worldX = fromX + (leon->walked >> 8);
+  worldY = fromY + leon->groundY;
+
+  s->x = worldX - gStageCamera.x;
+  s->y = worldY - gStageCamera.y;
+
+  if (IS_OUT_OF_DISPLAY_RANGE(fromX, fromY) && IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
+    SET_MAP_ENTITY_NOT_INITIALIZED(me, leon->base.meX);
+    TaskDestroy(gCurTask);
+    return;
+  }
+
+  if (leon->tongue.index != HITBOX_INACTIVE) {
+    if (BOXES_TOUCH(worldX, worldY, leon->tongue, gStagePlayer.x >> 8, gStagePlayer.y >> 8,
+                    gUnknown_03005BE0.s.hitboxes[0])) {
+      Coll_DamagePlayer(&gStagePlayer);
+    }
+  }
+
+  if (Coll_Player_Enemy_Attack(s, worldX, worldY)) {
+    TaskDestroy(gCurTask);
+    return;
+  }
+
+  leon->groundY += EntitySensorCast(worldY + LEON_FEET, worldX, 1, LEON_GROUND_STEP, &rotation, CODE(GetTileHeightAndRotation));
+
+  if (++leon->frames == LASH_FRAMES) {
     s->variant = POSE_WALK;
     gCurTask->main = CODE(Task_LeonInit);
   }
