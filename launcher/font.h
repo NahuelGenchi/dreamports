@@ -32,7 +32,9 @@ typedef enum dp_font_style {
   DP_FONT_22 = 14,
   DP_FONT_16 = 15,
   DP_FONT_12_5 = 16,
-  DP_FONT_STYLE_COUNT = 17
+  /* L and R beside the tabs on a narrow window, drawn a third of a pixel to the right, where the site's stand */
+  DP_FONT_11_BOLD_SHOULDER = 17,
+  DP_FONT_STYLE_COUNT = 18
 } dp_font_style;
 
 int dp_font_line_height(dp_font_style style);

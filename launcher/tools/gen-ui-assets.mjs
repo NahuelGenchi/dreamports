@@ -59,6 +59,9 @@ const STYLES = [
   { enumName: 'DP_FONT_22', prefix: 's22', family: 'MonocraftReg', weight: 400, size: 22 },
   { enumName: 'DP_FONT_16', prefix: 's16', family: 'MonocraftReg', weight: 400, size: 16 },
   { enumName: 'DP_FONT_12_5', prefix: 's12_5', family: 'MonocraftReg', weight: 400, size: 12.5 },
+  // L and R beside the tabs on a narrow window (.shoulder at 560 px wide or less): a letter 7 1/3 px wide in a box 26
+  // wide stands 9 1/3 px in, so this face is drawn a third of a pixel on, and a whole 9 puts it where the site's is
+  { enumName: 'DP_FONT_11_BOLD_SHOULDER', prefix: 's11_bold_shoulder', family: 'MonocraftBold', weight: 700, size: 11, shift: 1 / 3 },
 ];
 
 const SYSTEM_IDS = [
@@ -128,7 +131,7 @@ async function rasterizeFonts() {
           ctx.textBaseline = 'alphabetic';
           ctx.fillStyle = '#ffffff';
           const metrics = ctx.measureText(ch);
-          ctx.fillText(ch, OX, BY);
+          ctx.fillText(ch, OX + (st.shift ?? 0), BY);
           const img = ctx.getImageData(0, 0, W, H).data;
           let minX = W, minY = H, maxX = -1, maxY = -1;
           for (let y = 0; y < H; y++) {
