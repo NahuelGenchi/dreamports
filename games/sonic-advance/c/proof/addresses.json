@@ -629,6 +629,24 @@
     "TaskDestructor_MechaKnuckles": "0804FD85",
     "MKClampArenaX": "0804FDA0",
     "TaskDestructor_MKRocket": "0804FDED",
-    "TaskDestructor_MKPiece": "0804FE09"
+    "TaskDestructor_MKPiece": "0804FE09",
+    "MoonBoss_InitPart": "0804CD4C",
+    "CreateTrueEnding": "080670C4",
+    "CreateMoonZoneRing": "0804B288",
+    "MoonPlayer_CheckDashStart": "08049B78",
+    "MoonPlayer_CheckGround": "0804A084",
+    "MoonBoss_CreatePartTaskHighPrio": "0804CEE8",
+    "Task_MoonIceProjectileFly": "0804B33D",
+    "CreateSuperExplosion": "08040BE8",
+    "TaskDestructor_MoonBossPart": "0804CF55",
+    "Task_MoonSuperSonicAura": "0804A38D",
+    "Task_MoonSparkle": "0804A519",
+    "Task_MoonBossIntroText": "0804A6E9",
+    "TaskDestructor_MoonSparkle": "0804A7FD",
+    "Task_MoonIceProjectileSpawn": "0804AC19",
+    "Task_MoonIceProjectileHome": "0804ACD9",
+    "Task_MoonIceTrapGrab": "0804ADE1",
+    "Task_MoonIceTrapHold": "0804AECD",
+    "Task_MoonIceShard": "0804B0A5"
   }
 }
