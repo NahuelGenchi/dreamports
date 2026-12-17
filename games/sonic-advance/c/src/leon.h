@@ -8,5 +8,6 @@ struct MapEntity;
 void CreateEntity_Leon(struct MapEntity *me, u16 regionX, u16 regionY, u8 id);
 void Task_LeonInit(void);
 void Task_LeonTurn(void);
+void Task_LeonLash(void);
 
 #endif
