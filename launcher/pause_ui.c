@@ -165,6 +165,35 @@ static uint32_t *pause_fb(dp_pause_ui *ui, int *out_w, int *out_h) {
   return ui->dyn_pixels;
 }
 
+/* An extra's row: its name, the line under it, and how many lines each takes in the room beside the switch, which
+   ends 14 px in with 10 px before it (.row-text and .row-end) */
+#define EXTRA_LINE 20
+
+static int extra_text_w(int row_w) {
+  return row_w - 14 - SHEET_SWITCH_W - 14 - 10;
+}
+
+static const char *extra_sub(const dp_pause_ui *ui, const dp_pause_extra_item *ex) {
+  if (!ui->extras_implemented) return "Not yet in C port";
+  if (!ex->available) return "Requires optional copy";
+  return ex->description[0] ? ex->description : NULL;
+}
+
+static int wrap_lines(dp_font_style style, int max_w, const char *words) {
+  if (!words || !words[0] || max_w <= 0) return 1;
+  int lh = dp_font_line_height(style);
+  int h = dp_font_draw_wrapped(NULL, 0, 0, 0, 0, max_w, 0, 0, style, 0, words);
+  int n = lh > 0 ? h / lh : 1;
+  return n > 0 ? n : 1;
+}
+
+static void extra_lines(const dp_pause_ui *ui, uint32_t i, int row_w, int *name_lines, int *sub_lines) {
+  const dp_pause_extra_item *ex = &ui->extras[i];
+  int tw = extra_text_w(row_w);
+  *name_lines = wrap_lines(DP_FONT_15, tw, ex->name);
+  *sub_lines = wrap_lines(DP_FONT_13_5, tw, extra_sub(ui, ex));
+}
+
 static void add_stop(
   pause_layout *L,
   int kind,
@@ -282,7 +311,10 @@ static void compute_layout(const dp_pause_ui *ui, pause_layout *L) {
       L->extra_grp_y = ry;
       for (uint32_t i = 0u; i < ui->extra_count; i++) {
         int has_sub = (!ui->extras_implemented || !ui->extras[i].available || ui->extras[i].description[0]) ? 1 : 0;
-        int eh = has_sub ? 54 : 46;
+        /* a long name or description wraps beside the switch (.row-text), each line after the first 20 px more */
+        int name_lines = 1, sub_lines = 1;
+        extra_lines(ui, i, L->right_w, &name_lines, &sub_lines);
+        int eh = (has_sub ? 54 : 46) + (name_lines - 1) * EXTRA_LINE + (has_sub ? (sub_lines - 1) * EXTRA_LINE : 0);
         add_stop(L, STOP_EXTRA, (int)i, COL_RIGHT, L->right_x, ry, L->right_w, eh, 2, i == 0u, i + 1u == ui->extra_count);
         ry += eh;
         if (i + 1u < ui->extra_count) ry += 2;
@@ -1150,16 +1182,23 @@ static void render_sheet_contents(
       int sw_x = sx + s->w - 14 - SHEET_SWITCH_W;
       int sw_y = sy + (s->h - SHEET_SWITCH_H) / 2;
       dp_ui_draw_switch(fb, fw, fh, sw_x, sw_y, usable && ex->enabled, pal);
-      int tw_max = sw_x - (sx + 14) - 10;
-      const char *sub = !ui->extras_implemented ? "Not yet in C port"
-        : (!ex->available ? "Requires optional copy" : (ex->description[0] ? ex->description : NULL));
+      int tw_max = extra_text_w(s->w);
+      const char *sub = extra_sub(ui, ex);
       uint32_t name_col = usable ? pal->ink : pal->faint;
       uint32_t sub_col = usable ? pal->dim : pal->faint;
+      int name_lines = 1, sub_lines = 1;
+      extra_lines(ui, (uint32_t)s->extra_idx, s->w, &name_lines, &sub_lines);
+      int ngap = EXTRA_LINE - dp_font_line_height(DP_FONT_15);
+      int sgap = EXTRA_LINE - dp_font_line_height(DP_FONT_13_5);
       if (sub) {
-        dp_font_draw_clipped(fb, fw, fh, sx + 14, sy + 8, tw_max, DP_FONT_15, name_col, ex->name);
-        dp_font_draw_clipped(fb, fw, fh, sx + 14, sy + 29, tw_max, DP_FONT_13_5, sub_col, sub);
-      } else {
+        dp_font_draw_wrapped(fb, fw, fh, sx + 14, sy + 8, tw_max, 0, ngap > 0 ? ngap : 0, DP_FONT_15, name_col, ex->name);
+        dp_font_draw_wrapped(fb, fw, fh, sx + 14, sy + 29 + (name_lines - 1) * EXTRA_LINE, tw_max, 0, sgap > 0 ? sgap : 0,
+                             DP_FONT_13_5, sub_col, sub);
+      } else if (name_lines == 1) {
         dp_font_draw_clipped(fb, fw, fh, sx + 14, sy + dp_font_line_top(DP_FONT_15, s->h), tw_max, DP_FONT_15, name_col, ex->name);
+      } else {
+        dp_font_draw_wrapped(fb, fw, fh, sx + 14, sy + (46 - EXTRA_LINE) / 2 + dp_font_line_top(DP_FONT_15, EXTRA_LINE),
+                             tw_max, 0, ngap > 0 ? ngap : 0, DP_FONT_15, name_col, ex->name);
       }
     } else if (s->kind == STOP_SOUND) {
       if (hov) dp_ui_fill_rect(fb, fw, fh, sx + 2, sy + 2, s->w - 4, s->h - 2, pal->hover);
