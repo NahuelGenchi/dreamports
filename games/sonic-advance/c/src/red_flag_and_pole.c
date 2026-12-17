@@ -62,60 +62,96 @@ extern const s16 gUnknown_086C8C68[15];
 
 #define PLAYER_IS_ALIVE (!(gStagePlayer.moveState & MOVESTATE_DEAD))
 
-/** The pole's task for the entity a CreateEntity_WallPole is given, where it is in the stage, drawn with `flags`. */
-#define CREATE_WALL_POLE(flags)                                                                                     \
-  {                                                                                                                 \
-    u8 zone = LEVEL_TO_ZONE(gCurrentLevel);                                                                         \
-    struct Task *t = TaskCreate(CODE(Task_8077C5C), sizeof(struct RedFlagPole), 0x2000, 0,                          \
-                                CODE(TaskDestructor_RedFlag));                                                      \
-    struct RedFlagPole *pole = TASK_DATA(t);                                                                        \
-    struct Sprite *s = &pole->s;                                                                                    \
-                                                                                                                    \
-    pole->base.regionX = regionX;                                                                                   \
-    pole->base.regionY = regionY;                                                                                   \
-    pole->base.me = me;                                                                                             \
-    pole->base.meX = me->x;                                                                                         \
-    pole->base.id = id;                                                                                             \
-                                                                                                                    \
-    pole->data1 = me->d[1];                                                                                         \
-    pole->step = 0;                                                                                                 \
-    pole->charState = 0;                                                                                            \
-    pole->tuggingPlayerIndex = 0;                                                                                   \
-                                                                                                                    \
-    s->x = TO_WORLD_POS(me->x, regionX);                                                                            \
-    s->y = TO_WORLD_POS(me->y, regionY);                                                                            \
-                                                                                                                    \
-    SET_MAP_ENTITY_INITIALIZED(me);                                                                                 \
-                                                                                                                    \
-    if ((zone == ZONE_1) || (gCurrentLevel == ACT_CHAO_HUNT_A)) {                                                   \
-      s->graphics.dest = VramMalloc(TILES_WALL_POLE);                                                               \
-      s->graphics.anim = ANIM_BOUNCY_BAR;                                                                           \
-      s->variant = 0;                                                                                               \
-    } else {                                                                                                        \
-      s->graphics.dest = VramMalloc(TILES_WALL_POLE);                                                               \
-      s->graphics.anim = ANIM_RED_FLAG_H;                                                                           \
-      s->variant = 0;                                                                                               \
-    }                                                                                                               \
-                                                                                                                    \
-    s->oamFlags = SPRITE_OAM_ORDER(18);                                                                             \
-    s->graphics.size = 0;                                                                                           \
-    s->animCursor = 0;                                                                                              \
-    s->qAnimDelay = 0;                                                                                              \
-    s->prevVariant = 0xFF;                                                                                          \
-    s->animSpeed = SPRITE_ANIM_SPEED_1;                                                                             \
-    s->palId = 0;                                                                                                   \
-    s->hitboxes[0].index = -1;                                                                                      \
-    s->frameFlags = (flags);                                                                                        \
-  }
-
 /** CreateEntity_WallPole_Left, 0x080776F4: a pole on a wall to the left. */
 void CreateEntity_WallPole_Left(struct MapEntity *me, u16 regionX, u16 regionY, u8 id) {
-  CREATE_WALL_POLE(SPRITE_PRIORITY(2));
+  u32 zone = (u8)LEVEL_TO_ZONE(gCurrentLevel);
+  struct Task *t = TaskCreate(CODE(Task_8077C5C), sizeof(struct RedFlagPole), 0x2000, 0,
+                              CODE(TaskDestructor_RedFlag));
+  struct RedFlagPole *pole = TASK_DATA(t);
+  struct Sprite *s = &pole->s;
+
+  pole->base.regionX = regionX;
+  pole->base.regionY = regionY;
+  pole->base.me = me;
+  pole->base.meX = me->x;
+  pole->base.id = id;
+
+  pole->data1 = me->d[1];
+  pole->step = 0;
+  pole->charState = 0;
+  pole->tuggingPlayerIndex = 0;
+
+  s->x = TO_WORLD_POS(me->x, regionX);
+  s->y = TO_WORLD_POS(me->y, regionY);
+
+  SET_MAP_ENTITY_INITIALIZED(me);
+
+  if ((zone == ZONE_1) || (gCurrentLevel == ACT_CHAO_HUNT_A)) {
+    s->graphics.dest = VramMalloc(TILES_WALL_POLE);
+    s->graphics.anim = ANIM_BOUNCY_BAR;
+    s->variant = 0;
+  } else {
+    s->graphics.dest = VramMalloc(TILES_WALL_POLE);
+    s->graphics.anim = ANIM_RED_FLAG_H;
+    s->variant = 0;
+  }
+  (void)zone;
+
+  s->oamFlags = SPRITE_OAM_ORDER(18);
+  s->graphics.size = 0;
+  s->animCursor = 0;
+  s->qAnimDelay = 0;
+  s->prevVariant = 0xFF;
+  s->animSpeed = SPRITE_ANIM_SPEED_1;
+  s->palId = 0;
+  s->hitboxes[0].index = -1;
+  s->frameFlags = SPRITE_PRIORITY(2);
 }
 
 /** CreateEntity_WallPole_Right, 0x0807782C: a pole on a wall to the right, drawn the other way round. */
 void CreateEntity_WallPole_Right(struct MapEntity *me, u16 regionX, u16 regionY, u8 id) {
-  CREATE_WALL_POLE(SPRITE_PRIORITY(2) | SPRITE_FLIP_X);
+  u32 zone = (u8)LEVEL_TO_ZONE(gCurrentLevel);
+  struct Task *t = TaskCreate(CODE(Task_8077C5C), sizeof(struct RedFlagPole), 0x2000, 0,
+                              CODE(TaskDestructor_RedFlag));
+  struct RedFlagPole *pole = TASK_DATA(t);
+  struct Sprite *s = &pole->s;
+
+  pole->base.regionX = regionX;
+  pole->base.regionY = regionY;
+  pole->base.me = me;
+  pole->base.meX = me->x;
+  pole->base.id = id;
+
+  pole->data1 = me->d[1];
+  pole->step = 0;
+  pole->charState = 0;
+  pole->tuggingPlayerIndex = 0;
+
+  s->x = TO_WORLD_POS(me->x, regionX);
+  s->y = TO_WORLD_POS(me->y, regionY);
+
+  SET_MAP_ENTITY_INITIALIZED(me);
+
+  if ((zone == ZONE_1) || (gCurrentLevel == ACT_CHAO_HUNT_A)) {
+    s->graphics.dest = VramMalloc(TILES_WALL_POLE);
+    s->graphics.anim = ANIM_BOUNCY_BAR;
+    s->variant = 0;
+  } else {
+    s->graphics.dest = VramMalloc(TILES_WALL_POLE);
+    s->graphics.anim = ANIM_RED_FLAG_H;
+    s->variant = 0;
+  }
+  (void)zone;
+
+  s->oamFlags = SPRITE_OAM_ORDER(18);
+  s->graphics.size = 0;
+  s->animCursor = 0;
+  s->qAnimDelay = 0;
+  s->prevVariant = 0xFF;
+  s->animSpeed = SPRITE_ANIM_SPEED_1;
+  s->palId = 0;
+  s->hitboxes[0].index = -1;
+  s->frameFlags = SPRITE_PRIORITY(2) | SPRITE_FLIP_X;
 }
 
 /** Task_8077C5C, 0x08077964: a frame of the pole waiting, while the player is alive: a character that grabs it starts
