@@ -14,6 +14,7 @@
 #include "animation.h"
 #include "rush_tables.h"
 #include "rush_sound.h"
+#include "sa2_sound.h"
 #include "sound.h"
 
 extern u8 gOamMallocCopiedOrder[128];
@@ -39,6 +40,12 @@ enum {
 #define SA_SE_SPIN 109u
 #define SA_SE_JUMP 116u
 #define SA_SE_BOOSTER 172u
+// and Sonic Advance 2's, from the player's copy (sa2_sound.c): Boost Mode's start (sa2boost.js BOOST_MODE_SE), and a
+// trick's jump and trick sounds and the Bound's impact (sa2tricks.js SA2_SE)
+#define SA2_SE_JUMP 116
+#define SA2_SE_BOOST_MODE 221
+#define SA2_SE_BOUND_IMPACT 223
+#define SA2_SE_TRICK 230
 
 static int extra_on[EXTRA_COUNT];
 static int extras_initialized;
@@ -226,22 +233,140 @@ static int sa_wide_size(int *w, int *h) {
   return gGameStageTask && gGameMode <= 1 && sa_view_size(w, h);
 }
 
-// where the view's left column and top line are in the act, with the original screen at (cx, cy): the screen in
-// its middle, or nearer an edge of the view where the view would show past an edge of the act (camera.js viewOf)
-static void sa_wide_view_at(int w, int h, int cx, int cy, int *vx, int *vy) {
-  int wider = w - SCREEN_W, taller = h - SCREEN_H;
-  int x = cx - (wider >> 1), y = cy - (taller >> 1);
-  if (x > gStageCamera.maxX - w) x = gStageCamera.maxX - w;
-  if (x < gStageCamera.minX) x = gStageCamera.minX;
-  if (y > gStageCamera.maxY - h) y = gStageCamera.maxY - h;
-  if (y < gStageCamera.minY) y = gStageCamera.minY;
-  // the original screen is always in the view
+// A boss's arena (camera.js cam.arena): its walls in the act, which the view doesn't show past, from when the boss's own
+// functions set them (sa_wide_arena, declared where each is called) until an act starts (InitCamera)
+static struct { int on, x0, y0, x1, y1; } arena;
+void sa_wide_arena(int min_x, int max_x, int min_y, int max_y) {
+  arena.on = 1;
+  arena.x0 = min_x; arena.x1 = max_x;
+  arena.y0 = min_y; arena.y1 = max_y;
+}
+// the walls across alone: those above and below stay, or are the camera's bounds when there were none
+void sa_wide_arena_across(int min_x, int max_x) {
+  if (!arena.on) { arena.y0 = gStageCamera.minY; arena.y1 = gStageCamera.maxY; }
+  arena.on = 1;
+  arena.x0 = min_x; arena.x1 = max_x;
+}
+void sa_wide_arena_none(void) { arena.on = 0; }
+
+// how far the view and its black edges slide in a frame, into an arena and out of it again (camera.js ARENA_SLIDE)
+#define ARENA_SLIDE 4
+#define WALL_FAR 0x40000000
+// where the view is (viewOf): `x` and `y` its top left corner in the act, as drawn, with the screen's shake; `bx` and
+// `by` before the shake; `cx` and `cy` the original screen's, and where it and the black's edges are going (`going`,
+// none out of an arena); the black's edges in the act (`edged`), and `clip`, what of the view the act shows
+typedef struct {
+  int w, h, x, y, bx, by, cx, cy;
+  int going, tx, ty, targets[4];
+  int edged, edges[4], clipped, clip[4];
+} WideAt;
+// the view the frame before, the one drawn last (viewOf's `prev`), and the one the frame being drawn has, whose clip
+// sa_post_draw blacks the view round
+static WideAt view_was, view_drawn;
+static int view_was_set;
+// where in the view the sprites drawn after the black are: those of priority 0 in front of the HUD, and the game's own
+// pictures (the HUD, the title card, the results), as the JavaScript game's renderer.js draws them after blackOutside
+#define ABOVE_BLACK_MAX 160
+typedef struct { int16_t x, y, w, h; } AboveBlack;
+static AboveBlack above_black[ABOVE_BLACK_MAX];
+static int above_black_n;
+
+static int wide_slide(int from, int to) {
+  int d = to - from;
+  return from + (d > ARENA_SLIDE ? ARENA_SLIDE : d < -ARENA_SLIDE ? -ARENA_SLIDE : d);
+}
+// how far toward where it goes now from where it was going, no further than the camera moved
+static int wide_keep(int to, int had, int before, int moved) {
+  if (!had) return 0;
+  int m = moved < 0 ? -moved : moved, d = to - before;
+  return d < -m ? -m : d > m ? m : d;
+}
+// an arena narrower or shorter than the view sits in its middle
+static int wide_place(int v, int lo, int hi, int size) {
+  if (hi - lo < size) return lo - ((size - (hi - lo)) >> 1);
+  if (v > hi - size) v = hi - size;
+  return v < lo ? lo : v;
+}
+
+// the view of w x h with the camera at (cam_x, cam_y), its shake in: the original screen's area kept inside the act,
+// with as much round it as fits inside the act too, and in a boss's arena nothing past its walls but the original
+// screen, from the view the frame before (camera.js viewOf)
+static void wide_view_of(int w, int h, int cam_x, int cam_y, WideAt *v) {
+  int shx = gStageCamera.unk34, shy = gStageCamera.unk36;
+  int max_x = gStageCamera.maxX - SCREEN_W, max_y = gStageCamera.maxY - SCREEN_H;
+  int cx = cam_x - shx, cy = cam_y - shy;
+  if (cx < 0) cx = 0;
+  if (cx > max_x) cx = max_x;
+  if (cy < 0) cy = 0;
+  if (cy > max_y) cy = max_y;
+  int x = cx - ((w - SCREEN_W) >> 1), y = cy - ((h - SCREEN_H) >> 1);
+  if (x > max_x + SCREEN_W - w) x = max_x + SCREEN_W - w;
+  if (x < 0) x = 0;
+  if (y > max_y + SCREEN_H - h) y = max_y + SCREEN_H - h;
+  if (y < 0) y = 0;
+  const WideAt *was = view_was_set && view_was.w == w && view_was.h == h ? &view_was : NULL;
+  __builtin_memset(v, 0, sizeof *v);
+  v->w = w; v->h = h; v->cx = cx; v->cy = cy;
+  if (!arena.on && !(was && was->edged)) {
+    v->bx = x; v->by = y;
+    v->x = x + shx; v->y = y + shy;
+    return;
+  }
+  // the walls, moved out to the original screen's edges where it is past them; out of an arena, none
+  int walls[4] = { -WALL_FAR, -WALL_FAR, WALL_FAR, WALL_FAR };
+  if (arena.on) {
+    walls[0] = arena.x0 < cx ? arena.x0 : cx;
+    walls[1] = arena.y0 < cy ? arena.y0 : cy;
+    walls[2] = arena.x1 > cx + SCREEN_W ? arena.x1 : cx + SCREEN_W;
+    walls[3] = arena.y1 > cy + SCREEN_H ? arena.y1 : cy + SCREEN_H;
+    x = wide_place(x, walls[0], walls[2], w);
+    y = wide_place(y, walls[1], walls[3], h);
+  }
+  int tx = x, ty = y;
+  if (was) {
+    x = wide_slide(was->bx + wide_keep(tx, was->going, was->tx, cx - was->cx), tx);
+    y = wide_slide(was->by + wide_keep(ty, was->going, was->ty, cy - was->cy), ty);
+  }
+  // the original screen is always in the view, and never black
   if (x > cx) x = cx;
-  if (x < cx - wider) x = cx - wider;
+  if (x < cx + SCREEN_W - w) x = cx + SCREEN_W - w;
   if (y > cy) y = cy;
-  if (y < cy - taller) y = cy - taller;
-  *vx = x;
-  *vy = y;
+  if (y < cy + SCREEN_H - h) y = cy + SCREEN_H - h;
+  // the black's edges go to the walls, or to the view's own past them
+  int targets[4] = { walls[0] > x ? walls[0] : x, walls[1] > y ? walls[1] : y,
+                     walls[2] < x + w ? walls[2] : x + w, walls[3] < y + h ? walls[3] : y + h };
+  int edges[4];
+  for (int i = 0; i < 4; i++) {
+    edges[i] = targets[i];
+    if (!was) continue;
+    int from = was->edged ? was->edges[i] : i == 0 ? was->bx : i == 1 ? was->by : i == 2 ? was->bx + w : was->by + h;
+    edges[i] = wide_slide(from + wide_keep(targets[i], was->going, was->targets[i], i & 1 ? cy - was->cy : cx - was->cx), targets[i]);
+  }
+  if (edges[0] > cx) edges[0] = cx;
+  if (edges[1] > cy) edges[1] = cy;
+  if (edges[2] < cx + SCREEN_W) edges[2] = cx + SCREEN_W;
+  if (edges[3] < cy + SCREEN_H) edges[3] = cy + SCREEN_H;
+  v->bx = x; v->by = y;
+  v->x = x + shx; v->y = y + shy;
+  v->going = 1; v->tx = tx; v->ty = ty;
+  for (int i = 0; i < 4; i++) { v->targets[i] = targets[i]; v->edges[i] = edges[i]; }
+  v->clip[0] = edges[0] - x > 0 ? edges[0] - x : 0;
+  v->clip[1] = edges[1] - y > 0 ? edges[1] - y : 0;
+  v->clip[2] = edges[2] - x < w ? edges[2] - x : w;
+  v->clip[3] = edges[3] - y < h ? edges[3] - y : h;
+  v->edged = v->clipped = 1;
+  // out of an arena, the black is gone once it has slid off the view's sides, and the view is where it goes
+  if (!arena.on && v->clip[0] == 0 && v->clip[1] == 0 && v->clip[2] == w && v->clip[3] == h && x == tx && y == ty)
+    v->edged = v->clipped = 0;
+}
+
+// where the view's left column and top line are in the act, as it is drawn, with the camera at (cx, cy): the view the
+// frame being made will have, as the step sees it
+static void sa_wide_view_at(int w, int h, int cx, int cy, int *vx, int *vy) {
+  WideAt v;
+  wide_view_of(w, h, cx, cy, &v);
+  *vx = v.x;
+  *vy = v.y;
 }
 
 static void boost_snap_now(void);
@@ -665,12 +790,16 @@ static void sa_wide_prepare(GbaWideView *view) {
   gWideSprites.left = gWideSprites.top = gWideSprites.right = gWideSprites.bottom = 0;
   int w, h;
   bars_drawn = hold_maybe = hold_drawn = stage_drawn = 0;
+  view_drawn.clipped = 0;
+  above_black_n = 0;
+  if (!gGameStageTask) view_was_set = 0;
   if (!gGameStageTask && sa_view_size(&w, &h)) {
     sa_wide_front(view, w, h);
     return;
   }
   if (!sa_wide_size(&w, &h)) {
     held_valid = 0;
+    view_was_set = 0;
     // the Rush boost's shake moves the level and what is in it, and leaves the HUD and the far background
     rush_shake_view(SCREEN_W, SCREEN_H, 0, 0);
     if (rush_view_dx || rush_view_dy) {
@@ -701,10 +830,12 @@ static void sa_wide_prepare(GbaWideView *view) {
       view->layers[i].world_scroll_x = bg->scrollX;
       view->layers[i].world_scroll_y = bg->scrollY;
       if (!have_map) {
-        int cx = bg->scrollX, cy = bg->scrollY, x, y;
-        sa_wide_view_at(view->w, view->h, cx, cy, &x, &y);
-        sx = cx - x;
-        sy = cy - y;
+        // (the view this frame is drawn with, which the next one goes on from)
+        wide_view_of(view->w, view->h, bg->scrollX, bg->scrollY, &view_drawn);
+        view_was = view_drawn;
+        view_was_set = 1;
+        sx = bg->scrollX - view_drawn.x;
+        sy = bg->scrollY - view_drawn.y;
         have_map = 1;
       }
     } else if (i == 3) {
@@ -750,6 +881,8 @@ static void sa_wide_prepare(GbaWideView *view) {
   view->sx = sx;
   view->sy = sy;
   int left = sx, right = wider - sx, top = sy, bottom = taller - sy;
+  int hud_left = view_drawn.clipped ? view_drawn.clip[0] : 0, hud_top = view_drawn.clipped ? view_drawn.clip[1] : 0;
+  int hud_bottom = view_drawn.clipped ? view_drawn.clip[3] : view->h;
   // the sprites and rings the next frame draws: as far past the original screen as the view shows, and a little
   // more for where the camera goes meanwhile
   gWideSprites.left = (int16_t)(left + 8);
@@ -868,9 +1001,9 @@ static void sa_wide_prepare(GbaWideView *view) {
           step_x = 32;
         }
       } else if (front && (ui == 0 || ui == 1 || ui == 3) && ((tx < 96 && ty < 32) || (tx < 48 && ty >= 136))) {
-        // the HUD keeps to the view's corners
-        fx = tx - left;
-        fy = ty < SCREEN_H / 2 ? ty - top : ty + bottom;
+        // the HUD keeps to the view's corners, or in a boss's arena to those of what of it the act shows (drawHud)
+        fx = tx + hud_left - left;
+        fy = ty < SCREEN_H / 2 ? ty + hud_top - top : ty + hud_bottom - SCREEN_H - top;
       } else if (is_results) {
         // the results' labels and numbers, on a screen in the view's middle
         fx = tx - left + (wider >> 1);
@@ -908,6 +1041,8 @@ static void sa_wide_prepare(GbaWideView *view) {
           }
         }
         if (in_view && !all_on_screen && sc < WIDE_SPRITES_MAX) wide_sprites_buf[sc++] = (GbaWideSprite){ ka, kb, kc, px, py };
+        if (in_view && front && order != 0xFF && (order < 3 || ui >= 0) && above_black_n < ABOVE_BLACK_MAX)
+          above_black[above_black_n++] = (AboveBlack){ (int16_t)(px + left), (int16_t)(py + top), (int16_t)sw, (int16_t)sh };
       }
     }
   }
@@ -1294,11 +1429,18 @@ static int rush_sound_opened(int rate) {
   return 1;
 }
 
-/** Sonic Rush's sound added to the console's (the kit's game_sound_mix, and `mix` in sound/worklet.js). */
+// the output's rate once the sound is made in this program, which on the page it isn't: the audio thread's copy makes it
+static volatile int sound_mix_rate;
+
+/** Sonic Rush's sound, then Sonic Advance 2's, added to the console's (the kit's game_sound_mix, and `mix` in
+ *  sound/worklet.js). */
 void game_sound_mix(float *left, float *right, int count, int rate, double gain) {
-  if (!rush_sound_opened(rate)) return;
-  for (; rush_sound_played != rush_sound_asked; rush_sound_played++) rush_sound_start(0, 10);   // SE_Superboast (RUSH_BOOST_SE in rush.js)
-  rush_sound_render(left, right, count, gain);
+  sound_mix_rate = rate;
+  if (rush_sound_opened(rate)) {
+    for (; rush_sound_played != rush_sound_asked; rush_sound_played++) rush_sound_start(0, 10);   // SE_Superboast (RUSH_BOOST_SE in rush.js)
+    rush_sound_render(left, right, count, gain);
+  }
+  sa2_sound_mix(left, right, count, rate, gain);
 }
 
 /** The boost's sound: Sonic Rush's own where the sound runs, once it has opened the archive, or Sonic Advance's booster. */
@@ -2287,6 +2429,25 @@ static int sa2_decode_anim(uint32_t rom_size, int anim_id, int variant_id, const
   return sa_decode_anim(SA2_SLOT, sa2_tables, rom_size, anim_id, variant_id, base_pal, 0, out);
 }
 
+static int sa2_ensure_loaded(void);
+// Sonic Advance 2's sounds (sa2_sound.c): the player's copy, read whole once an act has its art and the sound is made in
+// this program. On the page the audio thread's copy makes it, which has no copy of Sonic Advance 2, so Sonic Advance's
+// own sounds play in their place there, as Sonic Rush's do.
+static int sa2_sound_tried;
+static void sa2_sound_prepare(void) {
+  if (sa2_sound_tried || !sa2_art_ok || sound_mix_rate <= 0) return;
+  sa2_sound_tried = 1;
+  uint32_t size = kit_optional_size(SA2_SLOT);
+  uint8_t *bytes = (uint8_t *)kit_alloc(size);
+  if (kit_optional_read(SA2_SLOT, 0, bytes, size) != size) return;
+  (void)sa2_sound_load(bytes, size, SA2_SE_TRICK);
+}
+// a sound of Sonic Advance 2's where it plays, and otherwise Sonic Advance's `instead`, or none for -1
+static void sa2_sound(int song, int instead) {
+  if (sa2_sound_ready()) sa2_sound_play(song);
+  else if (instead >= 0) m4aSongNumStart((u16)instead);
+}
+
 static int sa2_ensure_loaded(void) {
   if (sa2_art_ok) return 1;
   if (sa2_load_tried) return 0;
@@ -2745,8 +2906,8 @@ static void boost_snap_now(void) {
 static void boost_started(const struct StagePlayer *p) {
   boost_cam_speed = 0x400;
   boost_start_burst(p);
-  // (the JavaScript game plays Sonic Advance 2's own start sound through that game's sound engine)
-  m4aSongNumStart(SA_SE_BOOSTER);
+  // Sonic Advance 2's own start sound, as the JavaScript game plays it through that game's sound engine
+  sa2_sound(SA2_SE_BOOST_MODE, SA_SE_BOOSTER);
 }
 
 void sa_boost_state(struct StagePlayer *p) {
@@ -2974,9 +3135,15 @@ static const SaSpriteFrame *trick_anim_frame(const TrickAnim *a) {
 
 // the trick under way, the animation it has him in (one of TA_), and the state the game had him in when the trick
 // last moved him: once that is another, something else has taken him and the trick is over
-static int trick_kind, trick_phase, trick_used, trick_spin, trick_state = -1, trick_pressed;
+static int trick_kind, trick_phase, trick_used, trick_spin, trick_state = -1;
 static s8 trick_seen;
-static uint16_t trick_prev_keys;
+// frames after a spring's launch before one can start, fewer for its faster speeds, as Sonic Advance 2's springs hold
+// them off (springs.js holdTricks, SA2_TRICKS.springDelay, disableTrickTimer)
+static int trick_delay;
+void sa_trick_spring(struct StagePlayer *p, int d0) {
+  static const uint8_t DELAY[4] = { 4, 3, 2, 2 };
+  if (p == &gStagePlayer) trick_delay = DELAY[d0 & 3];
+}
 static TrickAnim trick_body, trick_fx, trick_trail;
 static int trick_fx_on, trick_trail_on, trick_trail_back;
 // where he was at the end of each of his last 16 frames, newest first
@@ -3036,6 +3203,7 @@ static void trick_bounce(struct StagePlayer *p) {
   trick_used = 1;
   trick_phase = TP_UP;
   trick_state = TA_BOUND_1;
+  sa2_sound(SA2_SE_BOUND_IMPACT, -1);
 }
 
 static void trick_run(struct StagePlayer *p) {
@@ -3045,7 +3213,7 @@ static void trick_run(struct StagePlayer *p) {
   int ended = trick_state == WINDUP[trick_kind] && trick_body.done;
   switch (trick_phase) {
     case TP_START:
-      // its first frame: it stops him, and plays the jump's sound (none for the Bound)
+      // its first frame: it stops him, and plays the jump's and the trick's sounds (none for the Bound)
       p->moveState &= ~0x20u;
       p->speedAirX = 0;
       p->speedAirY = 0;
@@ -3059,7 +3227,10 @@ static void trick_run(struct StagePlayer *p) {
       }
       if (trick_kind != TRICK_BOUND) {
         if (trick_kind == TRICK_FWD) trick_spin = TRICK_SPIN_FRAMES;
-        m4aSongNumStart(SA_SE_JUMP);
+        if (sa2_sound_ready()) {
+          sa2_sound_play(SA2_SE_JUMP);
+          sa2_sound_play(SA2_SE_TRICK);
+        } else m4aSongNumStart(SA_SE_JUMP);
       }
       trick_phase = TP_WINDUP;
       ended = 0;
@@ -3119,7 +3290,7 @@ static void trick_run(struct StagePlayer *p) {
   }
 }
 
-int sa_trick_step(struct StagePlayer *p) {
+static int trick_step(struct StagePlayer *p) {
   if (!extra_on[EXTRA_TRICKS] || !sa2_art_ok || p->character != 0) return 0;
   int air = (p->moveState & 2) != 0;
   if (trick_kind != TRICK_NONE) {
@@ -3128,9 +3299,14 @@ int sa_trick_step(struct StagePlayer *p) {
   }
   if (trick_kind == TRICK_NONE) {
     if (!air) { trick_used = 0; return 0; }
-    if (trick_pressed && !trick_used && (s8)p->unk40 != 15) {
-      // up first, then down, then the way he faces, and otherwise the Back Star; this frame goes on as it would
-      int held = p->unk38, ahead = (p->moveState & 1) ? 0x20 : 0x10;
+    // R just pressed, as the game read the pad this frame, in the air and free to move, once each time he leaves the
+    // ground and not just after a spring: not hurt, nor grinding, on a half-pipe or held by an object (canTrick)
+    if ((p->unk3A & KEY_R) && !trick_used && trick_delay == 0 && (s8)p->unk40 != 15 &&
+        !(p->moveState & (0x1000000u | 0x8000u | 0x200000u))) {
+      // up first, then down, then the way he faces, and otherwise the Back Star, from the d-pad as it is held: Sonic
+      // Advance 2 keeps up and down while left or right is held, where this game's own reading leaves them out
+      // (tryTrick's p.held); this frame goes on as it would
+      int held = gInput, ahead = (p->moveState & 1) ? 0x20 : 0x10;
       trick_kind = (held & 0x40) ? TRICK_UP : (held & 0x80) ? TRICK_BOUND : (held & ahead) ? TRICK_FWD : TRICK_BACK;
       trick_phase = TP_START;
       trick_spin = 0;
@@ -3149,12 +3325,19 @@ int sa_trick_step(struct StagePlayer *p) {
   trick_seen = (s8)p->unk40;
   return 1;
 }
+int sa_trick_step(struct StagePlayer *p) {
+  int moved = trick_step(p);
+  // (a spring's hold counts down after his frame, where his animation is updated: player.js animatePlayer)
+  if (trick_delay > 0) trick_delay--;
+  return moved;
+}
 
 // after the frame's tasks: the trick's animations go on a tick and what it draws is kept for the pictures
 static void tricks_step(struct StagePlayer *p, uint16_t raw_keys) {
   (void)raw_keys;
   // (the tricks' sheet is read from the player's Sonic Advance 2 the first time an act needs it)
   if (extra_on[EXTRA_TRICKS] && gGameStageTask && p->character == 0) (void)sa2_ensure_loaded();
+  if ((extra_on[EXTRA_TRICKS] || extra_on[EXTRA_BOOST_MODE]) && gGameStageTask) sa2_sound_prepare();
   trick_drawn = trick_made;
   trick_made.active = 0;
   trick_made.body = trick_made.fx = trick_made.trail = NULL;
@@ -3163,6 +3346,7 @@ static void tricks_step(struct StagePlayer *p, uint16_t raw_keys) {
   if (!extra_on[EXTRA_TRICKS] || !sa2_art_ok || !gGameStageTask || p->character != 0) {
     trick_end();
     trick_used = 0;
+    trick_delay = 0;
     trick_fx_on = trick_trail_on = 0;
     trick_trail_count = 0;
     trick_body.def = NULL;
@@ -3237,6 +3421,42 @@ static void fixes_step(struct StagePlayer *p) {
   }
 }
 
+// in a boss's arena, nothing of the view past its walls (renderer.js blackOutside): black where the act is, as the screen's
+// fade has it, over everything but the sprites drawn after it (above_black), where they are in front of the act
+static void arena_black(uint32_t *out, int w, int h) {
+  static uint8_t keep[GBA_MAX_W * GBA_MAX_H];
+  if (w > GBA_MAX_W || h > GBA_MAX_H) return;
+  __builtin_memset(keep, 0, (size_t)(w * h));
+  for (int k = 0; k < above_black_n; k++) {
+    int x0 = above_black[k].x, y0 = above_black[k].y, x1 = x0 + above_black[k].w, y1 = y0 + above_black[k].h;
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > w) x1 = w;
+    if (y1 > h) y1 = h;
+    for (int y = y0; y < y1; y++) __builtin_memset(keep + y * w + x0, 1, x1 > x0 ? (size_t)(x1 - x0) : 0);
+  }
+  uint32_t black = 0xFF000000u;
+  int cnt = gba_io[REG_BLDCNT >> 1], y = gba_io[REG_BLDY >> 1] & 31;
+  // (the black is where the console would show nothing but its backdrop, outside any window: a fade to white
+  // brightens it as it does the backdrop, as the whole screen's fade does, while a boss's flash, kept to its own
+  // shape by the sprites' window, leaves it be)
+  int windows = gba_io[REG_DISPCNT >> 1] & 0xE000, effect_here = !windows || (gba_io[REG_WINOUT >> 1] & 0x20);
+  if (y > 16) y = 16;
+  if ((cnt & 0xC0) == 0x80 && (cnt & 0x20) && effect_here && y) {
+    // (as the kit's video.c brightens, and the JavaScript game's brightenAll)
+    uint32_t c8 = (uint32_t)(0xFF * y) >> 4;
+    black |= c8 << 16 | c8 << 8 | c8;
+  }
+  const int *c = view_drawn.clip;
+  for (int py = 0; py < h; py++) {
+    int row = py < c[1] || py >= c[3];
+    for (int px = 0; px < w; px++) {
+      if (!row && px >= c[0] && px < c[2]) continue;
+      if (gba_depth[py * w + px] != 0 || !keep[py * w + px]) out[py * w + px] = black;
+    }
+  }
+}
+
 // the act's frame just drawn, as the one to keep showing once its tasks go
 static void hold_keep(const uint32_t *out, int w, int h) {
   if (w > WIDE_MAX_W || h > WIDE_MAX_H) return;
@@ -3287,6 +3507,7 @@ static void sa_post_draw(uint32_t *out, int w, int h, int ox, int oy) {
   if (extra_on[EXTRA_RUSH_BOOST]) rush_post_draw(out, w, h, ox, oy);
   if (boost) boost_post_draw(out, w, h, ox, oy, 1);
   if (extra_on[EXTRA_TRICKS]) tricks_post_draw(out, w, h, ox, oy);
+  if (view_drawn.clipped && view_drawn.w == w && view_drawn.h == h) arena_black(out, w, h);
   if (stage_drawn) hold_keep(out, w, h);
 }
 
@@ -3311,11 +3532,9 @@ void sa_extras_init(void) {
 void sa_extras_before_step(uint16_t *keys) {
   if (!keys) return;
   uint16_t k = *keys;
-  trick_pressed = (k & KEY_R) && !(trick_prev_keys & KEY_R);
   rush_held = (k & (KEY_L | SA_KEY_RUSH_BOOST)) != 0;
   if (rush_held && !(rush_prev_keys & (KEY_L | SA_KEY_RUSH_BOOST))) rush_pressed = 1;
   rush_prev_keys = k;
-  trick_prev_keys = k;
   *keys = (uint16_t)(k & 0x3FFu);
 }
 

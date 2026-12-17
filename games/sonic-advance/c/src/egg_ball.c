@@ -796,6 +796,12 @@ void sub_802FB2C(void) {
   CreatePreBossCameraPan(gStageCamera.minY + BEATEN_CAMERA_DOWN, gStageCamera.maxY);
   gStageCamera.minY = minY;
   gStageCamera.maxY = maxY;
+#ifndef MATCHING
+  // the widescreen view's arena with them: across the screen, and from the top the camera pans down to (eggball.js)
+  // (declared where it's called, so the file's other twins are built as they were)
+  void sa_wide_arena(int min_x, int max_x, int min_y, int max_y);
+  sa_wide_arena(gStageCamera.minX, gStageCamera.maxX, (s16)minY + BEATEN_CAMERA_DOWN, (s16)maxY);
+#endif
 
   {
     s32 before = gLevelScore;
