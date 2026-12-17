@@ -7,7 +7,9 @@
 // It runs in one of two places, as the JavaScript kit's does. For a player, the page (game.js) asks the game to hand its
 // calls over (dp_sound_hand_over), and a second copy of the same WebAssembly on the audio thread (worklet.js) plays
 // them, keeping its own time, so the music keeps time even when the page's frames stall. For the proof tools it runs
-// with the game, which makes each frame's sound right after the frame, as the console mixes it.
+// with the game, which makes each frame's sound right after the frame, as the console mixes it. A game that runs the
+// console's own sound engine (gba_sound_console) has no calls to hand over, so for a player too it runs with the game,
+// and the page sends each frame's samples to the audio thread.
 
 #include "sound.h"
 #include "clock.h"
@@ -506,6 +508,9 @@ EXPORT("dp_sound_skip_frames") void dp_sound_skip_frames(int frames) {
 
 /** Whether the game has sound: it found the engine's tables and started it. */
 EXPORT("dp_sound_running") int dp_sound_running(void) { return running; }
+/** Whether the game runs the console's own sound engine (gba_sound_console): its sound is then made only where it runs,
+ *  from what it writes as it runs, so the page makes it there rather than handing calls over (game.js). */
+EXPORT("dp_sound_console") int dp_sound_console(void) { return console; }
 /** From now on the game's calls wait for the page to take them (dp_sound_taken), for the audio thread's copy. */
 EXPORT("dp_sound_hand_over") void dp_sound_hand_over(int on) { handOver = on; }
 /** The calls the game made since the page last took them, as five words each, and how many: dp_sound_taken_count. */
