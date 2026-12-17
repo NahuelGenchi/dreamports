@@ -26,7 +26,7 @@ function makeTempRepo() {
   writeFileSync(join(repo, 'README.md'), 'dreamports\n');
   writeFileSync(join(repo, 'tools', 'commands', 'dreamport.md'), 'step 1\n');
   git(repo, 'add', '.');
-  git(repo, 'commit', '-m', 'init');
+  git(repo, 'commit', '--no-verify', '-m', 'init');
   mkdirSync(join(repo, 'node_modules', 'pkg'), { recursive: true });
   writeFileSync(join(repo, 'node_modules', 'pkg', 'index.js'), 'export const ok = true;\n');
   mkdirSync(join(repo, '.dreamports', 'gba'), { recursive: true });
@@ -164,6 +164,30 @@ test('prepareWorktree isolates main checkout, reuses per-session worktrees, hand
     // Resuming an unowned feat/<issue>-... branch in the main checkout stays in place.
     git(repo, 'switch', '-c', 'feat/99-demo');
     assert.deepEqual(prepareWorktree({ repo, noFetch: true, session: 'CODEX_THREAD_ID:c1', dir: notesDir }), { isolated: false, folder: repo });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('prepareWorktree prunes stale worktree registrations after manual deletion (#2584)', () => {
+  const { root, repo } = makeTempRepo();
+  try {
+    const notesDir = join(repo, '.git', 'dreamports-taking');
+    const first = prepareWorktree({ repo, noFetch: true, session: 'DREAMPORTS_SESSION:stale-test', dir: notesDir });
+    assert.equal(first.isolated, true);
+    assert.equal(first.reused, false);
+    assert.ok(existsSync(join(first.folder, 'README.md')));
+
+    // Simulate a contributor deleting .dreamports/worktrees/ without running `git worktree prune`.
+    rmSync(first.folder, { recursive: true, force: true });
+    assert.match(git(repo, 'worktree', 'list', '--porcelain'), /^prunable\b/m);
+
+    const recreated = prepareWorktree({ repo, noFetch: true, session: 'DREAMPORTS_SESSION:stale-test', dir: notesDir });
+    assert.equal(recreated.isolated, true);
+    assert.equal(recreated.reused, false);
+    assert.equal(recreated.folder, first.folder);
+    assert.equal(isLinkedWorktree(recreated.folder), true);
+    assert.ok(existsSync(join(recreated.folder, 'README.md')));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
