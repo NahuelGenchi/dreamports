@@ -30,7 +30,7 @@ const folders = () => {
   const root = mkdtempSync(join(LOCAL, 'tmp', 'taking-'));
   return { root, dir: join(root, 'notes'), one: join(root, 'one'), two: join(root, 'two') };
 };
-const seen = (all, pid, dir, folder, more = {}) => sessions({ dir, folder, all, mine: chainOf(all, pid), ...more });
+const seen = (all, pid, dir, folder, more = {}) => sessions({ dir, folder, all, mine: chainOf(all, pid), session: null, ...more });
 
 test('the processes above one, nearest first, and never a younger one with its parent\'s number', () => {
   const all = computer();
@@ -151,25 +151,25 @@ test('a session whose processes all restarted keeps its task, and counts as runn
     // the first session, in its own folder, gets its task back, and any tool it runs there says which processes it has now
     assert.equal(seen(restarted, 62, dir, one).here(), null);
     assert.equal(seen(restarted, 72, dir, one).here(), null, 'until then nobody can tell whose the folder is');
-    stillHere({ dir, folder: one, all: restarted, mine: chainOf(restarted, 62) });
+    stillHere({ dir, folder: one, all: restarted, mine: chainOf(restarted, 62), session: null });
     assert.equal(seen(restarted, 72, dir, one).here(), 7);
     assert.equal(seen(restarted, 62, dir, one).here(), null);
     // a tool of another session run in its folder doesn't make the note that session's
-    stillHere({ dir, folder: one, all: restarted, mine: chainOf(restarted, 72) });
+    stillHere({ dir, folder: one, all: restarted, mine: chainOf(restarted, 72), session: null });
     assert.equal(seen(restarted, 72, dir, one).here(), 7);
     // with every tool run its time is marked, and its processes are listed again only once they were written before
     // the computer last started, or ten minutes ago, as listing them is slow on Windows
     const listedAt = () => JSON.parse(readFileSync(join(dir, readdirSync(dir).find(name => name.startsWith('folder-') && readFileSync(join(dir, name), 'utf8').includes('"number":7'))), 'utf8')).listed;
     const written = listedAt();
-    stillHere({ dir, folder: one, now: written + 1000, booted: 0 });
+    stillHere({ dir, folder: one, now: written + 1000, booted: 0, session: null });
     assert.equal(listedAt(), written);
-    stillHere({ dir, folder: one, now: written + LISTED + 1000, booted: 0 });
+    stillHere({ dir, folder: one, now: written + LISTED + 1000, booted: 0, session: null });
     assert.notEqual(listedAt(), written, 'listed again, by this test\'s own processes');
-    stillHere({ dir, folder: one, all: restarted, mine: chainOf(restarted, 62) });
+    stillHere({ dir, folder: one, all: restarted, mine: chainOf(restarted, 62), session: null });
     const again = listedAt();
-    stillHere({ dir, folder: one, now: again + 1000, booted: again + 500 });
+    stillHere({ dir, folder: one, now: again + 1000, booted: again + 500, session: null });
     assert.notEqual(listedAt(), again);
-    stillHere({ dir, folder: one, all: restarted, mine: chainOf(restarted, 62) });
+    stillHere({ dir, folder: one, all: restarted, mine: chainOf(restarted, 62), session: null });
     // and it's busy for the other folder for as long as it runs, however quiet
     assert.deepEqual([...seen(restarted, 72, dir, two, { now: Date.now() + QUIET + 1000 }).busy(REPOSITORY)], [7]);
   } finally {
@@ -230,10 +230,10 @@ test('two real sessions on this computer, each a process of its own', async () =
 test('where no process above a session can be told, nothing is kept and nothing counts', () => {
   const { root, dir, one, two } = folders();
   try {
-    const none = sessions({ dir, folder: one, all: new Map(), mine: [] });
+    const none = sessions({ dir, folder: one, all: new Map(), mine: [], session: null });
     assert.equal(none.take(REPOSITORY, 7), true);
-    assert.deepEqual([...sessions({ dir, folder: two, all: new Map(), mine: [] }).busy(REPOSITORY)], []);
-    assert.equal(whose({ at: Date.now(), chain: [{ pid: 20, started: 3000 }] }, { all: new Map(), mine: [] }), 'gone');
+    assert.deepEqual([...sessions({ dir, folder: two, all: new Map(), mine: [], session: null }).busy(REPOSITORY)], []);
+    assert.equal(whose({ at: Date.now(), chain: [{ pid: 20, started: 3000 }] }, { all: new Map(), mine: [], session: null }), 'gone');
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

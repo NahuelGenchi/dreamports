@@ -1,0 +1,231 @@
+// Universal multi-session and cross-user concurrency tests (#2579).
+// Run with: node --test tools/test/workspace.test.mjs
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { LOCAL } from '../lib/paths.mjs';
+import { chainOf, sessionId, sessions } from '../lib/taking.mjs';
+import { currentBranch, isLinkedWorktree, mainRepoOf, prepareWorktree } from '../lib/workspace.mjs';
+import { portablePiecesOf } from '../lib/claims.mjs';
+import { claimOnForge } from '../claim.mjs';
+
+const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+
+function makeTempRepo() {
+  mkdirSync(join(LOCAL, 'tmp'), { recursive: true });
+  const root = mkdtempSync(join(LOCAL, 'tmp', 'workspace-'));
+  const repo = join(root, 'repo');
+  mkdirSync(repo, { recursive: true });
+  git(repo, 'init', '-b', 'main');
+  git(repo, 'config', 'user.name', 'Test User');
+  git(repo, 'config', 'user.email', 'test@users.noreply.github.com');
+  mkdirSync(join(repo, 'tools', 'commands'), { recursive: true });
+  writeFileSync(join(repo, 'README.md'), 'dreamports\n');
+  writeFileSync(join(repo, 'tools', 'commands', 'dreamport.md'), 'step 1\n');
+  git(repo, 'add', '.');
+  git(repo, 'commit', '-m', 'init');
+  mkdirSync(join(repo, 'node_modules', 'pkg'), { recursive: true });
+  writeFileSync(join(repo, 'node_modules', 'pkg', 'index.js'), 'export const ok = true;\n');
+  mkdirSync(join(repo, '.dreamports', 'gba'), { recursive: true });
+  mkdirSync(join(repo, '.dreamports', 'binaryen'), { recursive: true });
+  writeFileSync(join(repo, '.dreamports', 'copies.json'), '{"abc":{"path":"/roms/test.gba"}}\n');
+  writeFileSync(join(repo, '.dreamports', 'gba', 'agbcc'), 'bin');
+  writeFileSync(join(repo, '.dreamports', 'gba', 'original'), 'orig');
+  writeFileSync(join(repo, '.dreamports', 'binaryen', 'wasm-opt'), 'opt');
+  return { root, repo: realpathSync(repo) };
+}
+
+test('sessionId recognizes per-conversation variables across agents and ignores OS-wide variables', () => {
+  assert.equal(sessionId({
+    XDG_SESSION_ID: 'os-1',
+    GNOME_DESKTOP_SESSION_ID: 'this-is-deprecated',
+    DBUS_SESSION_BUS_ADDRESS: 'unix:path=/run/user/1000/bus',
+    DESKTOP_SESSION: 'ubuntu',
+  }), null);
+
+  for (const name of [
+    'DREAMPORTS_SESSION',
+    'ANTIGRAVITY_CONVERSATION_ID',
+    'CLAUDE_SESSION_ID',
+    'CLAUDE_CODE_SESSION_ID',
+    'CODEX_THREAD_ID',
+    'CODEX_SESSION_ID',
+    'OPENCODE_SESSION_ID',
+    'CURSOR_SESSION_ID',
+    'GEMINI_SESSION_ID',
+    'DEEPSEEK_SESSION_ID',
+    'WINDSURF_SESSION_ID',
+    'AIDER_SESSION_ID',
+    'CLINE_TASK_ID',
+    'ROO_TASK_ID',
+  ]) {
+    assert.equal(sessionId({ [name]: '  abc-123  ', XDG_SESSION_ID: 'os-1' }), `${name}:abc-123`);
+  }
+
+  assert.equal(sessionId({ ANTIGRAVITY_CONVERSATION_ID: '   ' }), null);
+});
+
+test('chats sharing a language-server process in the same folder are told apart by sessionId', () => {
+  mkdirSync(join(LOCAL, 'tmp'), { recursive: true });
+  const root = mkdtempSync(join(LOCAL, 'tmp', 'taking-session-'));
+  const dir = join(root, 'notes');
+  const folder = join(root, 'workspace');
+  try {
+    const sharedAll = new Map([
+      [1, { parent: 0, started: 1000 }],
+      [10, { parent: 1, started: 2000 }],
+      [20, { parent: 10, started: 3000 }], // shared host / language server
+      [21, { parent: 20, started: 4000 }],
+    ]);
+    const mine = chainOf(sharedAll, 21);
+    const chatA = sessions({ dir, folder, all: sharedAll, mine, session: 'ANTIGRAVITY_CONVERSATION_ID:chat-a' });
+    assert.equal(chatA.here(), null);
+    assert.equal(chatA.take('motherbyte/dreamports', 1891), true);
+
+    const chatB = sessions({ dir, folder, all: sharedAll, mine, session: 'ANTIGRAVITY_CONVERSATION_ID:chat-b' });
+    assert.equal(chatB.here(), 1891);
+    assert.equal(chatB.take('motherbyte/dreamports', 1892), false);
+
+    const unknownAgent = sessions({ dir, folder, all: sharedAll, mine, session: null });
+    assert.equal(unknownAgent.here(), 1891);
+
+    const chatAAgain = sessions({ dir, folder, all: sharedAll, mine, session: 'ANTIGRAVITY_CONVERSATION_ID:chat-a' });
+    assert.equal(chatAAgain.here(), null);
+    assert.equal(chatAAgain.take('motherbyte/dreamports', 1891), true);
+
+    // Even when OS processes cannot be listed, a session id keeps the folder note active.
+    const dir2 = join(root, 'notes-noproc');
+    const noProc = sessions({ dir: dir2, folder: join(root, 'other'), all: new Map(), mine: [], session: 'CODEX_THREAD_ID:t1' });
+    assert.equal(noProc.take('motherbyte/dreamports', 500), true);
+    const secondNoProc = sessions({ dir: dir2, folder: join(root, 'other'), all: new Map(), mine: [], session: 'CODEX_THREAD_ID:t2' });
+    assert.equal(secondNoProc.here(), 500);
+    assert.deepEqual([...secondNoProc.busy('motherbyte/dreamports')], [500]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('prepareWorktree isolates main checkout, reuses per-session worktrees, handles multiple sessions without IDs, and avoids nesting', () => {
+  const { root, repo } = makeTempRepo();
+  try {
+    const notesDir = join(repo, '.git', 'dreamports-taking');
+    const sharedAll = new Map([
+      [1, { parent: 0, started: 1000 }],
+      [20, { parent: 1, started: 2000 }],
+      [21, { parent: 20, started: 3000 }],
+    ]);
+    const mine = chainOf(sharedAll, 21);
+
+    // Main checkout on `main` isolates automatically and hydrates shared deps/tools.
+    const res1 = prepareWorktree({ repo, noFetch: true, session: 'ANTIGRAVITY_CONVERSATION_ID:chat-1', dir: notesDir });
+    assert.equal(res1.isolated, true);
+    assert.equal(res1.reused, false);
+    assert.equal(isLinkedWorktree(res1.folder), true);
+    assert.equal(mainRepoOf(res1.folder), repo);
+    assert.equal(currentBranch(repo), 'main');
+    assert.ok(existsSync(join(res1.folder, 'node_modules', 'pkg', 'index.js')));
+    assert.equal(readFileSync(join(res1.folder, '.dreamports', 'copies.json'), 'utf8'), '{"abc":{"path":"/roms/test.gba"}}\n');
+    assert.ok(existsSync(join(res1.folder, '.dreamports', 'gba', 'agbcc')));
+    assert.ok(existsSync(join(res1.folder, '.dreamports', 'gba', 'original')));
+    assert.ok(existsSync(join(res1.folder, '.dreamports', 'binaryen', 'wasm-opt')));
+
+    // Re-running with the same session reuses the same clean detached worktree.
+    const res1Reuse = prepareWorktree({ repo, noFetch: true, session: 'ANTIGRAVITY_CONVERSATION_ID:chat-1', dir: notesDir });
+    assert.equal(res1Reuse.isolated, true);
+    assert.equal(res1Reuse.reused, true);
+    assert.equal(res1Reuse.folder, res1.folder);
+
+    // Second session (and one with no session env var at all) each get their own sibling worktree and distinct tasks.
+    const s1 = sessions({ dir: notesDir, folder: res1.folder, all: sharedAll, mine, session: 'ANTIGRAVITY_CONVERSATION_ID:chat-1' });
+    assert.equal(s1.take('motherbyte/dreamports', 1891), true);
+
+    const res2 = prepareWorktree({ repo, noFetch: true, session: null, dir: notesDir });
+    assert.equal(res2.isolated, true);
+    assert.notEqual(res2.folder, res1.folder);
+    assert.equal(dirname(res2.folder), join(repo, '.dreamports', 'worktrees'));
+    const s2 = sessions({ dir: notesDir, folder: res2.folder, all: sharedAll, mine, session: null });
+    assert.deepEqual([...s2.busy('motherbyte/dreamports')], [1891]);
+    assert.equal(s2.take('motherbyte/dreamports', 1891), false);
+    assert.equal(s2.take('motherbyte/dreamports', 1892), true);
+
+    // Running from inside a busy linked worktree opens a sibling worktree under mainRepo/.dreamports/worktrees/, never nested.
+    const resSibling = prepareWorktree({ repo: res1.folder, noFetch: true, session: 'CLAUDE_SESSION_ID:claude-2', dir: notesDir });
+    assert.equal(resSibling.isolated, true);
+    assert.equal(dirname(resSibling.folder), join(repo, '.dreamports', 'worktrees'));
+    assert.notEqual(resSibling.folder, res1.folder);
+
+    // An uncontested linked worktree or explicit `--here` stays in place.
+    assert.deepEqual(prepareWorktree({ repo, here: true, noFetch: true, session: null, dir: notesDir }), { isolated: false, folder: repo });
+    assert.deepEqual(prepareWorktree({ repo: resSibling.folder, noFetch: true, session: 'CLAUDE_SESSION_ID:claude-2', dir: notesDir }), { isolated: false, folder: resSibling.folder });
+
+    // Resuming an unowned feat/<issue>-... branch in the main checkout stays in place.
+    git(repo, 'switch', '-c', 'feat/99-demo');
+    assert.deepEqual(prepareWorktree({ repo, noFetch: true, session: 'CODEX_THREAD_ID:c1', dir: notesDir }), { isolated: false, folder: repo });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('cross-user /unclaim frees a natively-assigned open issue and claim race directs re-running find --take', () => {
+  const t0 = Date.now() - 60_000;
+  const issues = [
+    {
+      id: '10',
+      number: 10,
+      state: 'open',
+      title: 'Task: Angel Island act 2 in C',
+      body: '### Game folder\n\nsonic-advance\n\n### Done when\n\nMatches.',
+      user: { login: 'lead' },
+      assignees: [{ login: 'alice' }],
+      labels: [{ name: 'sonic-advance' }],
+      comments: 2,
+      created_at: new Date(t0).toISOString(),
+    },
+    {
+      id: '11',
+      number: 11,
+      state: 'open',
+      title: 'Task: Egg Rocket Zone in C',
+      body: '### Game folder\n\nsonic-advance\n\n### Done when\n\nMatches.',
+      user: { login: 'lead' },
+      assignees: [{ login: 'bob' }],
+      labels: [{ name: 'sonic-advance' }],
+      comments: 0,
+      created_at: new Date(t0).toISOString(),
+    },
+  ];
+  const commentsMap = new Map([
+    ['10', [
+      { user: { login: 'alice' }, body: '/claim', created_at: new Date(t0 + 1000).toISOString() },
+      { user: { login: 'alice' }, body: '/unclaim', created_at: new Date(t0 + 2000).toISOString() },
+    ]],
+    ['11', []],
+  ]);
+
+  const parsed = portablePiecesOf(issues, 'sonic-advance', issue => commentsMap.get(issue.id) ?? []);
+  assert.deepEqual(parsed[0].assignees, [], '/unclaim frees the task even when a native assignee remained');
+  assert.deepEqual(parsed[1].assignees, [{ login: 'bob' }], 'native assignee with 0 comments stays intact');
+
+  const forgeFor = who => ({
+    id: 'github',
+    repo: 'stand-in/dreamports',
+    signedInAs: () => who,
+    getIssue: id => issues.find(i => i.id === String(id)) ?? null,
+    listIssues: () => issues,
+    listComments: id => commentsMap.get(String(id)) ?? [],
+    addComment: (id, body) => {
+      const list = commentsMap.get(String(id)) ?? [];
+      list.push({ id: String(list.length + 1), body, user: { login: who }, created_at: new Date(t0 + 3000 + list.length).toISOString() });
+      commentsMap.set(String(id), list);
+    },
+  });
+
+  const aliceClaim = claimOnForge(forgeFor('alice'), '10');
+  assert.equal(aliceClaim.state, 'theirs');
+  const bobRace = claimOnForge(forgeFor('bob'), '10');
+  assert.equal(bobRace.state, 'taken');
+  assert.match(bobRace.message, /find <game> --take/);
+});

@@ -41,8 +41,10 @@ export function portablePiecesOf(issues, game, commentsByIssue = null, opts = {}
     })
     .sort((a, b) => (typeof a.number === 'number' && typeof b.number === 'number' ? a.number - b.number : String(a.id ?? a.number).localeCompare(String(b.id ?? b.number))))
     .map(issue => {
-      if ((issue.assignees ?? []).length || !commentsByIssue) return issue;
+      if (issue.state !== 'open' || !commentsByIssue) return issue;
+      if ((issue.assignees ?? []).length && issue.comments === 0) return issue;
       const comments = typeof commentsByIssue === 'function' ? commentsByIssue(issue) : (commentsByIssue.get(issue.id ?? issue.number) ?? []);
+      if (!comments.length && (issue.assignees ?? []).length) return issue;
       return { ...issue, assignees: effectiveAssignees(issue, comments, opts) };
     });
 }
@@ -298,7 +300,7 @@ export function readClaims(repository = UPSTREAM, { forge = null, live = true, r
       if (homeIssue && isNewDreamport(homeIssue) && folderIn(homeIssue) === game) {
         homes.set(game, homeIssue);
       }
-      const commentsFor = issue => (issue.state === 'open' && !(issue.assignees ?? []).length ? commentsOf(issue) : []);
+      const commentsFor = issue => (issue.state === 'open' && (issue.comments > 0 || !(issue.assignees ?? []).length) ? commentsOf(issue) : []);
       pieces.set(game, portablePiecesOf(allIssues, game, commentsFor));
       return true;
     } catch {
@@ -373,7 +375,7 @@ export function readClaims(repository = UPSTREAM, { forge = null, live = true, r
           }
         }
         const combined = mergeIssues([tagged, open]);
-        const commentsFor = issue => (issue.state === 'open' && !(issue.assignees ?? []).length ? commentsOf(issue) : []);
+        const commentsFor = issue => (issue.state === 'open' && (issue.comments > 0 || !(issue.assignees ?? []).length) ? commentsOf(issue) : []);
         pieces.set(game, portablePiecesOf(combined, game, commentsFor));
       }
       return pieces.get(game);

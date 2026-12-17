@@ -237,7 +237,7 @@ function taken(game, local, claims, team, { language, languageNamed, named }) {
     const number = nearby.here();
     if (number === null) return false;
     const piece = pieces.find(t => t.number === number);
-    console.log(`Nothing can be taken in this folder now: another session on this computer is making ${piece ? name(piece) : `#${number}`} here, and two can't share a folder's files. Start this one in a folder of its own, or once that one has finished.`);
+    console.log(`Nothing can be taken in this folder now: another session on this computer is making ${piece ? name(piece) : `#${number}`} here, and two can't share a folder's files. Run \`npm run dp -- start ${game}\` to open an isolated worktree for this session automatically, or start in a folder of your own.`);
     return true;
   };
   if (inUse()) return 0;

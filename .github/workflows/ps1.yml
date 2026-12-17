@@ -69,6 +69,7 @@ on:
       - 'tools/lib/proof-files.mjs'
       - 'tools/lib/read-copy.mjs'
       - 'tools/lib/taking.mjs'
+      - 'tools/lib/workspace.mjs'
       - 'tools/libraries.mjs'
       - 'tools/libretro/build.mjs'
       - 'tools/libretro/calls.h'

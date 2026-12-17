@@ -87,7 +87,7 @@ export function resolveClaim(issue, comments = [], { now = Date.now(), isFoundat
     return { holder, source, since, expiresAt: null, expired: false };
   }
 
-  let holder = null, since = null, expired = false;
+  let holder = null, since = null, expired = false, released = false;
   for (const event of ordered) {
     // Expire a stale holder before evaluating a later command
     if (holder && since !== null && event.at >= since + ttl) {
@@ -100,16 +100,25 @@ export function resolveClaim(issue, comments = [], { now = Date.now(), isFoundat
         holder = event.author;
         since = event.at;
         expired = false;
+        released = false;
       } else if (holder.toLowerCase() === event.author.toLowerCase()) {
         // Re-claiming refreshes the holder's timestamp
         since = event.at;
       }
-    } else if (event.command === 'release' && holder) {
-      const same = holder.toLowerCase() === event.author.toLowerCase();
-      if (same || admins.has(event.author.toLowerCase())) {
-        holder = null;
-        since = null;
-        expired = false;
+    } else if (event.command === 'release') {
+      if (holder) {
+        const same = holder.toLowerCase() === event.author.toLowerCase();
+        if (same || admins.has(event.author.toLowerCase())) {
+          holder = null;
+          since = null;
+          expired = false;
+          released = true;
+        }
+      } else if (!released && native.length) {
+        const same = native[0].toLowerCase() === event.author.toLowerCase();
+        if (same || admins.has(event.author.toLowerCase())) {
+          released = true;
+        }
       }
     }
   }
@@ -122,8 +131,8 @@ export function resolveClaim(issue, comments = [], { now = Date.now(), isFoundat
     return { holder, source: 'comment', since, expiresAt, expired: false };
   }
 
-  // Fall back to native assignees when no comment overrode them
-  if (native.length && !expired) {
+  // Fall back to native assignees when no comment overrode or released them
+  if (native.length && !expired && !released) {
     const at = timeOf(issue.updated_at ?? issue.created_at ?? 0) || null;
     return { holder: native[0], source: 'assignee', since: at, expiresAt: at ? at + ttl : null, expired: false };
   }
