@@ -1523,25 +1523,29 @@ static void render_topbar(
       /* each goes down 2 px as it is pressed, by a click or as its key turns the ring, in 0.1 s (.shoulder) */
       int l_dy = js_round(2.0 * turn_level(&ui->shoulder[0], ui->shoulder[0].aim, ease_css));
       int r_dy = js_round(2.0 * turn_level(&ui->shoulder[1], ui->shoulder[1].aim, ease_css));
+      /* their letters are 12 px bold on a line as high, and 11 px on a narrow window, where the line stands 4.5 px
+         down the box and the browser puts its letters on the whole pixel under (.shoulder) */
+      dp_font_style sh_face = lay->tabs_small ? DP_FONT_11_BOLD_SHOULDER : DP_FONT_12_BOLD;
+      int sh_line = lay->tabs_small ? 11 : 12;
       int l_hov = point_in_box(ui->hover_x, ui->hover_y, lay->btn_l_x, lay->btn_l_y, lay->btn_l_w, lay->btn_l_h);
       dp_ui_draw_notched_box(fb, lay->w, lay->h, lay->btn_l_x + 2, lay->btn_l_y + 2 + l_dy,
                              lay->btn_l_w - 4, lay->btn_l_h - 4,
                              l_hov ? pal->sky : pal->chip,
                              l_hov ? pal->sky : pal->chip, 2);
-      int lw = dp_font_measure(DP_FONT_12_BOLD, "L");
+      int lw = dp_font_measure(sh_face, "L");
       dp_font_draw(fb, lay->w, lay->h, lay->btn_l_x + (lay->btn_l_w - lw) / 2,
-                   lay->btn_l_y + l_dy + (lay->btn_l_h - 12) / 2 + dp_font_line_top(DP_FONT_12_BOLD, 12),
-                   DP_FONT_12_BOLD, l_hov ? DP_NAVY_INK : pal->on_chip, "L");
+                   lay->btn_l_y + l_dy + js_round((lay->btn_l_h - sh_line) / 2.0) + dp_font_line_top(sh_face, sh_line),
+                   sh_face, l_hov ? DP_NAVY_INK : pal->on_chip, "L");
 
       int r_hov = point_in_box(ui->hover_x, ui->hover_y, lay->btn_r_x, lay->btn_r_y, lay->btn_r_w, lay->btn_r_h);
       dp_ui_draw_notched_box(fb, lay->w, lay->h, lay->btn_r_x + 2, lay->btn_r_y + 2 + r_dy,
                              lay->btn_r_w - 4, lay->btn_r_h - 4,
                              r_hov ? pal->sky : pal->chip,
                              r_hov ? pal->sky : pal->chip, 2);
-      int rw = dp_font_measure(DP_FONT_12_BOLD, "R");
+      int rw = dp_font_measure(sh_face, "R");
       dp_font_draw(fb, lay->w, lay->h, lay->btn_r_x + (lay->btn_r_w - rw) / 2,
-                   lay->btn_r_y + r_dy + (lay->btn_r_h - 12) / 2 + dp_font_line_top(DP_FONT_12_BOLD, 12),
-                   DP_FONT_12_BOLD, r_hov ? DP_NAVY_INK : pal->on_chip, "R");
+                   lay->btn_r_y + r_dy + js_round((lay->btn_r_h - sh_line) / 2.0) + dp_font_line_top(sh_face, sh_line),
+                   sh_face, r_hov ? DP_NAVY_INK : pal->on_chip, "R");
     }
 
     int tx[2] = { lay->tab0_x, lay->tab1_x };
