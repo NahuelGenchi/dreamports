@@ -831,6 +831,12 @@ void sub_802E868(void) {
 
   gStageCamera.minX = gStageCamera.x;
   gStageCamera.maxX = gStageCamera.x + DISPLAY_WIDTH;
+#ifndef MATCHING
+  // the widescreen view's arena closes in on the screen across with them (eggpress.js)
+  // (declared where it's called, so the file's other twins are built as they were)
+  void sa_wide_arena_across(int min_x, int max_x);
+  sa_wide_arena_across(gStageCamera.minX, gStageCamera.maxX);
+#endif
 
   {
     s32 before = gLevelScore;

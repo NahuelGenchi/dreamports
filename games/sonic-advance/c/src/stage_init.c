@@ -487,6 +487,12 @@ void InitCamera(u32 level) {
   cam->maxY = gRefCollision->pxHeight;
   cam->minX = 0;
   cam->maxX = gRefCollision->pxWidth;
+#ifndef MATCHING
+  // no boss's arena, as an act starts (camera.js createCamera)
+  // (declared where it's called, so the file's other twins are built as they were)
+  void sa_wide_arena_none(void);
+  sa_wide_arena_none();
+#endif
 
   cam->x = cam->unk8 = (gStagePlayer.x >> 8) - 120;
   cam->y = cam->unkA = (gStagePlayer.y >> 8) + cam->unk22 - 84;

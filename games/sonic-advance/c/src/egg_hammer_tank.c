@@ -193,6 +193,13 @@ void CreateEntity_EggHammerTank_Intro(struct MapEntity *me, u16 regionX, u16 reg
   if (tempY > (gStageCamera.y + DISPLAY_HEIGHT)) {
     gStageCamera.maxY = tempY;
   }
+#ifndef MATCHING
+  // the walls the widescreen view doesn't show past: the screen's last place, up to the right edge, and the top and
+  // bottom the camera pans to (boss1.js)
+  // (declared where it's called, so the file's other twins are built as they were)
+  void sa_wide_arena(int min_x, int max_x, int min_y, int max_y);
+  sa_wide_arena(s2->x + INTRO_CAMERA_RIGHT - DISPLAY_WIDTH, s2->x + INTRO_CAMERA_RIGHT, (s16)(s2->y - INTRO_CAMERA_ABOVE), tempY);
+#endif
 }
 
 /** Task_EggHammerTank_Intro, 0x08025BB0: a frame of Eggman waiting for the player: the camera's left edge follows
@@ -350,6 +357,12 @@ void Task_8025E6C(void) {
     gStagePlayer.unk38 |= BUTTON_JUMP | BUTTON_ATTACK;
     TaskDestroy(gCurTask);
     gStageCamera.maxX = (s16)gRefCollision->pxWidth;
+#ifndef MATCHING
+    // only the right wall goes: the left edge and the top and bottom stay till the tank's arena (boss1.js)
+    // (declared where it's called, so the file's other twins are built as they were)
+    void sa_wide_arena_across(int min_x, int max_x);
+    sa_wide_arena_across(gStageCamera.minX, gStageCamera.maxX);
+#endif
     return;
   }
 
@@ -501,6 +514,13 @@ void CreateEntity_EggHammerTank(struct MapEntity *me, u16 regionX, u16 regionY, 
   gStageCamera.unkE = FIGHT_CAMERA_SHIFT;
   gStageCamera.maxX = s->x - FIGHT_CAMERA_RIGHT;
   gStageCamera.minX = (((float)gStageCamera.maxX) - (DISPLAY_WIDTH * 1.5f));
+#ifndef MATCHING
+  // the arena's walls, which the widescreen view doesn't show past: 360 pixels up to the right edge, under the top and
+  // bottom the intro left (boss1.js)
+  // (declared where it's called, so the file's other twins are built as they were)
+  void sa_wide_arena_across(int min_x, int max_x);
+  sa_wide_arena_across(gStageCamera.minX, gStageCamera.maxX);
+#endif
   gMusicRequest = MUSIC_REQUEST_BOSS;
 }
 
@@ -996,6 +1016,15 @@ void Task_8026C44(void) {
   s = &tank->s;
   s2 = &tank->s2;
   me = base->me;
+#ifndef MATCHING
+  // its first frame is the one the tank is beaten on, the camera's bounds just closed in on the screen across: the
+  // widescreen view's arena with them (boss1.js)
+  if (tank->timer == 0) {
+    // (declared where it's called, so the file's other twins are built as they were)
+    void sa_wide_arena_across(int min_x, int max_x);
+    sa_wide_arena_across(gStageCamera.minX, gStageCamera.maxX);
+  }
+#endif
   tank->qUnk9E += BEATEN_GRAVITY;
   tank->qUnk90 += tank->qUnk9E;
   worldX = TO_WORLD_POS(base->meX, base->regionX) + (tank->qUnk8C >> 8);

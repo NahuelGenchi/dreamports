@@ -730,6 +730,11 @@ bool32 sub_8022640(struct Sprite *s, struct MapEntity *me, struct Spring *spring
     p->unkE = 6;
     p->unkF = 14;
 
+#ifndef MATCHING
+    // (declared where it's called, so the file's other twins are built as they were)
+    void sa_trick_spring(struct StagePlayer *p, int d0);
+    sa_trick_spring(p, me->d[0]);
+#endif
     m4aSongNumStart(SE_SPRING);
 
     return TRUE;
@@ -770,6 +775,11 @@ bool32 sub_8022804(struct Sprite *s, struct MapEntity *me, struct Spring *spring
     s->variant = VARIANT_UP + 1;
     s->prevVariant = 0xFF;
 
+#ifndef MATCHING
+    // (declared where it's called, so the file's other twins are built as they were)
+    void sa_trick_spring(struct StagePlayer *p, int d0);
+    sa_trick_spring(p, me->d[0]);
+#endif
     m4aSongNumStart(SE_SPRING);
 
     return TRUE;
@@ -831,6 +841,11 @@ bool32 sub_80228D0(struct Sprite *s, struct MapEntity *me, struct Spring *spring
 
       s->variant = VARIANT_SIDEWAYS + 1;
       s->prevVariant = 0xFF;
+#ifndef MATCHING
+      // (declared where it's called, so the file's other twins are built as they were)
+      void sa_trick_spring(struct StagePlayer *p, int d0);
+      sa_trick_spring(p, me->d[0]);
+#endif
       m4aSongNumStart(SE_SPRING);
 
       return TRUE;
@@ -884,6 +899,11 @@ bool32 sub_80228D0(struct Sprite *s, struct MapEntity *me, struct Spring *spring
 
       s->variant = VARIANT_SIDEWAYS + 1;
       s->prevVariant = 0xFF;
+#ifndef MATCHING
+      // (declared where it's called, so the file's other twins are built as they were)
+      void sa_trick_spring(struct StagePlayer *p, int d0);
+      sa_trick_spring(p, me->d[0]);
+#endif
       m4aSongNumStart(SE_SPRING);
 
       return TRUE;
@@ -983,6 +1003,11 @@ bool32 sub_8022AB4(struct Sprite *s, struct MapEntity *me, struct SpringDiagonal
       PlayerSetHeight(p, 14);
       p->unkE = 6;
       p->unkF = 14;
+#ifndef MATCHING
+      // (declared where it's called, so the file's other twins are built as they were)
+      void sa_trick_spring(struct StagePlayer *p, int d0);
+      sa_trick_spring(p, me->d[0]);
+#endif
       m4aSongNumStart(SE_SPRING);
 
       return TRUE;
@@ -1027,6 +1052,11 @@ bool32 sub_8022AB4(struct Sprite *s, struct MapEntity *me, struct SpringDiagonal
       PlayerSetHeight(p, 14);
       p->unkE = 6;
       p->unkF = 14;
+#ifndef MATCHING
+      // (declared where it's called, so the file's other twins are built as they were)
+      void sa_trick_spring(struct StagePlayer *p, int d0);
+      sa_trick_spring(p, me->d[0]);
+#endif
       m4aSongNumStart(SE_SPRING);
 
       return TRUE;
@@ -1109,6 +1139,11 @@ bool32 sub_8022E14(struct Sprite *s, struct MapEntity *me, struct SpringDiagonal
       PlayerSetHeight(p, 14);
       p->unkE = 6;
       p->unkF = 14;
+#ifndef MATCHING
+      // (declared where it's called, so the file's other twins are built as they were)
+      void sa_trick_spring(struct StagePlayer *p, int d0);
+      sa_trick_spring(p, me->d[0]);
+#endif
       m4aSongNumStart(SE_SPRING);
 
       return TRUE;
@@ -1153,6 +1188,11 @@ bool32 sub_8022E14(struct Sprite *s, struct MapEntity *me, struct SpringDiagonal
       PlayerSetHeight(p, 14);
       p->unkE = 6;
       p->unkF = 14;
+#ifndef MATCHING
+      // (declared where it's called, so the file's other twins are built as they were)
+      void sa_trick_spring(struct StagePlayer *p, int d0);
+      sa_trick_spring(p, me->d[0]);
+#endif
       m4aSongNumStart(SE_SPRING);
 
       return TRUE;
