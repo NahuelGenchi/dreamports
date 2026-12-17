@@ -25,9 +25,11 @@ const LEAVE = pixels(9, 9, 'M4 1h1v1H4zM3 2h1v1H3zM2 3h1v1H2zM1 4h7v1H1zM2 5h1v1
  * Adds the settings to `stage`, the game's part of the page, for the player whose buttons `input` reads
  * (input.js): `what` says what a button does, by its name in the layout, and `dpad` what the d-pad does, and `note`
  * goes under the controls. `touch`, the controller drawn on touch screens (touch.js), adds how solid its buttons are.
- * Returns the sheet (sheet.js).
+ * `extras` adds a switch for each of the game's extras, as Sonic Advance Dreamport's own settings have them: { label,
+ * hint, key, get(), set(on), needs() }, `key` being the key that switches it in the game and `needs` the copy it still
+ * needs, if any, which the switch then asks for. Returns the sheet (sheet.js), whose showExtras() shows them as they are.
  */
-export function createSettings(stage, input, { what = {}, note = '', touch = null }) {
+export function createSettings(stage, input, { what = {}, note = '', touch = null, extras = [] }) {
   stage.insertAdjacentHTML('beforeend', `
     <button type="button" class="settings-open" aria-label="Settings" aria-controls="sheet-wrap" aria-expanded="false">${SLIDERS}</button>
     <div class="sheet-wrap" id="sheet-wrap" hidden>
@@ -54,6 +56,13 @@ export function createSettings(stage, input, { what = {}, note = '', touch = nul
                   <input type="range" id="button-opacity">
                 </label></li>` : ''}
               </ul>
+              ${extras.length ? `<p class="settings-label">Extras</p>
+              <ul class="rows">${extras.map((e, i) => `
+                <li><button type="button" class="row" role="switch" data-extra="${i}" aria-checked="false">
+                  <span class="row-text">${escapeText(e.label)}<span class="row-hint">${escapeText(e.hint)}</span></span>
+                  <span class="row-end">${e.key ? `<kbd class="key">${escapeText(e.key)}</kbd>` : ''}<span class="track" aria-hidden="true"></span></span>
+                </button></li>`).join('')}
+              </ul>` : ''}
             </div>
           </div>
           <footer class="sheet-foot" aria-hidden="true"></footer>
@@ -83,6 +92,16 @@ export function createSettings(stage, input, { what = {}, note = '', touch = nul
   settings.querySelector('[data-quit]').addEventListener('click', () => sheet.go('quit'));
   if (touch) touch.bindSlider(settings.querySelector('#button-opacity'));
   if (input.session) createReportView(sheet, settings, input);
+  // the extras' switches: on or off as the game has them, and the copy one still needs in place of its hint
+  const switches = [...settings.querySelectorAll('[data-extra]')];
+  sheet.showExtras = () => switches.forEach((row, i) => {
+    const needs = extras[i].needs?.() ?? null;
+    row.setAttribute('aria-checked', String(Boolean(extras[i].get())));
+    row.querySelector('.row-hint').textContent = needs ? `Needs your ${needs} ROM` : extras[i].hint;
+    row.toggleAttribute('data-file', Boolean(needs));
+  });
+  switches.forEach((row, i) => row.addEventListener('click', () => { extras[i].set(!extras[i].get()); sheet.showExtras(); }));
+  sheet.showExtras();
   // a finger opens them as it lifts, so iOS doesn't bring up its magnifier on one held down; the mouse and the
   // keyboard click
   let tappedAt = -Infinity;
@@ -98,6 +117,9 @@ export function createSettings(stage, input, { what = {}, note = '', touch = nul
   });
   return sheet;
 }
+
+// text as it goes in the page
+const escapeText = text => String(text).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
 // a key as the settings name it, by its KeyboardEvent.code
 const ARROWS = { ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→' };
