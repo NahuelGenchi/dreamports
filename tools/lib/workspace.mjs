@@ -120,9 +120,11 @@ function upstreamRemoteOf(folder) {
 }
 
 function isRegisteredWorktree(mainRepo, candidate) {
+  if (!isLinkedWorktree(candidate)) return false;
   const target = real(candidate);
   const raw = git(mainRepo, 'worktree', 'list', '--porcelain') ?? '';
   for (const block of raw.split(/\n\s*\n/)) {
+    if (/^prunable\b/m.test(block)) continue;
     const line = /^worktree (.*)$/m.exec(block)?.[1];
     if (line && real(line) === target) return true;
   }
@@ -153,6 +155,7 @@ export function prepareWorktree({ repo = REPO, env = process.env, here = false, 
 
   const wtRoot = join(mainRepo, '.dreamports', 'worktrees');
   mkdirSync(wtRoot, { recursive: true });
+  git(mainRepo, 'worktree', 'prune');
   const remote = upstreamRemoteOf(mainRepo);
   if (remote && !noFetch) {
     git(mainRepo, 'fetch', remote, 'main');
@@ -181,8 +184,8 @@ export function prepareWorktree({ repo = REPO, env = process.env, here = false, 
         hydrateWorktree(mainRepo, wtPath);
       }
     } else if (!existsSync(candidate)) {
-      const created = git(mainRepo, 'worktree', 'add', '--detach', candidate, baseRef);
-      if (created !== null || isRegisteredWorktree(mainRepo, candidate)) {
+      git(mainRepo, 'worktree', 'add', '--detach', candidate, baseRef);
+      if (isRegisteredWorktree(mainRepo, candidate)) {
         wtPath = real(candidate);
         hydrateWorktree(mainRepo, wtPath);
       }
@@ -194,8 +197,8 @@ export function prepareWorktree({ repo = REPO, env = process.env, here = false, 
       const slot = `s-${Date.now().toString(36)}-${randomBytes(4).toString('hex')}`;
       const candidate = join(wtRoot, slot);
       if (existsSync(candidate)) continue;
-      const created = git(mainRepo, 'worktree', 'add', '--detach', candidate, baseRef);
-      if (created !== null || isRegisteredWorktree(mainRepo, candidate)) {
+      git(mainRepo, 'worktree', 'add', '--detach', candidate, baseRef);
+      if (isRegisteredWorktree(mainRepo, candidate)) {
         wtPath = real(candidate);
         hydrateWorktree(mainRepo, wtPath);
         break;
