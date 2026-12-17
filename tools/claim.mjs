@@ -70,7 +70,7 @@ export function claimOnForge(forge, issueId, { about = null } = {}) {
     state: 'taken',
     holder: state.holder,
     who,
-    message: `#${issueId} isn't yours on ${forge.id}${state.holder ? `: it's @${state.holder}'s` : ''}.`,
+    message: `#${issueId} isn't yours on ${forge.id}${state.holder ? `: it's @${state.holder}'s` : ''}. Re-run \`npm run dp -- find <game> --take\` to take the next free task.`,
   };
 }
 

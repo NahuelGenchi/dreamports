@@ -75,12 +75,43 @@ export function above(all, pid = process.pid, named = Number(process.env.CLAUDE_
   return [...chain, { pid: named, started: all.get(named).started }, ...chainOf(all, named)];
 }
 
+/** Per-conversation/session environment variables exposed by AI coding tools (never OS/desktop-wide ones). */
+const SESSION_ENV_VARS = [
+  'DREAMPORTS_SESSION',
+  'ANTIGRAVITY_CONVERSATION_ID',
+  'CLAUDE_SESSION_ID',
+  'CLAUDE_CODE_SESSION_ID',
+  'CODEX_THREAD_ID',
+  'CODEX_SESSION_ID',
+  'OPENCODE_SESSION_ID',
+  'CURSOR_SESSION_ID',
+  'GEMINI_SESSION_ID',
+  'DEEPSEEK_SESSION_ID',
+  'WINDSURF_SESSION_ID',
+  'AIDER_SESSION_ID',
+  'CLINE_TASK_ID',
+  'ROO_TASK_ID',
+];
+
+/**
+ * The current agent conversation/session identity from `env`, or null when the host does not expose one.
+ * Combines the variable name and trimmed value so two agents cannot collide on the same bare token.
+ */
+export function sessionId(env = process.env) {
+  for (const name of SESSION_ENV_VARS) {
+    const value = typeof env?.[name] === 'string' ? env[name].trim() : '';
+    if (value) return `${name}:${value}`;
+  }
+  return null;
+}
+
 /**
  * Whose a note is, as the session in `folder` sees it: 'mine' when it's this session's or free for it to make its
  * own, 'other' when another session has its task, and 'gone' when the note no longer counts.
  */
-export function whose(note, { all, mine, folder, now = Date.now(), over = () => false }) {
-  if (!all.size || over(note.repository, note.number)) return 'gone';
+export function whose(note, { all, mine, folder, session, now = Date.now(), over = () => false }) {
+  if (over(note.repository, note.number)) return 'gone';
+  if (!all.size && !note.session && !session) return 'gone';
   const above = process => mine.some(own => own.pid === process.pid && own.started === process.started);
   const running = (note.chain ?? []).filter(process => all.get(process.pid)?.started === process.started);
   const quiet = now - note.at > QUIET;
@@ -91,7 +122,10 @@ export function whose(note, { all, mine, folder, now = Date.now(), over = () => 
     return !quiet || running.some(above) ? 'other' : 'gone';
   }
   if (quiet) return 'gone';
-  // nothing of its own runs: it ended, or carried on under new processes, and only its own folder gets its task
+  if (note.session || session) {
+    if (note.session !== session) return 'other';
+  }
+  // nothing of its own runs (or both share the same session id): it ended, or carried on under new processes, and only its own folder gets its task
   return folder !== undefined && note.folder !== undefined && sameFolder(note.folder) === sameFolder(folder) ? 'mine' : 'other';
 }
 
@@ -146,13 +180,14 @@ const writeNew = (file, value) => {
  * `busy(repository)` the numbers other live sessions make; and `take(repository, number)` leaves this session's note
  * for a task, or answers false when another session got there first.
  */
-export function sessions({ dir = notesFolder(), folder = REPO, all, mine, now, over } = {}) {
+export function sessions({ dir = notesFolder(), folder = REPO, all, mine, session, now, over } = {}) {
   // Resolve the process list lazily so `here()` and `busy()` never spawn `ps` / PowerShell when there are no notes.
   let resolvedAll = all, resolvedMine = mine;
+  const resolvedSession = session === undefined ? sessionId() : session;
   const how = () => {
     resolvedAll ??= processes();
     resolvedMine ??= above(resolvedAll);
-    return { all: resolvedAll, mine: resolvedMine, folder, now, over };
+    return { all: resolvedAll, mine: resolvedMine, folder, session: resolvedSession, now, over };
   };
   const notes = () => (existsSync(dir) ? readdirSync(dir) : []).filter(name => /^folder-[0-9a-f]+\.json$/.test(name)).map(name => read(join(dir, name))).filter(Boolean);
   const others = () => {
@@ -171,8 +206,8 @@ export function sessions({ dir = notesFolder(), folder = REPO, all, mine, now, o
     busy: repository => new Set(others().filter(note => note.repository === repository).map(note => note.number)),
     take(repository, number) {
       const ctx = how();
-      // without the session's process a note would count for nobody, so none is left
-      if (!ctx.mine.length) return true;
+      // without the session's process or session id a note would count for nobody, so none is left
+      if (!ctx.mine.length && !ctx.session) return true;
       mkdirSync(dir, { recursive: true });
       // the task first: of two sessions handed it at once, one writes its file
       const file = taskFile(dir, repository, number), holder = read(file);
@@ -183,7 +218,8 @@ export function sessions({ dir = notesFolder(), folder = REPO, all, mine, now, o
       // then the folder, which holds one session at a time
       if (inFolder()) return false;
       rmSync(own, { force: true });
-      if (!writeNew(own, { folder, repository, number, chain: ctx.mine, listed: Date.now() })) return false;
+      const record = { folder, repository, number, chain: ctx.mine, ...(ctx.session ? { session: ctx.session } : {}), listed: Date.now() };
+      if (!writeNew(own, record)) return false;
       // task files nobody's note names any more
       const named = new Set(notes().map(note => taskFile(dir, note.repository, note.number)));
       for (const name of readdirSync(dir)) if (name.startsWith('task-') && !named.has(join(dir, name))) rmSync(join(dir, name), { force: true });
@@ -199,18 +235,21 @@ export function sessions({ dir = notesFolder(), folder = REPO, all, mine, now, o
  * or more on Windows, and this runs with every tool, so they're listed only when the note's were written before the
  * computer last started, or more than ten minutes ago: until then only the note's time is marked.
  */
-export function stillHere({ dir, folder = REPO, all, mine, now = Date.now(), booted = now - uptime() * 1000 } = {}) {
+export function stillHere({ dir, folder = REPO, all, mine, session, now = Date.now(), booted = now - uptime() * 1000 } = {}) {
   try {
     const file = folderFile(dir ?? notesFolder(), folder), note = read(file);
     if (!note) return;
     if (!all && note.listed > booted && now - note.listed < LISTED) return utimesSync(file, new Date(), new Date());
     all ??= processes();
     mine ??= above(all);
+    const resolvedSession = session === undefined ? sessionId() : session;
     // asked as at the note's own time: how quiet it has been isn't what decides whose it is
-    if (!mine.length || whose(note, { all, mine, folder, now: note.at }) === 'other') utimesSync(file, new Date(), new Date());
+    if ((!mine.length && !resolvedSession) || whose(note, { all, mine, folder, session: resolvedSession, now: note.at }) === 'other') utimesSync(file, new Date(), new Date());
     else {
       // whole or not at all, as another session may be reading it
-      writeFileSync(`${file}.${process.pid}`, JSON.stringify({ folder: note.folder, repository: note.repository, number: note.number, chain: mine, listed: now }));
+      const nextSession = resolvedSession || note.session;
+      const record = { folder: note.folder, repository: note.repository, number: note.number, chain: mine, ...(nextSession ? { session: nextSession } : {}), listed: now };
+      writeFileSync(`${file}.${process.pid}`, JSON.stringify(record));
       renameSync(`${file}.${process.pid}`, file);
     }
   } catch {

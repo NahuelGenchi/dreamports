@@ -59,6 +59,15 @@ test('falls back to native assignees when no comment events exist and returns nu
   assert.equal(resolveClaim({ number: 10, state: 'closed', assignees: [{ login: 'pat' }] }, [comment('alice', '/claim', 0)]).holder, null);
 });
 
+test('/unclaim by the native assignee or a maintainer frees a natively-assigned issue', () => {
+  const native = openIssue([{ login: 'alice' }]);
+  assert.equal(resolveClaim(native, [comment('alice', '/claim', 0), comment('alice', '/unclaim', 1)], { now: t0 + 2 * DAY }).holder, null);
+  assert.equal(resolveClaim(native, [comment('alice', '/unclaim', 1)], { now: t0 + 2 * DAY }).holder, null);
+  assert.equal(resolveClaim(native, [comment('owner', '/release', 1)], { now: t0 + 2 * DAY, maintainers: ['owner'] }).holder, null);
+  assert.equal(resolveClaim(native, [comment('charlie', '/unclaim', 1)], { now: t0 + 2 * DAY }).holder, 'alice');
+  assert.equal(resolveClaim(native, [comment('alice', '/unclaim', 1), comment('bob', '/claim', 2)], { now: t0 + 3 * DAY }).holder, 'bob');
+});
+
 test('authorClaims treats the issue author as lead on New Dreamport issues unless released', () => {
   const leadIssue = { number: 1, state: 'open', user: { login: 'alice' }, assignees: [], created_at: new Date(t0).toISOString() };
   assert.deepEqual(resolveClaim(leadIssue, [], { authorClaims: true, now: t0 + 90 * DAY }).holder, 'alice');

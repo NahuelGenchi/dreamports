@@ -1,8 +1,8 @@
-// npm run dp -- start <game> [c|javascript] [--piece <words or #number>] [--repo <owner/name>] [--team <owner/name>] [--no-newest]:
-// One-shot /dreamport preflight covering steps 2 through 6 in a single command: fixes a dreamports.net/code origin
-// remote, brings the folder to newest main, checks required local tools and forge auth, finds the game's next task
-// (--take), checks the console's kit and notes, checks remembered copies, checks entry sources/compiler, and reports
-// remote/fork status so an agent needs 1 turn instead of 8 to start work.
+// npm run dp -- start <game> [c|javascript] [--piece <words or #number>] [--repo <owner/name>] [--team <owner/name>] [--no-newest] [--here]:
+// One-shot /dreamport preflight covering steps 2 through 6 in a single command: isolates into a per-session worktree
+// when needed, fixes a dreamports.net/code origin remote, brings the folder to newest main, checks required local
+// tools and forge auth, finds the game's next task (--take), checks the console's kit and notes, checks remembered
+// copies, checks entry sources/compiler, and reports remote/fork status so an agent needs 1 turn instead of 8 to start work.
 
 import { execFile, spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
@@ -12,6 +12,7 @@ import { LOCAL, REPO } from './lib/paths.mjs';
 import { loadForgeConfig } from './lib/forge.mjs';
 import { bringNewest, newestLine } from './newest.mjs';
 import { sessions } from './lib/taking.mjs';
+import { prepareWorktree } from './lib/workspace.mjs';
 import { copyWith, rememberedCopies } from './lib/copies.mjs';
 import { readOriginal } from './lib/proof-files.mjs';
 import { dreamports } from './readme.mjs';
@@ -24,7 +25,7 @@ import { versionOf } from '../src/lib/languages.mjs';
 
 const execFileAsync = promisify(execFile);
 
-const USAGE = 'Usage: npm run dp -- start <game> [c|javascript] [--piece <words or #number>] [--repo <owner/name>] [--team <owner/name>] [--no-newest]';
+const USAGE = 'Usage: npm run dp -- start <game> [c|javascript] [--piece <words or #number>] [--repo <owner/name>] [--team <owner/name>] [--no-newest] [--here]';
 
 async function hasBinary(cmd, args = ['--version']) {
   try {
@@ -105,7 +106,7 @@ function resolveLocalGame(words) {
 }
 
 function options(args) {
-  const found = { rest: [], language: null, piece: null, repo: null, team: null, noNewest: false };
+  const found = { rest: [], language: null, piece: null, repo: null, team: null, noNewest: false, here: false };
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === '--piece' || arg === '--repo' || arg === '--team') {
@@ -118,6 +119,8 @@ function options(args) {
       i++;
     } else if (arg === '--no-newest') {
       found.noNewest = true;
+    } else if (arg === '--here') {
+      found.here = true;
     } else if (arg.startsWith('--')) {
       throw new Error(`start has no ${arg}.\n${USAGE}`);
     } else {
@@ -156,12 +159,28 @@ export async function run(args) {
   const redirected = fixOriginIfRedirect();
   if (redirected) console.log(`Origin updated from https://dreamports.net/code to ${redirected}.`);
 
+  const wt = prepareWorktree({ repo: REPO, here: opts.here, noFetch: opts.noNewest });
+  if (wt.isolated) {
+    console.log(`## Workspace\nIsolated worktree ready: ${wt.folder}\nRun all edits, git commands, and npm run dp commands in this folder so other sessions in the parent workspace are never disturbed.`);
+    if (wt.commandChanged) {
+      console.log(`The /dreamport command changed on main: read ${wt.folder}/tools/commands/dreamport.md again from the top now and follow it.`);
+    }
+    const res = spawnSync(
+      process.execPath,
+      [join(wt.folder, 'tools', 'dp.mjs'), 'start', ...args, '--here', '--no-newest'],
+      { cwd: wt.folder, stdio: 'inherit' },
+    );
+    return res.status ?? 1;
+  }
+
   // Step 2 & 3: newest + environment checks concurrently
   const envPromise = checkEnvironment();
   const newest = opts.noNewest ? null : bringNewest({ here: () => sessions().here() });
   if (newest) {
     console.log(`## Folder\n${newestLine(newest)}`);
     if (!existsSync(join(REPO, 'node_modules'))) console.log('Packages: node_modules/ is missing, run npm ci.');
+  } else if (!existsSync(join(REPO, 'node_modules'))) {
+    console.log('Packages: node_modules/ is missing, run npm ci.');
   }
 
   const env = await envPromise;

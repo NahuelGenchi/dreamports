@@ -76,6 +76,7 @@ on:
       - 'tools/lib/taking.mjs'
       - 'tools/lib/wasm-fold.mjs'
       - 'tools/lib/wasm2c.mjs'
+      - 'tools/lib/workspace.mjs'
       - 'tools/libretro/build.mjs'
       - 'tools/libretro/calls.h'
       - 'tools/libretro/held.h'

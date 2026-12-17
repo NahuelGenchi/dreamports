@@ -66,6 +66,7 @@ on:
       - 'tools/lib/proofs.mjs'
       - 'tools/lib/read-copy.mjs'
       - 'tools/lib/taking.mjs'
+      - 'tools/lib/workspace.mjs'
       - 'tools/libretro/build.mjs'
       - 'tools/libretro/calls.h'
       - 'tools/libretro/gambatte.patch'
