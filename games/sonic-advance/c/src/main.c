@@ -111,6 +111,9 @@
 #include "spring_hiding.h"
 #include "hang_bar.h"
 #include "mecha_knuckles.h"
+#include "moon_zone_bg.h"
+#include "super_egg_robo_extra.h"
+#include "moon_zone_actors.h"
 // the shared sound engine the game takes from the kit (kit/gba/c/lib/m4a/, proof/libraries.json)
 #include "m4a_internal.h"
 
