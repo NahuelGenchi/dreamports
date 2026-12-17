@@ -76,6 +76,12 @@
 #include "egg_ball.h"
 #include "stage_life_lost.h"
 #include "stage_player_death.h"
+#include "stage_player_amy.h"
+#include "special_stage_intro.h"
+#include "special_stage_hud.h"
+#include "special_stage_card.h"
+#include "special_stage_results.h"
+#include "special_stage.h"
 #include "item_tasks.h"
 #include "magnetic_ring.h"
 #include "kiki.h"
@@ -498,7 +504,10 @@ void StageBgUpdate_Zone2Act1(s32 x, s32 y);
 // `?unlocked=N&given=F` gives the character `character` (Sonic unless said) the level after the last one cleared, N, as
 // the recording's frame F starts, where its `sets` give the original the same value. The game's own code reads it
 // from there, so the character select, the course select and the save go as the original's do from that frame on.
+// `?put=F&put-x=X&put-y=Y&put-camera-x=CX&put-camera-y=CY` puts the player and camera there as frame F starts, matching
+// the recording's `sets` (for example placing Amy above Neo Green Hill act 1's special spring).
 static int start_unlocked = -1, start_given = -1, start_character = 0;
+static int start_put = -1, start_put_x = 0, start_put_y = 0, start_put_cam_x = 0, start_put_cam_y = 0;
 static int steps;
 
 // once: the console's work memory at the console's addresses, and the player's copy where the console has the cartridge
@@ -507,6 +516,11 @@ void game_start(void) {
   start_unlocked = (int)gba_start_number("unlocked", -1);
   start_given = (int)gba_start_number("given", -1);
   start_character = (int)gba_start_number("character", 0) & 3;
+  start_put = (int)gba_start_number("put", -1);
+  start_put_x = (int)gba_start_number("put-x", 0);
+  start_put_y = (int)gba_start_number("put-y", 0);
+  start_put_cam_x = (int)gba_start_number("put-camera-x", 0);
+  start_put_cam_y = (int)gba_start_number("put-camera-y", 0);
   console_power_on();
   sa_extras_init();
 }
@@ -516,6 +530,12 @@ void game_step(uint16_t keys) {
   uint16_t raw_keys = keys;
   sa_extras_before_step(&keys);
   if (start_unlocked >= 0 && steps == start_given) gLoadedSaveGame.unlockedLevels[start_character] = (u16)start_unlocked;
+  if (start_put >= 0 && steps == start_put) {
+    gStagePlayer.x = start_put_x << 8;
+    gStagePlayer.y = start_put_y << 8;
+    gStageCamera.x = (s16)start_put_cam_x;
+    gStageCamera.y = (s16)start_put_cam_y;
+  }
   steps++;
   console_set_keys((u16)(keys & 0x3FFu));
   kit_run(console_start);
