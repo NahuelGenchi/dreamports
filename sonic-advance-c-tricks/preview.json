@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "fix/2577-tricks-and-boss-arenas",
+  "commit": "01ef342194d923f48e52824c057707fc90558d85",
+  "made": "2026-12-17T03:48:19.881Z",
+  "about": "Mid-air tricks and Widescreen bosses play as the JavaScript game's do"
+}
