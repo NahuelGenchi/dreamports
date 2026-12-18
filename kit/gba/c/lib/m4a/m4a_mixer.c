@@ -33,6 +33,8 @@ u32 umul3232H32(u32 multiplier, u32 multiplicand)
         "\tbx lr\n"
         ".thumb");
 #else
+    M4A_PLAY_TIME(umul3232H32, 0x0, 0x2, M4A_AT_ARM(umul3232H32, 0x4));
+    M4A_PLAY_TIME_ARM(umul3232H32, 0x4, 0xC, M4A_BACK, multiplicand);
     return (u32)(((u64)multiplier * multiplicand) >> 32);
 #endif
 }

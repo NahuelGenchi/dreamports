@@ -664,7 +664,15 @@ static int arm_time(uint32_t pc, uint32_t op, uint32_t next, int next_thumb, uin
   uint32_t pc_register = pc + 8;
   if (!condition_holds(cpsr, (int)(op >> 28))) return time;
   if ((op & 0x0FFFFFF0) == 0x012FFF10) return time + jump_time(next, next_thumb);                         // bx
-  if ((op & 0x0FC000F0) == 0x00000090) return time + multiply_time(pc_register, value) + first_over_sequential + (int)((op >> 21) & 1);
+  if ((op & 0x0F0000F0) == 0x00000090 && !(op & 0x00400000)) {
+    int extra = (int)((op >> 23) & 1) + (int)((op >> 21) & 1);
+    int c = (op & 0x00C00000) == 0x00800000
+      ? (!(value & 0xFFFFFF00u) ? 1 : !(value & 0xFFFF0000u) ? 2 : !(value & 0xFF000000u) ? 3 : 4)
+      : ((value & 0xFFFFFF00u) == 0xFFFFFF00u || !(value & 0xFFFFFF00u) ? 1
+         : (value & 0xFFFF0000u) == 0xFFFF0000u || !(value & 0xFFFF0000u) ? 2
+         : (value & 0xFF000000u) == 0xFF000000u || !(value & 0xFF000000u) ? 3 : 4);
+    return time + stall(pc_register, c + extra) + first_over_sequential;
+  }
   if (((op & 0x0E000090) == 0x00000090 && (op & 0x60)) || (op & 0x0C000000) == 0x04000000) {
     for (int i = 0; i < count; i++) time += access_time(pc_register, access[i].address, (int)access[i].bytes, (int)access[i].writes) + first_over_sequential;
     if ((op & 0x00100000) && ((op >> 12) & 15) == 15) time += jump_time(next, next_thumb);                 // a load of pc
@@ -1291,6 +1299,10 @@ static uint32_t code32(uint32_t at) { return (uint32_t)code16(at) | (uint32_t)co
 
 void gba_clock_run_arm(uint32_t from, uint32_t to, uint32_t next, const uint32_t *at, int count) {
   if (!running) return;
+  if ((code32(to) & 0x0FFFFFF0) == 0x012FFF10 && (code32(to) & 15) == 14) {
+    if (next == GBA_CLOCK_BACK) next = depth ? calls[--depth % CALLS] : 0x08000001u;
+    else if (depth && (calls[(depth - 1) % CALLS] & ~1u) == (next & ~1u)) depth--;
+  }
   int k = 0;
   for (uint32_t pc = from; pc <= to; pc += 4) {
     uint32_t op = code32(pc);
@@ -1315,7 +1327,7 @@ void gba_clock_run_arm(uint32_t from, uint32_t to, uint32_t next, const uint32_t
       int writes = !(op & 0x00100000);
       a[0] = (gba_access){ k < count ? at[k++] : 0, 0x100u | (uint32_t)__builtin_popcount(op & 0xFFFF), (uint32_t)writes, 0 };
       n = 1;
-    } else if (taken && (op & 0x0FC000F0) == 0x00000090) {
+    } else if (taken && (op & 0x0F0000F0) == 0x00000090 && !(op & 0x00400000)) {
       value = k < count ? at[k++] : 0;
     }
     // a branch goes where its next says: forced taken when next isn't the instruction after, skipped otherwise
