@@ -89,12 +89,21 @@ void CpuSet(const void *src, void *dest, u32 control);
 #ifdef M4A_TIMED
 #define M4A_BACK GBA_CLOCK_BACK
 #define M4A_AT(function, offset) ((((uint32_t)ADDRESS_##function) & ~1u) + (offset) + 1u)
+#define M4A_AT_ARM(function, offset) ((((uint32_t)ADDRESS_##function) & ~1u) + (offset))
 #define M4A_TIME(function, from, to, next, ...)                                                             \
   do {                                                                                                      \
     const uint32_t m4a_at_[] = { 0, ##__VA_ARGS__ };                                                        \
     uint32_t m4a_base_ = ((uint32_t)ADDRESS_##function) & ~1u;                                              \
     gba_clock_run(m4a_base_ + (from), m4a_base_ + (to), (next), m4a_at_ + 1, (int)(sizeof m4a_at_ / sizeof m4a_at_[0]) - 1); \
   } while (0)
+#define M4A_TIME_ARM(function, from, to, next, ...)                                                         \
+  do {                                                                                                      \
+    const uint32_t m4a_at_[] = { 0, ##__VA_ARGS__ };                                                        \
+    uint32_t m4a_base_ = ((uint32_t)ADDRESS_##function) & ~1u;                                              \
+    gba_clock_run_arm(m4a_base_ + (from), m4a_base_ + (to), (next), m4a_at_ + 1, (int)(sizeof m4a_at_ / sizeof m4a_at_[0]) - 1); \
+  } while (0)
+#define M4A_TIME_ARM_SKIP(function, offset) \
+  gba_clock_arm_skip((((uint32_t)ADDRESS_##function) & ~1u) + (offset))
 #define M4A_DIVIDE(numerator, denominator) \
   gba_clock_divsi3(((uint32_t)ADDRESS___divsi3) & ~1u, (int32_t)(numerator), (int32_t)(denominator), GBA_CLOCK_BACK)
 #define M4A_TIME_WHEN(condition, function, from, to, next, ...) \
@@ -105,6 +114,8 @@ void CpuSet(const void *src, void *dest, u32 control);
 #define M4A_REACH(pointer) ((uint32_t)(uintptr_t)(pointer))
 #else
 #define M4A_TIME(function, from, to, next, ...)
+#define M4A_TIME_ARM(function, from, to, next, ...)
+#define M4A_TIME_ARM_SKIP(function, offset)
 #define M4A_TIME_WHEN(condition, function, from, to, next, ...)
 #define M4A_DIVIDE(numerator, denominator)
 #endif
